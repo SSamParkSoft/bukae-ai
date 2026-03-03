@@ -57,7 +57,15 @@ def start_worker():
             channel = connection.channel()
             
             # Spring이 뜨기 전에 먼저 이쪽이 떠도 큐가 없다는 에러 방지용
-            channel.queue_declare(queue=settings.rabbitmq_agent_source_queue, durable=True)
+            channel.queue_declare(
+                queue=settings.rabbitmq_agent_source_queue, 
+                durable=True,
+                arguments={
+                    "x-queue-mode": "lazy",
+                    "x-dead-letter-exchange": "studio.dlx",
+                    "x-dead-letter-routing-key": f"{settings.rabbitmq_agent_source_queue}.dlq"
+                }
+            )
             
             channel.basic_qos(prefetch_count=8) # 동시에 처리할 최대 메시지 (가용 워커 수)
             channel.basic_consume(
