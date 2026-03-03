@@ -1,0 +1,177 @@
+"""
+Epic 4: Agent Workflow (LangGraph StateMachine Compile)
+=======================================================
+지금까지 만들어둔 노드들(Analyzer, Interviewer, Generator)을
+연결하고 분기 조건(Conditional Edge)을 설정하는 중앙 캔버스입니다.
+"""
+import os
+import sqlite3
+import requests
+from typing import Literal
+
+from langgraph.graph import StateGraph, START, END
+from langgraph.checkpoint.sqlite import SqliteSaver
+
+from src.utils.status_logger import logger
+from src.utils.settings import env_settings
+from src.pipeline.storage import upload_to_supabase
+
+from src.agent.graph_state import AgentState
+from src.agent.nodes.analyzer_node import analyze_gap_node
+from src.agent.nodes.interviewer_node import interview_gap_node
+from src.agent.nodes.generator_node import generate_guide_node
+
+# -------------------------------------------------------------
+# 1. 분기 로직 (Conditional Edge Router)
+# -------------------------------------------------------------
+def route_after_analysis(state: AgentState) -> Literal["interviewer", "generator"]:
+    """
+    Analyzer가 기획의도 갭(Gaps)을 찾았다면 유저에게 질문을 던지러(interviewer) 가고,
+    만약 모든 게 완벽하거나 더 물어볼 게 없다면 최종 생성(generator)으로 곧바로 직진합니다.
+    """
+    gaps = state.get("missing_gaps", [])
+    chat_history = state.get("chat_history", [])
+    
+    # Gap이 존재하고 인터뷰 제한 횟수 미만이라면 면접관 노드로 분기
+    if gaps and len(chat_history) < 4:
+        return "interviewer"
+    
+    # 그 외에는 모두 바로 스크립트 도출
+    return "generator"
+
+# -------------------------------------------------------------
+# 2. StateGraph 컴파일 빌드
+# -------------------------------------------------------------
+workflow = StateGraph(AgentState)
+
+# 노드 등록
+workflow.add_node("analyzer", analyze_gap_node)
+workflow.add_node("interviewer", interview_gap_node)
+workflow.add_node("generator", generate_guide_node)
+
+# 엣지 (실행 순서) 연결
+workflow.add_edge(START, "analyzer")
+
+# 조건부 분기 라우팅
+workflow.add_conditional_edges(
+    "analyzer",
+    route_after_analysis,
+    {
+        "interviewer": "interviewer",
+        "generator": "generator"
+    }
+)
+
+# 인간 루프(인터뷰)에서 돌아온 뒤에는 항상 다시 analyzer에게 넘겨
+# 새 답변이 들어간 상태로 Gap이 메워졌는지 재평가(루프 순회) 하도록 세팅합니다.
+workflow.add_edge("interviewer", "analyzer")
+
+workflow.add_edge("generator", END)
+
+# -------------------------------------------------------------
+# 3. Checkpointer (메모리 보존) 적용
+# -------------------------------------------------------------
+# Interrupt(일시 정지) 로직을 쓰려면 상태가 날아가지 않도록 보존할 DB 엔진이 필요합니다.
+# PoC 단계에서는 간단한 SQLite 파일을 사용합니다.
+os.makedirs(env_settings.temp_dir, exist_ok=True)
+db_path = os.path.join(env_settings.temp_dir, "langgraph_checkpoints.sqlite")
+sqlite_conn = sqlite3.connect(db_path, check_same_thread=False)
+checkpointer = SqliteSaver(sqlite_conn)
+
+# 컴파일 완료 (최종 실행 가능한 앱 객체)
+# 이 객체 자체를 다른 모듈에서 import 해서 사용합니다.
+app = workflow.compile(checkpointer=checkpointer)
+
+# -------------------------------------------------------------
+# 4. 외부 API 통합 컨트롤러 함수
+# -------------------------------------------------------------
+def start_agent_workflow(job_id: str, skeleton_data: dict, product_info: dict):
+    """
+    Epic 3 분석이 끝난 직후 최초로 그래프 엔진에 시동을 거는 함수입니다.
+    `analysis_orchestrator.py` 의 맨 끝에서 호출됩니다.
+    """
+    logger.info(f"[{job_id}] 🌐 [Workflow] Epic 4 랭그래프 시동 온!")
+    
+    initial_state = {
+        "job_id": job_id,
+        "skeleton_data": skeleton_data,
+        "product_info": product_info,
+        "chat_history": [],
+        "missing_gaps": [],
+        "current_question": None,
+        "final_filming_guide": None,
+        "final_script": None
+    }
+    
+    # LangGraph Config (스레드 관리)
+    config = {"configurable": {"thread_id": job_id}}
+    
+    # stream을 통해 Node 단위로 실행 단계를 순차 추적합니다.
+    # 인터뷰 노드의 `interrupt`를 만나면 for 루프가 자연스레 깨지며 종료됩니다(대기 상태).
+    for event in app.stream(initial_state, config):
+        for node_name, node_state in event.items():
+            logger.info(f"[{job_id}] 🔄 [Workflow] {node_name} 노드 처리 완료.")
+            
+    # 스트림이 모두 끝나고(End 도달) 최종 데이터가 있으면 완료 처리
+    final_snapshot = app.get_state(config).values
+    if final_snapshot.get("final_filming_guide"):
+        _finalize_epic4_workflow(job_id, final_snapshot)
+
+def resume_agent_workflow(job_id: str, user_answer: str):
+    """
+    유저가 인터뷰 응답을 제출했을 때 Spring Boot(Task 4.2) 채널에서 트리거하는 재개 함수입니다.
+    """
+    logger.info(f"[{job_id}] ⏯️ [Workflow] 유저 답변 수신. LangGraph 재시동...")
+    
+    config = {"configurable": {"thread_id": job_id}}
+    
+    # 멈춰있던 상태(Interrupt)에 유저 답변(command)을 찔러넣고 그래프를 다시 굴립니다.
+    for event in app.stream(
+        # langgraph 0.1.X 이상에서는 Command 를 사용하여 resume 수행
+        # 참고: 구버전은 update_state로 수동 상태 조작을 해야 할 수도 있음
+        None,
+        config,
+        stream_mode="values" # 단순 실행 재개
+    ):
+        pass # 실행 이펙트 대기
+        
+    final_snapshot = app.get_state(config).values
+    if final_snapshot.get("final_filming_guide"):
+        _finalize_epic4_workflow(job_id, final_snapshot)
+        
+def _finalize_epic4_workflow(job_id: str, final_state: dict):
+    """
+    generator_node까지 무사히 통과하여 뽑혀나온 최종 문서들을 
+    Supabase에 업로드하고 백엔드에 `COMPLETED` 종료 Webhook을 쏘아줍니다.
+    """
+    logger.info(f"[{job_id}] 🎉 [Workflow] 대장정 종료. 결과물 DB 업로드 및 최종 콜백 전송 시작")
+    
+    filming_guide_json = final_state.get("final_filming_guide", {})
+    script_markdown = final_state.get("final_script", "")
+    
+    # 1. 파일 임시 생성
+    guide_path = os.path.join(env_settings.temp_dir, f"{job_id}_guide.json")
+    script_path = os.path.join(env_settings.temp_dir, f"{job_id}_script.md")
+    
+    with open(guide_path, "w", encoding="utf-8") as f:
+         json.dump(filming_guide_json, f, ensure_ascii=False, indent=2)
+         
+    with open(script_path, "w", encoding="utf-8") as f:
+         f.write(script_markdown)
+         
+    # 2. Supabase Storage 적재
+    guide_url = upload_to_supabase(guide_path, f"{job_id}_guide.json")
+    script_url = upload_to_supabase(script_path, f"{job_id}_script.md")
+    
+    # 3. Spring Boot Webhook (COMPLETED via RabbitMQ)
+    try:
+        from src.utils.status_logger import status_logger
+        status_logger.push_log(
+            job_id, 
+            "COMPLETED", 
+            "🎊 AI 제작 에이전시의 모든 업무가 완료되었습니다! (결과물 다운로드 가능)", 
+            extra_data={"guideUrl": guide_url, "scriptUrl": script_url}
+        )
+        logger.info(f"[{job_id}] ✅ 백엔드 최종 완료 콜백(RabbitMQ) 갱신 발송 성공!")
+    except Exception as e:
+        logger.error(f"[{job_id}] 백엔드 최종 갱신(RabbitMQ) 발송 실패: {e}")

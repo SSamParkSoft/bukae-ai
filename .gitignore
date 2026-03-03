@@ -1,0 +1,75 @@
+# ==============================================================================
+# BUKAE AI Worker (.gitignore)
+# ==============================================================================
+
+# 1. Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# 2. Environments and Secrets (CRITICAL)
+.env
+.env.*
+!.env.example
+.venv/
+venv/
+ENV/
+env.bak/
+venv.bak/
+
+# 3. Logs
+*.log
+logs/
+# Specific background logs used in RUN_SERVER_GUIDE.md
+worker_main.log
+worker_interview.log
+
+# 4. Downloads & Temporary Processing Files
+# 유튜브/인스타 원본 영상이 받아지는 폴더 및 임시 파일
+temp/
+tmp/
+downloads/
+*.mp4
+*.m4a
+*.wav
+*.mp3
+*.webm
+*.part
+*.ytdl
+
+# 5. Epic 3/4 Artifacts (JSON, MD)
+# Supabase로 업로드 되기 전 임시 생성되는 파일들
+*_skeleton.json
+*_guide.json
+*_script.md
+
+# 6. Deep Learning Models & Weights Caching
+# Faster-Whisper, YOLO 등 허깅페이스 캐시 및 다운로드된 가중치들
+models/
+weights/
+*.pt
+*.pth
+*.onnx
+*.bin
+.huggingface/
+.cache/huggingface/
+
+# 7. Ray Cluster & LangGraph SQLite Checkpoints
+# Ray 분산 클러스터 세션 로컬 데이터 및 랭그래프의 상태 복원용 DB
+/tmp/ray/
+*.sqlite
+*.sqlite3
+*.db
+langgraph_checkpoints/
+
+# 8. IDE & OS Generated Files
+.vscode/
+.idea/
+.DS_Store
+*.swp
+*.swo
+
+# 9. Packaging / Distribution
+dist/
+build/
+*.egg-info/
