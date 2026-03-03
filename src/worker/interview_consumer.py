@@ -11,7 +11,7 @@ import json
 import traceback
 
 from src.utils.settings import settings
-from src.utils.status_logger import logger, send_sse_status
+from src.utils.status_logger import status_logger, logger
 
 def process_user_answer(job_id: str, user_answer: str):
     """
@@ -23,7 +23,7 @@ def process_user_answer(job_id: str, user_answer: str):
     여기서는 해당 진입 함수(`resume_graph`)를 import 하여 호출하는 껍데기만 마련해둡니다.
     """
     logger.info(f"[{job_id}] 📨 [InterviewConsumer] 유저 답변 수신: {user_answer}")
-    send_sse_status(job_id, "✅ 유저 답변이 성공적으로 AI 엔진에 전달되었습니다.")
+    status_logger.push_log(job_id, "ANALYZING", "✅ 유저 답변이 성공적으로 AI 엔진에 전달되었습니다. 렌더링을 재개합니다...")
     
     try:
         # TODO: 추후 Task 4.3에서 구현될 workflow.py 의 재개 로직 호출
@@ -35,13 +35,13 @@ def process_user_answer(job_id: str, user_answer: str):
     except Exception as e:
         logger.error(f"[{job_id}] ❌ 랭그래프 Resume 중 치명적 오류: {e}")
         logger.error(traceback.format_exc())
-        send_sse_status(job_id, "❌ 유저 답변을 처리하는 도중 엔진 에러가 발생했습니다.", "ERROR")
+        status_logger.push_log(job_id, "FAILED", f"❌ 유저 답변을 처리하는 도중 엔진 에러가 발생했습니다: {e}")
 
 def start_interview_consumer():
     """RabbitMQ `agent.interview.queue` 데몬 루프"""
     connection = None
     try:
-        parameters = pika.URLParameters(env_settings.amqp_url)
+        parameters = pika.URLParameters(settings.amqp_url)
         connection = pika.BlockingConnection(parameters)
         channel = connection.channel()
 
