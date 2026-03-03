@@ -22,7 +22,8 @@ pydantic-settings==2.8.0
 # ==========================================
 
 # CUDA 12.4+ 지원 최신 파이토치
-torch>=2.6.0+cu124 --extra-index-url https://download.pytorch.org/whl/cu124
+--extra-index-url https://download.pytorch.org/whl/cu124
+torch==2.6.0+cu124
 
 # 고속 추론 서빙 엔진
 vllm>=0.7.2
