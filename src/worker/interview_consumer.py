@@ -45,10 +45,17 @@ def start_interview_consumer():
         connection = pika.BlockingConnection(parameters)
         channel = connection.channel()
 
-        # 큐 선언 (durable 허용)
-        # Spring Boot 서버의 RabbitMQConfig와 매칭되어야 함.
+        # 큐 선언 (Spring Boot 서버의 RabbitMQConfig와 매칭되어야 함)
         queue_name = "agent.interview.queue"
-        channel.queue_declare(queue=queue_name, durable=True)
+        channel.queue_declare(
+            queue=queue_name, 
+            durable=True,
+            arguments={
+                "x-queue-mode": "lazy",
+                "x-dead-letter-exchange": "studio.dlx",
+                "x-dead-letter-routing-key": f"{queue_name}.dlq"
+            }
+        )
 
         def callback(ch, method, properties, body):
             try:
