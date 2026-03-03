@@ -10,7 +10,7 @@ import pika
 import json
 import traceback
 
-from src.utils.settings import env_settings
+from src.utils.settings import settings
 from src.utils.status_logger import logger, send_sse_status
 
 def process_user_answer(job_id: str, user_answer: str):
