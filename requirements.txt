@@ -35,7 +35,7 @@ ultralytics>=8.3.0
 # 씬 탐지 & 비디오/오디오 처리 (Engine 1 & 4)
 opencv-python>=4.11.0
 scenedetect[opencv]>=0.6.4
-moviepy>=1.0.3
+moviepy<2.0.0
 
 # OCR & 음성 인식 (Engine 2)
 easyocr>=1.7.2
