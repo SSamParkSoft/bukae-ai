@@ -16,7 +16,7 @@ from typing import Dict, Any, Optional
 from google import genai
 from google.genai import types
 
-from src.utils.settings import env_settings
+from src.utils.settings import settings
 from src.utils.status_logger import logger
 
 class GeminiClient:

@@ -9,7 +9,7 @@ Analyzer가 찾아낸 기획의 빈틈(Missing Gaps)을 바탕으로, 유저에�
 """
 import requests
 from src.utils.status_logger import logger, send_sse_status
-from src.utils.settings import env_settings
+from src.utils.settings import settings
 
 from src.agent.graph_state import AgentState
 from src.agent.llm_client import llm_client
@@ -59,7 +59,7 @@ def interview_gap_node(state: AgentState) -> AgentState:
     send_sse_status(job_id, f"💡 띵크봇의 질문: {question_text}", "INTERVIEW")
     
     try:
-        url = f"{env_settings.api_server_base_url}/api/v1/agent/jobs/{job_id}/status"
+        url = f"{settings.api_server_base_url}/api/v1/agent/jobs/{job_id}/status"
         patch_payload = {
             "status": "WAITING_USER_INTERVIEW",
             "question": question_text

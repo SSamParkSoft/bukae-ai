@@ -13,7 +13,7 @@ from langgraph.graph import StateGraph, START, END
 from langgraph.checkpoint.sqlite import SqliteSaver
 
 from src.utils.status_logger import logger
-from src.utils.settings import env_settings
+from src.utils.settings import settings
 from src.pipeline.storage import upload_to_supabase
 
 from src.agent.graph_state import AgentState
@@ -73,8 +73,8 @@ workflow.add_edge("generator", END)
 # -------------------------------------------------------------
 # Interrupt(일시 정지) 로직을 쓰려면 상태가 날아가지 않도록 보존할 DB 엔진이 필요합니다.
 # PoC 단계에서는 간단한 SQLite 파일을 사용합니다.
-os.makedirs(env_settings.temp_dir, exist_ok=True)
-db_path = os.path.join(env_settings.temp_dir, "langgraph_checkpoints.sqlite")
+os.makedirs(settings.temp_dir, exist_ok=True)
+db_path = os.path.join(settings.temp_dir, "langgraph_checkpoints.sqlite")
 sqlite_conn = sqlite3.connect(db_path, check_same_thread=False)
 checkpointer = SqliteSaver(sqlite_conn)
 
@@ -150,8 +150,8 @@ def _finalize_epic4_workflow(job_id: str, final_state: dict):
     script_markdown = final_state.get("final_script", "")
     
     # 1. 파일 임시 생성
-    guide_path = os.path.join(env_settings.temp_dir, f"{job_id}_guide.json")
-    script_path = os.path.join(env_settings.temp_dir, f"{job_id}_script.md")
+    guide_path = os.path.join(settings.temp_dir, f"{job_id}_guide.json")
+    script_path = os.path.join(settings.temp_dir, f"{job_id}_script.md")
     
     with open(guide_path, "w", encoding="utf-8") as f:
          json.dump(filming_guide_json, f, ensure_ascii=False, indent=2)

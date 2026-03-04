@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     # System
     log_level: str = "INFO"
     temp_dir: str = "temp"
+    api_server_base_url: str = "http://localhost:8080"
     
     # Apify SDK
     apify_api_token: str = ""

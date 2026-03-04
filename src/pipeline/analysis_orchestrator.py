@@ -18,7 +18,7 @@ import requests
 from datetime import datetime
 from typing import Dict, Any
 
-from src.utils.settings import env_settings
+from src.utils.settings import settings
 from src.utils.status_logger import logger, status_logger
 from src.pipeline.storage import upload_to_supabase
 from src.pipeline.analysis_vision_task import run_vision_analysis
@@ -81,7 +81,7 @@ def orchestrate_analysis(job_id: str, video_path: str) -> None:
         with open(json_local_path, "w", encoding="utf-8") as f:
             json.dump(skeleton_payload, f, ensure_ascii=False, indent=2)
             
-        logger.info(f"[{job_id}] 📦 Supabase {env_settings.supabase_bucket_name} Storage로 분석 지표 업로드...")
+        logger.info(f"[{job_id}] 📦 Supabase {settings.supabase_bucket_name} Storage로 분석 지표 업로드...")
         skeleton_public_url = upload_to_supabase(json_local_path, json_filename)
         
         # 로컬 JSON 클린업
