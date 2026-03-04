@@ -60,7 +60,7 @@ cd ~/bukae/bukae-ai
 conda activate bukae_ai
 
 # 1. 터미널이 끊겨도 죽지 않게 데몬으로 구동 (--head)
-ray start --head
+echo "Y" | ray start --head
 ```
 
 ### ② 소싱 ➡️ 13대 지표 분석 (YOLO, Whisper) ➡️ 첫 질문 생성 워커

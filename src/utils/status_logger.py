@@ -24,6 +24,17 @@ class AgentStatusLogger:
     def __init__(self):
         self._connection: Optional[pika.BlockingConnection] = None
         self._channel = None
+
+    def __getstate__(self):
+        """Ray 직렬화(pickle) 시 소켓 커넥션을 제외합니다."""
+        state = self.__dict__.copy()
+        state['_connection'] = None
+        state['_channel'] = None
+        return state
+
+    def __setstate__(self, state):
+        """Ray 워커에서 역직렬화될 때 호출됩니다."""
+        self.__dict__.update(state)
         
     def _get_channel(self):
         """싱글톤 형태의 내부 채널 반환 (없으면 연결 시도)"""
@@ -36,7 +47,15 @@ class AgentStatusLogger:
             self._channel = self._connection.channel()
             
             # 큐 선언 (만약 Spring Boot가 먼저 뜨지 않아도 에러 안나도록)
-            self._channel.queue_declare(queue=settings.rabbitmq_agent_status_queue, durable=True)
+            self._channel.queue_declare(
+                queue=settings.rabbitmq_agent_status_queue, 
+                durable=True,
+                arguments={
+                    "x-queue-mode": "lazy",
+                    "x-dead-letter-exchange": "studio.dlx",
+                    "x-dead-letter-routing-key": f"{settings.rabbitmq_agent_status_queue}.dlq"
+                }
+            )
             return self._channel
         except Exception as e:
             logger.error(f"RabbitMQ Status 연결 실패: {e}")
