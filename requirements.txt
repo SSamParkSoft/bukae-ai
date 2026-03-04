@@ -36,6 +36,7 @@ ultralytics>=8.3.0
 opencv-python>=4.11.0
 scenedetect[opencv]>=0.6.4
 moviepy<2.0.0
+soundfile>=0.12.1
 
 # OCR & 음성 인식 (Engine 2)
 easyocr>=1.7.2

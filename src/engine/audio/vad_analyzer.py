@@ -17,7 +17,11 @@ import os
 import time
 import torch
 import torchaudio
+import soundfile
 from typing import Dict, Any, List
+
+# 리눅스 시스템 레벨 libsox 누락으로 인한 런타임 오류 방지 (순수 파이썬 CFFI 백엔드 강제)
+torchaudio.set_audio_backend("soundfile")
 
 from src.utils.status_logger import logger
 

@@ -9,6 +9,7 @@ import certifi
 import requests
 from typing import Optional
 from urllib.parse import urlparse
+import subprocess
 
 import yt_dlp
 from apify_client import ApifyClient
@@ -109,6 +110,42 @@ def _download_with_ytdlp(url: str, output_path: str) -> None:
         ydl.download([url])
 
 
+def _normalize_video_format(input_path: str) -> str:
+    """
+    AI 엔진부(cv2 등)는 구글의 최신 AV1 코덱 영상을 열지 못하고 파편화 이슈를 겪습니다.
+    실무 정비책으로, 시스템에 설치된 강력한 ffmpeg를 사용해 호환성 100%의 H.264/AAC MP4 포맷으로
+    고속 정규화(트랜스코딩)하는 레이어입니다.
+    """
+    if not os.path.exists(input_path):
+        return input_path
+        
+    logger.info(f"🔄 AV1 등 파편화된 비디오를 H.264 표준 규격으로 고속 정규화(트랜스코딩) 중: {input_path}")
+    output_path = input_path.replace(".mp4", "_normalized.mp4")
+    
+    # -y (덮어쓰기), -c:v libx264 (H.264 인코더), -preset veryfast (고속), 
+    # -crf 23 (시각적 무손실 압축율 기준), -c:a aac (오디오 코덱 호환성)
+    cmd = [
+        "ffmpeg", "-y", "-i", input_path,
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+        "-c:a", "aac", "-b:a", "128k",
+        "-movflags", "+faststart", # 웹 스트리밍 최적화
+        output_path
+    ]
+    
+    try:
+        subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+        # 트랜스코딩 무사히 끝났으면 원본을 삭제하고 결과물 이름을 원본으로 되돌려 치환합니다.
+        os.remove(input_path)
+        os.rename(output_path, input_path)
+        logger.info(f"✅ 정규화 성공 (H.264/AAC 코덱 적용 완료)")
+        return input_path
+    except subprocess.CalledProcessError as e:
+        logger.error(f"❌ 정규화 실패 (원본 코덱을 그대로 AI 엔진에 강제 주입 시도). FFmpeg 에러: {e}")
+        if os.path.exists(output_path):
+            os.remove(output_path)
+        return input_path
+
+
 def download_video(url: str, output_path: str) -> str:
     """
     플랫폼을 분기하여 영상을 다운로드합니다.
@@ -136,7 +173,10 @@ def download_video(url: str, output_path: str) -> str:
         if not os.path.exists(output_path) or os.path.getsize(output_path) == 0:
             raise FileNotFoundError(f"다운로드 프로세스가 완료되었으나, 파일 0바이트 혹은 미상입니다: {output_path}")
             
-        logger.info(f"✅ 다운로드 완료: {output_path} (크기: {os.path.getsize(output_path)} bytes)")
+        # 100% AI 코덱 호환을 위한 시스템 레벨 정규화(트랜스코딩) 파이프라인 무조건 통과!
+        output_path = _normalize_video_format(output_path)
+            
+        logger.info(f"✅ 최종 파일 준비 완료: {output_path} (크기: {os.path.getsize(output_path)} bytes)")
         return output_path
         
     except Exception as e:
