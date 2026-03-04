@@ -8,10 +8,15 @@ import json
 import logging
 import uuid
 from typing import Optional
+import pytz
+from datetime import datetime
 
 import pika
 
 from src.utils.settings import settings
+
+# 글로벌 타임존을 KST(한국 시간)로 강제 설정
+logging.Formatter.converter = lambda *args: datetime.now(tz=pytz.timezone('Asia/Seoul')).timetuple()
 
 # 1. 기본 Python Logger 설정
 logging.basicConfig(
