@@ -15,6 +15,7 @@ import json
 import ray
 import uuid
 import requests
+import numpy as np
 from datetime import datetime
 from typing import Dict, Any
 
@@ -23,6 +24,20 @@ from src.utils.status_logger import logger, status_logger
 from src.pipeline.storage import upload_to_supabase
 from src.pipeline.analysis_vision_task import run_vision_analysis
 from src.pipeline.analysis_audio_ocr_task import run_audio_ocr_analysis
+
+class NumpyEncoder(json.JSONEncoder):
+    """
+    Numpy의 데이터 타입들(예: float32, ndarray)을 내장 json 라이브러리가
+    직렬화하지 못하고 크래시가 나는 것을 방어하는 커스텀 인코더입니다.
+    """
+    def default(self, obj):
+        if isinstance(obj, np.integer):
+            return int(obj)
+        elif isinstance(obj, np.floating):
+            return float(obj)
+        elif isinstance(obj, np.ndarray):
+            return obj.tolist()
+        return super(NumpyEncoder, self).default(obj)
 
 # 데코레이터를 붙이지 않은 일반 함수 (메인 컨트롤러 역할)
 def orchestrate_analysis(job_id: str, video_path: str) -> None:
@@ -79,7 +94,8 @@ def orchestrate_analysis(job_id: str, video_path: str) -> None:
         json_local_path = os.path.join(temp_dir, json_filename)
         
         with open(json_local_path, "w", encoding="utf-8") as f:
-            json.dump(skeleton_payload, f, ensure_ascii=False, indent=2)
+            # cls=NumpyEncoder를 추가하여 float32 직렬화 에러를 방어합니다.
+            json.dump(skeleton_payload, f, ensure_ascii=False, indent=2, cls=NumpyEncoder)
             
         logger.info(f"[{job_id}] 📦 Supabase {settings.supabase_bucket_name} Storage로 분석 지표 업로드...")
         skeleton_public_url = upload_to_supabase(json_local_path, json_filename)
