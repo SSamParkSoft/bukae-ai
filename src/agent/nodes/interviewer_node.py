@@ -58,7 +58,7 @@ def interview_gap_node(state: AgentState) -> AgentState:
     # 3. 프론트엔드/백엔드에 질문 쏘기 (SSE 및 상태 업데이트 API)
     # AMQP 마이그레이션: send_sse_status 함수가 status_queue를 통해 메세지를 보내면 
     # Spring 백엔드의 AgentLogListener가 INTERVIEW 단계를 감지하여 DB 상태를 WAITING_USER_INTERVIEW로 고정합니다.
-    status_logger.push_log(job_id=job_id, stage="INTERVIEW", message=f"💡 띵크봇의 질문: {question_text}")
+    status_logger.push_log(job_id=job_id, stage="INTERVIEW_PENDING", message=f"💡 띵크봇의 질문: {question_text}")
 
     # 4. LangGraph 실행 일시정지 (Human-in-the-Loop)
     # 여기서 파이썬 프로세스 제어권이 워커 루프/RabbitMQ에게 반환됩니다.
