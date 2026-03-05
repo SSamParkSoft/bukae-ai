@@ -37,59 +37,50 @@ def run_audio_ocr_analysis(job_id: str, video_path: str) -> Dict[str, Any]:
         logger.error(f"[{job_id}] {err_msg}")
         raise FileNotFoundError(err_msg)
         
-    audio_path = None
-    
     try:
         # 1. 비디오에서 임시 오디오 파일(.wav) 추출 (moviepy 활용)
         # VAD 모델(16kHz 제한)과 Whisper 모델 양쪽에서 편하게 쓸 수 있도록 임시 파일 생성
         logger.info(f"[{job_id}] 🎧 1. 오디오 트랙 분리 시작...")
-        temp_dir = os.path.dirname(video_path)
-        audio_path = os.path.join(temp_dir, f"{job_id}_extracted_temp.wav")
         
-        with VideoFileClip(video_path) as video:
-            if video.audio is None:
-                logger.warning(f"[{job_id}] 비디오 트랙에 오디오가 존재하지 않습니다. (무음 영상)")
-                # 백업 방어 로직 (무음 처리)
-                speech_data = {"cps": 0.0, "total_characters": 0, "total_speech_duration": 0.0}
-                silence_data = {"silence_ratio": 1.0}
-            else:
-                 # codec pcm_s16le를 통해 16비트 오디오로 무손실 추출
-                 video.audio.write_audiofile(audio_path, codec='pcm_s16le', verbose=False, logger=None)
-                 
-                 # 2. Faster-Whisper (STT 및 CPS 발화 스피드 계산)
-                 logger.info(f"[{job_id}] 🎧 2. Faster-Whisper 분석 시작...")
-                 speech_data = analyze_speech(audio_path=audio_path)
-                 
-                 # 3. Silero-VAD (공백 비율 계산)
-                 logger.info(f"[{job_id}] 🎧 3. Silero-VAD 분석 시작...")
-                 silence_data = analyze_silence(audio_path=audio_path, threshold=0.5)
+        with tempfile.TemporaryDirectory() as temp_dir_path:
+            audio_path = os.path.join(temp_dir_path, f"{job_id}_extracted_temp.wav")
+            
+            with VideoFileClip(video_path) as video:
+                if video.audio is None:
+                    logger.warning(f"[{job_id}] 비디오 트랙에 오디오가 존재하지 않습니다. (무음 영상)")
+                    # 백업 방어 로직 (무음 처리)
+                    speech_data = {"cps": 0.0, "total_characters": 0, "total_speech_duration": 0.0}
+                    silence_data = {"silence_ratio": 1.0}
+                else:
+                     # codec pcm_s16le를 통해 16비트 오디오로 무손실 추출
+                     video.audio.write_audiofile(audio_path, codec='pcm_s16le', verbose=False, logger=None)
+                     
+                     # 2. Faster-Whisper (STT 및 CPS 발화 스피드 계산)
+                     logger.info(f"[{job_id}] 🎧 2. Faster-Whisper 분석 시작...")
+                     speech_data = analyze_speech(audio_path=audio_path)
+                     
+                     # 3. Silero-VAD (공백 비율 계산)
+                     logger.info(f"[{job_id}] 🎧 3. Silero-VAD 분석 시작...")
+                     silence_data = analyze_silence(audio_path=audio_path, threshold=0.5)
 
-        # 4. EasyOCR (화면 텍스트 레이아웃 비율 분석) - 초당 1프레임
-        logger.info(f"[{job_id}] 📝 4. EasyOCR 레이아웃 분석 시작...")
-        ocr_data = analyze_text_layout(video_path=video_path, sample_fps=1)
-        
-        # 5. Audio & NLP 지표 병합
-        audio_nlp_metrics = {
-             "cps": speech_data.get("cps", 0.0),                           # 13대 지표: 발화 스피드
-             "silence_ratio": silence_data.get("silence_ratio", 1.0),      # 13대 지표: 침묵 비중
-             "text_top_ratio": ocr_data.get("top_text_ratio", 0.0),        # 13대 지표: 텍스트 상단 배치 비율
-             "text_mid_ratio": ocr_data.get("mid_text_ratio", 0.0),        # 13대 지표: 텍스트 중단 배치 비율
-             "text_bottom_ratio": ocr_data.get("bottom_text_ratio", 0.0)   # 13대 지표: 텍스트 하단 배치 비율
-        }
-        
-        logger.info(f"[{job_id}] 🎧 Audio & NLP Analysis 완료 -> CPS: {audio_nlp_metrics['cps']}, "
-                    f"Silence: {audio_nlp_metrics['silence_ratio']}, Text(Top): {audio_nlp_metrics['text_top_ratio']}")
-                    
-        return audio_nlp_metrics
+            # 4. EasyOCR (화면 텍스트 레이아웃 비율 분석) - 초당 1프레임
+            logger.info(f"[{job_id}] 📝 4. EasyOCR 레이아웃 분석 시작...")
+            ocr_data = analyze_text_layout(video_path=video_path, sample_fps=1)
+            
+            # 5. Audio & NLP 지표 병합
+            audio_nlp_metrics = {
+                 "cps": speech_data.get("cps", 0.0),                           # 13대 지표: 발화 스피드
+                 "silence_ratio": silence_data.get("silence_ratio", 1.0),      # 13대 지표: 침묵 비중
+                 "text_top_ratio": ocr_data.get("top_text_ratio", 0.0),        # 13대 지표: 텍스트 상단 배치 비율
+                 "text_mid_ratio": ocr_data.get("mid_text_ratio", 0.0),        # 13대 지표: 텍스트 중단 배치 비율
+                 "text_bottom_ratio": ocr_data.get("bottom_text_ratio", 0.0)   # 13대 지표: 텍스트 하단 배치 비율
+            }
+            
+            logger.info(f"[{job_id}] 🎧 Audio & NLP Analysis 완료 -> CPS: {audio_nlp_metrics['cps']}, "
+                        f"Silence: {audio_nlp_metrics['silence_ratio']}, Text(Top): {audio_nlp_metrics['text_top_ratio']}")
+                        
+            return audio_nlp_metrics
         
     except Exception as e:
         logger.error(f"[{job_id}] ❌ Audio/NLP Analysis 중 치명적 오류 발생: {str(e)}")
         raise e
-        
-    finally:
-        # 오디오 버퍼 Clean-up
-        if audio_path and os.path.exists(audio_path):
-            try:
-                os.remove(audio_path)
-            except Exception:
-                pass

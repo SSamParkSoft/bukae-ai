@@ -31,3 +31,7 @@ class AgentState(TypedDict):
     # 4. 최종 결과물 (Output Artifacts)
     final_filming_guide: Optional[Dict[str, Any]]
     final_script: Optional[str]
+    
+    # 5. 에러 상태 (System Fault Tolerance)
+    has_error: Optional[bool]
+    error_message: Optional[str]

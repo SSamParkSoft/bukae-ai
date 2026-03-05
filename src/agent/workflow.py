@@ -146,6 +146,17 @@ def _finalize_epic4_workflow(job_id: str, final_state: dict):
     """
     logger.info(f"[{job_id}] 🎉 [Workflow] 대장정 종료. 결과물 DB 업로드 및 최종 콜백 전송 시작")
     
+    # 에러가 발생한 노드(Generator 등)가 있는지 검사하여 방어 로직 수행
+    if final_state.get("has_error"):
+        error_msg = final_state.get("error_message", "알 수 없는 AI 생성 에러가 발생했습니다.")
+        logger.error(f"[{job_id}] ❌ [Workflow] 파이프라인 에러 감지. 작업을 FAILED 처리합니다: {error_msg}")
+        try:
+            from src.utils.status_logger import status_logger
+            status_logger.push_log(job_id, "FAILED", f"❌ AI 생성 중 오류 발생: {error_msg}")
+        except Exception:
+            pass
+        return
+    
     filming_guide_json = final_state.get("final_filming_guide", {})
     script_markdown = final_state.get("final_script", "")
     

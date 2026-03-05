@@ -89,24 +89,23 @@ def orchestrate_analysis(job_id: str, video_path: str) -> None:
         
         # 4. JSON 파일화 및 Supabase 아티팩트 보관소 업로드
         # 메모리에 있는 dict를 로컬 임시파일로 쓰고 -> Supabase Storage에 던지고 -> 임시파일 삭제
-        temp_dir = os.path.dirname(video_path)
-        json_filename = f"{job_id}_skeleton.json"
-        json_local_path = os.path.join(temp_dir, json_filename)
-        
-        with open(json_local_path, "w", encoding="utf-8") as f:
-            # cls=NumpyEncoder를 추가하여 float32 직렬화 에러를 방어합니다.
-            json.dump(skeleton_payload, f, ensure_ascii=False, indent=2, cls=NumpyEncoder)
+        with tempfile.TemporaryDirectory() as temp_dir_path:
+            json_filename = f"{job_id}_skeleton.json"
+            json_local_path = os.path.join(temp_dir_path, json_filename)
             
-        logger.info(f"[{job_id}] 📦 Supabase {settings.supabase_bucket_name} Storage로 분석 지표 업로드...")
-        skeleton_public_url = upload_to_supabase(json_local_path, json_filename)
-        
-        # 로컬 JSON 클린업
-        if os.path.exists(json_local_path):
-            os.remove(json_local_path)
+            with open(json_local_path, "w", encoding="utf-8") as f:
+                # cls=NumpyEncoder를 추가하여 float32 직렬화 에러를 방어합니다.
+                json.dump(skeleton_payload, f, ensure_ascii=False, indent=2, cls=NumpyEncoder)
+                
+            logger.info(f"[{job_id}] 📦 Supabase {settings.supabase_bucket_name} Storage로 분석 지표 업로드...")
+            skeleton_public_url = upload_to_supabase(json_local_path, json_filename)
             
         # 원본 비디오 파일 클린업 (선택: 용량 관리를 위해 분석이 끝난 소스 영상 파기)
         if os.path.exists(video_path):
-            os.remove(video_path)
+            try:
+                os.remove(video_path)
+            except Exception as remove_e:
+                logger.warning(f"[{job_id}] 타겟 비디오 삭제 실패: {remove_e}")
             
         status_logger.push_log(
             job_id, 

@@ -8,7 +8,7 @@ Analyzer가 찾아낸 기획의 빈틈(Missing Gaps)을 바탕으로, 유저에�
 그래프 실행을 일시 정지(Pause)시키고 유저의 답변이 올 때까지 대기합니다.
 """
 import requests
-from src.utils.status_logger import logger, send_sse_status
+from src.utils.status_logger import logger, status_logger
 from src.utils.settings import settings
 
 from src.agent.graph_state import AgentState
@@ -58,7 +58,7 @@ def interview_gap_node(state: AgentState) -> AgentState:
     # 3. 프론트엔드/백엔드에 질문 쏘기 (SSE 및 상태 업데이트 API)
     # AMQP 마이그레이션: send_sse_status 함수가 status_queue를 통해 메세지를 보내면 
     # Spring 백엔드의 AgentLogListener가 INTERVIEW 단계를 감지하여 DB 상태를 WAITING_USER_INTERVIEW로 고정합니다.
-    send_sse_status(job_id, f"💡 띵크봇의 질문: {question_text}", "INTERVIEW")
+    status_logger.push_log(job_id=job_id, stage="INTERVIEW", message=f"💡 띵크봇의 질문: {question_text}")
 
     # 4. LangGraph 실행 일시정지 (Human-in-the-Loop)
     # 여기서 파이썬 프로세스 제어권이 워커 루프/RabbitMQ에게 반환됩니다.

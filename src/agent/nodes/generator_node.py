@@ -5,7 +5,7 @@ Epic 4 Node: Generator Node (제작자 봇)
 최종 Output을 생성하는 LangGraph의 마지막 관문입니다.
 """
 import json
-from src.utils.status_logger import logger, send_sse_status
+from src.utils.status_logger import logger, status_logger
 from src.agent.graph_state import AgentState
 from src.agent.llm_client import llm_client
 
@@ -17,7 +17,7 @@ def generate_guide_node(state: AgentState) -> AgentState:
     job_id = state.get("job_id", "unknown")
     logger.info(f"[{job_id}] 🎬 [Generator Node] 최종 촬영 가이드 및 스크립트 도출 시작!")
     # 실시간 로그 프론트엔드로 푸시
-    send_sse_status(job_id, "✍️ 모든 정보를 수집했습니다. 벤치마크 기반 최종 '촬영 가이드라인'과 '나레이션 스크립트'를 집필 중입니다...")
+    status_logger.push_log(job_id=job_id, stage="ANALYZING", message="✍️ 모든 정보를 수집했습니다. 벤치마크 기반 최종 '촬영 가이드라인'과 '나레이션 스크립트'를 집필 중입니다...")
     
     skeleton_dump = json.dumps(state.get("skeleton_data", {}), ensure_ascii=False)
     product_dump = json.dumps(state.get("product_info", {}), ensure_ascii=False)
@@ -84,6 +84,8 @@ def generate_guide_node(state: AgentState) -> AgentState:
     except Exception as e:
         logger.error(f"[{job_id}] 🎬 [Generator Node] 생성 오류 발생: {e}")
         return {
+            "has_error": True,
+            "error_message": f"Gemini API 텍스트 분석 중 치명적 오류 발생: {str(e)}",
             "final_filming_guide": {"error": "Failed to generate guide"},
             "final_script": "생성 중 오류가 발생했습니다."
         }
