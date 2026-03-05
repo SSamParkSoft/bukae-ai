@@ -14,6 +14,7 @@ import os
 import json
 import ray
 import uuid
+import tempfile
 import requests
 import numpy as np
 from datetime import datetime
