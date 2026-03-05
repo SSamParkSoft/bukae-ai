@@ -46,12 +46,13 @@ def generate_guide_node(state: AgentState) -> AgentState:
     
     # 2. 메인 프롬프트 구성
     prompt = (
-        f"1. 벤치마크 원본 영상의 AI 13대 지표 분석 결과야:\n{skeleton_dump}\n\n"
-        f"2. 클라이언트가 제출한 기본 상품/서비스 메타데이터야:\n{product_dump}\n\n"
-        f"3. 부족한 기획 의도를 채우기 위해 유저와 나눈 추가 인터뷰 기록이야:\n{chat_dump}\n\n"
-        "이 3가지 정보를 완벽하게 결합해. 원본 영상이 가진 특유의 '초당 자막 변환 속도', '침묵 비율', "
+        f"1. 벤치마크 원본 영상의 AI 13대 지표 분석 결과야:\\n{skeleton_dump}\\n\\n"
+        f"2. 클라이언트가 제출한 기본 상품/서비스 메타데이터야:\\n{product_dump}\\n\\n"
+        f"3. 부족한 기획 의도를 채우기 위해 유저와 나눈 추가 인터뷰 기록이야:\\n{chat_dump}\\n\\n"
+        "이 3가지 정보를 완벽하게 결합해. 원본 영상이 가진 특유의 '초당 자막 변환 속도(CPS)', '침묵 비율', "
         "'인물/사물 등장 구도 비율'을 그대로 유지하면서, 클라이언트의 상품을 매력적으로 어필하는 "
-        "한국어 대본과 컷 단위 지시서를 만들어줘."
+        "한국어 대본과 컷 단위 지시서를 만들어줘. 반드시 촬영 가이드를 짤 때 원본의 어떤 지표 수치를 벤치마킹해서 "
+        "그런 연출 템포나 구도가 도출되었는지 `benchmark_rationale`에 전문가적인 해설을 덧붙여야 해."
     )
     
     # 3. JSON 스키마 강제 세팅 (Gemini Structured Output 활용)
@@ -65,9 +66,10 @@ def generate_guide_node(state: AgentState) -> AgentState:
                     "hook_strategy": {"type": "string", "description": "첫 3초 후킹 전략 지시"},
                     "camera_angle": {"type": "string", "description": "전반적인 카메라 앵글 및 위치 (예: 항공샷 위주, 1인칭 시점 등)"},
                     "pacing_advice": {"type": "string", "description": "원작의 CPS 및 Silence Ratio를 모방한 대본 리딩 템포 조언"},
-                    "layout_advice": {"type": "string", "description": "원작의 OCR 지표를 모방한 안전한 자막 배치(Top/Mid/Bot) 공간 조언"}
+                    "layout_advice": {"type": "string", "description": "원작의 OCR 지표를 모방한 안전한 자막 배치(Top/Mid/Bot) 공간 조언"},
+                    "benchmark_rationale": {"type": "string", "description": "이 촬영 가이드(템포, 구도 등)가 원본 영상의 어떤 수치(데이터)를 근거로 도출되었는지에 대한 논리적인 해설"}
                 },
-                "required": ["hook_strategy", "camera_angle", "pacing_advice", "layout_advice"]
+                "required": ["hook_strategy", "camera_angle", "pacing_advice", "layout_advice", "benchmark_rationale"]
             },
             "script_markdown": {
                 "type": "string",

@@ -88,6 +88,10 @@ def orchestrate_analysis(job_id: str, video_path: str) -> None:
             "analyzed_at": datetime.utcnow().isoformat() + "Z"
         }
         
+        # Numpy 타입들이 포함된 skeleton_payload를 순수 파이썬 dict로 세척 (Sanitization for SQLiteSaver)
+        json_dumps_str = json.dumps(skeleton_payload, ensure_ascii=False, cls=NumpyEncoder)
+        safe_skeleton_payload = json.loads(json_dumps_str)
+        
         # 4. JSON 파일화 및 Supabase 아티팩트 보관소 업로드
         # 메모리에 있는 dict를 로컬 임시파일로 쓰고 -> Supabase Storage에 던지고 -> 임시파일 삭제
         with tempfile.TemporaryDirectory() as temp_dir_path:
@@ -95,8 +99,7 @@ def orchestrate_analysis(job_id: str, video_path: str) -> None:
             json_local_path = os.path.join(temp_dir_path, json_filename)
             
             with open(json_local_path, "w", encoding="utf-8") as f:
-                # cls=NumpyEncoder를 추가하여 float32 직렬화 에러를 방어합니다.
-                json.dump(skeleton_payload, f, ensure_ascii=False, indent=2, cls=NumpyEncoder)
+                f.write(json_dumps_str)
                 
             logger.info(f"[{job_id}] 📦 Supabase {settings.supabase_bucket_name} Storage로 분석 지표 업로드...")
             skeleton_public_url = upload_to_supabase(json_local_path, json_filename)
@@ -107,11 +110,19 @@ def orchestrate_analysis(job_id: str, video_path: str) -> None:
                 os.remove(video_path)
             except Exception as remove_e:
                 logger.warning(f"[{job_id}] 타겟 비디오 삭제 실패: {remove_e}")
+                
+        # 프론트엔드로 전달할 요약 리포트 메세지 조립
+        summary_msg = (
+            f"📊 13대 지표 분석 완료! AI 메인 PD가 촬영 기획안을 구상합니다...\\n"
+            f"(컷수: {skeleton_payload['total_cuts']}컷, "
+            f"인물 비중: {skeleton_payload['vision_metrics']['person_ratio'] * 100:.1f}%, "
+            f"침묵 비중: {skeleton_payload['audio_metrics']['silence_ratio'] * 100:.1f}%)"
+        )
             
         status_logger.push_log(
             job_id, 
             "ANALYZING", 
-            "📊 13대 지표 분석 완료! AI 메인 PD가 촬영 기획안을 구상합니다...", 
+            summary_msg, 
             extra_data={"skeletonUrl": skeleton_public_url}
         )
         
@@ -127,7 +138,8 @@ def orchestrate_analysis(job_id: str, video_path: str) -> None:
         # missing_gaps 로 인한 인터뷰로 유도하는 것도 완벽한 시나리오입니다.
         mock_product_info = {"client_request": "우리 매장 신메뉴 홍보하고 싶어"}
         
-        start_agent_workflow(job_id, skeleton_payload, mock_product_info)
+        # 에러 방지를 위해 세척된 safe_skeleton_payload를 주입합니다.
+        start_agent_workflow(job_id, safe_skeleton_payload, mock_product_info)
 
     except Exception as e:
         logger.error(f"[{job_id}] ⚠️ 오케스트레이션 중 치명적 오류 파생 (Fall-back 시도): {str(e)}")
