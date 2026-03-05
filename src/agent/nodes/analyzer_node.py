@@ -8,9 +8,21 @@ Epic 4 Node: Analyzer Node (분석가 봇)
 - 150만 유튜버의 메인 PD 페르소나 부여
 """
 import json
+import numpy as np
 from src.utils.status_logger import logger
 from src.agent.graph_state import AgentState
 from src.agent.llm_client import llm_client
+
+class NumpyEncoder(json.JSONEncoder):
+    """Numpy 타입 직렬화 지원을 위한 커스텀 인코더"""
+    def default(self, obj):
+        if isinstance(obj, np.integer):
+            return int(obj)
+        elif isinstance(obj, np.floating):
+            return float(obj)
+        elif isinstance(obj, np.ndarray):
+            return obj.tolist()
+        return super(NumpyEncoder, self).default(obj)
 
 def analyze_gap_node(state: AgentState) -> AgentState:
     """
@@ -21,8 +33,8 @@ def analyze_gap_node(state: AgentState) -> AgentState:
     logger.info(f"[{job_id}] 🤖 [Analyzer Node] 기획 의도 갭(Gap) 분석 시작...")
     
     # 1. 프롬프트 구성을 위한 데이터 문자열화
-    skeleton_dump = json.dumps(state.get("skeleton_data", {}), ensure_ascii=False, indent=2)
-    product_dump = json.dumps(state.get("product_info", {}), ensure_ascii=False, indent=2)
+    skeleton_dump = json.dumps(state.get("skeleton_data", {}), ensure_ascii=False, indent=2, cls=NumpyEncoder)
+    product_dump = json.dumps(state.get("product_info", {}), ensure_ascii=False, indent=2, cls=NumpyEncoder)
     
     # 2. 시스템 프롬프트 (PD 페르소나 설정)
     system_instruction = (

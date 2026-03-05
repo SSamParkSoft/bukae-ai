@@ -5,9 +5,21 @@ Epic 4 Node: Generator Node (제작자 봇)
 최종 Output을 생성하는 LangGraph의 마지막 관문입니다.
 """
 import json
+import numpy as np
 from src.utils.status_logger import logger, status_logger
 from src.agent.graph_state import AgentState
 from src.agent.llm_client import llm_client
+
+class NumpyEncoder(json.JSONEncoder):
+    """Numpy 타입 직렬화 지원을 위한 커스텀 인코더"""
+    def default(self, obj):
+        if isinstance(obj, np.integer):
+            return int(obj)
+        elif isinstance(obj, np.floating):
+            return float(obj)
+        elif isinstance(obj, np.ndarray):
+            return obj.tolist()
+        return super(NumpyEncoder, self).default(obj)
 
 def generate_guide_node(state: AgentState) -> AgentState:
     """
@@ -19,9 +31,9 @@ def generate_guide_node(state: AgentState) -> AgentState:
     # 실시간 로그 프론트엔드로 푸시
     status_logger.push_log(job_id=job_id, stage="ANALYZING", message="✍️ 모든 정보를 수집했습니다. 벤치마크 기반 최종 '촬영 가이드라인'과 '나레이션 스크립트'를 집필 중입니다...")
     
-    skeleton_dump = json.dumps(state.get("skeleton_data", {}), ensure_ascii=False)
-    product_dump = json.dumps(state.get("product_info", {}), ensure_ascii=False)
-    chat_dump = json.dumps(state.get("chat_history", []), ensure_ascii=False)
+    skeleton_dump = json.dumps(state.get("skeleton_data", {}), ensure_ascii=False, cls=NumpyEncoder)
+    product_dump = json.dumps(state.get("product_info", {}), ensure_ascii=False, cls=NumpyEncoder)
+    chat_dump = json.dumps(state.get("chat_history", []), ensure_ascii=False, cls=NumpyEncoder)
     
     # 1. 시스템 프롬프트 (최고의 숏폼 디렉터 페르소나 설정)
     system_instruction = (
