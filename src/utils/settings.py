@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     # Apify SDK
     apify_api_token: str = ""
 
+    # Gemini API
+    gemini_api_key: str = ""
+
     class Config:
         env_file = ".env"
         env_file_encoding = "utf-8"

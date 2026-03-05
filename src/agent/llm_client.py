@@ -24,7 +24,7 @@ class GeminiClient:
         """
         :param model_name: 기본 추천은 빠르고 저렴하며 1M 토큰을 지원하는 'gemini-2.5-flash'
         """
-        api_key = os.environ.get("GEMINI_API_KEY")
+        api_key = settings.gemini_api_key
         if not api_key:
             logger.warning("[GeminiClient] GEMINI_API_KEY가 환경 변수에 없습니다. 시스템 동작이 실패할 수 있습니다.")
             
