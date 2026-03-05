@@ -23,6 +23,8 @@ def mq_message_callback(ch, method, properties, body):
         msg: dict = json.loads(body.decode('utf-8'))
         job_id = msg.get('job_id', 'UNKNOWN_JOB')
         video_url = msg.get('video_url')
+        product_info_text = msg.get('product_info_text')
+        product_info_url = msg.get('product_info_url')
         
         logger.info(f"[메시지 수신] JobID: {job_id}, 타겟: {video_url}")
         
@@ -30,7 +32,7 @@ def mq_message_callback(ch, method, properties, body):
         status_logger.push_log(job_id, "INIT", "🔗 백그라운드 Agent Worker가 작업을 할당받았습니다.")
         
         # 2. 실제 Sourcing 파이프라인(Ray) 호출 로직. (결과를 기다리지 않고 비동기 Fire & Forget)
-        process_sourcing_job.remote(job_id, video_url)
+        process_sourcing_job.remote(job_id, video_url, product_info_text, product_info_url)
         
         # 메시지 즉시 정상 확인 처리(Acknowledge) -> 향후 안정성을 위해 작업 완료 시 ACK 처리로 변경 가능
         ch.basic_ack(delivery_tag=method.delivery_tag)

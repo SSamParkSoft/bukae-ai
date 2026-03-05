@@ -18,7 +18,7 @@ from src.pipeline.storage import upload_to_supabase
 API_SERVER_BASE_URL = os.getenv("API_SERVER_BASE_URL", "http://localhost:8080")
 
 @ray.remote(max_retries=1)
-def process_sourcing_job(job_id: str, video_url: str):
+def process_sourcing_job(job_id: str, video_url: str, product_info_text: str = None, product_info_url: str = None):
     """
     분산 워커 노드에서 실행되는 영상 입수 워크플로우.
     
@@ -67,7 +67,7 @@ def process_sourcing_job(job_id: str, video_url: str):
             from src.pipeline.analysis_orchestrator import orchestrate_analysis
             
             # 다운받은 temp_file_path를 분석 오케스트레이터로 바로 전달 (동기 블로킹)
-            orchestrate_analysis(job_id, temp_file_path)
+            orchestrate_analysis(job_id, temp_file_path, product_info_text, product_info_url)
             
     except Exception as e:
         error_msg = f"소싱 로직 런타임 에러: {str(e)}"

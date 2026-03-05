@@ -41,7 +41,7 @@ class NumpyEncoder(json.JSONEncoder):
         return super(NumpyEncoder, self).default(obj)
 
 # 데코레이터를 붙이지 않은 일반 함수 (메인 컨트롤러 역할)
-def orchestrate_analysis(job_id: str, video_path: str) -> None:
+def orchestrate_analysis(job_id: str, video_path: str, product_info_text: str = None, product_info_url: str = None) -> None:
     """
     비전 모듈과 오디오/자막 모듈을 병렬 실행시키고, 결과물을 합산해 Spring에 보고합니다.
     (예외 발생 시에도 Spring 서버의 상태를 FAILED로 갱신하는 방어 로직 보유)
@@ -129,17 +129,25 @@ def orchestrate_analysis(job_id: str, video_path: str) -> None:
         # -------------------------------------------------------------
         # Epic 4: LangGraph 기반 AI 코어(Gemini) 호출 트리거
         # 여기서 백엔드로 완료 웹훅을 쏘지 않고, 그래프 엔진으로 제어권을 바로 넘김
-        # (만약 상품정보가 없다면 분석할 수 없으므로 우선 더미 빈 딕셔너리로 구동)
         # -------------------------------------------------------------
         from src.agent.workflow import start_agent_workflow
         
-        # TODO: 실제로는 Job 생성 당시(Epic 1) DB에서 캐시한 product_info를 
-        # Redis나 DB에서 읽어와야 하지만, 현재 버전에서는 빈 상태로 진입시킨 뒤
-        # missing_gaps 로 인한 인터뷰로 유도하는 것도 완벽한 시나리오입니다.
-        mock_product_info = {"client_request": "우리 매장 신메뉴 홍보하고 싶어"}
+        # 상품 텍스트나 URL 중 하나라도 들어왔다면 그 값을 담고, 
+        # 두 개 다 없다면 완벽하게 비워진 중립(Empty) 객체를 넘깁니다.
+        is_empty_product = not product_info_text and not product_info_url
+        
+        if is_empty_product:
+            actual_product_info = {
+                "client_request": "아직 상품/서비스에 대한 구체적인 정보가 제공되지 않았습니다."
+            }
+        else:
+            actual_product_info = {
+                "client_request": product_info_text if product_info_text else "제공된 설명 없음",
+                "reference_url": product_info_url if product_info_url else "제공된 링크 없음"
+            }
         
         # 에러 방지를 위해 세척된 safe_skeleton_payload를 주입합니다.
-        start_agent_workflow(job_id, safe_skeleton_payload, mock_product_info)
+        start_agent_workflow(job_id, safe_skeleton_payload, actual_product_info)
 
     except Exception as e:
         logger.error(f"[{job_id}] ⚠️ 오케스트레이션 중 치명적 오류 파생 (Fall-back 시도): {str(e)}")
