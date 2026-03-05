@@ -11,7 +11,8 @@ import asyncio
 from typing import Literal
 
 from langgraph.graph import StateGraph, START, END
-from langgraph.checkpoint.sqlite import SqliteSaver
+# SqliteSaver 동기 모델 제거, aio 비동기 모듈 가져오기
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from src.utils.status_logger import logger
 from src.utils.settings import settings
@@ -70,24 +71,22 @@ workflow.add_edge("interviewer", "analyzer")
 workflow.add_edge("generator", END)
 
 # -------------------------------------------------------------
-# 3. Checkpointer (메모리 보존) 적용
+# 3. Checkpointer (메모리 보존) 적용 준비
 # -------------------------------------------------------------
-# Interrupt(일시 정지) 로직을 쓰려면 상태가 날아가지 않도록 보존할 DB 엔진이 필요합니다.
-# PoC 단계에서는 간단한 SQLite 파일을 사용하되, 백그라운드 워커 동시성 충돌 방지를 위해 WAL 모드를 씁니다.
+# 전역 동기 DB 연결을 해제하고, 아래 async 함수들 내부에서 AsyncSqliteSaver를 사용합니다.
 os.makedirs(settings.temp_dir, exist_ok=True)
 db_path = os.path.join(settings.temp_dir, "langgraph_checkpoints.sqlite")
-sqlite_conn = sqlite3.connect(db_path, check_same_thread=False, timeout=30.0)
-cursor = sqlite_conn.cursor()
-cursor.execute("PRAGMA journal_mode=WAL;")
-cursor.execute("PRAGMA synchronous=NORMAL;")
-cursor.execute("PRAGMA busy_timeout=30000;")
-sqlite_conn.commit()
 
-checkpointer = SqliteSaver(sqlite_conn)
+# 최초 1회 빈 SQLite DB 생성 및 WAL PRAGMA 활성화 (동기 방식으로 기반만 마련)
+_init_conn = sqlite3.connect(db_path, check_same_thread=False, timeout=30.0)
+_init_conn.execute("PRAGMA journal_mode=WAL;")
+_init_conn.execute("PRAGMA synchronous=NORMAL;")
+_init_conn.execute("PRAGMA busy_timeout=30000;")
+_init_conn.commit()
+_init_conn.close()
 
-# 컴파일 완료 (최종 실행 가능한 앱 객체)
-# 이 객체 자체를 다른 모듈에서 import 해서 사용합니다.
-app = workflow.compile(checkpointer=checkpointer)
+# 여기서는 컴파일만 준비해두고, 실행 시 context manager로 엮습니다.
+# app = workflow.compile(...) -> 하단 함수들 내부로 편입
 
 # -------------------------------------------------------------
 # 4. 외부 API 통합 컨트롤러 함수
@@ -116,15 +115,19 @@ async def _start_agent_workflow_async(job_id: str, skeleton_data: dict, product_
     # LangGraph Config (스레드 관리)
     config = {"configurable": {"thread_id": job_id}}
     
-    # astream을 통해 Node 단위 비동기 실행을 추적합니다.
-    async for event in app.astream(initial_state, config):
-        for node_name, node_state in event.items():
-            logger.info(f"[{job_id}] 🔄 [Workflow] {node_name} 노드 처리 완료.")
-            
-    # 스트림이 모두 끝나고(End 도달) 최종 데이터가 있으면 완료 처리
-    final_snapshot = app.get_state(config).values
-    if final_snapshot.get("final_filming_guide"):
-        _finalize_epic4_workflow(job_id, final_snapshot)
+    # 비동기 체크포인터 컨텍스트 매니저 실행
+    async with AsyncSqliteSaver.from_conn_string(db_path) as checkpointer:
+        app = workflow.compile(checkpointer=checkpointer)
+        
+        # astream을 통해 Node 단위 비동기 실행을 추적합니다.
+        async for event in app.astream(initial_state, config):
+            for node_name, node_state in event.items():
+                logger.info(f"[{job_id}] 🔄 [Workflow] {node_name} 노드 처리 완료.")
+                
+        # 스트림이 모두 끝나고(End 도달) 최종 데이터가 있으면 완료 처리
+        final_snapshot = app.get_state(config).values
+        if final_snapshot.get("final_filming_guide"):
+            _finalize_epic4_workflow(job_id, final_snapshot)
 
 def resume_agent_workflow(job_id: str, user_answer: str):
     """
@@ -139,17 +142,20 @@ async def _resume_agent_workflow_async(job_id: str, user_answer: str):
     
     from langgraph.types import Command
     
-    # 멈춰있던 상태(Interrupt)에 유저 답변(command)을 찔러넣고 그래프를 다시 굴립니다.
-    async for event in app.astream(
-        Command(resume=user_answer),
-        config,
-        stream_mode="values"
-    ):
-        pass # 실행 이펙트 대기
+    async with AsyncSqliteSaver.from_conn_string(db_path) as checkpointer:
+        app = workflow.compile(checkpointer=checkpointer)
         
-    final_snapshot = app.get_state(config).values
-    if final_snapshot.get("final_filming_guide"):
-        _finalize_epic4_workflow(job_id, final_snapshot)
+        # 멈춰있던 상태(Interrupt)에 유저 답변(command)을 찔러넣고 그래프를 다시 굴립니다.
+        async for event in app.astream(
+            Command(resume=user_answer),
+            config,
+            stream_mode="values"
+        ):
+            pass # 실행 이펙트 대기
+            
+        final_snapshot = app.get_state(config).values
+        if final_snapshot.get("final_filming_guide"):
+            _finalize_epic4_workflow(job_id, final_snapshot)
         
 def _finalize_epic4_workflow(job_id: str, final_state: dict):
     """
