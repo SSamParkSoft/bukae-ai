@@ -4,12 +4,13 @@ Epic 4: Gemini API LLM Wrapper
 Google Gemini API (`gemini-2.5-flash` 추천)와 통신하는 래퍼 클래스입니다.
 
 [설계 의도]
-- `google-genai` 최신 공식 SDK 활용
+- `google-genai` 최신 공식 SDK 활용 반영 (AsyncClient 지원)
 - 프롬프트 템플릿 로딩, JSON Structured Output 강제 기능 통합
 - 초기 PoC 한정으로 로컬 LLM을 대체하여 안정적인 추론 컨텍스트 제공
 """
 import os
 import json
+import yaml
 from typing import Dict, Any, Optional
 
 # 최신 google-genai (>=1.0) SDK
@@ -30,17 +31,43 @@ class GeminiClient:
             
         self.client = genai.Client(api_key=api_key)
         self.model_name = model_name
+        self._prompt_cache = {}
+
+    def load_prompt(self, prompt_name: str) -> Dict[str, str]:
+        """
+        주어진 prompt_name 의 yaml 파일을 읽어와 파싱합니다.
+        메모리에 캐싱해두어 성능 손실을 방지합니다.
+        """
+        if prompt_name in self._prompt_cache:
+            return self._prompt_cache[prompt_name]
+            
+        # bukae-ai/src/agent/prompts/ 폴더 안의 yaml 파일을 탐색
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+        yaml_path = os.path.join(base_dir, "prompts", f"{prompt_name}.yaml")
         
-    def generate_text(self, system_instruction: str, prompt: str) -> str:
-        """가장 기본적인 텍스트(Markdown) 기반의 응답 생성"""
-        logger.info(f"[GeminiClient] {self.model_name} 추론 시작 (일반 텍스트 모드)")
+        try:
+            with open(yaml_path, "r", encoding="utf-8") as f:
+                prompt_data = yaml.safe_load(f)
+                self._prompt_cache[prompt_name] = prompt_data
+                return prompt_data
+        except FileNotFoundError:
+            logger.error(f"[GeminiClient] 프롬프트 파일을 찾을 수 없습니다: {yaml_path}")
+            return {"system_instruction": "", "prompt_template": ""}
+        except Exception as e:
+            logger.error(f"[GeminiClient] 프롬프트 파싱 중 오류 발생: {e}")
+            return {"system_instruction": "", "prompt_template": ""}
+
+    async def generate_text_async(self, system_instruction: str, prompt: str) -> str:
+        """가장 기본적인 텍스트(Markdown) 기반의 응답 생성 (비동기)"""
+        logger.info(f"[GeminiClient] {self.model_name} 추론 시작 (일반 텍스트 모드 Async)")
         
         config = types.GenerateContentConfig(
             system_instruction=system_instruction,
             temperature=0.7 # 약간의 창의성 허용
         )
         
-        response = self.client.models.generate_content(
+        # genai>=1.0.0 SDK의 aio 클라이언트 사용
+        response = await self.client.aio.models.generate_content(
             model=self.model_name,
             contents=prompt,
             config=config
@@ -48,14 +75,14 @@ class GeminiClient:
         
         return response.text
 
-    def generate_json_structured(self, system_instruction: str, prompt: str, schema: Dict[str, Any]) -> Dict[str, Any]:
+    async def generate_json_structured_async(self, system_instruction: str, prompt: str, schema: Dict[str, Any]) -> Dict[str, Any]:
         """
-        API 자체 레벨에서 반환 포맷을 강제하는 JSON Structured Output 기능.
+        API 자체 레벨에서 반환 포맷을 강제하는 JSON Structured Output 기능. (비동기)
         응답 파싱 과정에서의 예외(JSONDecodeError)를 원천봉쇄합니다.
         
         :param schema: pydantic 모델을 활용할 수도 있으나, 여기서는 순수 Json Schema 명세 기반(오버헤드 감소)
         """
-        logger.info(f"[GeminiClient] {self.model_name} 추론 시작 (Structured JSON 모드)")
+        logger.info(f"[GeminiClient] {self.model_name} 추론 시작 (Structured JSON 모드 Async)")
         
         config = types.GenerateContentConfig(
             system_instruction=system_instruction,
@@ -66,7 +93,7 @@ class GeminiClient:
         )
         
         try:
-            response = self.client.models.generate_content(
+            response = await self.client.aio.models.generate_content(
                 model=self.model_name,
                 contents=prompt,
                 config=config

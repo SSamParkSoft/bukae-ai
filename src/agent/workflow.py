@@ -7,6 +7,7 @@ Epic 4: Agent Workflow (LangGraph StateMachine Compile)
 import os
 import sqlite3
 import requests
+import asyncio
 from typing import Literal
 
 from langgraph.graph import StateGraph, START, END
@@ -72,10 +73,16 @@ workflow.add_edge("generator", END)
 # 3. Checkpointer (메모리 보존) 적용
 # -------------------------------------------------------------
 # Interrupt(일시 정지) 로직을 쓰려면 상태가 날아가지 않도록 보존할 DB 엔진이 필요합니다.
-# PoC 단계에서는 간단한 SQLite 파일을 사용합니다.
+# PoC 단계에서는 간단한 SQLite 파일을 사용하되, 백그라운드 워커 동시성 충돌 방지를 위해 WAL 모드를 씁니다.
 os.makedirs(settings.temp_dir, exist_ok=True)
 db_path = os.path.join(settings.temp_dir, "langgraph_checkpoints.sqlite")
-sqlite_conn = sqlite3.connect(db_path, check_same_thread=False)
+sqlite_conn = sqlite3.connect(db_path, check_same_thread=False, timeout=30.0)
+cursor = sqlite_conn.cursor()
+cursor.execute("PRAGMA journal_mode=WAL;")
+cursor.execute("PRAGMA synchronous=NORMAL;")
+cursor.execute("PRAGMA busy_timeout=30000;")
+sqlite_conn.commit()
+
 checkpointer = SqliteSaver(sqlite_conn)
 
 # 컴파일 완료 (최종 실행 가능한 앱 객체)
@@ -87,9 +94,12 @@ app = workflow.compile(checkpointer=checkpointer)
 # -------------------------------------------------------------
 def start_agent_workflow(job_id: str, skeleton_data: dict, product_info: dict):
     """
-    Epic 3 분석이 끝난 직후 최초로 그래프 엔진에 시동을 거는 함수입니다.
-    `analysis_orchestrator.py` 의 맨 끝에서 호출됩니다.
+    Epic 3 분석이 끝난 직후 최초로 그래프 엔진에 시동을 거는 래퍼(Wrapper) 함수입니다.
+    `analysis_orchestrator.py` 의 동기 스레드에서 비동기 워크플로우를 안전하게 구동합니다.
     """
+    asyncio.run(_start_agent_workflow_async(job_id, skeleton_data, product_info))
+
+async def _start_agent_workflow_async(job_id: str, skeleton_data: dict, product_info: dict):
     logger.info(f"[{job_id}] 🌐 [Workflow] Epic 4 랭그래프 시동 온!")
     
     initial_state = {
@@ -106,9 +116,8 @@ def start_agent_workflow(job_id: str, skeleton_data: dict, product_info: dict):
     # LangGraph Config (스레드 관리)
     config = {"configurable": {"thread_id": job_id}}
     
-    # stream을 통해 Node 단위로 실행 단계를 순차 추적합니다.
-    # 인터뷰 노드의 `interrupt`를 만나면 for 루프가 자연스레 깨지며 종료됩니다(대기 상태).
-    for event in app.stream(initial_state, config):
+    # astream을 통해 Node 단위 비동기 실행을 추적합니다.
+    async for event in app.astream(initial_state, config):
         for node_name, node_state in event.items():
             logger.info(f"[{job_id}] 🔄 [Workflow] {node_name} 노드 처리 완료.")
             
@@ -119,19 +128,22 @@ def start_agent_workflow(job_id: str, skeleton_data: dict, product_info: dict):
 
 def resume_agent_workflow(job_id: str, user_answer: str):
     """
-    유저가 인터뷰 응답을 제출했을 때 Spring Boot(Task 4.2) 채널에서 트리거하는 재개 함수입니다.
+    유저가 인터뷰 응답을 제출했을 때 Spring Boot 채널에서 트리거하는 재개 래퍼 함수입니다.
     """
+    asyncio.run(_resume_agent_workflow_async(job_id, user_answer))
+
+async def _resume_agent_workflow_async(job_id: str, user_answer: str):
     logger.info(f"[{job_id}] ⏯️ [Workflow] 유저 답변 수신. LangGraph 재시동...")
     
     config = {"configurable": {"thread_id": job_id}}
     
+    from langgraph.types import Command
+    
     # 멈춰있던 상태(Interrupt)에 유저 답변(command)을 찔러넣고 그래프를 다시 굴립니다.
-    for event in app.stream(
-        # langgraph 0.1.X 이상에서는 Command 를 사용하여 resume 수행
-        # 참고: 구버전은 update_state로 수동 상태 조작을 해야 할 수도 있음
-        None,
+    async for event in app.astream(
+        Command(resume=user_answer),
         config,
-        stream_mode="values" # 단순 실행 재개
+        stream_mode="values"
     ):
         pass # 실행 이펙트 대기
         

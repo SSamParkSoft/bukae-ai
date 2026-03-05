@@ -17,7 +17,7 @@ from src.agent.llm_client import llm_client
 # 최신 LangGraph의 인터럽트 패키지
 from langgraph.types import interrupt
 
-def interview_gap_node(state: AgentState) -> AgentState:
+async def interview_gap_node(state: AgentState) -> AgentState:
     """
     유저에게 질문을 생성하고 그래프를 일시정지(Interrupt) 하는 노드.
     만약 Analyzer가 찾은 Gap이 없거나, 이미 충분한 대화(인터뷰)를 나누어 Gap이 해소되었다면
@@ -26,6 +26,8 @@ def interview_gap_node(state: AgentState) -> AgentState:
     job_id = state.get("job_id", "unknown")
     gaps = state.get("missing_gaps", [])
     chat_history = state.get("chat_history", [])
+    product_info = state.get("product_info", {})
+    skeleton_data = state.get("skeleton_data", {})
     
     # 1. 종료/스킵 조건: 채워야 할 Gap이 없거나, 이미 질문-답변 세트가 충분(예: 2회 이상)할 경우
     if not gaps or len(chat_history) >= 4: # 질문(assistant) + 답변(user) = 2쌍(4회) 제한
@@ -34,21 +36,25 @@ def interview_gap_node(state: AgentState) -> AgentState:
 
     logger.info(f"[{job_id}] 💬 [Interviewer Node] 유저에게 묻기 위한 인터뷰 질문 생성 중...")
     
-    # 2. 질문 생성 프롬프트
-    system_instruction = (
-        "너는 유저를 돕는 친절한 영상 기획 보조 AI 대행사 직원이야. "
-        "딱딱하지 않고 부드러운 말투로 말해줘. 존댓말을 써야 해."
-    )
+    import json
+    from src.agent.nodes.analyzer_node import NumpyEncoder
     
-    prompt = (
-        f"현재 유저가 주고 간 상품 기획안에서 다음 요소들이 부족해(Missing Gaps): {gaps}\n\n"
-        "이 요소들 중 가장 중요한 1개를 유저가 대답하기 쉽게 1개의 문장으로 물어보는 질문을 만들어줘. "
-        "다른 서론이나 본론 없이 오직 '질문 텍스트'만 출력해야 해."
+    product_dump = json.dumps(product_info, ensure_ascii=False, cls=NumpyEncoder)
+    skeleton_dump = json.dumps(skeleton_data, ensure_ascii=False, cls=NumpyEncoder)
+    
+    # 2. 질문 생성 프롬프트 파일 파싱
+    prompt_data = llm_client.load_prompt("interviewer_prompt")
+    system_instruction = prompt_data.get("system_instruction", "")
+    prompt = prompt_data.get("prompt_template", "").format(
+        gaps=gaps,
+        product_dump=product_dump,
+        skeleton_dump=skeleton_dump
     )
     
     # 일반 텍스트 모드로 Gemini 호출
     try:
-        question_text = llm_client.generate_text(system_instruction, prompt).strip()
+        question_text = await llm_client.generate_text_async(system_instruction, prompt)
+        question_text = question_text.strip()
     except Exception as e:
         logger.error(f"[{job_id}] 질문 생성 실패: {e}")
         question_text = "기획 의도가 조금 모호합니다. 타겟층이나 강조하고 싶은 소구점을 하나만 더 자세히 알려주실 수 있을까요?"

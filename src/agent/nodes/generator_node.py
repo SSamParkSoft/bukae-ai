@@ -21,7 +21,7 @@ class NumpyEncoder(json.JSONEncoder):
             return obj.tolist()
         return super(NumpyEncoder, self).default(obj)
 
-def generate_guide_node(state: AgentState) -> AgentState:
+async def generate_guide_node(state: AgentState) -> AgentState:
     """
     모든 State를 긁어모아 Gemini API의 Structured Output 기능을 활용해 
     Filming_Guide 구조체와 Script 문자열을 동시에 뽑아냅니다.
@@ -35,24 +35,13 @@ def generate_guide_node(state: AgentState) -> AgentState:
     product_dump = json.dumps(state.get("product_info", {}), ensure_ascii=False, cls=NumpyEncoder)
     chat_dump = json.dumps(state.get("chat_history", []), ensure_ascii=False, cls=NumpyEncoder)
     
-    # 1. 시스템 프롬프트 (최고의 숏폼 디렉터 페르소나 설정)
-    system_instruction = (
-        "너는 세상에서 가장 숏폼(틱톡, 릴스, 쇼츠) 문법을 잘 아는 천재 CF 감독이야. "
-        "너의 임무는 제공된 13대 지표(물리적 통계)와 상품 기획안, 유저의 인터뷰(답변)를 모두 융합하여 "
-        "일반인도 카메라만 들면 똑같이 따라 찍고 폭발적인 조회수를 낼 수 있는 '완벽한 촬영 지시서(Filming Guide)'와 "
-        "'나레이션 및 텍스트 대본(Script)'을 작성하는 거야. "
-        "결과물은 반드시 제공된 JSON 스키마 규격을 엄격하게 지켜야 해."
-    )
-    
-    # 2. 메인 프롬프트 구성
-    prompt = (
-        f"1. 벤치마크 원본 영상의 AI 13대 지표 분석 결과야:\\n{skeleton_dump}\\n\\n"
-        f"2. 클라이언트가 제출한 기본 상품/서비스 메타데이터야:\\n{product_dump}\\n\\n"
-        f"3. 부족한 기획 의도를 채우기 위해 유저와 나눈 추가 인터뷰 기록이야:\\n{chat_dump}\\n\\n"
-        "이 3가지 정보를 완벽하게 결합해. 원본 영상이 가진 특유의 '초당 자막 변환 속도(CPS)', '침묵 비율', "
-        "'인물/사물 등장 구도 비율'을 그대로 유지하면서, 클라이언트의 상품을 매력적으로 어필하는 "
-        "한국어 대본과 컷 단위 지시서를 만들어줘. 반드시 촬영 가이드를 짤 때 원본의 어떤 지표 수치를 벤치마킹해서 "
-        "그런 연출 템포나 구도가 도출되었는지 `benchmark_rationale`에 전문가적인 해설을 덧붙여야 해."
+    # 1. 시스템 프롬프트 및 안내문 템플릿 로딩
+    prompt_data = llm_client.load_prompt("generator_prompt")
+    system_instruction = prompt_data.get("system_instruction", "")
+    prompt = prompt_data.get("prompt_template", "").format(
+        skeleton_dump=skeleton_dump,
+        product_dump=product_dump,
+        chat_dump=chat_dump
     )
     
     # 3. JSON 스키마 강제 세팅 (Gemini Structured Output 활용)
@@ -63,13 +52,14 @@ def generate_guide_node(state: AgentState) -> AgentState:
                 "type": "object",
                 "description": "카메라 구도, 컷 전환 통계, 연출 전략을 담은 가이드라인 스켈레톤",
                 "properties": {
-                    "hook_strategy": {"type": "string", "description": "첫 3초 후킹 전략 지시"},
+                    "hook_strategy": {"type": "string", "description": "첫 3초 시선을 사로잡는 강력한 후킹 전략"},
+                    "viral_point": {"type": "string", "description": "이 대본이 다른 숏폼들과 차별화되어 바이럴 될 수 있는 킬러 포인트 (유머, 정보, 공감 등)"},
                     "camera_angle": {"type": "string", "description": "전반적인 카메라 앵글 및 위치 (예: 항공샷 위주, 1인칭 시점 등)"},
                     "pacing_advice": {"type": "string", "description": "원작의 CPS 및 Silence Ratio를 모방한 대본 리딩 템포 조언"},
                     "layout_advice": {"type": "string", "description": "원작의 OCR 지표를 모방한 안전한 자막 배치(Top/Mid/Bot) 공간 조언"},
                     "benchmark_rationale": {"type": "string", "description": "이 촬영 가이드(템포, 구도 등)가 원본 영상의 어떤 수치(데이터)를 근거로 도출되었는지에 대한 논리적인 해설"}
                 },
-                "required": ["hook_strategy", "camera_angle", "pacing_advice", "layout_advice", "benchmark_rationale"]
+                "required": ["hook_strategy", "viral_point", "camera_angle", "pacing_advice", "layout_advice", "benchmark_rationale"]
             },
             "script_markdown": {
                 "type": "string",
@@ -80,7 +70,7 @@ def generate_guide_node(state: AgentState) -> AgentState:
     }
     
     try:
-        response_data = llm_client.generate_json_structured(
+        response_data = await llm_client.generate_json_structured_async(
             system_instruction=system_instruction,
             prompt=prompt,
             schema=schema
