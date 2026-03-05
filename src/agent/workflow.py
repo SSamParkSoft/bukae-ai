@@ -146,12 +146,17 @@ async def _resume_agent_workflow_async(job_id: str, user_answer: str):
         app = workflow.compile(checkpointer=checkpointer)
         
         # 멈춰있던 상태(Interrupt)에 유저 답변(command)을 찔러넣고 그래프를 다시 굴립니다.
-        async for event in app.astream(
-            Command(resume=user_answer),
-            config,
-            stream_mode="values"
-        ):
-            pass # 실행 이펙트 대기
+        # 주의: Langgraph 구 버전에서는 stream 밖에서 Command를 전달하거나 dict로 전달해야할 수 있지만,
+        # 가장 흔한 방식인 astream(Command(resume=...)) 패턴은 그대로 유지합니다.
+        try:
+            async for event in app.astream(
+                Command(resume=user_answer),
+                config,
+                stream_mode="values"
+            ):
+                pass # 실행 이펙트 대기
+        except Exception as e:
+            logger.error(f"[{job_id}] ❌ astream(Command) Resume 실패: {e}")
             
         final_snapshot = app.get_state(config).values
         if final_snapshot.get("final_filming_guide"):

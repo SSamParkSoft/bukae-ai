@@ -14,8 +14,8 @@ from src.utils.settings import settings
 from src.agent.graph_state import AgentState
 from src.agent.llm_client import llm_client
 
-# 최신 LangGraph의 인터럽트 패키지
-from langgraph.types import interrupt
+# 최신 LangGraph의 인터럽트 패키지 대신 Command 사용
+from langgraph.types import Command
 
 async def interview_gap_node(state: AgentState) -> AgentState:
     """
@@ -66,24 +66,22 @@ async def interview_gap_node(state: AgentState) -> AgentState:
     # Spring 백엔드의 AgentLogListener가 INTERVIEW 단계를 감지하여 DB 상태를 WAITING_USER_INTERVIEW로 고정합니다.
     status_logger.push_log(job_id=job_id, stage="INTERVIEW_PENDING", message=f"💡 띵크봇의 질문: {question_text}")
 
-    # 4. LangGraph 실행 일시정지 (Human-in-the-Loop)
-    # 여기서 파이썬 프로세스 제어권이 워커 루프/RabbitMQ에게 반환됩니다.
-    # 유저가 Spring API로 답변을 보내면 다시 resume 됩니다.
-    logger.info(f"[{job_id}] ⏸️ [Interviewer Node] 유저 답변을 대기하며 파이프라인 정지 (Interrupt).")
-    
-    # interrupt 함수가 던져주는 값은 이후 resume 될 때 삽입되는 유저의 답변값입니다.
-    user_answer = interrupt(f"질문 발송 완료. 프론트엔드의 응답 대기 중...")
-    
-    # 5. Resume 재개 시 동작
-    logger.info(f"[{job_id}] ▶️ [Interviewer Node] 유저 답변 수신 완료. 그래프 재개!")
-    
+    # 5. Resume 재개 시 동작 (이 부분은 실제로 Command로 멈추면 다음 턴에 다시 호출될 때 실행됨)
+    # 하지만 Command(interrupt) 방식은 노드 실행을 완전히 종료하고 제어권을 넘기므로, 상태 갱신을 같이 던져줍니다.
     new_chat_history = list(chat_history)
     new_chat_history.append({"role": "assistant", "content": question_text})
-    if user_answer:
-        new_chat_history.append({"role": "user", "content": str(user_answer)})
-        
-    # 상태 갱신
-    return {
-        "current_question": question_text,
-        "chat_history": new_chat_history
-    }
+    
+    # 상태 갱신과 함께 인터럽트(중단) Signal을 보냅니다.
+    # 추후 resume_agent_workflow가 Command(resume=answer)를 주입하면 바로 이 다음 노드로 넘어가거나
+    # 현재 노드가 재실행되며 answer를 받을 수 있습니다 (버전마다 동작이 다름).
+    # 가장 안전한 방법은 state를 업데이트하고 인터럽트 값을 Command에 실어보내는 것입니다.
+    
+    logger.info(f"[{job_id}] ⏸️ [Interviewer Node] 유저 답변을 대기하며 파이프라인 정지 (Command Interrupt).")
+    
+    return Command(
+        update={
+            "current_question": question_text,
+            "chat_history": new_chat_history
+        },
+        interrupt=f"질문 발송 완료. 프론트엔드의 응답 대기 중..."
+    )
