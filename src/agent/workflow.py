@@ -125,7 +125,8 @@ async def _start_agent_workflow_async(job_id: str, skeleton_data: dict, product_
                 logger.info(f"[{job_id}] 🔄 [Workflow] {node_name} 노드 처리 완료.")
                 
         # 스트림이 모두 끝나고(End 도달) 최종 데이터가 있으면 완료 처리
-        final_snapshot = app.get_state(config).values
+        final_snapshot_obj = await app.aget_state(config)
+        final_snapshot = final_snapshot_obj.values
         if final_snapshot.get("final_filming_guide"):
             _finalize_epic4_workflow(job_id, final_snapshot)
 
