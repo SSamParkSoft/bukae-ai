@@ -14,8 +14,7 @@ from src.utils.settings import settings
 from src.agent.graph_state import AgentState
 from src.agent.llm_client import llm_client
 
-# 최신 LangGraph의 인터럽트 패키지 대신 Command 사용
-from langgraph.types import Command
+
 
 async def interview_gap_node(state: AgentState) -> AgentState:
     """
@@ -66,22 +65,12 @@ async def interview_gap_node(state: AgentState) -> AgentState:
     # Spring 백엔드의 AgentLogListener가 INTERVIEW 단계를 감지하여 DB 상태를 WAITING_USER_INTERVIEW로 고정합니다.
     status_logger.push_log(job_id=job_id, stage="INTERVIEW_PENDING", message=f"💡 띵크봇의 질문: {question_text}")
 
-    # 5. Resume 재개 시 동작 (이 부분은 실제로 Command로 멈추면 다음 턴에 다시 호출될 때 실행됨)
-    # 하지만 Command(interrupt) 방식은 노드 실행을 완전히 종료하고 제어권을 넘기므로, 상태 갱신을 같이 던져줍니다.
+    logger.info(f"[{job_id}] ⏸️ [Interviewer Node] 유저 답변을 대기하며 파이프라인 정지 (interrupt_after).")
+
     new_chat_history = list(chat_history)
     new_chat_history.append({"role": "assistant", "content": question_text})
     
-    # 상태 갱신과 함께 인터럽트(중단) Signal을 보냅니다.
-    # 추후 resume_agent_workflow가 Command(resume=answer)를 주입하면 바로 이 다음 노드로 넘어가거나
-    # 현재 노드가 재실행되며 answer를 받을 수 있습니다 (버전마다 동작이 다름).
-    # 가장 안전한 방법은 state를 업데이트하고 인터럽트 값을 Command에 실어보내는 것입니다.
-    
-    logger.info(f"[{job_id}] ⏸️ [Interviewer Node] 유저 답변을 대기하며 파이프라인 정지 (Command Interrupt).")
-    
-    return Command(
-        update={
-            "current_question": question_text,
-            "chat_history": new_chat_history
-        },
-        interrupt=f"질문 발송 완료. 프론트엔드의 응답 대기 중..."
-    )
+    return {
+        "current_question": question_text,
+        "chat_history": new_chat_history
+    }

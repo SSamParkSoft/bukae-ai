@@ -117,7 +117,7 @@ async def _start_agent_workflow_async(job_id: str, skeleton_data: dict, product_
     
     # 비동기 체크포인터 컨텍스트 매니저 실행
     async with AsyncSqliteSaver.from_conn_string(db_path) as checkpointer:
-        app = workflow.compile(checkpointer=checkpointer)
+        app = workflow.compile(checkpointer=checkpointer, interrupt_after=["interviewer"])
         
         # astream을 통해 Node 단위 비동기 실행을 추적합니다.
         async for event in app.astream(initial_state, config):
@@ -140,27 +140,29 @@ async def _resume_agent_workflow_async(job_id: str, user_answer: str):
     
     config = {"configurable": {"thread_id": job_id}}
     
-    from langgraph.types import Command
-    
     async with AsyncSqliteSaver.from_conn_string(db_path) as checkpointer:
-        app = workflow.compile(checkpointer=checkpointer)
+        app = workflow.compile(checkpointer=checkpointer, interrupt_after=["interviewer"])
         
-        # 멈춰있던 상태(Interrupt)에 유저 답변(command)을 찔러넣고 그래프를 다시 굴립니다.
-        # 주의: Langgraph 구 버전에서는 stream 밖에서 Command를 전달하거나 dict로 전달해야할 수 있지만,
-        # 가장 흔한 방식인 astream(Command(resume=...)) 패턴은 그대로 유지합니다.
+        # 멈춰있던 상태(Interrupt)를 불러와 유저의 답변을 chat_history에 추가합니다.
+        state = await app.aget_state(config)
+        chat_history = state.values.get("chat_history", [])
+        new_chat_history = list(chat_history)
+        new_chat_history.append({"role": "user", "content": str(user_answer)})
+        
+        # 상태를 강제로 업데이트 합니다. as_node="interviewer" 로 지정하여
+        # 인터뷰 노드가 끝난 상태에서 상태가 갱신된 것으로 취급합니다.
+        await app.aupdate_state(config, {"chat_history": new_chat_history}, as_node="interviewer")
+        
         try:
-            async for event in app.astream(
-                Command(resume=user_answer),
-                config,
-                stream_mode="values"
-            ):
+            # None을 전달하여 다음 노드로 그래프 실행을 재개합니다.
+            async for event in app.astream(None, config, stream_mode="values"):
                 pass # 실행 이펙트 대기
         except Exception as e:
-            logger.error(f"[{job_id}] ❌ astream(Command) Resume 실패: {e}")
+            logger.error(f"[{job_id}] ❌ astream(None) Resume 실패: {e}")
             
-        final_snapshot = app.get_state(config).values
-        if final_snapshot.get("final_filming_guide"):
-            _finalize_epic4_workflow(job_id, final_snapshot)
+        final_snapshot = await app.aget_state(config)
+        if final_snapshot.values.get("final_filming_guide"):
+            _finalize_epic4_workflow(job_id, final_snapshot.values)
         
 def _finalize_epic4_workflow(job_id: str, final_state: dict):
     """
