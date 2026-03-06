@@ -34,9 +34,10 @@ def route_after_analysis(state: AgentState) -> Literal["interviewer", "generator
     """
     gaps = state.get("missing_gaps", [])
     chat_history = state.get("chat_history", [])
+    is_final_confirm_done = state.get("is_final_confirm_done", False)
     
-    # Gap이 존재하고 인터뷰 제한 횟수 미만이라면 면접관 노드로 분기
-    if gaps and len(chat_history) < 4:
+    # Gap이 존재하고 인터뷰 제한 횟수 미만이며, 아직 최종 확인을 완료하지 않았다면 인터뷰 진행
+    if gaps and len(chat_history) < 6 and not is_final_confirm_done:
         return "interviewer"
     
     # 그 외에는 모두 바로 스크립트 도출

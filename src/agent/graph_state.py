@@ -27,6 +27,7 @@ class AgentState(TypedDict):
     # 3. Human-in-the-Loop 커뮤니케이션
     current_question: Optional[str]  # 유저에게 지금 당장 물어봐야 할 질문
     chat_history: List[Dict[str, str]] # [{'role': 'user'|'assistant', 'content': '...'}]
+    is_final_confirm_done: Optional[bool] # 유저에게 최종 추가/강조할 내용이 없는지 물어보고 넘어갔는지 여부
     
     # 4. 최종 결과물 (Output Artifacts)
     final_filming_guide: Optional[Dict[str, Any]]

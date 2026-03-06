@@ -60,9 +60,13 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
                 "type": "array",
                 "description": "유저에게 물어봐야 할 구체적인 기획 누락 요소들의 목록",
                 "items": {"type": "string"}
+            },
+            "is_final_confirm_done": {
+                "type": "boolean",
+                "description": "유저의 채팅 기록을 보았을 때, 유저가 '더 추가할 내용이나 강조할 요소가 없다'고 명시적으로 대답했거나 인터뷰를 끝내길 원한다면 true, 아니면 false"
             }
         },
-        "required": ["reasoning", "missing_gaps"]
+        "required": ["reasoning", "missing_gaps", "is_final_confirm_done"]
     }
     
     try:
@@ -74,13 +78,14 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
         
         gaps = response_data.get("missing_gaps", [])
         reasoning = response_data.get("reasoning", "")
+        is_final_confirm_done = response_data.get("is_final_confirm_done", False)
         logger.info(f"[{job_id}] 🤖 [Analyzer Node] 분석 추론(CoT): {reasoning}")
-        logger.info(f"[{job_id}] 🤖 [Analyzer Node] 발견된 기획 Gap: {len(gaps)}건")
+        logger.info(f"[{job_id}] 🤖 [Analyzer Node] 발견된 기획 Gap: {len(gaps)}건, 최종 확인 완료 여부: {is_final_confirm_done}")
         
         # 6. 불변성 유지 State 업데이트 반환
-        return {"missing_gaps": gaps}
+        return {"missing_gaps": gaps, "is_final_confirm_done": is_final_confirm_done}
         
     except Exception as e:
         logger.error(f"[{job_id}] 🤖 [Analyzer Node] 분석 과정 에러: {e}")
         # 오류 발생 시 빈 배열 반환하여 다음 노드(제작자)로 패스 스루 되도록 함
-        return {"missing_gaps": []}
+        return {"missing_gaps": [], "is_final_confirm_done": False}

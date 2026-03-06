@@ -27,10 +27,11 @@ async def interview_gap_node(state: AgentState) -> AgentState:
     chat_history = state.get("chat_history", [])
     product_info = state.get("product_info", {})
     skeleton_data = state.get("skeleton_data", {})
+    is_final_confirm_done = state.get("is_final_confirm_done", False)
     
-    # 1. 종료/스킵 조건: 채워야 할 Gap이 없거나, 이미 질문-답변 세트가 충분(예: 2회 이상)할 경우
-    if not gaps or len(chat_history) >= 4: # 질문(assistant) + 답변(user) = 2쌍(4회) 제한
-        logger.info(f"[{job_id}] 💬 [Interviewer Node] 물어볼 Gap이 없거나 인터뷰 횟수를 채워 질문을 생략합니다.")
+    # 1. 종료/스킵 조건: 채워야 할 Gap이 없거나, 이미 질문-답변 세트가 충분(예: 3회 이상)하거나 최종 확인이 끝난 경우
+    if not gaps or len(chat_history) >= 6 or is_final_confirm_done: # 제한을 6회(3쌍)로 상향
+        logger.info(f"[{job_id}] 💬 [Interviewer Node] 물어볼 Gap이 없거나 추가 확인이 필요 없어 질문을 생략합니다.")
         return {"current_question": None}
 
     logger.info(f"[{job_id}] 💬 [Interviewer Node] 유저에게 묻기 위한 인터뷰 질문 생성 중...")
