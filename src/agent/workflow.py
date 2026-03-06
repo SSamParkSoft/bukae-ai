@@ -5,6 +5,7 @@ Epic 4: Agent Workflow (LangGraph StateMachine Compile)
 연결하고 분기 조건(Conditional Edge)을 설정하는 중앙 캔버스입니다.
 """
 import os
+import json
 import sqlite3
 import requests
 import asyncio
