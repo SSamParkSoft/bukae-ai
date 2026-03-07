@@ -32,6 +32,7 @@ class AgentState(TypedDict):
     current_question: Optional[str]  # 유저에게 지금 당장 물어봐야 할 질문
     chat_history: List[Dict[str, str]] # [{'role': 'user'|'assistant', 'content': '...'}]
     is_final_confirm_done: Optional[bool] # 유저에게 최종 추가/강조할 내용이 없는지 물어보고 넘어갔는지 여부
+    video_analysis_summary: Optional[str]  # 벤치마킹 영상 분석 요약 (analyzer_node가 생성, SSE로 유저에게 먼저 표시)
     
     # 4. 최종 결과물 (Output Artifacts)
     final_filming_guide: Optional[Dict[str, Any]]

@@ -64,7 +64,18 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
         "properties": {
             "reasoning": {
                 "type": "string",
-                "description": "클라이언트가 제공한 상품 정보와 원본 데이터를 비교했을 때, 어떤 부분이 부족하고 왜 저 질문들을 도출해야 하는지 3~4문장으로 심도 있게 독백하듯 분석해줘."
+                "description": "클라이언트가 제공한 상품 정보와 원본 데이터를 비교했을 때, 어떤 부분이 부족하고 왔 저 질문들을 도출해야 하는지 3~4문장으로 심도 있게 독백하듯 분석해줘."
+            },
+            "video_analysis_summary": {
+                "type": "string",
+                "description": (
+                    "벤치마킹 영상의 특성을 유저에게 친근하게 안내하는 요약문. "
+                    "영상 유형(상품홍보/인터뷰/브이로그 등), 편집 스타일, "
+                    "컷 템포, 얼굴 등장 여부, 자막/나레이션 스타일 등 핵심 특징 2~3개를 포함하여 "
+                    "2~3문장으로 작성. 예시: '"
+                    "이 영상은 빠른 컷 편집과 BGM이 인상적인 상품 홍보 숙츠예요. "
+                    "얼굴 없이 제품만 클로즈업하는 스타일이며, 평균 컷 간격이 약 1.3초로 매우 빠른 편이에요!'"
+                )
             },
             "missing_gaps": {
                 "type": "array",
@@ -73,7 +84,7 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
             },
             "is_final_confirm_done": {
                 "type": "boolean",
-                "description": "유저의 채팅 기록을 보았을 때, 유저가 '더 추가할 내용이나 강조할 요소가 없다'고 명시적으로 대답했거나 인터뷰를 끝내길 원한다면 true, 아니면 false"
+                "description": "유저의 채팅 기록을 보았을 때, 유저가 '더 추가할 내용이나 강조할 요소가 없다'고 명시적으로 대답했거나 인터븷을 끝내길 원한다면 true, 아니면 false"
             },
             "video_type": {
                 "type": "string",
@@ -90,7 +101,7 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
                 )
             }
         },
-        "required": ["reasoning", "missing_gaps", "is_final_confirm_done", "video_type"]
+        "required": ["reasoning", "video_analysis_summary", "missing_gaps", "is_final_confirm_done", "video_type"]
     }
     
     try:
@@ -104,15 +115,31 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
         reasoning = response_data.get("reasoning", "")
         is_final_confirm_done = response_data.get("is_final_confirm_done", False)
         video_type = response_data.get("video_type", "미분류")
+        # 벤치마킹 영상 분석 요약 (Gemini가 생성, 없으면 빈 문자열로 처리)
+        video_analysis_summary = response_data.get("video_analysis_summary", "")
+
         logger.info(f"[{job_id}] 🤖 [Analyzer Node] 분석 추론(CoT): {reasoning}")
         logger.info(f"[{job_id}] 🤖 [Analyzer Node] 발견된 기획 Gap: {len(gaps)}건, video_type: {video_type}, 최종 확인 완료: {is_final_confirm_done}")
-        
-        # State 업데이트 반환: face, video_type 모두 저장하여 generator_node까지 전파
+
+        # 인터뷰 시작 전에 벤치마킹 영상 분석 요약을 유저에게 먼저 SSE로 Push합니다.
+        # 유저가 영상 분석 결과를 먼저 확인한 뒤 질문을 받을 수 있어 UX가 크게 개선됩니다.
+        # 첫 번째 분석 턴(chat_history가 비어있을 때)에만 요약 표시 (루프 재진입 시 중복 방지)
+        if video_analysis_summary and not state.get("chat_history"):
+            from src.utils.status_logger import status_logger
+            status_logger.push_log(
+                job_id=job_id,
+                stage="VIDEO_ANALYZED",
+                message=f"🎬 벤치마킹 영상 분석 결과:\n\n{video_analysis_summary}"
+            )
+            logger.info(f"[{job_id}] 🎬 [Analyzer Node] 벤치마킹 영상 분석 요약 SSE Push 완료")
+
+        # State 업데이트 반환: face, video_type, 분석 요약 모두 저장하여 generator_node까지 전파
         return {
             "missing_gaps": gaps,
             "is_final_confirm_done": is_final_confirm_done,
             "face_appears_in_video": skeleton_for_llm["face_appears_in_video"],
-            "video_type": video_type
+            "video_type": video_type,
+            "video_analysis_summary": video_analysis_summary
         }
         
     except Exception as e:
