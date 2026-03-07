@@ -61,3 +61,10 @@ accelerate>=0.30.0
 
 # 이미지 처리 (프레임 추출 및 BASE64 인코딩)
 pillow>=10.0.0
+
+# ==========================================
+# --- Implicitly Used & Missing Core Libraries ---
+# ==========================================
+numpy>=1.26.0
+PyYAML>=6.0
+torchaudio==2.6.0+cu124
