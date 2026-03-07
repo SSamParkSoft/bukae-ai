@@ -45,7 +45,8 @@ def _handle_gallery_dl(url: str, output_path: str, platform: str) -> None:
     # 쿠키 파일 경로: 환경변수 GALLERY_DL_COOKIES_FILE 또는 플랫폼별 환경변수로 관리
     # 비로그인 요청 제한(429, login required) 우회 시 쿠키 파일을 제공하세요.
     cookies_file = (
-        os.environ.get(f"{platform.upper()}_COOKIES_FILE")
+        getattr(settings, f"{platform.lower()}_cookies_file", None)
+        or os.environ.get(f"{platform.upper()}_COOKIES_FILE")
         or os.environ.get("GALLERY_DL_COOKIES_FILE")
     )
 

@@ -26,6 +26,10 @@ class Settings(BaseSettings):
     # Apify SDK
     apify_api_token: str = ""
 
+    # Cookie files for downloading
+    instagram_cookies_file: str = ""
+    tiktok_cookies_file: str = ""
+
     # Gemini API
     gemini_api_key: str = ""
 
