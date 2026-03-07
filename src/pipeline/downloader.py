@@ -40,38 +40,52 @@ def _download_stream_to_file(video_url: str, output_path: str):
 def _handle_apify_instagram(url: str, output_path: str):
     """
     Instagram 릴스/포스트 다운로드 함수.
-    
+
     [Actor 교체 이력]
-    - 구버전: apify/instagram-reel-scraper (directUrls + username 필수로 Actor 스펙 변경되어 동작 불가)
-    - 신버전: apify/instagram-post-scraper (directUrls 배열 지원, Video 타입 게시물에서 videoUrl 필드 제공)
+    1. apify/instagram-reel-scraper  → 페요: username 필수 (2025 스펙 변경)
+    2. apify/instagram-post-scraper  → 페요: username 필수 (동일 문제)
+    3. simpleapi/instagram-single-reels-scraper  → ✔️ 체택
+       - Input:  { "urls": [{"url": "..."}] } 으로 릴스 URL 직접 지원
+       - Output: items[0]["media_info"]["items"][0]["video_versions"][0]["url"]
     """
     if not settings.apify_api_token:
         raise ValueError("APIFY_API_TOKEN 환경변수가 누락되었습니다.")
-        
+
     client = ApifyClient(settings.apify_api_token)
-    # 개별 포스트/릴스 URL을 directUrls 배열로 직접 주입
+    # 릴스 URL을 urls 배열로 직접 주입 (프로필 기반 스크래퍼와 다르게, 단일 릴스/포스트를 직접 타기팅)
     run_input = {
-        "directUrls": [url]
+        "urls": [{"url": url, "method": "GET"}]
     }
-    
-    logger.info(f"🕷️ Apify (Instagram) Actor 호출: {url}")
-    run = client.actor("apify/instagram-post-scraper").call(run_input=run_input)
-    
+
+    logger.info(f"🕷️ Apify (Instagram Single Reel) Actor 호출: {url}")
+    run = client.actor("simpleapi/instagram-single-reels-scraper").call(run_input=run_input)
+
     dataset_id = run["defaultDatasetId"]
     items = list(client.dataset(dataset_id).iterate_items())
-    
+
     if not items:
         raise RuntimeError("Apify 리턴값 획득 실패 (Instagram: 리즘트 없음)")
-    
+
     item = items[0]
-    # Video/릴스 타입의 경우 videoUrl 필드로 직접 CDN URL 제공
-    direct_video_url = item.get("videoUrl")
-    if not direct_video_url:
+    # 응답 에러 체크: Actor가 스크래핑에 실패한 경우
+    if not item.get("success", True) is False and not item.get("media_info"):
+        raise RuntimeError(f"Instagram 릴스 스크래핑 실패. 해당 URL이 비공개이거나 점근 불가능한 포스트일 수 있습니다: {url}")
+
+    try:
+        # video_versions 배열의 첫 번째 항목(=최고화질)  URL
+        video_versions = item["media_info"]["items"][0]["video_versions"]
+        if not video_versions:
+            raise RuntimeError("릴스 데이터에 video_versions 배열이 비어 있습니다.")
+        # type 101이 일반 MP4 (progressive), type 102는 구간 스트리밍 MP4
+        # 첨부된 첫 번째 URL로 다운로드 (최고화질 순)
+        direct_video_url = video_versions[0]["url"]
+    except (KeyError, IndexError, TypeError) as e:
         raise RuntimeError(
-            f"Apify 리턴값에 videoUrl 필드가 없습니다. "
-            f"해당 URL이 릴스/동영상 게시물이 아닌 이미지 게시물일 수 있습니다: {url}"
-        )
-        
+            f"Apify 리턴값에서 video URL 추출 실패. "
+            f"응답 구조가 예상과 다릅니다: {e}"
+        ) from e
+
+    logger.info(f"Instagram 릴스 CDN URL 확보 완료: {direct_video_url[:60]}...")
     _download_stream_to_file(direct_video_url, output_path)
     
 
