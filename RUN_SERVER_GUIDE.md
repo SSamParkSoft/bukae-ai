@@ -119,3 +119,15 @@ pkill -f "src.worker"
 # 2. Ray 클러스터 초기화 및 다운
 ray stop
 ```
+
+
+pkill -f "src.worker"
+
+ray stop
+
+
+echo "Y" | ray start --head
+
+nohup python -m src.worker.main > worker_main.log 2>&1 &
+
+nohup python -m src.worker.interview_consumer > worker_interview.log 2>&1 &

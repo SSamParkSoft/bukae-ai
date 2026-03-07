@@ -56,13 +56,14 @@ def _handle_gallery_dl(url: str, output_path: str, platform: str) -> None:
     # gallery-dl의 -o filename 옵션으로 파일명을 UUID 기반으로 고정
     base_name = os.path.splitext(os.path.basename(output_path))[0]
 
+    # gallery-dl의 -d 옵션으로 기준 디렉터리 지정
+    # 파일명은 UUID 기반으로 하되, 확장자는 gallery-dl 문법인 {extension} 사용
     cmd = [
         "gallery-dl",
-        "--no-part",                        # 임시(.part) 파일 생성 금지 (원자적 쓰기)
-        "--write-metadata",                 # 메타데이터 JSON 저장 (선택, 디버깅용)
-        "--no-mtime",                       # 파일 수정시간을 서버 기반으로 강제하지 않음
-        "-o", f"base-directory={output_dir}",  # 저장 디렉터리 지정
-        "-o", f"filename={base_name}.%(extension)s",  # 파일명 패턴
+        "--clear-cache",                    # 혹시 모를 캐시 문제 방지
+        "--no-part",                        # 임시(.part) 파일 생성 금지
+        "-d", output_dir,                   # root 출력 디렉터리
+        "-o", f"filename={base_name}.{{extension}}",  # 파일명 (중괄호 이스케이프)
         url,
     ]
 
@@ -79,14 +80,13 @@ def _handle_gallery_dl(url: str, output_path: str, platform: str) -> None:
         cmd,
         capture_output=True,
         text=True,
-        timeout=120  # 2분 타임아웃 (릴스 최대 60초 영상 기준 여유 확보)
+        timeout=180  # 3분 타임아웃
     )
 
-    # gallery-dl 종료 코드 확인 (0 = 성공, 1 = 경고/스킵, 2+ = 치명적 오류)
+    # gallery-dl 종료 코드 (0 = 성공, 1 = 스킵 등, 2+ = 오류)
     if result.returncode >= 2:
         logger.error(
             f"[{platform}] gallery-dl 오류 (returncode={result.returncode})\n"
-            f"stdout: {result.stdout[-500:] if result.stdout else ''}\n"
             f"stderr: {result.stderr[-500:] if result.stderr else ''}"
         )
         raise RuntimeError(
@@ -94,25 +94,38 @@ def _handle_gallery_dl(url: str, output_path: str, platform: str) -> None:
             f"{result.stderr[-200:] if result.stderr else '오류 메시지 없음'}"
         )
 
-    # gallery-dl은 확장자를 자동 결정하므로, 실제로 생성된 파일을 탐색합니다.
-    # 대상 디렉터리에서 base_name으로 시작하는 비디오 파일을 찾습니다.
-    possible_files = glob.glob(os.path.join(output_dir, f"{base_name}.*"))
-    video_extensions = {".mp4", ".mkv", ".mov", ".webm", ".m4v"}
-    video_files = [f for f in possible_files if os.path.splitext(f)[1].lower() in video_extensions]
+    # gallery-dl은 성공 시 다운로드된 파일의 '절대 경로'를 stdout에 한 줄씩 출력합니다.
+    # 출력된 경로들을 파싱해서 실제 저장된 비디오 파일을 찾습니다.
+    downloaded_file = None
+    output_lines = result.stdout.strip().split("\n") if result.stdout else []
+    
+    # 1순위: stdout 로그에서 얻은 실제 파일 경로
+    for line in reversed(output_lines):  # 가장 마지막에 처리된 파일 우선
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue # 코멘트(에러스킵 등) 무시
+        
+        # 파일이 실제로 존재하고 비디오 확장자면 채택
+        if os.path.exists(line) and any(line.lower().endswith(ext) for ext in [".mp4", ".mov", ".mkv", ".webm", ".m4v"]):
+            downloaded_file = line
+            break
 
-    if not video_files:
-        logger.error(
-            f"[{platform}] gallery-dl 실행 완료이나 비디오 파일 미검출\n"
-            f"stdout: {result.stdout[-300:] if result.stdout else '없음'}"
-        )
-        raise FileNotFoundError(
-            f"gallery-dl {platform} 다운로드 완료이나 비디오 파일이 생성되지 않았습니다: {output_dir}/{base_name}.*"
-        )
+    # 2순위: 혹시 stdout 파싱에 실패했다면 Recursive 하위폴더 풀 서치 (gallery-dl 하위폴더 생성 대비)
+    if not downloaded_file:
+        possible_files = []
+        for root, dirs, files in os.walk(output_dir):
+            for file in files:
+                if file.startswith(base_name) and file.lower().endswith((".mp4", ".mov", ".mkv", ".webm", ".m4v")):
+                    possible_files.append(os.path.join(root, file))
+        
+        if possible_files:
+            downloaded_file = max(possible_files, key=os.path.getsize)
 
-    # 여러 파일이 생성된 경우 가장 큰 파일(=원본 해상도) 선택
-    downloaded_file = max(video_files, key=os.path.getsize)
+    if not downloaded_file:
+        logger.error(f"[{platform}] 비디오 파일 탐색 실패. 출력 로그:\n{result.stdout}")
+        raise FileNotFoundError(f"gallery-dl {platform} 완료이나 비디오 파일을 찾을 수 없습니다.")
 
-    # 호출부 기대 경로와 실제 파일 경로가 다른 경우 이름 맞춤
+    # 호출부 기대 경로와 실제 파일 경로가 다른 경우 최상위(output_path)로 치환 이동
     if downloaded_file != output_path:
         if os.path.exists(output_path):
             os.remove(output_path)
