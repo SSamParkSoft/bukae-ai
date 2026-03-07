@@ -38,33 +38,51 @@ def _download_stream_to_file(video_url: str, output_path: str):
                 
 
 def _handle_apify_instagram(url: str, output_path: str):
-    """Instagram 릴스 용 Apify Actor (apify/instagram-reel-scraper) 호출"""
+    """
+    Instagram 릴스/포스트 다운로드 함수.
+    
+    [Actor 교체 이력]
+    - 구버전: apify/instagram-reel-scraper (directUrls + username 필수로 Actor 스펙 변경되어 동작 불가)
+    - 신버전: apify/instagram-post-scraper (directUrls 배열 지원, Video 타입 게시물에서 videoUrl 필드 제공)
+    """
     if not settings.apify_api_token:
         raise ValueError("APIFY_API_TOKEN 환경변수가 누락되었습니다.")
         
     client = ApifyClient(settings.apify_api_token)
+    # 개별 포스트/릴스 URL을 directUrls 배열로 직접 주입
     run_input = {
-        "directUrls": [url],
-        "resultsType": "details"
+        "directUrls": [url]
     }
     
     logger.info(f"🕷️ Apify (Instagram) Actor 호출: {url}")
-    # Run the actor and wait for it to finish
-    run = client.actor("apify/instagram-reel-scraper").call(run_input=run_input)
+    run = client.actor("apify/instagram-post-scraper").call(run_input=run_input)
     
-    # Fetch results from the dataset
     dataset_id = run["defaultDatasetId"]
     items = list(client.dataset(dataset_id).iterate_items())
     
-    if not items or "videoUrl" not in items[0]:
-        raise RuntimeError("Apify 리턴값 획득 실패 (Instagram Video URL 미검출)")
+    if not items:
+        raise RuntimeError("Apify 리턴값 획득 실패 (Instagram: 리즘트 없음)")
+    
+    item = items[0]
+    # Video/릴스 타입의 경우 videoUrl 필드로 직접 CDN URL 제공
+    direct_video_url = item.get("videoUrl")
+    if not direct_video_url:
+        raise RuntimeError(
+            f"Apify 리턴값에 videoUrl 필드가 없습니다. "
+            f"해당 URL이 릴스/동영상 게시물이 아닌 이미지 게시물일 수 있습니다: {url}"
+        )
         
-    direct_video_url = items[0]["videoUrl"]
     _download_stream_to_file(direct_video_url, output_path)
     
 
 def _handle_apify_tiktok(url: str, output_path: str):
-    """TikTok 비디오 용 Apify Actor (clockwork/tiktok-scraper) 호출"""
+    """
+    TikTok 비디오 다운로드 함수.
+    
+    [Actor 이름 수정 이력]
+    - 구버전: clockwork/tiktok-scraper (오타, 404)
+    - 신버전: clockworks/tiktok-scraper (정상, 136K+ 사용자)
+    """
     if not settings.apify_api_token:
         raise ValueError("APIFY_API_TOKEN 환경변수가 누락되었습니다.")
         
@@ -72,15 +90,15 @@ def _handle_apify_tiktok(url: str, output_path: str):
     run_input = {
         "postURLs": [url],
         "resultsPerPage": 1,
-        "shouldDownloadVideos": False, # 우리가 직접 requests로 받을 것이므로 False
+        "shouldDownloadVideos": False,
         "shouldDownloadCovers": False,
         "shouldDownloadSubtitles": False,
         "shouldDownloadSlideshowImages": False
     }
 
     logger.info(f"🕷️ Apify (TikTok) Actor 호출: {url}")
-    # Run the actor and wait for it to finish
-    run = client.actor("clockwork/tiktok-scraper").call(run_input=run_input)
+    # clockworks (복수, 정상) — 구버전 clockwork (단수) 오타 수정
+    run = client.actor("clockworks/tiktok-scraper").call(run_input=run_input)
     
     dataset_id = run["defaultDatasetId"]
     items = list(client.dataset(dataset_id).iterate_items())

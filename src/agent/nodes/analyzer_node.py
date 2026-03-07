@@ -33,7 +33,17 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
     logger.info(f"[{job_id}] 🤖 [Analyzer Node] 기획 의도 갭(Gap) 분석 시작...")
     
     # 1. 프롬프트 구성을 위한 데이터 문자열화
-    skeleton_dump = json.dumps(state.get("skeleton_data", {}), ensure_ascii=False, indent=2, cls=NumpyEncoder)
+    # 원본 skeleton_data를 변경하지 않도록 복사본을 사용합니다.
+    skeleton_data_raw = state.get("skeleton_data", {})
+    
+    # [핵심] LLM 판단에 의존하지 않고 Python 코드에서 직접 person_ratio를 읽어
+    # face_appears_in_video 플래그를 계산합니다. (얼굴 질문 조건부 로직 안정화)
+    person_ratio = skeleton_data_raw.get("vision_metrics", {}).get("person_ratio", 0.0)
+    skeleton_for_llm = dict(skeleton_data_raw)
+    skeleton_for_llm["face_appears_in_video"] = person_ratio > 0.0
+    logger.info(f"[{job_id}] 🤖 [Analyzer Node] 얼굴 출현 플래그: face_appears_in_video={skeleton_for_llm['face_appears_in_video']} (person_ratio={person_ratio:.3f})")
+
+    skeleton_dump = json.dumps(skeleton_for_llm, ensure_ascii=False, indent=2, cls=NumpyEncoder)
     product_dump = json.dumps(state.get("product_info", {}), ensure_ascii=False, indent=2, cls=NumpyEncoder)
     chat_dump = json.dumps(state.get("chat_history", []), ensure_ascii=False, indent=2, cls=NumpyEncoder)
     
@@ -64,9 +74,23 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
             "is_final_confirm_done": {
                 "type": "boolean",
                 "description": "유저의 채팅 기록을 보았을 때, 유저가 '더 추가할 내용이나 강조할 요소가 없다'고 명시적으로 대답했거나 인터뷰를 끝내길 원한다면 true, 아니면 false"
+            },
+            "video_type": {
+                "type": "string",
+                "description": (
+                    "영상 콘텐츠 유형을 아래 7가지 중 정확히 하나로만 분류해. "
+                    "product_info와 chat_history를 종합해 판단하되, 아직 파악이 불가능하면 '미분류'로 설정:\n"
+                    "상품홍보: 제품/서비스를 판매 목적으로 소개\n"
+                    "개인브랜딩: 본인 자신이 주제 (유튜버, 강사, 크리에이터 등)\n"
+                    "일상브이로그: 일상 기록, 여행, 반려동물 등\n"
+                    "정보튜토리얼: 지식 전달, 레시피, 운동 루틴, 교육\n"
+                    "후기리뷰: 직접 사용 경험 기반 추천/비추천\n"
+                    "엔터테인먼트: 개그, 밈, 챌린지, 트렌드, 댄스/퍼포먼스\n"
+                    "이벤트장소홍보: 팝업, 카페, 전시회, 공연 등 오프라인 장소/행사"
+                )
             }
         },
-        "required": ["reasoning", "missing_gaps", "is_final_confirm_done"]
+        "required": ["reasoning", "missing_gaps", "is_final_confirm_done", "video_type"]
     }
     
     try:
@@ -79,13 +103,19 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
         gaps = response_data.get("missing_gaps", [])
         reasoning = response_data.get("reasoning", "")
         is_final_confirm_done = response_data.get("is_final_confirm_done", False)
+        video_type = response_data.get("video_type", "미분류")
         logger.info(f"[{job_id}] 🤖 [Analyzer Node] 분석 추론(CoT): {reasoning}")
-        logger.info(f"[{job_id}] 🤖 [Analyzer Node] 발견된 기획 Gap: {len(gaps)}건, 최종 확인 완료 여부: {is_final_confirm_done}")
+        logger.info(f"[{job_id}] 🤖 [Analyzer Node] 발견된 기획 Gap: {len(gaps)}건, video_type: {video_type}, 최종 확인 완료: {is_final_confirm_done}")
         
-        # 6. 불변성 유지 State 업데이트 반환
-        return {"missing_gaps": gaps, "is_final_confirm_done": is_final_confirm_done}
+        # State 업데이트 반환: face, video_type 모두 저장하여 generator_node까지 전파
+        return {
+            "missing_gaps": gaps,
+            "is_final_confirm_done": is_final_confirm_done,
+            "face_appears_in_video": skeleton_for_llm["face_appears_in_video"],
+            "video_type": video_type
+        }
         
     except Exception as e:
         logger.error(f"[{job_id}] 🤖 [Analyzer Node] 분석 과정 에러: {e}")
         # 오류 발생 시 빈 배열 반환하여 다음 노드(제작자)로 패스 스루 되도록 함
-        return {"missing_gaps": [], "is_final_confirm_done": False}
+        return {"missing_gaps": [], "is_final_confirm_done": False, "face_appears_in_video": False, "video_type": "미분류"}

@@ -3,6 +3,12 @@ Epic 4 Node: Generator Node (제작자 봇)
 ======================================
 모든 정보(13대 지표, 상품 정보, 인터뷰 기록)를 총망라하여
 최종 Output을 생성하는 LangGraph의 마지막 관문입니다.
+
+[고도화 내용]
+- filming_guide 스키마: meta, production_specs, camera_guide, layout_guide, scenes[] 추가
+- Skeleton 핵심 수치를 인간 언어로 파싱하여 LLM에게 직접 주입 (수치 기반 지시 강제)
+- face_appears_in_video 플래그를 State에서 읽어 얼굴 등장 지시를 조건부 제어
+- 대본(script_markdown)은 감독 지시 컬럼이 추가된 4단 테이블로 확장
 """
 import json
 import numpy as np
@@ -24,67 +30,206 @@ class NumpyEncoder(json.JSONEncoder):
 async def generate_guide_node(state: AgentState) -> AgentState:
     """
     모든 State를 긁어모아 Gemini API의 Structured Output 기능을 활용해 
-    Filming_Guide 구조체와 Script 문자열을 동시에 뽑아냅니다.
+    고도화된 Filming_Guide 구조체와 Script 문자열을 동시에 뽑아냅니다.
     """
     job_id = state.get("job_id", "unknown")
-    logger.info(f"[{job_id}] 🎬 [Generator Node] 최종 촬영 가이드 및 스크립트 도출 시작!")
+    logger.info(f"[{job_id}] 🎬 [Generator Node] 최종 촬영 가이드 및 스크립트 집필 시작!")
     # 실시간 로그 프론트엔드로 푸시
-    status_logger.push_log(job_id=job_id, stage="ANALYZING", message="✍️ 모든 정보를 수집했습니다. 벤치마크 기반 최종 '촬영 가이드라인'과 '나레이션 스크립트'를 집필 중입니다...")
-    
-    skeleton_dump = json.dumps(state.get("skeleton_data", {}), ensure_ascii=False, cls=NumpyEncoder)
+    status_logger.push_log(job_id=job_id, stage="ANALYZING", message="✍️ 모든 정보 수집 완료. 벤치마크 수치 기반 '촬영 기획안'과 '나레이션 스크립트' 집필 중...")
+
+    # ---------------------------------------------------------------
+    # 1. Skeleton 핵심 수치를 Python 코드에서 직접 파싱 (수치 기반 지시 강제)
+    #    LLM이 수치를 직접 읽지 않고 인간 언어로 정리된 요약을 받아 정확히 반영하도록 합니다.
+    # ---------------------------------------------------------------
+    skeleton_data = state.get("skeleton_data", {})
+    vision_metrics = skeleton_data.get("vision_metrics", {})
+    audio_metrics = skeleton_data.get("audio_metrics", {})
+    total_cuts = skeleton_data.get("total_cuts", 0)
+    person_ratio = vision_metrics.get("person_ratio", 0.0)
+    cps = audio_metrics.get("cps_speed", 0.0)
+    silence_ratio = audio_metrics.get("silence_ratio", 0.0)
+
+    # State에서 face_appears_in_video 플래그 읽기 (analyzer_node가 저장한 값)
+    # 없으면 person_ratio로 재계산 (안전 방어 로직)
+    face_appears_in_video = state.get("face_appears_in_video")
+    if face_appears_in_video is None:
+        face_appears_in_video = person_ratio > 0.0
+        logger.warning(f"[{job_id}] 🎬 [Generator Node] face_appears_in_video State 없음. person_ratio({person_ratio:.3f})로 재계산: {face_appears_in_video}")
+
+    # video_type 읽기 (7종 분류 결과, 없으면 '미분류')
+    video_type = state.get("video_type", "미분류")
+    logger.info(f"[{job_id}] 🎬 [Generator Node] 핵심 수치: 총컷={total_cuts}, CPS={cps:.2f}, 침묵비율={silence_ratio*100:.1f}%, 얼굴출현={face_appears_in_video}, video_type={video_type}")
+
+    # 얼굴 등장 여부에 따른 카메라 지시문 생성
+    face_instruction_text = (
+        f"원본 영상에 얼굴이 등장합니다 (person_ratio={person_ratio*100:.1f}%). "
+        "scenes 배열 구성 시 적절한 비율로 얼굴(인물) 클로즈업 씬을 포함하세요."
+        if face_appears_in_video else
+        "원본 영상에 얼굴이 등장하지 않습니다. "
+        "절대로 얼굴 등장 지시를 포함하지 마세요. "
+        "제품/손/텍스트/배경 클로즈업 위주로 scenes를 구성하세요."
+    )
+
+    # LLM에게 전달할 핵심 수치 요약문 (인간이 읽기 쉬운 언어로 변환)
+    benchmark_stats_text = f"""[벤치마킹 핵심 수치 — 이하 숫자들을 반드시 산출물(filming_guide.production_specs 및 scenes)에 직접 기입할 것]
+- 총 컷 수: {total_cuts}컷 → recommended_cut_count는 이 수치의 ±3 범위로 설정
+- 나레이션 속도(CPS): {cps:.2f}자/초 → target_cps에 이 숫자 그대로 기입. 대본 각 씬의 대사 글자 수 ÷ 씬 길이(초) ≈ {cps:.2f}이 되도록 작성
+- 침묵 비율: {silence_ratio*100:.1f}% → target_silence_ratio에 이 숫자 그대로 기입. 전체 영상 중 이 비율만큼 대사 없는 무음/BGM 구간으로 배치
+- 인물 화면 점유율: {person_ratio*100:.1f}% (face_appears_in_video={face_appears_in_video})
+- 얼굴 등장 지시: {face_instruction_text}"""
+
+    # 2. 프롬프트 데이터 직렬화
     product_dump = json.dumps(state.get("product_info", {}), ensure_ascii=False, cls=NumpyEncoder)
     chat_dump = json.dumps(state.get("chat_history", []), ensure_ascii=False, cls=NumpyEncoder)
-    
-    # 1. 시스템 프롬프트 및 안내문 템플릿 로딩
+    skeleton_dump_full = json.dumps(skeleton_data, ensure_ascii=False, cls=NumpyEncoder)
+
+    # 3. 시스템 프롬프트 및 안내문 템플릿 로딩
     prompt_data = llm_client.load_prompt("generator_prompt")
     system_instruction = prompt_data.get("system_instruction", "")
     prompt = prompt_data.get("prompt_template", "").format(
-        skeleton_dump=skeleton_dump,
+        benchmark_stats_text=benchmark_stats_text,
+        skeleton_dump=skeleton_dump_full,
         product_dump=product_dump,
-        chat_dump=chat_dump
+        chat_dump=chat_dump,
+        face_instruction=face_instruction_text,
+        video_type=video_type
     )
-    
-    # 3. JSON 스키마 강제 세팅 (Gemini Structured Output 활용)
+
+    # ---------------------------------------------------------------
+    # 4. JSON 스키마 강제 세팅 (고도화된 filming_guide 구조)
+    # ---------------------------------------------------------------
     schema = {
         "type": "object",
         "properties": {
             "filming_guide": {
                 "type": "object",
-                "description": "카메라 구도, 컷 전환 통계, 연출 전략을 담은 가이드라인 스켈레톤",
+                "description": "벤치마킹 수치 기반의 완전한 촬영 지시서",
                 "properties": {
-                    "hook_strategy": {"type": "string", "description": "첫 3초 시선을 사로잡는 강력한 후킹 전략"},
-                    "viral_point": {"type": "string", "description": "이 대본이 다른 숏폼들과 차별화되어 바이럴 될 수 있는 킬러 포인트 (유머, 정보, 공감 등)"},
-                    "camera_angle": {"type": "string", "description": "전반적인 카메라 앵글 및 위치 (예: 항공샷 위주, 1인칭 시점 등)"},
-                    "pacing_advice": {"type": "string", "description": "원작의 CPS 및 Silence Ratio를 모방한 대본 리딩 템포 조언"},
-                    "layout_advice": {"type": "string", "description": "원작의 OCR 지표를 모방한 안전한 자막 배치(Top/Mid/Bot) 공간 조언"},
-                    "benchmark_rationale": {"type": "string", "description": "이 촬영 가이드(템포, 구도 등)가 원본 영상의 어떤 수치(데이터)를 근거로 도출되었는지에 대한 논리적인 해설"}
+
+                    # --- 메타 정보 ---
+                    "meta": {
+                        "type": "object",
+                        "description": "영상의 기본 메타 정보",
+                        "properties": {
+                            "target_duration_sec": {"type": "number", "description": "인터뷰에서 유저가 말한 목표 영상 길이(초). 없으면 벤치마크 기준 추천값."},
+                            "aspect_ratio": {"type": "string", "description": "숏폼 세로 비율. 항상 '9:16'"},
+                            "narration_type": {"type": "string", "description": "인터뷰 결과 기반 나레이션 방식. '직접녹음' 또는 'AI_TTS'"}
+                        },
+                        "required": ["target_duration_sec", "aspect_ratio", "narration_type"]
+                    },
+
+                    # --- 기획 전략 ---
+                    "hook_strategy": {"type": "string", "description": "첫 3초 시선을 사로잡는 강력한 후킹 전략. 구체적인 행동 지시 포함."},
+                    "viral_point": {"type": "string", "description": "이 영상이 바이럴 될 수 있는 킬러 포인트 (유머, 정보, 공감 등). 경쟁 영상과 어떻게 차별화되는지 명시."},
+                    "benchmark_rationale": {"type": "string", "description": "촬영 가이드(템포, 구도 등)가 원본 영상의 어떤 수치를 근거로 도출되었는지 전문가적 해설. 반드시 CPS, silence_ratio, cut_count 등 수치 직접 언급."},
+
+                    # --- 수치 기반 제작 스펙 ---
+                    "production_specs": {
+                        "type": "object",
+                        "description": "원본 영상의 정량적 지표에서 도출된 제작 스펙. 반드시 숫자를 그대로 기입.",
+                        "properties": {
+                            "target_cps": {"type": "number", "description": f"대본 낭독 권장 속도(자/초). 원본 CPS={cps:.2f}를 그대로 기입."},
+                            "target_silence_ratio": {"type": "number", "description": f"전체 영상 중 무음/BGM 구간 비율(0.0~1.0). 원본 silence_ratio={silence_ratio:.3f}를 그대로 기입."},
+                            "recommended_cut_count": {"type": "integer", "description": f"권장 총 컷 수. 원본 {total_cuts}컷 ±3 범위로 설정."},
+                            "person_appears": {"type": "boolean", "description": f"얼굴/인물 등장 여부. 원본 face_appears_in_video={face_appears_in_video}를 그대로 기입."}
+                        },
+                        "required": ["target_cps", "target_silence_ratio", "recommended_cut_count", "person_appears"]
+                    },
+
+                    # --- 카메라 가이드 ---
+                    "camera_guide": {
+                        "type": "object",
+                        "description": "카메라 앵글, 무빙, 얼굴 등장 지시",
+                        "properties": {
+                            "primary_angle": {"type": "string", "description": "메인 촬영 각도 및 거리 (예: 제품 45도 측면 클로즈업, 1인칭 POV 등)"},
+                            "movement": {"type": "string", "description": "카메라 무빙 스타일 (예: 고정샷, 핸드헬드 흔들림, 슬라이딩 등)"},
+                            "face_instruction": {"type": "string", "description": "얼굴 등장 지시. face_appears_in_video=False이면 반드시 얼굴 지시 금지 문구로 설정. null 금지."}
+                        },
+                        "required": ["primary_angle", "movement", "face_instruction"]
+                    },
+
+                    # --- 자막 레이아웃 가이드 ---
+                    "layout_guide": {
+                        "type": "object",
+                        "description": "OCR 지표 기반 자막 레이아웃 권장사항",
+                        "properties": {
+                            "subtitle_zone": {"type": "string", "description": "자막 권장 위치 (예: '하단 안전영역, 화면 하단 20% 이내')"},
+                            "text_density": {"type": "string", "description": "1컷당 최대 권장 글자수 및 밀도 조언"}
+                        },
+                        "required": ["subtitle_zone", "text_density"]
+                    },
+
+                    # --- 고유 차별화 및 타겟 전략 ---
+                    "differentiation": {
+                        "type": "object",
+                        "description": "참고자료(벤치마크)와 유저 고유 콘텐츠의 명확한 구분 및 타겟팅 설계",
+                        "properties": {
+                            "inspired_from_reference": {"type": "string", "description": "참고 영상에서 가져온 편집 요소 (템포, 연출 스타일, 화면 구조 등)"},
+                            "unique_to_creator": {"type": "string", "description": "인터뷰를 바탕으로 유저만이 가지는 고유한 관점, 대사, 혹은 소구점"},
+                            "target_audience": {"type": "string", "description": "이 영상을 보게 될 구체적인 타겟 시청자 페르소나"},
+                            "core_message": {"type": "string", "description": "영상이 끝난 후 시청자가 뇌리에 남아야 할 단 한 마디 메시지"},
+                            "cta": {"type": "string", "description": "영상이 끝난 뒤 유도할 구체적 행동 (예: 프로필 링크 클릭 유도, 댓글 요청 등)"}
+                        },
+                        "required": ["inspired_from_reference", "unique_to_creator", "target_audience", "core_message", "cta"]
+                    },
+
+                    # --- 씬(컷) 단위 상세 지시 배열 ---
+                    "scenes": {
+                        "type": "array",
+                        "description": f"컷 단위 촬영 지시 목록. recommended_cut_count({total_cuts}컷 ±3)에 맞춰 배열 구성.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "scene_number": {"type": "integer", "description": "씬 순서 번호 (1부터 시작)"},
+                                "time_range": {"type": "string", "description": "타임라인 (예: '00:00~00:02')"},
+                                "duration_sec": {"type": "number", "description": "씬 길이(초)"},
+                                "shot_type": {"type": "string", "description": "샷 종류 (익스트림 클로즈업, 클로즈업, 미디엄, 와이드, 오버숄더 등)"},
+                                "camera_action": {"type": "string", "description": "카메라 동작 지시 (정지, 줌인, 슬라이딩 등)"},
+                                "subject": {"type": "string", "description": "주요 피사체 (제품/손/텍스트/배경 — face_appears_in_video=False이면 '얼굴' 절대 불가)"},
+                                "narration": {"type": "string", "description": f"해당 씬의 나레이션 대사. 글자수 ÷ duration_sec ≈ {cps:.2f}이 되도록 작성. 침묵 씬은 빈 문자열."},
+                                "subtitle_text": {"type": "string", "description": "화면에 표시되는 자막 텍스트. 없으면 빈 문자열."},
+                                "transition": {"type": "string", "description": "다음 씬으로의 전환 효과 (hard_cut, fade, dissolve 등)"},
+                                "director_note": {"type": "string", "description": "감독 추가 지시사항 (표정, 소품, 강조점 등)"}
+                            },
+                            "required": ["scene_number", "time_range", "duration_sec", "shot_type", "camera_action", "subject", "narration", "subtitle_text", "transition", "director_note"]
+                        }
+                    }
                 },
-                "required": ["hook_strategy", "viral_point", "camera_angle", "pacing_advice", "layout_advice", "benchmark_rationale"]
+                "required": ["meta", "hook_strategy", "viral_point", "benchmark_rationale", "production_specs", "camera_guide", "layout_guide", "differentiation", "scenes"]
             },
             "script_markdown": {
                 "type": "string",
-                "description": "초 단위 타임스탬프(00:00~00:03)가 적혀있는 마크다운 형식의 나레이션/자막/행동묘사 대본 전문"
+                "description": "4단 테이블 형식의 마크다운 대본. 반드시 아래 헤더 형식 사용: | 타임라인 | 🎬 화면/연출 | 🗣️ 대사/자막 | 🎯 감독 지시 |"
             }
         },
         "required": ["filming_guide", "script_markdown"]
     }
-    
+
     try:
         response_data = await llm_client.generate_json_structured_async(
             system_instruction=system_instruction,
             prompt=prompt,
             schema=schema
         )
-        
+
         filming_guide = response_data.get("filming_guide", {})
         script = response_data.get("script_markdown", "")
-        
-        logger.info(f"[{job_id}] 🎬 [Generator Node] 최종 문서 생성 성공!")
+
+        # [숏츠 강제] target_duration_sec을 15~60초로 클램핑
+        # LLM이 범위를 벗어난 값을 반환해도 강제 보정하여 숏츠 전용 서비스 정책을 코드레벨에서 보장
+        meta = filming_guide.get("meta", {})
+        raw_duration = meta.get("target_duration_sec", 30)
+        clamped_duration = min(60, max(15, float(raw_duration)))
+        if clamped_duration != raw_duration:
+            logger.warning(f"[{job_id}] 🎬 [Generator Node] target_duration_sec 클램핑: {raw_duration}초 → {clamped_duration}초 (15~60초 강제)")
+        filming_guide.setdefault("meta", {})["target_duration_sec"] = clamped_duration
+
+        logger.info(f"[{job_id}] 🎬 [Generator Node] 최종 문서 생성 성공! 씬 수: {len(filming_guide.get('scenes', []))}, 목표시간: {clamped_duration}초, video_type: {video_type}")
         return {
             "final_filming_guide": filming_guide,
             "final_script": script
         }
-        
+
     except Exception as e:
         logger.error(f"[{job_id}] 🎬 [Generator Node] 생성 오류 발생: {e}")
         return {

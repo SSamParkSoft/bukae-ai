@@ -23,6 +23,10 @@ class AgentState(TypedDict):
     
     # 2. 에이전트 분석 결과 (Analysis)
     missing_gaps: List[str]          # 기획 의도와 지표 간 불일치/부족한 부분
+    face_appears_in_video: Optional[bool]  # 벤치마킹 영상의 얼굴 출현 여부 (analyzer_node가 계산하여 전체 파이프라인에서 공유)
+    video_type: Optional[str]        # 영상 콘텐츠 유형 7종: 상품홍보/개인브랜딩/일상브이로그/정보튜토리얼/후기리뷰/엔터테인먼트/이벤트장소홍보 (미분류 포함)
+    is_batch_done: Optional[bool]    # 배치 인터뷰(얼굴+나레이션+길이+타겟시청자 질문 묶음)가 이미 완료되었는지 여부
+    is_content_batch_done: Optional[bool]  # Phase 2 배치(핵심소구점+레퍼런스 스타일 취향) 완료 여부 — True이면 최종 확인 단계로만 진입
     
     # 3. Human-in-the-Loop 커뮤니케이션
     current_question: Optional[str]  # 유저에게 지금 당장 물어봐야 할 질문
