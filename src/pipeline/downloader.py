@@ -2,133 +2,130 @@
 downloader.py
 
 비디오 다운로드 유틸리티입니다.
-yt-dlp 및 Apify를 활용하여 주어진 URL에서 최고 품질(1080p 이하 제한)의 영상 포맷을 로컬에 다운로드합니다.
+플랫폼별로 최적화된 도구를 선택하여 최고 품질(1080p 이하 제한)의 영상을 로컬에 다운로드합니다.
+
+[플랫폼별 다운로드 전략]
+- Instagram / TikTok  → gallery-dl (subprocess 방식)
+  · yt-dlp 대비 소셜 미디어 원본 화질 보존이 안정적
+  · 비로그인 공개 콘텐츠 다운로드 지원
+  · 쿠키 파일 연동 시 접근 제한 우회 가능
+- YouTube (일반 플랫폼) → yt-dlp
+  · 유튜브 숏츠/일반 영상 최고화질 다운로드에 최적
 """
 import os
-import certifi
-import requests
-from typing import Optional
-from urllib.parse import urlparse
+import glob
 import subprocess
+from urllib.parse import urlparse
 
 import yt_dlp
-from apify_client import ApifyClient
-from tenacity import retry, wait_exponential, stop_after_attempt
 
 from src.utils.status_logger import logger
 from src.utils.settings import settings
 
 
-@retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=2, max=10))
-def _download_stream_to_file(video_url: str, output_path: str):
+def _handle_gallery_dl(url: str, output_path: str, platform: str) -> None:
     """
-    주어진 원본 URL에서 Video 스트림 청크를 로컬 파일 포인터에 씁니다.
-    네트워크 변수 회피를 위해 requests의 stream=True 및 tenacity를 활용합니다.
+    gallery-dl을 subprocess로 호출하여 Instagram/TikTok 영상을 다운로드합니다.
+
+    [gallery-dl 선택 근거]
+    - apify/instagram-reel-scraper: username 필수 오류 (2025 스펙 변경)
+    - apify/instagram-post-scraper: username 필수 오류 (동일 문제)
+    - simpleapi/instagram-*: 유료 렌트 Actor (pro 플랜 필요)
+    - yt-dlp: 비로그인 시 매크로블로킹, login required 오류 잦음
+    - gallery-dl: 무료 + 소셜 미디어 전문 + Instagram/TikTok 원본 화질 보존 ✔️
+
+    [subprocess 방식을 선택한 이유]
+    gallery-dl은 내부 Python API(gallery_dl.job.DownloadJob)를 제공하지만,
+    공식 문서에서 내부 API의 안정성을 보장하지 않으므로 subprocess를 권장합니다.
+
+    :param url: 다운로드할 대상 URL
+    :param output_path: 저장될 로컬 파일 절대 경로 (확장자 없는 경로 또는 .mp4 경로)
+    :param platform: 로그 구분용 플랫폼 명칭 ('Instagram' 또는 'TikTok')
     """
-    logger.debug(f"⬇️ Apify 추출 원본 URL 스트리밍 다운로드 시작: {video_url[:50]}...")
-    
-    # 일부 인증서 이슈를 막기 위한 certifi 기본 허용
-    response = requests.get(video_url, stream=True, timeout=15, verify=certifi.where())
-    response.raise_for_status()
+    # 쿠키 파일 경로: 환경변수 GALLERY_DL_COOKIES_FILE 또는 플랫폼별 환경변수로 관리
+    # 비로그인 요청 제한(429, login required) 우회 시 쿠키 파일을 제공하세요.
+    cookies_file = (
+        os.environ.get(f"{platform.upper()}_COOKIES_FILE")
+        or os.environ.get("GALLERY_DL_COOKIES_FILE")
+    )
 
-    with open(output_path, 'wb') as f:
-        for chunk in response.iter_content(chunk_size=8192):
-            if chunk:
-                f.write(chunk)
-                
+    # gallery-dl은 기본적으로 파일명에 플랫폼 고유 ID와 제목을 붙이므로,
+    # 출력 디렉터리와 파일명 패턴을 명시적으로 제어해야 합니다.
+    output_dir = os.path.dirname(output_path)
+    # gallery-dl의 -o filename 옵션으로 파일명을 UUID 기반으로 고정
+    base_name = os.path.splitext(os.path.basename(output_path))[0]
 
-def _handle_apify_instagram(url: str, output_path: str):
-    """
-    Instagram 릴스/포스트 다운로드 함수.
+    cmd = [
+        "gallery-dl",
+        "--no-part",                        # 임시(.part) 파일 생성 금지 (원자적 쓰기)
+        "--write-metadata",                 # 메타데이터 JSON 저장 (선택, 디버깅용)
+        "--no-mtime",                       # 파일 수정시간을 서버 기반으로 강제하지 않음
+        "-o", f"base-directory={output_dir}",  # 저장 디렉터리 지정
+        "-o", f"filename={base_name}.%(extension)s",  # 파일명 패턴
+        url,
+    ]
 
-    [Actor 교체 이력]
-    1. apify/instagram-reel-scraper  → 페요: username 필수 (2025 스펙 변경)
-    2. apify/instagram-post-scraper  → 페요: username 필수 (동일 문제)
-    3. simpleapi/instagram-single-reels-scraper  → ✔️ 체택
-       - Input:  { "urls": [{"url": "..."}] } 으로 릴스 URL 직접 지원
-       - Output: items[0]["media_info"]["items"][0]["video_versions"][0]["url"]
-    """
-    if not settings.apify_api_token:
-        raise ValueError("APIFY_API_TOKEN 환경변수가 누락되었습니다.")
+    # 쿠키 파일 존재 시 인증 우회 옵션 추가
+    if cookies_file and os.path.exists(cookies_file):
+        cmd.extend(["--cookies", cookies_file])
+        logger.info(f"🍪 [{platform}] gallery-dl 쿠키 파일 적용: {cookies_file}")
+    else:
+        logger.info(f"📷 [{platform}] gallery-dl 비로그인 모드 시도")
 
-    client = ApifyClient(settings.apify_api_token)
-    # 릴스 URL을 urls 배열로 직접 주입 (프로필 기반 스크래퍼와 다르게, 단일 릴스/포스트를 직접 타기팅)
-    run_input = {
-        "urls": [{"url": url, "method": "GET"}]
-    }
+    logger.info(f"📹 [{platform}] gallery-dl 다운로드 시작: {url}")
 
-    logger.info(f"🕷️ Apify (Instagram Single Reel) Actor 호출: {url}")
-    run = client.actor("simpleapi/instagram-single-reels-scraper").call(run_input=run_input)
+    result = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        timeout=120  # 2분 타임아웃 (릴스 최대 60초 영상 기준 여유 확보)
+    )
 
-    dataset_id = run["defaultDatasetId"]
-    items = list(client.dataset(dataset_id).iterate_items())
-
-    if not items:
-        raise RuntimeError("Apify 리턴값 획득 실패 (Instagram: 리즘트 없음)")
-
-    item = items[0]
-    # 응답 에러 체크: Actor가 스크래핑에 실패한 경우
-    if not item.get("success", True) is False and not item.get("media_info"):
-        raise RuntimeError(f"Instagram 릴스 스크래핑 실패. 해당 URL이 비공개이거나 점근 불가능한 포스트일 수 있습니다: {url}")
-
-    try:
-        # video_versions 배열의 첫 번째 항목(=최고화질)  URL
-        video_versions = item["media_info"]["items"][0]["video_versions"]
-        if not video_versions:
-            raise RuntimeError("릴스 데이터에 video_versions 배열이 비어 있습니다.")
-        # type 101이 일반 MP4 (progressive), type 102는 구간 스트리밍 MP4
-        # 첨부된 첫 번째 URL로 다운로드 (최고화질 순)
-        direct_video_url = video_versions[0]["url"]
-    except (KeyError, IndexError, TypeError) as e:
+    # gallery-dl 종료 코드 확인 (0 = 성공, 1 = 경고/스킵, 2+ = 치명적 오류)
+    if result.returncode >= 2:
+        logger.error(
+            f"[{platform}] gallery-dl 오류 (returncode={result.returncode})\n"
+            f"stdout: {result.stdout[-500:] if result.stdout else ''}\n"
+            f"stderr: {result.stderr[-500:] if result.stderr else ''}"
+        )
         raise RuntimeError(
-            f"Apify 리턴값에서 video URL 추출 실패. "
-            f"응답 구조가 예상과 다릅니다: {e}"
-        ) from e
+            f"gallery-dl {platform} 다운로드 실패 (returncode={result.returncode}): "
+            f"{result.stderr[-200:] if result.stderr else '오류 메시지 없음'}"
+        )
 
-    logger.info(f"Instagram 릴스 CDN URL 확보 완료: {direct_video_url[:60]}...")
-    _download_stream_to_file(direct_video_url, output_path)
-    
+    # gallery-dl은 확장자를 자동 결정하므로, 실제로 생성된 파일을 탐색합니다.
+    # 대상 디렉터리에서 base_name으로 시작하는 비디오 파일을 찾습니다.
+    possible_files = glob.glob(os.path.join(output_dir, f"{base_name}.*"))
+    video_extensions = {".mp4", ".mkv", ".mov", ".webm", ".m4v"}
+    video_files = [f for f in possible_files if os.path.splitext(f)[1].lower() in video_extensions]
 
-def _handle_apify_tiktok(url: str, output_path: str):
-    """
-    TikTok 비디오 다운로드 함수.
-    
-    [Actor 이름 수정 이력]
-    - 구버전: clockwork/tiktok-scraper (오타, 404)
-    - 신버전: clockworks/tiktok-scraper (정상, 136K+ 사용자)
-    """
-    if not settings.apify_api_token:
-        raise ValueError("APIFY_API_TOKEN 환경변수가 누락되었습니다.")
-        
-    client = ApifyClient(settings.apify_api_token)
-    run_input = {
-        "postURLs": [url],
-        "resultsPerPage": 1,
-        "shouldDownloadVideos": False,
-        "shouldDownloadCovers": False,
-        "shouldDownloadSubtitles": False,
-        "shouldDownloadSlideshowImages": False
-    }
+    if not video_files:
+        logger.error(
+            f"[{platform}] gallery-dl 실행 완료이나 비디오 파일 미검출\n"
+            f"stdout: {result.stdout[-300:] if result.stdout else '없음'}"
+        )
+        raise FileNotFoundError(
+            f"gallery-dl {platform} 다운로드 완료이나 비디오 파일이 생성되지 않았습니다: {output_dir}/{base_name}.*"
+        )
 
-    logger.info(f"🕷️ Apify (TikTok) Actor 호출: {url}")
-    # clockworks (복수, 정상) — 구버전 clockwork (단수) 오타 수정
-    run = client.actor("clockworks/tiktok-scraper").call(run_input=run_input)
-    
-    dataset_id = run["defaultDatasetId"]
-    items = list(client.dataset(dataset_id).iterate_items())
-    
-    if not items or "videoMeta" not in items[0] or "downloadAddr" not in items[0]["videoMeta"]:
-        raise RuntimeError("Apify 리턴값 획득 실패 (TikTok Video URL 미검출)")
-        
-    direct_video_url = items[0]["videoMeta"]["downloadAddr"]
-    _download_stream_to_file(direct_video_url, output_path)
-    
+    # 여러 파일이 생성된 경우 가장 큰 파일(=원본 해상도) 선택
+    downloaded_file = max(video_files, key=os.path.getsize)
 
-@retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=2, max=10))
+    # 호출부 기대 경로와 실제 파일 경로가 다른 경우 이름 맞춤
+    if downloaded_file != output_path:
+        if os.path.exists(output_path):
+            os.remove(output_path)
+        os.rename(downloaded_file, output_path)
+        logger.info(f"[{platform}] 파일 경로 정규화: {downloaded_file} → {output_path}")
+
+    logger.info(f"✅ [{platform}] gallery-dl 다운로드 완료: {output_path} ({os.path.getsize(output_path)} bytes)")
+
+
 def _download_with_ytdlp(url: str, output_path: str) -> None:
-    """yt-dlp를 사용하여 비디오를 다운로드합니다 (유튜브 및 일반 지원)."""
-    
-    # 1080p 해상도 이하의 비디오와 오디오를 최적 병합하여 mp4로 추출
+    """
+    yt-dlp를 사용하여 비디오를 다운로드합니다 (YouTube 및 일반 플랫폼 지원).
+    1080p 해상도 이하의 비디오와 오디오를 최적 병합하여 MP4로 추출합니다.
+    """
     ydl_opts = {
         'format': 'bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best',
         'outtmpl': output_path,
@@ -136,7 +133,7 @@ def _download_with_ytdlp(url: str, output_path: str) -> None:
         'no_warnings': True,
         'merge_output_format': 'mp4',
     }
-    
+
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         logger.info(f"📥 yt-dlp 다운로드 시작: {url}")
         ydl.download([url])
@@ -150,26 +147,26 @@ def _normalize_video_format(input_path: str) -> str:
     """
     if not os.path.exists(input_path):
         return input_path
-        
+
     logger.info(f"🔄 AV1 등 파편화된 비디오를 H.264 표준 규격으로 고속 정규화(트랜스코딩) 중: {input_path}")
     output_path = input_path.replace(".mp4", "_normalized.mp4")
-    
-    # -y (덮어쓰기), -c:v libx264 (H.264 인코더), -preset veryfast (고속), 
+
+    # -y (덮어쓰기), -c:v libx264 (H.264 인코더), -preset veryfast (고속),
     # -crf 23 (시각적 무손실 압축율 기준), -c:a aac (오디오 코덱 호환성)
     cmd = [
         "ffmpeg", "-y", "-i", input_path,
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
         "-c:a", "aac", "-b:a", "128k",
-        "-movflags", "+faststart", # 웹 스트리밍 최적화
+        "-movflags", "+faststart",  # 웹 스트리밍 최적화
         output_path
     ]
-    
+
     try:
         subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
         # 트랜스코딩 무사히 끝났으면 원본을 삭제하고 결과물 이름을 원본으로 되돌려 치환합니다.
         os.remove(input_path)
         os.rename(output_path, input_path)
-        logger.info(f"✅ 정규화 성공 (H.264/AAC 코덱 적용 완료)")
+        logger.info("✅ 정규화 성공 (H.264/AAC 코덱 적용 완료)")
         return input_path
     except subprocess.CalledProcessError as e:
         logger.error(f"❌ 정규화 실패 (원본 코덱을 그대로 AI 엔진에 강제 주입 시도). FFmpeg 에러: {e}")
@@ -180,40 +177,43 @@ def _normalize_video_format(input_path: str) -> str:
 
 def download_video(url: str, output_path: str) -> str:
     """
-    플랫폼을 분기하여 영상을 다운로드합니다.
-    - Instagram / TikTok -> Apify API 연동 (차단 우회)
-    - YouTube -> yt-dlp 로컬 포맷팅
-    
+    플랫폼을 자동 감지하여 최적 도구로 영상을 다운로드합니다.
+
+    [플랫폼별 전략]
+    - Instagram  → gallery-dl (원본 화질 보존, 쿠키 연동 지원)
+    - TikTok     → gallery-dl (최고화질 다운로드, 워터마크 없음)
+    - YouTube 등 → yt-dlp    (숏츠/일반 영상 최고화질)
+
     :param url: 다운로드할 대상 URL
     :param output_path: 저장될 로컬 파일 절대 경로
-    :return: 다운로드 완료된 파일 경로
+    :return: 다운로드 완료된 최종 파일 경로
     """
     try:
         domain = urlparse(url).netloc.lower()
-        
+
         if "instagram.com" in domain:
-            _handle_apify_instagram(url, output_path)
-            
+            _handle_gallery_dl(url, output_path, platform="Instagram")
+
         elif "tiktok.com" in domain:
-            _handle_apify_tiktok(url, output_path)
-            
+            _handle_gallery_dl(url, output_path, platform="TikTok")
+
         else:
-            # 유튜브 등 일반 플랫폼
+            # YouTube 및 일반 플랫폼
             _download_with_ytdlp(url, output_path)
-            
+
         # 다운로드가 정상적으로 파일 시스템에 쓰였는지 검증
         if not os.path.exists(output_path) or os.path.getsize(output_path) == 0:
             raise FileNotFoundError(f"다운로드 프로세스가 완료되었으나, 파일 0바이트 혹은 미상입니다: {output_path}")
-            
-        # 100% AI 코덱 호환을 위한 시스템 레벨 정규화(트랜스코딩) 파이프라인 무조건 통과!
+
+        # 100% AI 코덱 호환을 위한 시스템 레벨 정규화(트랜스코딩) 파이프라인 통과
         output_path = _normalize_video_format(output_path)
-            
+
         logger.info(f"✅ 최종 파일 준비 완료: {output_path} (크기: {os.path.getsize(output_path)} bytes)")
         return output_path
-        
+
     except Exception as e:
         logger.error(f"비디오 다운로드 실패 ({url}): {e}")
-        # 실패 시 찌꺼기 방지
+        # 실패 시 찌꺼기 파일 정리
         if os.path.exists(output_path):
             os.remove(output_path)
         raise e
