@@ -108,5 +108,171 @@ class GeminiClient:
              logger.error(f"[GeminiClient] API 통신 또는 알 수 없는 예외: {str(e)}")
              raise e
 
+    async def generate_vision_analysis_async(
+        self,
+        frame_bytes_list: list,
+        transcript_preview: str,
+        clip_context: str = "",
+    ) -> dict:
+        """
+        영상 대표 프레임(이미지 bytes 리스트)과 STT 대사를 멀티모달로 전달하여
+        Gemini Vision이 영상 내용을 직접 이해하고 구조화된 분석 결과를 반환합니다.
+
+        :param frame_bytes_list: 프레임 JPEG bytes 리스트 (최대 12장 권장)
+        :param transcript_preview: STT 전사 대사 미리보기 (최대 500자)
+        :param clip_context: CLIP 분류 결과 텍스트 (컨텍스트 보강용, 없어도 무관)
+        :return: 영상 심층 분석 결과 딕셔너리
+        """
+        logger.info(
+            f"[GeminiClient] {self.model_name} Vision 멀티모달 분석 시작 "
+            f"(프레임 수: {len(frame_bytes_list)}장)"
+        )
+
+        # JSON 응답 스키마 정의 (Gemini Structured Output 강제)
+        schema = {
+            "type": "object",
+            "properties": {
+                "detected_content_type": {
+                    "type": "string",
+                    "description": "영상의 콘텐츠 유형 (예: 게임 플레이, 먹방, 운동 루틴, 여행 브이로그)"
+                },
+                "game_title_guess": {
+                    "type": "string",
+                    "description": "영상이 게임 관련이면 게임 제목 추정 (예: 리그 오브 레전드, 배틀그라운드). 아니면 빈 문자열."
+                },
+                "content_description": {
+                    "type": "string",
+                    "description": "영상 내용 2~3문장 구체적 묘사. 화면에 보이는 요소, 등장인물 행동, 분위기 포함."
+                },
+                "visual_style": {
+                    "type": "string",
+                    "description": "영상 촬영/편집 스타일 묘사 (예: 게임 화면 + 우측 하단 웹캠, 핸드헬드 야외 촬영)"
+                },
+                "detected_elements": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "화면에서 감지된 주요 UI/오브젝트 요소들 리스트 (예: 미니맵, 킬 알림, 자막 텍스트)"
+                },
+                "audio_style_guess": {
+                    "type": "string",
+                    "description": "대사 스타일 추정 (예: TTS 합성음 나레이션, 실제 발화자 목소리, BGM 전용 무발화)"
+                },
+                "estimated_audience": {
+                    "type": "string",
+                    "description": "예상 타겟 시청자층 (예: 16~30세 게임 팬, 2030 다이어트 관심층)"
+                },
+                "benchmark_strength_points": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "이 영상이 숏츠에서 잘 통할 것으로 보이는 강점 포인트 2~3개"
+                },
+                "benchmark_weak_points": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "벤치마킹 시 개선하거나 주의해야 할 약점 포인트 1~2개"
+                },
+                "grounding_search_query": {
+                    "type": "string",
+                    "description": "이 영상과 관련한 트렌드 파악을 위해 Google 검색에 적합한 영어 쿼리 (예: League of Legends Shorts viral TTS commentary 2025)"
+                }
+            },
+            "required": [
+                "detected_content_type", "game_title_guess", "content_description",
+                "visual_style", "detected_elements", "audio_style_guess",
+                "estimated_audience", "benchmark_strength_points",
+                "benchmark_weak_points", "grounding_search_query"
+            ]
+        }
+
+        # 멀티모달 contents 구성 (텍스트 + 이미지 혼합)
+        context_text = (
+            f"[CLIP 사전 분류 결과]\n{clip_context}\n\n" if clip_context else ""
+        )
+        transcript_text = (
+            f"[STT로 추출된 영상 대사 (최대 500자)]\n{transcript_preview}\n\n"
+            if transcript_preview
+            else "[음성 대사 없음]\n\n"
+        )
+
+        instruction_text = (
+            "위의 영상 프레임들과 대사 텍스트를 보고 아래 항목을 분석해줘. "
+            "게임 영상이라면 게임 제목을 최대한 특정하고, 화면 UI 요소들을 상세히 설명해. "
+            "숏츠로서의 강점과 약점도 전문 PD 시각으로 냉철하게 평가해."
+        )
+
+        # 이미지 파트 구성 (google.genai의 Part 타입 사용)
+        image_parts = [
+            types.Part.from_bytes(data=frame_bytes, mime_type="image/jpeg")
+            for frame_bytes in frame_bytes_list
+        ]
+
+        contents = [
+            context_text + transcript_text + instruction_text,
+            *image_parts
+        ]
+
+        config = types.GenerateContentConfig(
+            system_instruction=(
+                "너는 유튜브 숏츠 기획 전문 PD야. "
+                "제공된 영상 프레임과 대사를 분석하여 반드시 지정된 JSON 형식으로만 응답해."
+            ),
+            temperature=0.2,
+            response_mime_type="application/json",
+            response_schema=schema,
+        )
+
+        try:
+            response = await self.client.aio.models.generate_content(
+                model=self.model_name,
+                contents=contents,
+                config=config,
+            )
+            result = json.loads(response.text)
+            logger.info(
+                f"[GeminiClient] Vision 분석 완료 → "
+                f"콘텐츠: {result.get('detected_content_type', '미상')}, "
+                f"게임: {result.get('game_title_guess', '없음')}"
+            )
+            return result
+        except json.JSONDecodeError as je:
+            logger.error(f"[GeminiClient] Vision 응답 JSON 파싱 실패: {je}")
+            raise je
+        except Exception as e:
+            logger.error(f"[GeminiClient] Vision API 오류: {e}")
+            raise e
+
+    async def generate_grounded_content_async(self, prompt: str) -> str:
+        """
+        Google Search Grounding이 활성화된 텍스트 생성 메서드.
+        실시간 Google 검색 결과를 참조하여 트렌드 정보를 포함한 응답을 생성합니다.
+
+        :param prompt: 검색 기반으로 답변을 구성할 프롬프트
+        :return: Grounding 검색 결과가 반영된 마크다운 텍스트
+        """
+        logger.info(f"[GeminiClient] {self.model_name} Google Grounding 검색 시작...")
+
+        config = types.GenerateContentConfig(
+            tools=[types.Tool(google_search=types.GoogleSearch())],
+            temperature=0.1,  # Grounding 시 낮은 온도 → 사실 기반 응답 강화
+        )
+
+        try:
+            response = await self.client.aio.models.generate_content(
+                model=self.model_name,
+                contents=prompt,
+                config=config,
+            )
+            result_text = response.text
+            logger.info(
+                f"[GeminiClient] Grounding 검색 완료 "
+                f"(응답 길이: {len(result_text)}자)"
+            )
+            return result_text
+        except Exception as e:
+            logger.error(f"[GeminiClient] Grounding API 오류: {e}")
+            # Grounding 실패해도 파이프라인은 계속 진행 (선택적 기능)
+            return ""
+
+
 # 싱글톤 인스턴스: 각 노드에서 재활용
 llm_client = GeminiClient(model_name="gemini-2.5-flash")

@@ -19,6 +19,7 @@ from moviepy.editor import VideoFileClip
 from src.utils.status_logger import logger
 from src.engine.audio.stt_analyzer import analyze_speech
 from src.engine.audio.vad_analyzer import analyze_silence
+from src.engine.audio.voice_classifier import classify_voice_type
 from src.engine.nlp.ocr_analyzer import analyze_text_layout
 
 @ray.remote(num_gpus=1, max_retries=1)
@@ -67,13 +68,38 @@ def run_audio_ocr_analysis(job_id: str, video_path: str) -> Dict[str, Any]:
             logger.info(f"[{job_id}] 📝 4. EasyOCR 레이아웃 분석 시작...")
             ocr_data = analyze_text_layout(video_path=video_path, sample_fps=1)
             
-            # 5. Audio & NLP 지표 병합
+            # 5. Voice Type 분류 (TTS / 인간 목소리 / BGM 전용)
+            # STT + VAD 결과를 합산하여 Rule-based로 판별합니다.
+            voice_result = classify_voice_type(
+                silence_ratio=silence_data.get("silence_ratio", 1.0),
+                cps=speech_data.get("cps", 0.0),
+                segments=speech_data.get("segments", []),
+                avg_segment_duration_sec=speech_data.get("avg_segment_duration_sec", 0.0),
+                language_probability=speech_data.get("language_probability", 0.0),
+            )
+            logger.info(
+                f"[{job_id}] 🎙️ Voice Type 판별 완료: {voice_result['voice_type']} "
+                f"(신뢰도: {voice_result['confidence']:.2f}) | {voice_result['reason']}"
+            )
+
+            # 6. Audio & NLP 지표 병합
             audio_nlp_metrics = {
+                 # 기존 13대 지표 (변경 없음)
                  "cps": speech_data.get("cps", 0.0),                           # 13대 지표: 발화 스피드
                  "silence_ratio": silence_data.get("silence_ratio", 1.0),      # 13대 지표: 침묵 비중
+                 "speech_intervals": silence_data.get("speech_intervals", []), # 음성 구간 타임스탬프
                  "text_top_ratio": ocr_data.get("top_text_ratio", 0.0),        # 13대 지표: 텍스트 상단 배치 비율
                  "text_mid_ratio": ocr_data.get("mid_text_ratio", 0.0),        # 13대 지표: 텍스트 중단 배치 비율
-                 "text_bottom_ratio": ocr_data.get("bottom_text_ratio", 0.0)   # 13대 지표: 텍스트 하단 배치 비율
+                 "text_bottom_ratio": ocr_data.get("bottom_text_ratio", 0.0),  # 13대 지표: 텍스트 하단 배치 비율
+                 # [신규] STT 고도화 지표 (orchestrator.py의 Skeleton에 통합됨)
+                 "transcript_preview": speech_data.get("transcript_preview", ""),
+                 "detected_language": speech_data.get("detected_language", ""),
+                 "language_probability": speech_data.get("language_probability", 0.0),
+                 "avg_segment_duration_sec": speech_data.get("avg_segment_duration_sec", 0.0),
+                 # [신규] 음성 유형 분류 결과
+                 "voice_type": voice_result.get("voice_type", "unknown"),
+                 "voice_type_confidence": voice_result.get("confidence", 0.0),
+                 "voice_type_reason": voice_result.get("reason", ""),
             }
             
             logger.info(f"[{job_id}] 🎧 Audio & NLP Analysis 완료 -> CPS: {audio_nlp_metrics['cps']}, "

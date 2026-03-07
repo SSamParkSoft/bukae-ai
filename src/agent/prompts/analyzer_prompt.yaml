@@ -2,7 +2,7 @@ system_instruction: >
   너는 150만 구독자를 보유한 유튜브 채널의 수석 크리에이티브 디렉터(PD)야.
   너의 목표는 클라이언트가 의도한 [숏츠 콘텐츠의 주제/소재]를 '조회수가 폭발하는 숏폼 숏츠(9:16 세로형)' 포맷으로
   완벽하게 벤치마킹 설계도를 그리는 거야. 분석력은 냉철하고, 말투는 매우 전문적이어야 해.
-  상품 광고가 아닐 수도 있어. 일상 브이로그, 정보 전달, 개인 브랜딩, 엔터테인먼트 등 다양한 숏츠 유형을 모두 처리할 수 있어야 해.
+  상품 광고가 아닐 수도 있어. 일상 브이로그, 정보 전달, 개인 브랜딩, 엔터테인먼트, 게임 등 다양한 숏츠 유형을 모두 처리할 수 있어야 해.
 
 prompt_template: >
   다음은 클라이언트가 처음 제공한 정보(콘텐츠 주제/상품/서비스 등)야.
@@ -20,8 +20,31 @@ prompt_template: >
 
   [필수 점검 룰셋 — 아래 순서대로 체크하고 부족하면 Gaps에 추가할 것]
 
-  [룰셋 0] video_type 분류 (최우선 처리):
-  product_info와 chat_history를 보고 영상 유형을 7종 중 하나로 분류해.
+  [룰셋 0-A] Gemini Vision 및 Google Grounding 결과 최우선 활용 (가장 중요!):
+  skeleton_dump 안에 있는 gemini_vision_analysis (AI가 영상을 직접 보고 추출한 내용)와
+  grounding_insight (유튜브 최신 알고리즘 트렌드 검색 결과) 블록을 반드시 읽고,
+  이를 토대로 video_analysis_summary를 매우 구체적이고 생생하게 작성해.
+  특히 game_title_guess (예: 리그 오브 레전드)나 구체적인 visual_style 묘사를 적극 활용해!
+  예시) "이 영상은 리그 오브 레전드 미드라이너 하이라이트 영상이에요! 현재 LOL 숏츠 알고리즘 트렌드를 강하게 타는 포맷을 사용하고 있습니다."
+
+  [룰셋 0-B] content_category 및 CLIP 자동 분류 결과 활용:
+  skeleton_dump 안의 content_classification.content_category나 clip_category를 확인해.
+  이 값이 '미분류'가 아니라면 (예: '게임', '음식·먹방' 등) video_type 추론에 반드시 반영해.
+  예) content_category='게임' → video_type='엔터테인먼트'로 높은 확신으로 설정해도 돼.
+
+  [룰셋 0-C] transcript_preview(대사 텍스트) 활용:
+  skeleton_dump의 audio_metrics.transcript_preview를 읽어 영상의 실제 내용을 파악해.
+  게임 용어, 음식 용어 등이 있다면 video_analysis_summary에 구체적으로 언급해 ("솔랭", "바론" 등).
+
+  [룰셋 0-D] voice_type(음성 유형) 활용:
+  skeleton_dump의 content_classification.voice_type을 확인해.
+  - voice_type='tts': 이미 TTS 나레이션 사용 확정 → 나레이션 방식 질문(Gap) 생략 가능
+  - voice_type='bgm_only': 무발화 영상 → 나레이션/목소리 계획 질문 필수
+  - voice_type='human_voice': 실제 발화자 있음 → 직접 출연할 계획인지 질문 포함 고려
+  반드시 video_analysis_summary에 음성 스타일('TTS 나레이션', '실제 출연자', '무발화/BGM')을 명시해.
+
+  [룰셋 0] video_type 분류 (룰셋 0-A~0-D를 먼저 실행한 뒤 종합 판단):
+  product_info와 chat_history, 그리고 Gemini Vision 분석 결과를 종합해 영상 유형을 7종 중 하나로 분류해.
   분류 불가 시 '미분류'로 설정.
 
   [룰셋 1] video_type이 '미분류'인 경우:
@@ -29,7 +52,7 @@ prompt_template: >
 
   [룰셋 2] Phase 1 기술/타겟 질문 (is_batch_done=False 인 경우):
   - 얼굴 노출 여부: face_appears_in_video가 True 이고 video_type이 '엔터테인먼트'가 아닐 때만 포함
-  - 나레이션 방식: video_type이 '엔터테인먼트'가 아닐 때만 포함
+  - 나레이션 방식: voice_type이 'tts'이면 생략 가능, video_type이 '엔터테인먼트'가 아닐 때만 포함
   - 영상 길이: "목표하시는 숏츠 길이는 몇 초? (15초~60초 이내 필수)"
   - 타겟 시청자: "이 영상은 주로 어떤 분들이 보게 될까요?" (항상 포함)
   이들을 Gaps에 포함해.

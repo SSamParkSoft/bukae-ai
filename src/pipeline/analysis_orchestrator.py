@@ -25,6 +25,8 @@ from src.utils.status_logger import logger, status_logger
 from src.pipeline.storage import upload_to_supabase
 from src.pipeline.analysis_vision_task import run_vision_analysis
 from src.pipeline.analysis_audio_ocr_task import run_audio_ocr_analysis
+from src.engine.vision.content_classifier import classify_content_category
+from src.engine.vision.gemini_vision_analyzer import analyze_video_with_gemini_vision
 
 class NumpyEncoder(json.JSONEncoder):
     """
@@ -63,10 +65,74 @@ def orchestrate_analysis(job_id: str, video_path: str, product_info_text: str = 
         # 2. 동기화 대기 (Barrier / Join)
         # 가장 무거운 OCR/Whisper 연산이 끝날때까지 CPU 기반 주 스레드를 멈춰놓고 대기합니다.
         vision_results, audio_ocr_results = ray.get([vision_future, audio_ocr_future])
-        
+
         # 3. 데이터 융합 및 Skeleton JSON 작성
         logger.info(f"[{job_id}] ✨ 병렬 AI 분석 100% 완료! Skeleton.json 병합 시작...")
-        
+
+        # [3-A] 콘텐츠 카테고리 자동 분류 (STT 키워드 기반)
+        transcript_preview = audio_ocr_results.get("transcript_preview", "")
+        content_classification = classify_content_category(
+            transcript_preview=transcript_preview,
+            ocr_texts=[],
+        )
+        logger.info(
+            f"[{job_id}] 🏷️ 콘텐츠 카테고리 자동 분류: {content_classification['content_category']} "
+            f"(신뢰도: {content_classification['category_confidence']:.2f})"
+        )
+
+        # [3-B] Gemini Vision 심층 분석 + Google Grounding
+        # Ray 워커가 video_path를 삭제하기 전에 Vision 분석을 수행합니다.
+        # Vision/Grounding 실패는 비치명적 오류 — 주 Skeleton 파이프라인은 차단없이 계속 진행합니다.
+        gemini_vision_result: Dict[str, Any] = {}
+        grounding_insight: str = ""
+
+        if os.path.exists(video_path):
+            try:
+                import asyncio
+                from src.agent.llm_client import llm_client as _llm_client
+
+                status_logger.push_log(job_id, "ANALYZING", "🤖 Gemini Vision AI 영상 심층 분석 시작...")
+
+                # orchestrator는 동기 함수이므로 asyncio.run()으로 비동기 코드 실행
+                gemini_vision_result = asyncio.run(
+                    analyze_video_with_gemini_vision(
+                        video_path=video_path,
+                        transcript_preview=transcript_preview,
+                        llm_client=_llm_client,
+                        max_frames=10,
+                    )
+                )
+                logger.info(
+                    f"[{job_id}] 👁️‍🗨️ Gemini Vision 심층 분석 완료 → "
+                    f"콘텐츠: {gemini_vision_result.get('detected_content_type', '미상')}, "
+                    f"게임명: {gemini_vision_result.get('game_title_guess', '없음')}"
+                )
+
+                # Grounding 검색: Vision이 생성한 검색 쿼리가 있을 때만 실행
+                grounding_query = gemini_vision_result.get("grounding_search_query", "")
+                if grounding_query:
+                    logger.info(f"[{job_id}] 🔍 Google Grounding 검색 시작: {grounding_query}")
+                    grounding_insight = asyncio.run(
+                        _llm_client.generate_grounded_content_async(
+                            prompt=(
+                                f"'{grounding_query}' 에 대한 유튜브 숏츠 트렌드를 3줄 이내로 한국어로 요약해줘. "
+                                f"알고리즘 친화도, 주요 트렌드, 주목할 연출 코드 중심으로."
+                            )
+                        )
+                    )
+                    logger.info(
+                        f"[{job_id}] 🔍 Google Grounding 컨텍스트 확보 ({len(grounding_insight)}자)"
+                    )
+
+            except Exception as vision_e:
+                # Vision/Grounding 실패는 비치명적 — 기본 Skeleton으로만 계속 진행
+                logger.warning(
+                    f"[{job_id}] ⚠️ Gemini Vision/Grounding 실패 (건너뜀): {vision_e}. "
+                    "기본 Skeleton으로만 진행합니다."
+                )
+        else:
+            logger.warning(f"[{job_id}] 영상 파일 없음 → Gemini Vision 분석 건너뜀")
+
         skeleton_payload = {
             "job_id": job_id,
             "total_cuts": vision_results.get("total_cuts", 0),
@@ -76,15 +142,47 @@ def orchestrate_analysis(job_id: str, video_path: str, product_info_text: str = 
                 "scenes": vision_results.get("cuts", [])
             },
             "audio_metrics": {
+                # 기존 13대 지표 (변경 없음)
                 "cps_speed": audio_ocr_results.get("cps", 0.0),
                 "silence_ratio": audio_ocr_results.get("silence_ratio", 1.0),
-                "speech_intervals": audio_ocr_results.get("speech_intervals", [])
+                "speech_intervals": audio_ocr_results.get("speech_intervals", []),
+                # [신규] STT 고도화 지표 — Gemini가 영상 소재를 파악하는 핵심 정보
+                "detected_language": audio_ocr_results.get("detected_language", ""),
+                "language_probability": audio_ocr_results.get("language_probability", 0.0),
+                "avg_segment_duration_sec": audio_ocr_results.get("avg_segment_duration_sec", 0.0),
+                "transcript_preview": transcript_preview,
             },
             "nlp_layout_metrics": {
                 "top_ratio": audio_ocr_results.get("text_top_ratio", 0.0),
                 "mid_ratio": audio_ocr_results.get("text_mid_ratio", 0.0),
                 "bottom_ratio": audio_ocr_results.get("text_bottom_ratio", 0.0)
             },
+            # 콘텐츠 자동 분류 블록 (STT 키워드 기반 + CLIP 보강)
+            "content_classification": {
+                "content_category": content_classification.get("content_category", "미분류"),
+                "detected_keywords": content_classification.get("detected_keywords", []),
+                "category_confidence": content_classification.get("category_confidence", 0.0),
+                "voice_type": audio_ocr_results.get("voice_type", "unknown"),
+                "voice_type_confidence": audio_ocr_results.get("voice_type_confidence", 0.0),
+                "voice_type_reason": audio_ocr_results.get("voice_type_reason", ""),
+                # CLIP 분류 결과 (gemini_vision_analyzer 내에서 수행)
+                "clip_category": gemini_vision_result.get("clip_category", "미분류"),
+                "clip_confidence": gemini_vision_result.get("clip_confidence", 0.0),
+            },
+            # [신규] Gemini Vision 심층 분석 블록 — 실제 영상 화면을 AI가 보고 생성한 분석
+            "gemini_vision_analysis": {
+                "detected_content_type": gemini_vision_result.get("detected_content_type", ""),
+                "game_title_guess": gemini_vision_result.get("game_title_guess", ""),
+                "content_description": gemini_vision_result.get("content_description", ""),
+                "visual_style": gemini_vision_result.get("visual_style", ""),
+                "detected_elements": gemini_vision_result.get("detected_elements", []),
+                "audio_style_guess": gemini_vision_result.get("audio_style_guess", ""),
+                "estimated_audience": gemini_vision_result.get("estimated_audience", ""),
+                "benchmark_strength_points": gemini_vision_result.get("benchmark_strength_points", []),
+                "benchmark_weak_points": gemini_vision_result.get("benchmark_weak_points", []),
+            },
+            # [신규] Google Search Grounding 트렌드 인사이트
+            "grounding_insight": grounding_insight,
             "analyzed_at": datetime.utcnow().isoformat() + "Z"
         }
         

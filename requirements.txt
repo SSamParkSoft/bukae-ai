@@ -49,3 +49,15 @@ google-genai>=0.4.0
 langgraph>=0.2.70
 langchain-core>=0.3.36
 langgraph-checkpoint-sqlite>=2.0.0
+
+# ==========================================
+# --- Vision-Language Models (Epic 3 고도화) ---
+# ==========================================
+
+# CLIP (Content Category 정밀 분류용 Vision-Language 멀티모달 모델)
+# openai/clip-vit-base-patch32 가중치를 자동 다운로드하여 GPU 추론
+transformers>=4.40.0
+accelerate>=0.30.0
+
+# 이미지 처리 (프레임 추출 및 BASE64 인코딩)
+pillow>=10.0.0

@@ -54,6 +54,8 @@ def analyze_speech(audio_path: str) -> Dict[str, Any]:
         total_characters = 0
         total_speech_duration = 0.0
         segment_results: List[Dict[str, Any]] = []
+        # 대사 텍스트를 순서대로 이어 붙여 Gemini 분석에 공급할 Preview 구성
+        transcript_parts: List[str] = []
 
         for segment in segments:
             text = segment.text.strip()
@@ -65,6 +67,7 @@ def analyze_speech(audio_path: str) -> Dict[str, Any]:
             
             total_characters += char_count
             total_speech_duration += duration
+            transcript_parts.append(text)
             
             segment_results.append({
                 "start": round(segment.start, 2),
@@ -80,12 +83,33 @@ def analyze_speech(audio_path: str) -> Dict[str, Any]:
         cps = 0.0
         if total_speech_duration > 0:
             cps = round(total_characters / total_speech_duration, 2)
-            
+
+        # [신규] 평균 세그먼트 발화 길이 (TTS 판별 핵심 지표)
+        # TTS 특징: 세그먼트가 짧고 균일함 (인간 목소리는 길고 불규칙)
+        avg_segment_duration_sec = 0.0
+        if segment_results:
+            durations = [s["end"] - s["start"] for s in segment_results]
+            avg_segment_duration_sec = round(sum(durations) / len(durations), 3)
+
+        # [신규] 대사 미리보기 (Gemini 콘텐츠 카테고리 추론용)
+        # 게임 용어, 음식 용어 등이 담겨있어 LLM이 영상 소재를 추론할 수 있게 됨.
+        # 최대 500자로 절삭하여 토큰 낭비 방지.
+        full_transcript = " ".join(transcript_parts)
+        transcript_preview = full_transcript[:500] if len(full_transcript) > 500 else full_transcript
+        
+        logger.info(f"[STTAnalyzer] 대사 미리보기 생성 완료 ({len(full_transcript)}자 -> {len(transcript_preview)}자 절삭)")
+        
         return {
+            # 기존 필드 (변경 없음)
             "segments": segment_results,
             "total_characters": total_characters,
             "total_speech_duration": round(total_speech_duration, 2),
-            "cps": cps
+            "cps": cps,
+            # 신규 필드 (하위 호환: orchestrator에서 .get()으로 취득)
+            "transcript_preview": transcript_preview,
+            "detected_language": info.language,
+            "language_probability": round(info.language_probability, 4),
+            "avg_segment_duration_sec": avg_segment_duration_sec,
         }
 
     except Exception as e:
