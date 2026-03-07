@@ -60,7 +60,6 @@ def _handle_gallery_dl(url: str, output_path: str, platform: str) -> None:
     # 파일명은 UUID 기반으로 하되, 확장자는 gallery-dl 문법인 {extension} 사용
     cmd = [
         "gallery-dl",
-        "--clear-cache",                    # 혹시 모를 캐시 문제 방지
         "--no-part",                        # 임시(.part) 파일 생성 금지
         "-d", output_dir,                   # root 출력 디렉터리
         "-o", f"filename={base_name}.{{extension}}",  # 파일명 (중괄호 이스케이프)
