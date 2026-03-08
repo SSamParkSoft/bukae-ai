@@ -104,7 +104,7 @@ async def interview_gap_node(state: AgentState) -> AgentState:
     logger.info(f"[{job_id}] 💬 [Interviewer Node] [{interview_mode}] 생성된 질문: {question_text}")
 
     # SSE Push
-    status_logger.push_log(job_id=job_id, stage="INTERVIEW_PENDING", message=f"💬 BUKAE agent의 질문: {question_text}")
+    status_logger.push_log(job_id=job_id, stage="INTERVIEW_PENDING", message=question_text)
     logger.info(f"[{job_id}] ⏸️ [Interviewer Node] 유저 답변 대기 (interrupt_after).")
 
     new_chat_history = list(chat_history)

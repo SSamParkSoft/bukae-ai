@@ -74,8 +74,10 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
                     "### 📝 핵심 요약\n(영상의 타겟과 목적, 전체적인 주제에 대해 gemini_vision_analysis의 core_summary를 기반으로 요약)\n\n"
                     "### ⏱️ 첫 3초 시선 강탈 전략 (Hook)\n(hook_strategy 내용 묘사)\n\n"
                     "### 📖 스토리 전개 구성 (Plot)\n(story_structure 내용 묘사)\n\n"
-                    "### ✂️ 편집 및 시각적 연출 (Editing)\n(video_type, visual_style, 컷 속도, 자막 배치, detected_elements 등 시각 요소 상세 분석)\n\n"
-                    "### 🎯 핵심 타겟층 및 바이럴 포인트\n(estimated_audience, viral_elements, 영상 트렌드(grounding_insight)를 종합하여 왜 이 영상이 알고리즘에서 흥행했는지 분석)"
+                    "### ✂️ 편집 및 연출 포인트 (Editing)\n(video_type, visual_style, 컷 속도, 자막 배치, detected_elements 등 시각 요소 분석.\n*주의*: 나레이션 방식을 묘사할 때는 Vision의 추측값이 아니라 반드시 content_classification.voice_type 값을 최우선으로 신뢰해. human_voice라면 '유튜버의 실제 목소리를 활용한 나레이션'이라고 묘사해)\n\n"
+                    "### 🎯 핵심 타겟층 및 바이럴 포인트\n(estimated_audience, viral_elements, 영상 트렌드(grounding_insight)를 종합하여 왜 이 영상이 알고리즘에서 흥행했는지 분석)\n\n"
+                    "🚨[중요 제약사항]🚨\n"
+                    "- 텍스트를 강조할 때 마크다운 볼드체 기호(**)를 절대 사용하지 마. 글씨가 굵게 나오는 것을 금지해."
                 )
             },
             "missing_gaps": {
