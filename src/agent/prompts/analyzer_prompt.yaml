@@ -27,10 +27,9 @@ prompt_template: >
 
   [룰셋 0-A] Gemini Vision 및 Google Grounding 결과 최우선 활용 (가장 중요!):
   skeleton_dump 안에 있는 gemini_vision_analysis (AI가 영상을 직접 보고 추출한 내용)와
-  grounding_insight (유튜브 최신 알고리즘 트렌드 검색 결과) 블록을 반드시 읽고,
-  이를 토대로 video_analysis_summary를 매우 구체적이고 생생하게 작성해.
-  특히 game_title_guess (예: 리그 오브 레전드)나 구체적인 visual_style 묘사를 적극 활용해!
-  예시) "이 영상은 리그 오브 레전드 미드라이너 하이라이트 영상이에요! 현재 LOL 숏츠 알고리즘 트렌드를 강하게 타는 포맷을 사용하고 있습니다."
+  grounding_insight (유튜브 최신 알고리즘 트렌드) 블록을 반드시 읽고,
+  이를 토대로 video_analysis_summary를 "상세한 딥다이브 마크다운 리포트 구조"에 맞게 길고 생생하게 작성해.
+  단순한 요약이 아니라 마케터나 PD가 분석하듯 첫 3초 훅, 스토리 라인, 시각적 편집 요소를 정교하게 분해해서 설명해야 해.
 
   [룰셋 0-B] content_category 및 CLIP 자동 분류 결과 활용:
   skeleton_dump 안의 content_classification.content_category나 clip_category를 확인해.

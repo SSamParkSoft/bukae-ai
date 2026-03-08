@@ -134,53 +134,60 @@ class GeminiClient:
             "properties": {
                 "detected_content_type": {
                     "type": "string",
-                    "description": "영상의 콘텐츠 유형 (예: 게임 플레이, 먹방, 운동 루틴, 여행 브이로그)"
+                    "description": "영상의 콘텐츠 유형 (예: 게임 플레이, 먹방, 운동 루틴, 여행 브이로그, 상품 홍보)"
                 },
                 "game_title_guess": {
                     "type": "string",
                     "description": "영상이 게임 관련이면 게임 제목 추정 (예: 리그 오브 레전드, 배틀그라운드). 아니면 빈 문자열."
                 },
-                "content_description": {
+                "core_summary": {
                     "type": "string",
-                    "description": "영상 내용 2~3문장 구체적 묘사. 화면에 보이는 요소, 등장인물 행동, 분위기 포함."
+                    "description": "영상의 전체 흐름과 주제를 2~3문장으로 명확히 요약 (예: 30대 남성을 타겟으로 한 유머러스한 비타민 홍보 영상)"
+                },
+                "hook_strategy": {
+                    "type": "string",
+                    "description": "첫 3초 훅(Hook) 전략 상세 분석: 텍스트, 시각적 요소, 특정 타겟 호명 등 첫 시선을 어떻게 끌었는지 묘사"
+                },
+                "story_structure": {
+                    "type": "string",
+                    "description": "스토리/플롯 구성 단계 분해 (Hook -> Problem -> Resolve -> CTA 형태 등)"
+                },
+                "viral_elements": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "시청자의 공감/공유를 이끌어낸 핵심 바이럴 요소 (예: 보편적 문제점 나열, 타겟 콕 집어 명시 등)"
+                },
+                "editing_points": {
+                    "type": "string",
+                    "description": "자막 스타일, 컷 전환 속도, UI 배치, 시각 효과 등 구체적인 영상 편집 및 연출 포인트"
                 },
                 "visual_style": {
                     "type": "string",
-                    "description": "영상 촬영/편집 스타일 묘사 (예: 게임 화면 + 우측 하단 웹캠, 핸드헬드 야외 촬영)"
+                    "description": "전반적인 화면 촬영/분위기 묘사"
                 },
                 "detected_elements": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "화면에서 감지된 주요 UI/오브젝트 요소들 리스트 (예: 미니맵, 킬 알림, 자막 텍스트)"
+                    "description": "화면에서 감지된 주요 오브젝트/텍스트 리스트"
                 },
                 "audio_style_guess": {
                     "type": "string",
-                    "description": "대사 스타일 추정 (예: TTS 합성음 나레이션, 실제 발화자 목소리, BGM 전용 무발화)"
+                    "description": "대사음성/효과음 스타일 추정"
                 },
                 "estimated_audience": {
                     "type": "string",
-                    "description": "예상 타겟 시청자층 (예: 16~30세 게임 팬, 2030 다이어트 관심층)"
-                },
-                "benchmark_strength_points": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "이 영상이 숏츠에서 잘 통할 것으로 보이는 강점 포인트 2~3개"
-                },
-                "benchmark_weak_points": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "벤치마킹 시 개선하거나 주의해야 할 약점 포인트 1~2개"
+                    "description": "정확하고 구체화된 예상 타겟 시청자층 묘사 (예: 30대 직장인 남성)"
                 },
                 "grounding_search_query": {
                     "type": "string",
-                    "description": "이 영상과 관련한 트렌드 파악을 위해 Google 검색에 적합한 영어 쿼리 (예: League of Legends Shorts viral TTS commentary 2025)"
+                    "description": "이 영상 포맷/트렌드와 관련된 구글 알파벳 검색 쿼리 (알고리즘 연계 파악용)"
                 }
             },
             "required": [
-                "detected_content_type", "game_title_guess", "content_description",
-                "visual_style", "detected_elements", "audio_style_guess",
-                "estimated_audience", "benchmark_strength_points",
-                "benchmark_weak_points", "grounding_search_query"
+                "detected_content_type", "game_title_guess", "core_summary",
+                "hook_strategy", "story_structure", "viral_elements",
+                "editing_points", "visual_style", "detected_elements",
+                "audio_style_guess", "estimated_audience", "grounding_search_query"
             ]
         }
 
@@ -195,9 +202,9 @@ class GeminiClient:
         )
 
         instruction_text = (
-            "위의 영상 프레임들과 대사 텍스트를 보고 아래 항목을 분석해줘. "
-            "게임 영상이라면 게임 제목을 최대한 특정하고, 화면 UI 요소들을 상세히 설명해. "
-            "숏츠로서의 강점과 약점도 전문 PD 시각으로 냉철하게 평가해."
+            "위의 영상 프레임들과 대사 텍스트를 보고 아래 항목을 숏츠 기획자(PD) 시점에서 아주 상세하게 딥다이브 분석해줘. "
+            "단순 요약이 아니라, 첫 3초 훅(Hook) 기법, 장면 전개(스토리 라인), 시각적 편집/자막 스타일, "
+            "타겟층의 공감을 이끌어낸 핵심 바이럴 요소들을 아주 정교하게 분해해서 설명해."
         )
 
         # 이미지 파트 구성 (google.genai의 Part 타입 사용)

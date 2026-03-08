@@ -173,13 +173,15 @@ def orchestrate_analysis(job_id: str, video_path: str, product_info_text: str = 
             "gemini_vision_analysis": {
                 "detected_content_type": gemini_vision_result.get("detected_content_type", ""),
                 "game_title_guess": gemini_vision_result.get("game_title_guess", ""),
-                "content_description": gemini_vision_result.get("content_description", ""),
+                "core_summary": gemini_vision_result.get("core_summary", ""),
+                "hook_strategy": gemini_vision_result.get("hook_strategy", ""),
+                "story_structure": gemini_vision_result.get("story_structure", ""),
+                "viral_elements": gemini_vision_result.get("viral_elements", []),
+                "editing_points": gemini_vision_result.get("editing_points", ""),
                 "visual_style": gemini_vision_result.get("visual_style", ""),
                 "detected_elements": gemini_vision_result.get("detected_elements", []),
                 "audio_style_guess": gemini_vision_result.get("audio_style_guess", ""),
                 "estimated_audience": gemini_vision_result.get("estimated_audience", ""),
-                "benchmark_strength_points": gemini_vision_result.get("benchmark_strength_points", []),
-                "benchmark_weak_points": gemini_vision_result.get("benchmark_weak_points", []),
             },
             # [신규] Google Search Grounding 트렌드 인사이트
             "grounding_insight": grounding_insight,

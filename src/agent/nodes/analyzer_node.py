@@ -69,16 +69,13 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
             "video_analysis_summary": {
                 "type": "string",
                 "description": (
-                    "벤치마킹 영상의 특성을 유저에게 친근하게 안내하는 요약문. "
-                    "단순 지표 나열이 아니라 영상의 실제 내용(컨텍스트)을 구체적으로 묘사해야 해. 3~4문장 분량.\n"
-                    "1. 콘텐츠 정체: gemini_vision_analysis.game_title_guess 또는 detected_content_type 활용.\n"
-                    "2. 시각적 특징: visual_style 및 detected_elements를 적극 언급.\n"
-                    "3. 음성 및 텍스트: audio_style_guess(음성 스타일)와 transcript_preview(등장 단어) 언급.\n"
-                    "4. 알고리즘 트렌드: grounding_insight의 유튜브 최신 트렌드/반응 코드를 결론부에 자연스럽게 덧붙여줘.\n"
-                    "예시: '이 영상은 리그 오브 레전드 솔로랭크 하이라이트 숏츠예요! 🎮 "
-                    "화면 좌하단에 웹캠 리액션이 있고, 미니맵 등 UI가 잘 보이는 편집 방식을 썼네요. "
-                    "TTS 나레이션과 함께 \"솔랭\", \"바론\" 같은 은어를 써서 몰입감을 주고 있습니다. "
-                    "최근 이러한 롤 클립형 숏츠는 빠른 템포와 하단 안전영역 자막 배치가 알고리즘에서 유리하게 작용하고 있어요!'"
+                    "벤치마킹 영상의 특성을 유저에게 친근하면서도 프로페셔널 마케터 수준으로 깊이 있게 안내하는 매우 상세한 딥다이브 리포트 마크다운 텍스트.\n"
+                    "아래 구조(마크다운 헤딩)를 반드시 지켜서 작성해줘:\n\n"
+                    "### 📝 핵심 요약\n(영상의 타겟과 목적, 전체적인 주제에 대해 gemini_vision_analysis의 core_summary를 기반으로 요약)\n\n"
+                    "### ⏱️ 첫 3초 시선 강탈 전략 (Hook)\n(hook_strategy 내용 묘사)\n\n"
+                    "### 📖 스토리 전개 구성 (Plot)\n(story_structure 내용 묘사)\n\n"
+                    "### ✂️ 편집 및 시각적 연출 (Editing)\n(video_type, visual_style, 컷 속도, 자막 배치, detected_elements 등 시각 요소 상세 분석)\n\n"
+                    "### 🎯 핵심 타겟층 및 바이럴 포인트\n(estimated_audience, viral_elements, 영상 트렌드(grounding_insight)를 종합하여 왜 이 영상이 알고리즘에서 흥행했는지 분석)"
                 )
             },
             "missing_gaps": {
