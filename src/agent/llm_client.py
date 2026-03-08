@@ -21,7 +21,7 @@ from src.utils.settings import settings
 from src.utils.status_logger import logger
 
 class GeminiClient:
-    def __init__(self, model_name: str = "gemini-2.5-flash-lite"):
+    def __init__(self, model_name: str = "gemini-2.5-flash"):
         """
         :param model_name: 기본 추천은 빠르고 저렴하며 1M 토큰을 지원하는 'gemini-2.5-flash'
         """
