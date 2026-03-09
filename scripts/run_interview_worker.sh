@@ -14,7 +14,8 @@ elif [ -f "/opt/conda/etc/profile.d/conda.sh" ]; then
 fi
 
 eval "$(conda shell.bash hook)"
-conda activate "${CONDA_ENV_NAME:-bukae_ai}"
+TARGET_ENV="${CONDA_ENV_NAME:-${CONDA_DEFAULT_ENV:-bukae-ai}}"
+conda activate "$TARGET_ENV"
 
-echo "[interview-worker] env=${CONDA_ENV_NAME:-bukae_ai}"
+echo "[interview-worker] env=$TARGET_ENV"
 exec python -m src.worker.interview_consumer
