@@ -64,7 +64,7 @@ def run_vision_analysis(job_id: str, video_path: str) -> Dict[str, Any]:
     return execute_vision_analysis(job_id, video_path)
 
 
-@ray.remote(num_gpus=1, max_retries=1)
+@ray.remote(num_gpus=1, max_restarts=1, max_task_retries=1)
 class VisionAnalysisActor:
     def __init__(self):
         preload_yolo_model()

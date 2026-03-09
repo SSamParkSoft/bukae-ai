@@ -106,7 +106,7 @@ def run_audio_ocr_analysis(job_id: str, video_path: str) -> Dict[str, Any]:
     return execute_audio_ocr_analysis(job_id, video_path)
 
 
-@ray.remote(num_gpus=1, max_retries=1)
+@ray.remote(num_gpus=1, max_restarts=1, max_task_retries=1)
 class AudioOcrAnalysisActor:
     def __init__(self):
         preload_whisper_model()

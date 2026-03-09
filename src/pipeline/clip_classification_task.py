@@ -19,7 +19,7 @@ def run_clip_classification(job_id: str, video_path: str, max_frames: int):
     return execute_clip_classification(job_id, video_path, max_frames)
 
 
-@ray.remote(num_gpus=1, max_retries=1)
+@ray.remote(num_gpus=1, max_restarts=1, max_task_retries=1)
 class ClipClassificationActor:
     def __init__(self):
         preload_clip_model()
