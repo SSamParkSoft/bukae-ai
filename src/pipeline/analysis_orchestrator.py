@@ -17,7 +17,7 @@ import uuid
 import tempfile
 import requests
 import numpy as np
-from datetime import datetime, UTC
+from datetime import datetime, timezone
 from typing import Dict, Any
 
 from src.utils.settings import settings
@@ -291,7 +291,7 @@ def orchestrate_analysis(job_id: str, video_path: str, product_info_text: str = 
             },
             # [신규] Google Search Grounding 트렌드 인사이트
             "grounding_insight": grounding_insight,
-            "analyzed_at": datetime.now(UTC).isoformat().replace("+00:00", "Z")
+            "analyzed_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         }
         
         # Numpy 타입들이 포함된 skeleton_payload를 순수 파이썬 dict로 세척 (Sanitization for SQLiteSaver)
