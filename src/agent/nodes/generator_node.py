@@ -14,7 +14,15 @@ import json
 import numpy as np
 from src.utils.status_logger import logger, status_logger
 from src.agent.graph_state import AgentState
+from src.agent.interview_slots import create_trace_entry, summarize_filled_slots
 from src.agent.llm_client import llm_client
+from src.pipeline.analysis_quality import infer_face_presence
+from src.utils.artifact_validation import (
+    ArtifactValidationError,
+    build_generation_strategy_context,
+    build_generation_validation_context,
+    validate_generated_outputs,
+)
 
 class NumpyEncoder(json.JSONEncoder):
     """Numpy 타입 직렬화 지원을 위한 커스텀 인코더"""
@@ -53,8 +61,11 @@ async def generate_guide_node(state: AgentState) -> AgentState:
     # 없으면 person_ratio로 재계산 (안전 방어 로직)
     face_appears_in_video = state.get("face_appears_in_video")
     if face_appears_in_video is None:
-        face_appears_in_video = person_ratio > 0.0
-        logger.warning(f"[{job_id}] 🎬 [Generator Node] face_appears_in_video State 없음. person_ratio({person_ratio:.3f})로 재계산: {face_appears_in_video}")
+        face_appears_in_video, _ = infer_face_presence(vision_metrics)
+        logger.warning(
+            f"[{job_id}] 🎬 [Generator Node] face_appears_in_video State 없음. "
+            f"vision_metrics 기반으로 재계산: {face_appears_in_video}"
+        )
 
     # video_type 읽기 (7종 분류 결과, 없으면 '미분류')
     video_type = state.get("video_type", "미분류")
@@ -81,16 +92,48 @@ async def generate_guide_node(state: AgentState) -> AgentState:
     # 2. 프롬프트 데이터 직렬화
     product_dump = json.dumps(state.get("product_info", {}), ensure_ascii=False, cls=NumpyEncoder)
     chat_dump = json.dumps(state.get("chat_history", []), ensure_ascii=False, cls=NumpyEncoder)
-    skeleton_dump_full = json.dumps(skeleton_data, ensure_ascii=False, cls=NumpyEncoder)
+    skeleton_prompt_payload = _build_generator_prompt_payload(skeleton_data)
+    skeleton_dump_full = json.dumps(skeleton_prompt_payload, ensure_ascii=False, cls=NumpyEncoder)
+    filled_slots_dump = summarize_filled_slots(state.get("filled_slots", {}))
+    benchmark_evidence_text = json.dumps(
+        {
+            "benchmark_profile": skeleton_data.get("benchmark_profile", {}),
+            "analysis_evidence_summary": state.get("analysis_evidence_summary", {}),
+            "scene_pacing_metrics": skeleton_data.get("scene_pacing_metrics", {}),
+            "sequence_pattern_metrics": skeleton_data.get("sequence_pattern_metrics", {}),
+            "hook_signal_metrics": skeleton_data.get("hook_signal_metrics", {}),
+            "windowed_hook_metrics": skeleton_data.get("windowed_hook_metrics", {}),
+            "text_rhythm_metrics": skeleton_data.get("text_rhythm_metrics", {}),
+            "voice_style_metrics": skeleton_data.get("voice_style_metrics", {}),
+            "content_classification": skeleton_data.get("content_classification", {}),
+            "face_presence": skeleton_data.get("face_presence", {}),
+        },
+        ensure_ascii=False,
+        cls=NumpyEncoder,
+    )
+    generation_strategy_context = build_generation_strategy_context(
+        video_type=video_type,
+        benchmark_profile=skeleton_data.get("benchmark_profile", {}),
+        analysis_evidence_summary=state.get("analysis_evidence_summary", {}),
+        filled_slots=state.get("filled_slots", {}),
+    )
+    generation_strategy_dump = json.dumps(
+        generation_strategy_context,
+        ensure_ascii=False,
+        cls=NumpyEncoder,
+    )
 
     # 3. 시스템 프롬프트 및 안내문 템플릿 로딩
     prompt_data = llm_client.load_prompt("generator_prompt")
     system_instruction = prompt_data.get("system_instruction", "")
     prompt = prompt_data.get("prompt_template", "").format(
         benchmark_stats_text=benchmark_stats_text,
+        benchmark_evidence_text=benchmark_evidence_text,
+        generation_strategy_dump=generation_strategy_dump,
         skeleton_dump=skeleton_dump_full,
         product_dump=product_dump,
         chat_dump=chat_dump,
+        filled_slots_dump=filled_slots_dump,
         face_instruction=face_instruction_text,
         video_type=video_type
     )
@@ -206,28 +249,34 @@ async def generate_guide_node(state: AgentState) -> AgentState:
     }
 
     try:
-        response_data = await llm_client.generate_json_structured_async(
+        validation_context = build_generation_validation_context(
+            total_cuts=total_cuts,
+            cps=cps,
+            silence_ratio=silence_ratio,
+            face_appears_in_video=face_appears_in_video,
+            video_type=video_type,
+        )
+        filming_guide, script = await _generate_with_validation_retry(
             system_instruction=system_instruction,
             prompt=prompt,
-            schema=schema
+            schema=schema,
+            validation_context=validation_context,
+            job_id=job_id,
         )
 
-        filming_guide = response_data.get("filming_guide", {})
-        script = response_data.get("script_markdown", "")
-
-        # [숏츠 강제] target_duration_sec을 15~60초로 클램핑
-        # LLM이 범위를 벗어난 값을 반환해도 강제 보정하여 숏츠 전용 서비스 정책을 코드레벨에서 보장
-        meta = filming_guide.get("meta", {})
-        raw_duration = meta.get("target_duration_sec", 30)
-        clamped_duration = min(60, max(15, float(raw_duration)))
-        if clamped_duration != raw_duration:
-            logger.warning(f"[{job_id}] 🎬 [Generator Node] target_duration_sec 클램핑: {raw_duration}초 → {clamped_duration}초 (15~60초 강제)")
-        filming_guide.setdefault("meta", {})["target_duration_sec"] = clamped_duration
-
+        clamped_duration = float(filming_guide.get("meta", {}).get("target_duration_sec", 30))
         logger.info(f"[{job_id}] 🎬 [Generator Node] 최종 문서 생성 성공! 씬 수: {len(filming_guide.get('scenes', []))}, 목표시간: {clamped_duration}초, video_type: {video_type}")
         return {
             "final_filming_guide": filming_guide,
-            "final_script": script
+            "final_script": script,
+            "trace_log": [
+                create_trace_entry(
+                    "GENERATOR_OUTPUT",
+                    scene_count=len(filming_guide.get("scenes", [])),
+                    filled_slots=dict(state.get("filled_slots", {})),
+                    evidence_headline=(state.get("analysis_evidence_summary") or {}).get("headline"),
+                )
+            ],
         }
 
     except Exception as e:
@@ -238,3 +287,82 @@ async def generate_guide_node(state: AgentState) -> AgentState:
             "final_filming_guide": {"error": "Failed to generate guide"},
             "final_script": "생성 중 오류가 발생했습니다."
         }
+
+
+def _build_generator_prompt_payload(skeleton_data: dict) -> dict:
+    return {
+        "total_cuts": skeleton_data.get("total_cuts"),
+        "vision_metrics": {
+            "person_ratio": (skeleton_data.get("vision_metrics") or {}).get("person_ratio"),
+            "product_ratio": (skeleton_data.get("vision_metrics") or {}).get("product_ratio"),
+        },
+        "audio_metrics": {
+            "cps_speed": (skeleton_data.get("audio_metrics") or {}).get("cps_speed"),
+            "silence_ratio": (skeleton_data.get("audio_metrics") or {}).get("silence_ratio"),
+            "transcript_preview": (skeleton_data.get("audio_metrics") or {}).get("transcript_preview"),
+        },
+        "content_classification": skeleton_data.get("content_classification", {}),
+        "benchmark_profile": skeleton_data.get("benchmark_profile", {}),
+        "gemini_vision_analysis": skeleton_data.get("gemini_vision_analysis", {}),
+        "grounding_insight": skeleton_data.get("grounding_insight", ""),
+        "scene_pacing_metrics": skeleton_data.get("scene_pacing_metrics", {}),
+        "sequence_pattern_metrics": skeleton_data.get("sequence_pattern_metrics", {}),
+        "text_rhythm_metrics": skeleton_data.get("text_rhythm_metrics", {}),
+        "voice_style_metrics": skeleton_data.get("voice_style_metrics", {}),
+        "windowed_hook_metrics": skeleton_data.get("windowed_hook_metrics", {}),
+        "face_presence": skeleton_data.get("face_presence", {}),
+    }
+
+
+async def _generate_with_validation_retry(
+    *,
+    system_instruction: str,
+    prompt: str,
+    schema: dict,
+    validation_context: dict,
+    job_id: str,
+) -> tuple[dict, str]:
+    active_prompt = prompt
+    last_error: Exception | None = None
+
+    for attempt in range(2):
+        response_data = await llm_client.generate_json_structured_async(
+            system_instruction=system_instruction,
+            prompt=active_prompt,
+            schema=schema,
+        )
+        filming_guide = response_data.get("filming_guide", {})
+        script = response_data.get("script_markdown", "")
+        _clamp_target_duration(job_id, filming_guide)
+
+        try:
+            validate_generated_outputs(filming_guide, script, validation_context)
+            return filming_guide, script
+        except ArtifactValidationError as exc:
+            last_error = exc
+            if attempt == 1:
+                raise
+            logger.warning(f"[{job_id}] 🎬 [Generator Node] validation 실패로 1회 재시도합니다: {exc}")
+            active_prompt = prompt + _build_retry_prompt_suffix(str(exc))
+
+    raise last_error or ArtifactValidationError("generator validation retry failed")
+
+
+def _clamp_target_duration(job_id: str, filming_guide: dict) -> None:
+    meta = filming_guide.get("meta", {})
+    raw_duration = meta.get("target_duration_sec", 30)
+    clamped_duration = min(60, max(15, float(raw_duration)))
+    if clamped_duration != raw_duration:
+        logger.warning(f"[{job_id}] 🎬 [Generator Node] target_duration_sec 클램핑: {raw_duration}초 → {clamped_duration}초 (15~60초 강제)")
+    filming_guide.setdefault("meta", {})["target_duration_sec"] = clamped_duration
+
+
+def _build_retry_prompt_suffix(validation_error: str) -> str:
+    return (
+        "\n\n[직전 결과물 보정 지시 - 반드시 반영]\n"
+        f"- 직전 결과물 validation 실패 사유: {validation_error}\n"
+        "- 이전 응답을 그대로 반복하지 말고, 실패 원인을 직접 수정한 새 결과만 반환하세요.\n"
+        "- face-free 조건이면 subject/camera_guide 어디에도 얼굴, 인물, 사람, 표정이 들어가면 안 됩니다.\n"
+        "- script_markdown의 scene row 수는 scenes 개수와 거의 맞아야 합니다.\n"
+        "- 씬 번호는 1부터 연속이어야 하고, 전체 duration 합은 target_duration_sec과 크게 어긋나면 안 됩니다.\n"
+    )

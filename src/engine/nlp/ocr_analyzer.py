@@ -16,6 +16,7 @@ NLP Engine: OCR Analyzer (EasyOCR)
 import os
 import cv2
 import time
+import re
 from typing import Dict, Any, List
 
 import easyocr
@@ -31,6 +32,11 @@ def _get_ocr_reader() -> easyocr.Reader:
         # 최초 실행 시 모델 가중치가 다운로드됨.
         _ocr_reader = easyocr.Reader(['ko', 'en'], gpu=True)
     return _ocr_reader
+
+
+def _normalize_detected_text(text: str) -> str:
+    normalized = re.sub(r"\s+", " ", text).strip()
+    return normalized
 
 def analyze_text_layout(video_path: str, sample_fps: float = 1.0) -> Dict[str, Any]:
     """
@@ -75,6 +81,8 @@ def analyze_text_layout(video_path: str, sample_fps: float = 1.0) -> Dict[str, A
     
     # 영역별 나타난 문자 바운딩 박스 개수 누적
     top_hit, mid_hit, bottom_hit = 0, 0, 0
+    detected_texts: List[str] = []
+    seen_texts = set()
 
     try:
         while True:
@@ -94,6 +102,11 @@ def analyze_text_layout(video_path: str, sample_fps: float = 1.0) -> Dict[str, A
                     # 텍스트가 극단적으로 작거나 신뢰도가 너무 낮으면 노이즈로 간주하고 무시 (confidence threshold)
                     if conf < 0.4:
                         continue
+
+                    normalized_text = _normalize_detected_text(text)
+                    if normalized_text and normalized_text not in seen_texts:
+                        seen_texts.add(normalized_text)
+                        detected_texts.append(normalized_text)
                         
                     # 바운딩 박스의 Y축 중앙점(Center Y) 도출
                     top_left_y = bbox[0][1]
@@ -125,7 +138,9 @@ def analyze_text_layout(video_path: str, sample_fps: float = 1.0) -> Dict[str, A
             "top_text_ratio": 0.0,
             "mid_text_ratio": 0.0,
             "bottom_text_ratio": 0.0,
-            "total_detected_texts": 0
+            "total_detected_texts": 0,
+            "detected_texts": [],
+            "unique_detected_text_count": 0,
         }
         
     top_ratio = round(top_hit / total_hits, 4)
@@ -140,5 +155,7 @@ def analyze_text_layout(video_path: str, sample_fps: float = 1.0) -> Dict[str, A
         "top_text_ratio": top_ratio,
         "mid_text_ratio": mid_ratio,
         "bottom_text_ratio": bottom_ratio,
-        "total_detected_texts": total_hits
+        "total_detected_texts": total_hits,
+        "detected_texts": detected_texts[:30],
+        "unique_detected_text_count": len(detected_texts),
     }

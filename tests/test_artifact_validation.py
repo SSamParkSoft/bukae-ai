@@ -1,0 +1,240 @@
+import os
+import tempfile
+import unittest
+
+from src.utils.artifact_validation import (
+    ArtifactValidationError,
+    build_generation_strategy_context,
+    build_generation_validation_context,
+    validate_final_artifacts,
+    validate_generated_outputs,
+)
+from src.utils.storage_paths import build_artifact_storage_key, build_source_video_storage_key
+
+
+class ArtifactValidationTest(unittest.TestCase):
+    def test_validate_generated_outputs_accepts_non_empty_values(self):
+        validate_generated_outputs(
+            {
+                "meta": {"target_duration_sec": 30},
+                "production_specs": {
+                    "target_cps": 5.0,
+                    "target_silence_ratio": 0.2,
+                    "recommended_cut_count": 3,
+                },
+                "camera_guide": {"face_instruction": "절대 얼굴 등장 금지"},
+                "differentiation": {"cta": "지금 링크 클릭", "core_message": "핵심 메시지"},
+                "scenes": [
+                    {"scene_number": 1, "duration_sec": 10, "subject": "제품", "camera_action": "고정", "director_note": "핵심 장점 강조"},
+                    {"scene_number": 2, "duration_sec": 10, "subject": "손", "camera_action": "줌인", "director_note": "사용 장면 강조"},
+                    {"scene_number": 3, "duration_sec": 10, "subject": "텍스트", "camera_action": "슬라이드", "director_note": "CTA 강조"},
+                ],
+            },
+            "| 타임라인 |\n| :--- |\n| 00:00~00:10 | 제품 클로즈업 | 첫 줄 | 지시 1 |\n| 00:10~00:20 | 손 사용 장면 | 둘째 줄 | 지시 2 |\n| 00:20~00:30 | CTA 자막 | 셋째 줄 | 지시 3 |",
+            build_generation_validation_context(
+                total_cuts=3,
+                cps=5.0,
+                silence_ratio=0.2,
+                face_appears_in_video=False,
+                video_type="상품홍보",
+            ),
+        )
+
+    def test_validate_generated_outputs_rejects_empty_guide(self):
+        with self.assertRaises(ArtifactValidationError):
+            validate_generated_outputs({}, "# script")
+
+    def test_validate_generated_outputs_rejects_blank_script(self):
+        with self.assertRaises(ArtifactValidationError):
+            validate_generated_outputs({"scenes": [{"id": 1}]}, "   ")
+
+    def test_validate_generated_outputs_rejects_face_subject_when_face_free(self):
+        with self.assertRaises(ArtifactValidationError):
+            validate_generated_outputs(
+                {
+                    "meta": {"target_duration_sec": 30},
+                    "production_specs": {
+                        "target_cps": 5.0,
+                        "target_silence_ratio": 0.2,
+                    "recommended_cut_count": 1,
+                },
+                "camera_guide": {"face_instruction": "얼굴 위주로 잡아주세요"},
+                "differentiation": {"cta": "구매", "core_message": "핵심"},
+                "scenes": [{"scene_number": 1, "duration_sec": 30, "subject": "얼굴 클로즈업", "camera_action": "고정", "director_note": "표정 강조"}],
+            },
+            "| 타임라인 |\n| :--- |\n| row |",
+            build_generation_validation_context(
+                total_cuts=1,
+                    cps=5.0,
+                    silence_ratio=0.2,
+                    face_appears_in_video=False,
+                    video_type="상품홍보",
+                ),
+            )
+
+    def test_validate_generated_outputs_rejects_missing_cta_for_product_promo(self):
+        with self.assertRaises(ArtifactValidationError):
+            validate_generated_outputs(
+                {
+                    "meta": {"target_duration_sec": 30},
+                    "production_specs": {
+                        "target_cps": 5.0,
+                        "target_silence_ratio": 0.2,
+                    "recommended_cut_count": 1,
+                },
+                "camera_guide": {"face_instruction": "절대 얼굴 등장 금지"},
+                "differentiation": {"cta": "", "core_message": "좋아요"},
+                "scenes": [{"scene_number": 1, "duration_sec": 30, "subject": "제품 클로즈업", "camera_action": "고정", "director_note": "제품 강조"}],
+            },
+            "| 타임라인 |\n| :--- |\n| row |",
+            build_generation_validation_context(
+                total_cuts=1,
+                    cps=5.0,
+                    silence_ratio=0.2,
+                    face_appears_in_video=False,
+                    video_type="상품홍보",
+                ),
+            )
+
+    def test_validate_generated_outputs_rejects_duration_sum_mismatch(self):
+        with self.assertRaises(ArtifactValidationError):
+            validate_generated_outputs(
+                {
+                    "meta": {"target_duration_sec": 30},
+                    "production_specs": {
+                        "target_cps": 5.0,
+                        "target_silence_ratio": 0.2,
+                        "recommended_cut_count": 2,
+                    },
+                    "camera_guide": {"face_instruction": "절대 얼굴 등장 금지"},
+                    "differentiation": {"cta": "지금 구매", "core_message": "핵심"},
+                    "scenes": [
+                        {"scene_number": 1, "duration_sec": 5, "subject": "제품", "camera_action": "고정", "director_note": "장점"},
+                        {"scene_number": 2, "duration_sec": 5, "subject": "텍스트", "camera_action": "고정", "director_note": "CTA"},
+                    ],
+                },
+                "| 타임라인 |\n| :--- |\n| row |",
+                build_generation_validation_context(
+                    total_cuts=2,
+                    cps=5.0,
+                    silence_ratio=0.2,
+                    face_appears_in_video=False,
+                    video_type="상품홍보",
+                ),
+            )
+
+    def test_validate_generated_outputs_rejects_too_few_script_rows(self):
+        with self.assertRaises(ArtifactValidationError):
+            validate_generated_outputs(
+                {
+                    "meta": {"target_duration_sec": 30},
+                    "production_specs": {
+                        "target_cps": 5.0,
+                        "target_silence_ratio": 0.2,
+                        "recommended_cut_count": 3,
+                    },
+                    "camera_guide": {"face_instruction": "절대 얼굴 등장 금지"},
+                    "differentiation": {"cta": "지금 구매", "core_message": "핵심"},
+                    "scenes": [
+                        {"scene_number": 1, "duration_sec": 10, "subject": "제품", "camera_action": "고정", "director_note": "장점"},
+                        {"scene_number": 2, "duration_sec": 10, "subject": "텍스트", "camera_action": "고정", "director_note": "후킹"},
+                        {"scene_number": 3, "duration_sec": 10, "subject": "CTA", "camera_action": "고정", "director_note": "전환"},
+                    ],
+                },
+                "| 타임라인 |\n| :--- |\n| 00:00~00:10 | 장면 | 대사 | 지시 |\n",
+                build_generation_validation_context(
+                    total_cuts=3,
+                    cps=5.0,
+                    silence_ratio=0.2,
+                    face_appears_in_video=False,
+                    video_type="상품홍보",
+                ),
+            )
+
+    def test_build_generation_strategy_context_includes_profile_and_slots(self):
+        context = build_generation_strategy_context(
+            video_type="정보튜토리얼",
+            benchmark_profile={"benchmark_cluster": "교육::balanced", "profile_summary": "정보 전달형"},
+            analysis_evidence_summary={"headline": "근거 요약"},
+            filled_slots={
+                "target_audience": "직장인",
+                "core_message": "이 팁 꼭 알아야 해요",
+                "style_preference": "속도감 있게",
+            },
+        )
+
+        self.assertEqual(context["video_type"], "정보튜토리얼")
+        self.assertEqual(context["benchmark_cluster"], "교육::balanced")
+        self.assertIn("core_message", context["filled_slot_keys"])
+        self.assertEqual(context["target_audience_hint"], "직장인")
+        self.assertEqual(context["style_preference_hint"], "속도감 있게")
+
+    def test_validate_final_artifacts_accepts_existing_files_and_http_urls(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            guide_path = os.path.join(temp_dir, "guide.json")
+            script_path = os.path.join(temp_dir, "script.md")
+
+            with open(guide_path, "w", encoding="utf-8") as guide_file:
+                guide_file.write("{\"scenes\":[]}")
+
+            with open(script_path, "w", encoding="utf-8") as script_file:
+                script_file.write("# hello")
+
+            validate_final_artifacts(
+                guide_path,
+                "https://cdn.example.com/guide.json",
+                script_path,
+                "https://cdn.example.com/script.md",
+            )
+
+    def test_validate_final_artifacts_rejects_empty_file(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            guide_path = os.path.join(temp_dir, "guide.json")
+            script_path = os.path.join(temp_dir, "script.md")
+
+            with open(guide_path, "w", encoding="utf-8") as guide_file:
+                guide_file.write("")
+
+            with open(script_path, "w", encoding="utf-8") as script_file:
+                script_file.write("# hello")
+
+            with self.assertRaises(ArtifactValidationError):
+                validate_final_artifacts(
+                    guide_path,
+                    "https://cdn.example.com/guide.json",
+                    script_path,
+                    "https://cdn.example.com/script.md",
+                )
+
+    def test_validate_final_artifacts_rejects_invalid_url(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            guide_path = os.path.join(temp_dir, "guide.json")
+            script_path = os.path.join(temp_dir, "script.md")
+
+            with open(guide_path, "w", encoding="utf-8") as guide_file:
+                guide_file.write("{\"scenes\":[]}")
+
+            with open(script_path, "w", encoding="utf-8") as script_file:
+                script_file.write("# hello")
+
+            with self.assertRaises(ArtifactValidationError):
+                validate_final_artifacts(
+                    guide_path,
+                    "not-a-url",
+                    script_path,
+                    "https://cdn.example.com/script.md",
+                )
+
+    def test_storage_key_builders_use_expected_paths(self):
+        self.assertEqual(
+            build_source_video_storage_key("job-123"),
+            "sources/job-123/source_video.mp4",
+        )
+        self.assertEqual(
+            build_artifact_storage_key("job-123", "guide.json"),
+            "artifacts/job-123/guide.json",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

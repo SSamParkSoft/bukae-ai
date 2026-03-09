@@ -40,6 +40,10 @@ def _get_vad_model():
                                           onnx=False)
     return _vad_model, _utils
 
+
+def preload_vad_model() -> None:
+    _get_vad_model()
+
 def analyze_silence(audio_path: str, threshold: float = 0.5) -> Dict[str, Any]:
     """
     오디오의 음성 유무를 분석해 침묵/공백(Silence) 구간 리스트와 비율(%)을 반환합니다.

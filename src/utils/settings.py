@@ -3,6 +3,8 @@ settings.py
 
 Pydantic-settings 를 활용하여 .env 환경변수를 타입-세이프하게 로드합니다.
 """
+from functools import cached_property
+
 from pydantic_settings import BaseSettings
 
 class Settings(BaseSettings):
@@ -10,8 +12,13 @@ class Settings(BaseSettings):
     amqp_url: str = "amqp://guest:guest@localhost:5672//"
     rabbitmq_exchange_name: str = "studio.exchange"
     rabbitmq_agent_source_queue: str = "agent.source.queue"
+    rabbitmq_agent_analysis_queue: str = "agent.analysis.queue"
+    rabbitmq_agent_analysis_routing_key: str = "agent.analysis.start"
+    rabbitmq_agent_analysis_experiment_queue: str = "agent.analysis.experiment.queue"
+    rabbitmq_agent_analysis_experiment_routing_key: str = "agent.analysis.experiment.start"
     rabbitmq_agent_status_queue: str = "agent.status.queue"
     rabbitmq_agent_status_routing_key: str = "agent.status.update"
+    rabbitmq_agent_interview_queue: str = "agent.interview.queue"
 
     # Supabase (Storage)
     supabase_url: str = ""
@@ -22,6 +29,13 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     temp_dir: str = "temp"
     api_server_base_url: str = "http://localhost:8080"
+    analysis_parallel_enabled: bool = True
+    analysis_actor_pool_enabled: bool = True
+    analysis_actor_warmup_enabled: bool = True
+    analysis_worker_mode: str = "production"
+    ai_gpu_ids: str = "0,1,2"
+    ai_experiment_gpu_ids: str = "3"
+    ai_gpu_topology_profile: str = "balanced"
     
     # Apify SDK
     apify_api_token: str = ""
@@ -33,11 +47,56 @@ class Settings(BaseSettings):
     # Gemini API
     gemini_api_key: str = ""
 
+    # Analysis quality tuning
+    scene_detection_threshold: float = 27.0
+    yolo_model_name: str = "yolov8n.pt"
+    yolo_sample_fps: int = 2
+    ocr_sample_fps: float = 1.0
+    gemini_vision_max_frames: int = 10
+
     class Config:
         env_file = ".env"
         env_file_encoding = "utf-8"
         # .env 파일에 없는 변수는 시스템 환경 변수에서 로드 시도
         extra = "ignore" 
+
+    @staticmethod
+    def _parse_gpu_ids(raw_value: str) -> list[int]:
+        if not raw_value:
+            return []
+        return [int(item.strip()) for item in raw_value.split(",") if item.strip()]
+
+    @cached_property
+    def production_gpu_ids(self) -> list[int]:
+        return self._parse_gpu_ids(self.ai_gpu_ids)
+
+    @cached_property
+    def experiment_gpu_ids(self) -> list[int]:
+        return self._parse_gpu_ids(self.ai_experiment_gpu_ids)
+
+    @cached_property
+    def visible_gpu_ids(self) -> list[int]:
+        ordered_ids: list[int] = []
+        for gpu_id in self.production_gpu_ids + self.experiment_gpu_ids:
+            if gpu_id not in ordered_ids:
+                ordered_ids.append(gpu_id)
+        return ordered_ids
+
+    @property
+    def worker_visible_gpu_ids(self) -> list[int]:
+        if self.analysis_worker_mode == "experiment":
+            return self.experiment_gpu_ids
+        if self.analysis_worker_mode == "production":
+            return self.production_gpu_ids
+        return self.visible_gpu_ids
+
+    @property
+    def ray_visible_gpu_csv(self) -> str:
+        return ",".join(str(gpu_id) for gpu_id in self.worker_visible_gpu_ids)
+
+    @property
+    def ray_num_gpus(self) -> int:
+        return len(self.worker_visible_gpu_ids)
 
 # 싱글톤 설정 객체
 settings = Settings()

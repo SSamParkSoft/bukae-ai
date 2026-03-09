@@ -66,6 +66,10 @@ def _get_clip_model():
     return _clip_model, _clip_processor
 
 
+def preload_clip_model() -> None:
+    _get_clip_model()
+
+
 # ---------------------------------------------------------------------------
 # CLIP 카테고리 후보 텍스트 (프롬프트 엔지니어링된 설명문)
 # 짧은 라벨보다 긴 설명문이 CLIP 임베딩 정확도를 높임
@@ -226,11 +230,25 @@ def _run_clip_classification(frame_bytes_list: List[bytes]) -> Dict[str, Any]:
         return {"clip_category": "미분류", "clip_confidence": 0.0, "clip_scores": {}, "clip_available": True}
 
 
+def classify_video_with_clip(video_path: str, max_frames: int = 10) -> Dict[str, Any]:
+    try:
+        frame_bytes_list = _extract_representative_frames(video_path, max_frames=max_frames)
+    except Exception as e:
+        logger.error(f"[GeminiVisionAnalyzer] CLIP용 프레임 추출 실패: {e}")
+        return {"clip_category": "미분류", "clip_confidence": 0.0, "clip_scores": {}, "clip_available": False}
+
+    if not frame_bytes_list:
+        return {"clip_category": "미분류", "clip_confidence": 0.0, "clip_scores": {}, "clip_available": False}
+
+    return _run_clip_classification(frame_bytes_list)
+
+
 async def analyze_video_with_gemini_vision(
     video_path: str,
     transcript_preview: str,
     llm_client,  # GeminiClient 인스턴스 (순환 import 방지용 타입 힌트 생략)
     max_frames: int = 10,
+    precomputed_clip_result: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     영상 대표 프레임 + STT 대사 텍스트를 Gemini Vision에 전송하여
@@ -256,9 +274,13 @@ async def analyze_video_with_gemini_vision(
         logger.warning("[GeminiVisionAnalyzer] 추출된 프레임 없음 → Fallback 반환")
         return _make_fallback_vision_result(reason="추출된 프레임 없음")
 
-    # 2단계: CLIP 카테고리 분류 (프레임 재활용)
-    logger.info("[GeminiVisionAnalyzer] CLIP 카테고리 분류 시작...")
-    clip_result = _run_clip_classification(frame_bytes_list)
+    # 2단계: CLIP 카테고리 분류 (Ray task에서 선계산된 결과 우선 사용)
+    if precomputed_clip_result is not None:
+        clip_result = dict(precomputed_clip_result)
+        logger.info("[GeminiVisionAnalyzer] 사전 계산된 CLIP 결과를 사용합니다.")
+    else:
+        logger.info("[GeminiVisionAnalyzer] CLIP 카테고리 분류 시작...")
+        clip_result = _run_clip_classification(frame_bytes_list)
 
     # 3단계: Gemini Vision 호출
     clip_context = (

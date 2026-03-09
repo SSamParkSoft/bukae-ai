@@ -20,6 +20,7 @@ from typing import Dict, Any
 
 from ultralytics import YOLO
 from src.utils.status_logger import logger
+from src.utils.settings import settings
 
 # 싱글톤 형태로 로딩하여 메모리 누수 방지 및 콜드 스타트 오버헤드 완화
 _yolo_model = None
@@ -28,10 +29,14 @@ def _get_yolo_model() -> YOLO:
     """YOLO 모델 지연 렌더링(Lazy Loading). 워커 메모리를 최대한 아끼기 위함."""
     global _yolo_model
     if _yolo_model is None:
-        logger.info("[ObjectDetector] YOLOv8n 가중치 메모리 적재 중...")
+        logger.info(f"[ObjectDetector] {settings.yolo_model_name} 가중치 메모리 적재 중...")
         # 'yolov8n.pt' 가중치는 첫 실행 시 울트라리틱스 서버에서 다운로드되어 자동 캐시됩니다.
-        _yolo_model = YOLO('yolov8n.pt') 
+        _yolo_model = YOLO(settings.yolo_model_name)
     return _yolo_model
+
+
+def preload_yolo_model() -> None:
+    _get_yolo_model()
 
 def analyze_objects(video_path: str, sample_fps: int = 2) -> Dict[str, float]:
     """
@@ -76,6 +81,8 @@ def analyze_objects(video_path: str, sample_fps: int = 2) -> Dict[str, float]:
     # 누적 점유율 합계 유지 변수
     total_person_ratio = 0.0
     total_phone_ratio = 0.0
+    person_detected_frames = 0
+    max_person_ratio = 0.0
 
     try:
         while True:
@@ -117,8 +124,14 @@ def analyze_objects(video_path: str, sample_fps: int = 2) -> Dict[str, float]:
                                 
                 # 화면 전체 면적 대비 현재 프레임의 점유 비율(%) 누적 (0.0 ~ 1.0)
                 # 바운딩 박스가 겹칠 경우 전체 면적을 초과(>1.0)할 수 있으므로 min(1.0, value)로 보정
-                total_person_ratio += min(1.0, current_person_area / total_screen_area)
+                current_person_ratio = min(1.0, current_person_area / total_screen_area)
+                current_phone_ratio = min(1.0, current_phone_area / total_screen_area)
+
+                total_person_ratio += current_person_ratio
                 total_phone_ratio += min(1.0, current_phone_area / total_screen_area)
+                if current_person_ratio > 0.0:
+                    person_detected_frames += 1
+                    max_person_ratio = max(max_person_ratio, current_person_ratio)
 
             frame_count += 1
             
@@ -130,15 +143,28 @@ def analyze_objects(video_path: str, sample_fps: int = 2) -> Dict[str, float]:
 
     if sampled_count == 0:
         logger.warning(f"[ObjectDetector] 샘플링된 프레임이 0개입니다. 아주 짧은 영상이거나 손상된 파일일 수 있습니다.")
-        return {"person_ratio": 0.0, "product_ratio": 0.0}
+        return {
+            "person_ratio": 0.0,
+            "product_ratio": 0.0,
+            "person_detected_frame_ratio": 0.0,
+            "max_person_ratio": 0.0,
+        }
 
     # 평균 도출 (전체 합계 / 추출된 프레임 수)
     avg_person_ratio = round(total_person_ratio / sampled_count, 4)
     avg_phone_ratio = round(total_phone_ratio / sampled_count, 4)
+    person_detected_frame_ratio = round(person_detected_frames / sampled_count, 4)
+    max_person_ratio = round(max_person_ratio, 4)
     
-    logger.info(f"[ObjectDetector] 분석 종료 -> 도출된 평균 백분율(Person: {avg_person_ratio}, Product/Phone: {avg_phone_ratio})")
+    logger.info(
+        "[ObjectDetector] 분석 종료 -> "
+        f"도출된 평균 백분율(Person: {avg_person_ratio}, Product/Phone: {avg_phone_ratio}), "
+        f"Person detected frames: {person_detected_frame_ratio}, Max person ratio: {max_person_ratio}"
+    )
 
     return {
         "person_ratio": avg_person_ratio,
-        "product_ratio": avg_phone_ratio
+        "product_ratio": avg_phone_ratio,
+        "person_detected_frame_ratio": person_detected_frame_ratio,
+        "max_person_ratio": max_person_ratio,
     }

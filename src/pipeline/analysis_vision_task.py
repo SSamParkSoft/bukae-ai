@@ -16,8 +16,40 @@ import ray
 from typing import Dict, Any
 
 from src.utils.status_logger import logger
+from src.utils.settings import settings
 from src.engine.vision.scene_analyzer import analyze_scenes
-from src.engine.vision.object_detector import analyze_objects
+from src.engine.vision.object_detector import analyze_objects, preload_yolo_model
+
+
+def execute_vision_analysis(job_id: str, video_path: str) -> Dict[str, Any]:
+    logger.info(f"[{job_id}] 👁️ Vision Analysis Actor 할당 및 실행 시작 (Target: {video_path})")
+    
+    if not os.path.exists(video_path):
+        err_msg = f"비전 분석을 위한 타겟 비디오가 존재하지 않습니다: {video_path}"
+        logger.error(f"[{job_id}] {err_msg}")
+        raise FileNotFoundError(err_msg)
+        
+    try:
+        scenes_data = analyze_scenes(video_path=video_path, threshold=settings.scene_detection_threshold)
+        objects_data = analyze_objects(video_path=video_path, sample_fps=settings.yolo_sample_fps)
+        
+        vision_metrics = {
+            "cuts": scenes_data,
+            "total_cuts": len(scenes_data),
+            "person_ratio": objects_data.get("person_ratio", 0.0),
+            "product_ratio": objects_data.get("product_ratio", 0.0),
+            "person_detected_frame_ratio": objects_data.get("person_detected_frame_ratio", 0.0),
+            "max_person_ratio": objects_data.get("max_person_ratio", 0.0),
+        }
+        
+        logger.info(f"[{job_id}] 👁️ Vision Analysis 완료 -> 총 {len(scenes_data)} 컷, "
+                    f"인물 비중: {vision_metrics['person_ratio']}, 사물 비중: {vision_metrics['product_ratio']}")
+                    
+        return vision_metrics
+        
+    except Exception as e:
+        logger.error(f"[{job_id}] ❌ Vision Analysis 중 치명적 오류 발생: {str(e)}")
+        raise e
 
 @ray.remote(num_gpus=1, max_retries=1)
 def run_vision_analysis(job_id: str, video_path: str) -> Dict[str, Any]:
@@ -29,36 +61,16 @@ def run_vision_analysis(job_id: str, video_path: str) -> Dict[str, Any]:
     :return: 컷 리스트와 객체 비율이 병합된 비전 지표 Dictionary 반환
              (추후 Audio/NLP 결과와 합쳐져 Skeleton.json 이 됨)
     """
-    logger.info(f"[{job_id}] 👁️ Vision Analysis Actor 할당 및 실행 시작 (Target: {video_path})")
-    
-    if not os.path.exists(video_path):
-        err_msg = f"비전 분석을 위한 타겟 비디오가 존재하지 않습니다: {video_path}"
-        logger.error(f"[{job_id}] {err_msg}")
-        raise FileNotFoundError(err_msg)
-        
-    try:
-        # 1. 컷(Scenes) 타임리스트 도출
-        # Threshold 27.0 -> 숏폼 특성에 맞춰 민감도 세팅 
-        scenes_data = analyze_scenes(video_path=video_path, threshold=27.0)
-        
-        # 2. 인물 및 사물 픽셀 점유율 도출 (YOLO)
-        # sample_fps=2 -> 초당 2번만 추론하여 숏폼 전체의 "평균" 비중 도출 (성능 타협)
-        objects_data = analyze_objects(video_path=video_path, sample_fps=2)
-        
-        # 3. Vision 지표 레이아웃 병합
-        vision_metrics = {
-            "cuts": scenes_data,
-            "total_cuts": len(scenes_data), # 13대 지표: 전체 컷 수
-            "person_ratio": objects_data.get("person_ratio", 0.0),   # 13대 지표: 인물 비중
-            "product_ratio": objects_data.get("product_ratio", 0.0)  # 13대 지표: 사물 비중
-        }
-        
-        logger.info(f"[{job_id}] 👁️ Vision Analysis 완료 -> 총 {len(scenes_data)} 컷, "
-                    f"인물 비중: {vision_metrics['person_ratio']}, 사물 비중: {vision_metrics['product_ratio']}")
-                    
-        return vision_metrics
-        
-    except Exception as e:
-        logger.error(f"[{job_id}] ❌ Vision Analysis 중 치명적 오류 발생: {str(e)}")
-        # 에러 전파 시 다른 병렬 태스크(Audio/NLP) 수행 상태와 합쳐져 전체 Fail 처리 됨
-        raise e
+    return execute_vision_analysis(job_id, video_path)
+
+
+@ray.remote(num_gpus=1, max_retries=1)
+class VisionAnalysisActor:
+    def __init__(self):
+        preload_yolo_model()
+
+    def warmup(self) -> bool:
+        return True
+
+    def analyze(self, job_id: str, video_path: str) -> Dict[str, Any]:
+        return execute_vision_analysis(job_id, video_path)

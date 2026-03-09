@@ -5,15 +5,31 @@ Epic 4 Consumer: Interview Consumer (유저 응답 데몬)
 Spring Boot는 이 응답을 `agent.interview.queue` RabbitMQ 채널로 발행합니다.
 이 스크립트는 해당 큐를 리스닝하다가, 멈춰선 LangGraph 프로세스를 재개(Resume)시킵니다.
 """
-import os
-import pika
 import json
+import time
 import traceback
 
-from src.utils.settings import settings
-from src.utils.status_logger import status_logger, logger
+import pika
 
-def process_user_answer(job_id: str, user_answer: str):
+from src.utils.agent_command_payload import AgentInterviewCommandPayload
+from src.utils.settings import settings
+from src.utils.status_logger import (
+    clear_runtime_status_context,
+    status_logger,
+    logger,
+    set_runtime_status_context,
+)
+
+def process_user_answer(
+    job_id: str,
+    user_answer: str,
+    state_snapshot: dict | None = None,
+    state_version: int | None = None,
+    workflow_version: str | None = None,
+    *,
+    status_logger_obj=status_logger,
+    resume_agent_workflow_fn=None,
+):
     """
     RabbitMQ 채널에서 꺼낸 유저 응답을 바탕으로 LangGraph Checkpoint를 찾아
     Resume(재개) 트리거를 쏘아주는 로직입니다.
@@ -23,68 +39,79 @@ def process_user_answer(job_id: str, user_answer: str):
     여기서는 해당 진입 함수(`resume_graph`)를 import 하여 호출하는 껍데기만 마련해둡니다.
     """
     logger.info(f"[{job_id}] 📨 [InterviewConsumer] 유저 답변 수신: {user_answer}")
-    status_logger.push_log(job_id, "ANALYZING", "✅ 유저 답변이 성공적으로 AI 엔진에 전달되었습니다. 렌더링을 재개합니다...")
-    
+    set_runtime_status_context(state_version=state_version, workflow_version=workflow_version)
     try:
-        # TODO: 추후 Task 4.3에서 구현될 workflow.py 의 재개 로직 호출
-        from src.agent.workflow import resume_agent_workflow
-        
-        # 워크플로우를 resume하면서 user_answer를 주입
-        resume_agent_workflow(job_id, user_answer)
-        
+        status_logger_obj.push_log(job_id, "ANALYZING", "✅ 유저 답변이 성공적으로 AI 엔진에 전달되었습니다. 워크플로를 재개합니다...")
+        if resume_agent_workflow_fn is None:
+            from src.agent.workflow import resume_agent_workflow as resume_agent_workflow_fn
+
+        resume_agent_workflow_fn(job_id, user_answer, state_snapshot, state_version, workflow_version)
     except Exception as e:
         logger.error(f"[{job_id}] ❌ 랭그래프 Resume 중 치명적 오류: {e}")
         logger.error(traceback.format_exc())
-        status_logger.push_log(job_id, "FAILED", f"❌ 유저 답변을 처리하는 도중 엔진 에러가 발생했습니다: {e}")
+        status_logger_obj.push_log(job_id, "FAILED", f"❌ 유저 답변을 처리하는 도중 엔진 에러가 발생했습니다: {e}")
+        raise
+    finally:
+        clear_runtime_status_context()
+
+
+def handle_interview_message(body: bytes, *, process_user_answer_fn=process_user_answer):
+    payload = AgentInterviewCommandPayload.model_validate_json(body.decode("utf-8"))
+
+    process_user_answer_fn(
+        payload.job_id,
+        payload.answer,
+        dict(payload.state_snapshot),
+        payload.state_version,
+        payload.workflow_version,
+    )
 
 def start_interview_consumer():
     """RabbitMQ `agent.interview.queue` 데몬 루프"""
-    connection = None
-    try:
-        parameters = pika.URLParameters(settings.amqp_url)
-        connection = pika.BlockingConnection(parameters)
-        channel = connection.channel()
+    while True:
+        connection = None
+        try:
+            parameters = pika.URLParameters(settings.amqp_url)
+            connection = pika.BlockingConnection(parameters)
+            channel = connection.channel()
 
-        # 큐 선언 (Spring Boot 서버의 RabbitMQConfig와 매칭되어야 함)
-        queue_name = "agent.interview.queue"
-        channel.queue_declare(
-            queue=queue_name, 
-            durable=True,
-            arguments={
-                "x-queue-mode": "lazy",
-                "x-dead-letter-exchange": "studio.dlx",
-                "x-dead-letter-routing-key": f"{queue_name}.dlq"
-            }
-        )
+            queue_name = settings.rabbitmq_agent_interview_queue
+            channel.queue_declare(
+                queue=queue_name,
+                durable=True,
+                arguments={
+                    "x-queue-mode": "lazy",
+                    "x-dead-letter-exchange": "studio.dlx",
+                    "x-dead-letter-routing-key": f"{queue_name}.dlq"
+                }
+            )
 
-        def callback(ch, method, properties, body):
-            try:
-                payload = json.loads(body.decode("utf-8"))
-                job_id = payload.get("job_id")
-                user_answer = payload.get("answer")
-                
-                if not job_id or not user_answer:
-                    logger.warning(f"[InterviewConsumer] 잘못된 메시지 스펙 무시: {payload}")
-                else:
-                    process_user_answer(job_id, user_answer)
-                    
-                ch.basic_ack(delivery_tag=method.delivery_tag)
-                
-            except Exception as e:
-                logger.error(f"[InterviewConsumer] 메시지 처리 실패: {str(e)}")
-                ch.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
+            def callback(ch, method, properties, body):
+                try:
+                    handle_interview_message(body)
+                    ch.basic_ack(delivery_tag=method.delivery_tag)
+                except Exception as e:
+                    logger.error(f"[InterviewConsumer] 메시지 처리 실패: {str(e)}")
+                    ch.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
 
-        channel.basic_qos(prefetch_count=1)
-        channel.basic_consume(queue=queue_name, on_message_callback=callback)
+            channel.basic_qos(prefetch_count=1)
+            channel.basic_consume(queue=queue_name, on_message_callback=callback)
 
-        logger.info(f"[*] Interview Consumer 데몬 대기열 진입 완료 -> {queue_name} 큐 리스닝 중...")
-        channel.start_consuming()
+            logger.info(f"[*] Interview Consumer 데몬 대기열 진입 완료 -> {queue_name} 큐 리스닝 중...")
+            channel.start_consuming()
 
-    except Exception as e:
-        logger.error(f"[InterviewConsumer] RabbitMQ 연결 오류: {e}")
-    finally:
-        if connection and not connection.is_closed:
-            connection.close()
+        except KeyboardInterrupt:
+            logger.info("[InterviewConsumer] 강제 종료 시그널 수신. 컨슈머를 중단합니다.")
+            return
+        except pika.exceptions.AMQPConnectionError as e:
+            logger.warning(f"[InterviewConsumer] RabbitMQ 연결 유실 혹은 거부됨. 5초 뒤 재시도... ({e})")
+            time.sleep(5)
+        except Exception as e:
+            logger.error(f"[InterviewConsumer] RabbitMQ 연결 오류: {e}")
+            time.sleep(5)
+        finally:
+            if connection and not connection.is_closed:
+                connection.close()
 
 # 직접 실행용 엔트리 포인트
 if __name__ == "__main__":

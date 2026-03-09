@@ -11,7 +11,21 @@ import json
 import numpy as np
 from src.utils.status_logger import logger
 from src.agent.graph_state import AgentState
+from src.agent.interview_slots import create_trace_entry, normalize_required_slots
 from src.agent.llm_client import llm_client
+from src.pipeline.analysis_quality import infer_face_presence, summarize_analysis_evidence
+
+_ALLOWED_VIDEO_TYPES = {
+    "상품홍보",
+    "개인브랜딩",
+    "일상브이로그",
+    "정보튜토리얼",
+    "후기리뷰",
+    "엔터테인먼트",
+    "이벤트장소홍보",
+    "미분류",
+}
+_MAX_MISSING_GAPS = 4
 
 class NumpyEncoder(json.JSONEncoder):
     """Numpy 타입 직렬화 지원을 위한 커스텀 인코더"""
@@ -36,12 +50,20 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
     # 원본 skeleton_data를 변경하지 않도록 복사본을 사용합니다.
     skeleton_data_raw = state.get("skeleton_data", {})
     
-    # [핵심] LLM 판단에 의존하지 않고 Python 코드에서 직접 person_ratio를 읽어
+    # [핵심] LLM 판단에 의존하지 않고 Python 코드에서 직접 인물 검출 persistence를 읽어
     # face_appears_in_video 플래그를 계산합니다. (얼굴 질문 조건부 로직 안정화)
-    person_ratio = skeleton_data_raw.get("vision_metrics", {}).get("person_ratio", 0.0)
+    vision_metrics = skeleton_data_raw.get("vision_metrics", {})
+    person_ratio = vision_metrics.get("person_ratio", 0.0)
+    face_appears_in_video, face_presence_evidence = infer_face_presence(vision_metrics)
     skeleton_for_llm = dict(skeleton_data_raw)
-    skeleton_for_llm["face_appears_in_video"] = person_ratio > 0.0
-    logger.info(f"[{job_id}] 🤖 [Analyzer Node] 얼굴 출현 플래그: face_appears_in_video={skeleton_for_llm['face_appears_in_video']} (person_ratio={person_ratio:.3f})")
+    skeleton_for_llm["face_appears_in_video"] = face_appears_in_video
+    skeleton_for_llm["face_presence_evidence"] = face_presence_evidence
+    benchmark_profile = skeleton_data_raw.get("benchmark_profile", {})
+    analysis_evidence_summary = summarize_analysis_evidence(skeleton_for_llm)
+    logger.info(
+        f"[{job_id}] 🤖 [Analyzer Node] 얼굴 출현 플래그: face_appears_in_video={face_appears_in_video} "
+        f"(person_ratio={person_ratio:.3f}, evidence={face_presence_evidence})"
+    )
 
     skeleton_dump = json.dumps(skeleton_for_llm, ensure_ascii=False, indent=2, cls=NumpyEncoder)
     product_dump = json.dumps(state.get("product_info", {}), ensure_ascii=False, indent=2, cls=NumpyEncoder)
@@ -102,9 +124,26 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
                     "엔터테인먼트: 개그, 밈, 챌린지, 트렌드, 댄스/퍼포먼스\n"
                     "이벤트장소홍보: 팝업, 카페, 전시회, 공연 등 오프라인 장소/행사"
                 )
+            },
+            "required_slots": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "이 기획을 완성하기 위해 인터뷰에서 반드시 채워야 할 슬롯 이름 목록"
+            },
+            "interview_strategy": {
+                "type": "string",
+                "description": "인터뷰를 어떤 배치로 진행해야 하는지에 대한 짧은 전략 메모"
             }
         },
-        "required": ["reasoning", "video_analysis_summary", "missing_gaps", "is_final_confirm_done", "video_type"]
+        "required": [
+            "reasoning",
+            "video_analysis_summary",
+            "missing_gaps",
+            "is_final_confirm_done",
+            "video_type",
+            "required_slots",
+            "interview_strategy",
+        ]
     }
     
     try:
@@ -114,10 +153,19 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
             schema=schema
         )
         
-        gaps = response_data.get("missing_gaps", [])
+        gaps = _normalize_missing_gaps(response_data.get("missing_gaps", []))
         reasoning = response_data.get("reasoning", "")
-        is_final_confirm_done = response_data.get("is_final_confirm_done", False)
-        video_type = response_data.get("video_type", "미분류")
+        is_final_confirm_done = bool(state.get("is_final_confirm_done")) or response_data.get("is_final_confirm_done", False)
+        video_type = _normalize_video_type(response_data.get("video_type", "미분류"))
+        voice_type = skeleton_data_raw.get("content_classification", {}).get("voice_type")
+        required_slots = normalize_required_slots(
+            response_data.get("required_slots", []),
+            video_type=video_type,
+            has_product_info=bool(state.get("product_info") and any(state.get("product_info", {}).values())),
+            face_appears_in_video=face_appears_in_video,
+            voice_type=voice_type,
+        )
+        interview_strategy = response_data.get("interview_strategy", "").strip()
         # 벤치마킹 영상 분석 요약 (Gemini가 생성, 없으면 빈 문자열로 처리)
         video_analysis_summary = response_data.get("video_analysis_summary", "")
 
@@ -132,7 +180,33 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
             status_logger.push_log(
                 job_id=job_id,
                 stage="VIDEO_ANALYZED",
-                message=f"🎬 벤치마킹 영상 분석 결과:\n\n{video_analysis_summary}"
+                message=f"🎬 벤치마킹 영상 분석 결과:\n\n{video_analysis_summary}",
+                extra_data={
+                    "state_snapshot": {
+                        "skeletonData": state.get("skeleton_data", {}),
+                        "productInfo": state.get("product_info", {}),
+                        "chatHistory": state.get("chat_history", []),
+                        "videoAnalysisSummary": video_analysis_summary,
+                        "videoType": video_type,
+                        "benchmarkProfile": benchmark_profile,
+                        "analysisEvidenceSummary": analysis_evidence_summary,
+                        "missingGaps": gaps,
+                        "faceAppearsInVideo": skeleton_for_llm["face_appears_in_video"],
+                        "isFinalConfirmDone": is_final_confirm_done,
+                        "requiredSlots": required_slots,
+                        "filledSlots": state.get("filled_slots", {}),
+                        "interviewPlan": interview_strategy,
+                        "traceLog": list(state.get("trace_log", []))
+                        + [
+                            create_trace_entry(
+                                "ANALYZER_RESULT",
+                                video_type=video_type,
+                                required_slots=required_slots,
+                                missing_gaps=gaps,
+                            )
+                        ],
+                    }
+                },
             )
             logger.info(f"[{job_id}] 🎬 [Analyzer Node] 벤치마킹 영상 분석 요약 SSE Push 완료")
 
@@ -142,10 +216,49 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
             "is_final_confirm_done": is_final_confirm_done,
             "face_appears_in_video": skeleton_for_llm["face_appears_in_video"],
             "video_type": video_type,
-            "video_analysis_summary": video_analysis_summary
+            "video_analysis_summary": video_analysis_summary,
+            "analysis_evidence_summary": analysis_evidence_summary,
+            "required_slots": required_slots,
+            "interview_plan": interview_strategy,
+            "trace_log": [
+                create_trace_entry(
+                    "ANALYZER_RESULT",
+                    video_type=video_type,
+                    required_slots=required_slots,
+                    missing_gaps=gaps,
+                    evidence_headline=analysis_evidence_summary.get("headline"),
+                )
+            ],
         }
         
     except Exception as e:
         logger.error(f"[{job_id}] 🤖 [Analyzer Node] 분석 과정 에러: {e}")
         # 오류 발생 시 빈 배열 반환하여 다음 노드(제작자)로 패스 스루 되도록 함
-        return {"missing_gaps": [], "is_final_confirm_done": False, "face_appears_in_video": False, "video_type": "미분류"}
+        return {
+            "missing_gaps": [],
+            "is_final_confirm_done": False,
+            "face_appears_in_video": False,
+            "video_type": "미분류",
+            "analysis_evidence_summary": None,
+            "required_slots": [],
+            "interview_plan": "",
+        }
+
+
+def _normalize_video_type(raw_video_type: str | None) -> str:
+    normalized = (raw_video_type or "미분류").strip()
+    return normalized if normalized in _ALLOWED_VIDEO_TYPES else "미분류"
+
+
+def _normalize_missing_gaps(raw_gaps: list[str] | None) -> list[str]:
+    ordered = []
+    seen = set()
+    for gap in raw_gaps or []:
+        normalized = str(gap).strip()
+        if not normalized or normalized in seen:
+            continue
+        seen.add(normalized)
+        ordered.append(normalized)
+        if len(ordered) >= _MAX_MISSING_GAPS:
+            break
+    return ordered

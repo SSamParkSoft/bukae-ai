@@ -1,14 +1,16 @@
 """
 storage.py
 
- Supabase Storage 버킷에 로컬 파일을 업로드하고, 
- Public Access 가능한 URL을 반환하는 유틸리티입니다.
+Supabase Storage 버킷에 로컬 파일을 업로드하고,
+Public Access 가능한 URL을 반환하는 유틸리티입니다.
 """
+import mimetypes
 import os
 from supabase import create_client, Client
 
 from src.utils.settings import settings
 from src.utils.status_logger import logger
+from src.utils.storage_paths import build_artifact_storage_key, build_source_video_storage_key
 
 def get_supabase_client() -> Client:
     """Supabase 클라이언트 객체를 초기화하여 반환합니다."""
@@ -19,13 +21,15 @@ def get_supabase_client() -> Client:
     
     return create_client(url, key)
 
-def upload_to_supabase(local_file_path: str, job_id: str) -> str:
+def upload_to_supabase(local_file_path: str, storage_path: str) -> str:
     """
     로컬에 다운로드된 파일을 Supabase에 업로드합니다.
-    경로 포맷: `sources/{job_id}/source_video.mp4`
+    storage_path 예시:
+    - `sources/{job_id}/source_video.mp4`
+    - `artifacts/{job_id}/guide.json`
     
     :param local_file_path: 로컬에 임시 저장된 파일 절대 경로
-    :param job_id: 고유 작업 ID
+    :param storage_path: 버킷 내 저장 경로
     :return: 업로드된 파일을 가리키는 Public URL
     """
     if not os.path.exists(local_file_path):
@@ -34,12 +38,9 @@ def upload_to_supabase(local_file_path: str, job_id: str) -> str:
     supabase: Client = get_supabase_client()
     bucket_name = settings.supabase_bucket_name
     
-    # Supabase 버킷에 올라갈 키 (Path)
-    # 확장자는 mp4로 강제 (yt-dlp 쪽에서 mp4 포맷을 제한했으므로)
-    storage_path = f"sources/{job_id}/source_video.mp4"
-    
-    # MIME 타입 명시 - 비디오 스트리밍을 원활하게 하기 위함
-    content_opts = {"content-type": "video/mp4"}
+    guessed_content_type, _ = mimetypes.guess_type(storage_path)
+    content_type = guessed_content_type or "application/octet-stream"
+    content_opts = {"content-type": content_type}
     
     try:
         logger.info(f"☁️ Supabase Storage 업로드 준비 ({local_file_path} -> {bucket_name}/{storage_path})")

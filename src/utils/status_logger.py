@@ -6,17 +6,18 @@ Spring Boot (결과적으로 프론트엔드의 SSE 스트림)로 실시간 로�
 """
 import json
 import logging
-import uuid
+from contextvars import ContextVar
 from typing import Optional
-import pytz
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import pika
 
 from src.utils.settings import settings
+from src.utils.agent_status_payload import build_status_payload
 
 # 글로벌 타임존을 KST(한국 시간)로 강제 설정
-logging.Formatter.converter = lambda *args: datetime.now(tz=pytz.timezone('Asia/Seoul')).timetuple()
+logging.Formatter.converter = lambda *args: datetime.now(tz=ZoneInfo("Asia/Seoul")).timetuple()
 
 # 1. 기본 Python Logger 설정
 logging.basicConfig(
@@ -24,6 +25,38 @@ logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger("BukaeWorker")
+TERMINAL_STAGES = {"COMPLETED", "FAILED"}
+_runtime_status_context: ContextVar[dict] = ContextVar("agent_runtime_status_context", default={})
+
+
+def set_runtime_status_context(*, state_version: int | None = None, workflow_version: str | None = None):
+    context = {}
+    if state_version is not None:
+        context["state_version"] = state_version
+    if workflow_version:
+        context["workflow_version"] = workflow_version
+    _runtime_status_context.set(context)
+
+
+def clear_runtime_status_context():
+    _runtime_status_context.set({})
+
+
+def get_runtime_status_context() -> dict:
+    return dict(_runtime_status_context.get())
+
+
+def _enrich_state_snapshot(extra_data: dict) -> dict:
+    enriched = dict(extra_data)
+    state_snapshot = enriched.get("state_snapshot")
+    if isinstance(state_snapshot, dict):
+        snapshot = dict(state_snapshot)
+        if "state_version" in enriched:
+            snapshot.setdefault("stateVersion", enriched["state_version"])
+        if "workflow_version" in enriched:
+            snapshot.setdefault("workflowVersion", enriched["workflow_version"])
+        enriched["state_snapshot"] = snapshot
+    return enriched
 
 class AgentStatusLogger:
     def __init__(self):
@@ -66,6 +99,17 @@ class AgentStatusLogger:
             logger.error(f"RabbitMQ Status 연결 실패: {e}")
             return None
 
+    def _publish_payload(self, channel, payload: dict):
+        channel.basic_publish(
+            exchange=settings.rabbitmq_exchange_name,
+            routing_key=settings.rabbitmq_agent_status_routing_key,
+            body=json.dumps(payload),
+            properties=pika.BasicProperties(
+                delivery_mode=pika.DeliveryMode.Persistent,
+                content_type='application/json'
+            )
+        )
+
     def push_log(self, job_id: str, stage: str, message: str, extra_data: dict = None):
         """
         주어진 Job에 대해 프론트엔드용 실시간 로그를 전송합니다.
@@ -77,36 +121,46 @@ class AgentStatusLogger:
         """
         # 1. 일차적으로 백엔드 콘솔에도 출력
         logger.info(f"[{stage}] Job({job_id}): {message}")
+
+        merged_extra_data = get_runtime_status_context()
+        if extra_data:
+            merged_extra_data.update(extra_data)
+        merged_extra_data = _enrich_state_snapshot(merged_extra_data)
+
+        try:
+            payload = build_status_payload(job_id, stage, message, merged_extra_data)
+        except Exception as e:
+            logger.error(f"잘못된 agent status payload 생성 시도: stage={stage}, job_id={job_id}, extra_data={extra_data}")
+            raise e
         
+        is_terminal_stage = stage in TERMINAL_STAGES
         channel = self._get_channel()
         if not channel:
             logger.warning("RabbitMQ 채널이 없어 SSE 로그를 발송하지 못했습니다.")
+            if is_terminal_stage:
+                raise RuntimeError(f"RabbitMQ channel unavailable while publishing terminal stage: {stage}")
             return
-            
-        payload = {
-            "job_id": job_id,
-            "stage": stage,
-            "message": message
-        }
-        
-        if extra_data:
-            payload.update(extra_data)
         
         try:
-            channel.basic_publish(
-                exchange=settings.rabbitmq_exchange_name,
-                routing_key=settings.rabbitmq_agent_status_routing_key,
-                body=json.dumps(payload),
-                properties=pika.BasicProperties(
-                    delivery_mode=pika.DeliveryMode.Persistent, # 메시지 영속성
-                    content_type='application/json'
-                )
-            )
+            self._publish_payload(channel, payload)
         except Exception as e:
             logger.error(f"SSE Status 로그 발송 실패: {e}")
             # 재연결 유도를 위해 커넥션 초기화
             self._connection = None
             self._channel = None
+            retry_channel = self._get_channel()
+
+            if retry_channel:
+                try:
+                    self._publish_payload(retry_channel, payload)
+                    return
+                except Exception as retry_error:
+                    logger.error(f"SSE Status 로그 재시도 실패: {retry_error}")
+                    self._connection = None
+                    self._channel = None
+
+            if is_terminal_stage:
+                raise RuntimeError(f"Failed to publish terminal stage {stage}") from e
 
 # 싱글톤 인스턴스로 관리하여 매번 커넥션을 맺지 않도록 방지
 status_logger = AgentStatusLogger()

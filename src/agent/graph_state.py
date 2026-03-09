@@ -16,6 +16,8 @@ class AgentState(TypedDict):
     각 노드는 이 딕셔너리를 읽고(Read) 수정된 버전을 반환(Write)하며 상태를 이어갑니다.
     """
     job_id: str
+    state_version: Optional[int]
+    workflow_version: Optional[str]
     
     # 1. 입력 컨텍스트 (Input Context)
     skeleton_data: Dict[str, Any]    # Epic 3 결과물 (13대 지표)
@@ -30,9 +32,16 @@ class AgentState(TypedDict):
     
     # 3. Human-in-the-Loop 커뮤니케이션
     current_question: Optional[str]  # 유저에게 지금 당장 물어봐야 할 질문
+    current_question_id: Optional[str]
+    current_target_slots: List[str]
     chat_history: List[Dict[str, str]] # [{'role': 'user'|'assistant', 'content': '...'}]
     is_final_confirm_done: Optional[bool] # 유저에게 최종 추가/강조할 내용이 없는지 물어보고 넘어갔는지 여부
     video_analysis_summary: Optional[str]  # 벤치마킹 영상 분석 요약 (analyzer_node가 생성, SSE로 유저에게 먼저 표시)
+    analysis_evidence_summary: Optional[Dict[str, Any]]
+    required_slots: List[str]
+    filled_slots: Dict[str, Any]
+    interview_plan: Optional[str]
+    trace_log: List[Dict[str, Any]]
     
     # 4. 최종 결과물 (Output Artifacts)
     final_filming_guide: Optional[Dict[str, Any]]

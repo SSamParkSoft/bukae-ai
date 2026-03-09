@@ -30,6 +30,10 @@ def _get_whisper_model() -> WhisperModel:
         _whisper_model = WhisperModel("large-v3-turbo", device="cuda", compute_type="float16")
     return _whisper_model
 
+
+def preload_whisper_model() -> None:
+    _get_whisper_model()
+
 def analyze_speech(audio_path: str) -> Dict[str, Any]:
     """
     주어진 오디오 파일(.mp4, .wav 등)에서 대사를 추출하고 CPS(Characters Per Second) 지표를 계산합니다.

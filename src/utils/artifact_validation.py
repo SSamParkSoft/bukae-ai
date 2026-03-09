@@ -1,0 +1,180 @@
+import os
+
+from pydantic import AnyHttpUrl, TypeAdapter
+
+
+class ArtifactValidationError(ValueError):
+    pass
+
+
+_HTTP_URL_ADAPTER = TypeAdapter(AnyHttpUrl)
+
+
+def build_generation_validation_context(
+    *,
+    total_cuts: int,
+    cps: float,
+    silence_ratio: float,
+    face_appears_in_video: bool,
+    video_type: str | None = None,
+) -> dict:
+    return {
+        "total_cuts": total_cuts,
+        "cps": cps,
+        "silence_ratio": silence_ratio,
+        "face_appears_in_video": face_appears_in_video,
+        "video_type": video_type or "미분류",
+    }
+
+
+def build_generation_strategy_context(
+    *,
+    video_type: str,
+    benchmark_profile: dict | None,
+    analysis_evidence_summary: dict | None,
+    filled_slots: dict | None,
+) -> dict:
+    benchmark_profile = benchmark_profile or {}
+    analysis_evidence_summary = analysis_evidence_summary or {}
+    filled_slots = filled_slots or {}
+
+    tone_rules = {
+        "상품홍보": "강한 CTA와 핵심 장점 압축이 중요합니다.",
+        "개인브랜딩": "인물의 캐릭터와 말투, 전문성 표현이 중요합니다.",
+        "일상브이로그": "공감과 분위기, 감정선 유지가 중요합니다.",
+        "정보튜토리얼": "정보 전달 순서와 명확한 후킹 문장이 중요합니다.",
+        "후기리뷰": "체험 기반 신뢰감과 총평 구조가 중요합니다.",
+        "엔터테인먼트": "비주얼/편집 리듬 중심으로 재미 포인트가 중요합니다.",
+        "이벤트장소홍보": "장소 분위기와 방문 유도 CTA가 중요합니다.",
+    }
+
+    return {
+        "video_type": video_type,
+        "tone_rule": tone_rules.get(video_type, "핵심 메시지와 시청자 이해를 우선하세요."),
+        "benchmark_cluster": benchmark_profile.get("benchmark_cluster", "unknown"),
+        "profile_summary": benchmark_profile.get("profile_summary", ""),
+        "focus_points": benchmark_profile.get("recommended_focus_points", []),
+        "analysis_headline": analysis_evidence_summary.get("headline", ""),
+        "filled_slot_keys": sorted(filled_slots.keys()),
+        "target_audience_hint": filled_slots.get("target_audience", ""),
+        "core_message_hint": filled_slots.get("core_message", ""),
+        "style_preference_hint": filled_slots.get("style_preference", ""),
+        "cta_hint": filled_slots.get("cta_intent", ""),
+    }
+
+
+def validate_generated_outputs(filming_guide: dict, script_markdown: str, validation_context: dict | None = None) -> None:
+    if not filming_guide:
+        raise ArtifactValidationError("final filming guide is empty")
+
+    if not isinstance(script_markdown, str) or not script_markdown.strip():
+        raise ArtifactValidationError("final script is empty")
+
+    meta = filming_guide.get("meta", {})
+    production_specs = filming_guide.get("production_specs", {})
+    scenes = filming_guide.get("scenes", [])
+    camera_guide = filming_guide.get("camera_guide", {})
+
+    if not isinstance(scenes, list) or not scenes:
+        raise ArtifactValidationError("filming guide scenes are empty")
+
+    for index, scene in enumerate(scenes, start=1):
+        if int(scene.get("scene_number", 0)) != index:
+            raise ArtifactValidationError("scene_number must be sequential starting from 1")
+
+        director_note = str(scene.get("director_note", "")).strip()
+        camera_action = str(scene.get("camera_action", "")).strip()
+        subject = str(scene.get("subject", "")).strip()
+        if not director_note or not camera_action or not subject:
+            raise ArtifactValidationError("each scene must include subject, camera_action, and director_note")
+
+    duration = meta.get("target_duration_sec")
+    if duration is None or float(duration) < 15 or float(duration) > 60:
+        raise ArtifactValidationError("target_duration_sec must be between 15 and 60")
+
+    target_duration = float(duration)
+    total_scene_duration = sum(float(scene.get("duration_sec", 0.0)) for scene in scenes)
+    if abs(total_scene_duration - target_duration) > max(3.0, target_duration * 0.15):
+        raise ArtifactValidationError("sum of scene durations diverges too much from target_duration_sec")
+
+    if "target_cps" not in production_specs or "target_silence_ratio" not in production_specs or "recommended_cut_count" not in production_specs:
+        raise ArtifactValidationError("production_specs is missing required benchmark fields")
+
+    if "| 타임라인 |" not in script_markdown or "| :--- |" not in script_markdown:
+        raise ArtifactValidationError("script_markdown must contain the required table header")
+
+    script_rows = [
+        line for line in script_markdown.splitlines()
+        if line.strip().startswith("|")
+        and "타임라인" not in line
+        and ":---" not in line
+    ]
+    if len(script_rows) < max(1, len(scenes) - 1):
+        raise ArtifactValidationError("script_markdown must contain enough scene rows")
+
+    if validation_context:
+        benchmark_cut_count = int(validation_context["total_cuts"])
+        benchmark_cps = float(validation_context["cps"])
+        benchmark_silence_ratio = float(validation_context["silence_ratio"])
+        face_appears_in_video = bool(validation_context["face_appears_in_video"])
+        video_type = str(validation_context.get("video_type", "미분류"))
+
+        recommended_cut_count = int(production_specs.get("recommended_cut_count", 0))
+        target_cps = float(production_specs.get("target_cps", 0.0))
+        target_silence_ratio = float(production_specs.get("target_silence_ratio", 0.0))
+
+        if abs(recommended_cut_count - benchmark_cut_count) > 3:
+            raise ArtifactValidationError("recommended_cut_count is too far from benchmark total_cuts")
+
+        if abs(target_cps - benchmark_cps) > 1.0:
+            raise ArtifactValidationError("target_cps is too far from benchmark cps")
+
+        if abs(target_silence_ratio - benchmark_silence_ratio) > 0.08:
+            raise ArtifactValidationError("target_silence_ratio is too far from benchmark silence_ratio")
+
+        if abs(len(scenes) - recommended_cut_count) > 2:
+            raise ArtifactValidationError("scene count diverges too much from recommended_cut_count")
+
+        if not face_appears_in_video:
+            forbidden_tokens = ("얼굴", "인물", "사람", "표정")
+            for scene in scenes:
+                subject = str(scene.get("subject", ""))
+                if any(token in subject for token in forbidden_tokens):
+                    raise ArtifactValidationError("face-free benchmark generated a face-oriented scene subject")
+
+            face_instruction = str(camera_guide.get("face_instruction", ""))
+            if "절대" not in face_instruction and "금지" not in face_instruction:
+                raise ArtifactValidationError("face-free benchmark requires a restrictive face_instruction")
+
+        differentiation = filming_guide.get("differentiation", {})
+        cta_text = str(differentiation.get("cta", "")).strip()
+        core_message = str(differentiation.get("core_message", "")).strip()
+
+        if video_type == "상품홍보" and len(cta_text) < 3:
+            raise ArtifactValidationError("product promo requires a concrete CTA")
+
+        if video_type in {"정보튜토리얼", "후기리뷰", "개인브랜딩"} and len(core_message) < 3:
+            raise ArtifactValidationError(f"{video_type} requires a concrete core_message")
+
+
+def validate_uploaded_artifact(local_file_path: str, uploaded_url: str, artifact_label: str) -> None:
+    if not os.path.isfile(local_file_path):
+        raise ArtifactValidationError(f"{artifact_label} file does not exist: {local_file_path}")
+
+    if os.path.getsize(local_file_path) <= 0:
+        raise ArtifactValidationError(f"{artifact_label} file is empty: {local_file_path}")
+
+    try:
+        _HTTP_URL_ADAPTER.validate_python(uploaded_url)
+    except Exception as exc:
+        raise ArtifactValidationError(f"{artifact_label} upload returned invalid URL: {uploaded_url}") from exc
+
+
+def validate_final_artifacts(
+    guide_path: str,
+    guide_url: str,
+    script_path: str,
+    script_url: str,
+) -> None:
+    validate_uploaded_artifact(guide_path, guide_url, "guide")
+    validate_uploaded_artifact(script_path, script_url, "script")

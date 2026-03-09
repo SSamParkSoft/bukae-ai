@@ -1,44 +1,69 @@
 """
 main.py
 
-Ray 클러스터를 단일 노드로 초기화하고, RabbitMQ를 Polling 하며
-들어오는 소싱 작업(sourcing job)을 백그라운드 태스크로 분배합니다.
+RabbitMQ를 Polling 하며 들어오는 소싱 작업(sourcing job)을 순차적으로 처리합니다.
+이 워커는 다운로드/업로드/analysis queue 발행까지만 담당합니다.
 """
+import os
 import sys
 import json
 import time
 
-import ray
 import pika
 
 from src.utils.settings import settings
-from src.utils.status_logger import logger, status_logger
-from src.pipeline.sourcing_task import process_sourcing_job
+from src.utils.agent_command_payload import AgentSourceCommandPayload
+from src.utils.status_logger import clear_runtime_status_context, logger, set_runtime_status_context, status_logger
+from src.pipeline.sourcing_task import run_sourcing_job
+
+
+def handle_source_message(
+    body: bytes,
+    *,
+    status_logger_obj=status_logger,
+    run_sourcing_job_fn=run_sourcing_job,
+):
+    msg = AgentSourceCommandPayload.model_validate_json(body.decode("utf-8"))
+    state_snapshot = dict(msg.state_snapshot or {})
+    job_id = msg.job_id
+    video_url = msg.video_url
+    product_info_text = msg.product_info_text or state_snapshot.get("productInfoText")
+    product_info_url = msg.product_info_url or state_snapshot.get("productInfoUrl")
+    state_version = msg.state_version
+    workflow_version = msg.workflow_version
+    analysis_mode = (state_snapshot.get("analysisMode") or "production").lower()
+
+    logger.info(f"[메시지 수신] JobID: {job_id}, 타겟: {video_url}")
+
+    set_runtime_status_context(state_version=state_version, workflow_version=workflow_version)
+    try:
+        status_logger_obj.push_log(job_id, "INIT", "🔗 백그라운드 Agent Worker가 작업을 할당받았습니다.")
+        run_sourcing_job_fn(
+            job_id,
+            video_url,
+            product_info_text,
+            product_info_url,
+            state_version=state_version,
+            workflow_version=workflow_version,
+            state_snapshot=state_snapshot,
+            analysis_mode=analysis_mode,
+        )
+    finally:
+        clear_runtime_status_context()
 
 def mq_message_callback(ch, method, properties, body):
     """
-    들어온 소싱 메시지를 수신하여 비동기 Ray Task를 띄웁니다.
+    들어온 소싱 메시지를 수신하여 실제 작업 완료 이후에만 ACK 합니다.
     """
     try:
-        msg: dict = json.loads(body.decode('utf-8'))
-        job_id = msg.get('job_id', 'UNKNOWN_JOB')
-        video_url = msg.get('video_url')
-        product_info_text = msg.get('product_info_text')
-        product_info_url = msg.get('product_info_url')
-        
-        logger.info(f"[메시지 수신] JobID: {job_id}, 타겟: {video_url}")
-        
-        # 1. 수신 즉시 SSE 로깅
-        status_logger.push_log(job_id, "INIT", "🔗 백그라운드 Agent Worker가 작업을 할당받았습니다.")
-        
-        # 2. 실제 Sourcing 파이프라인(Ray) 호출 로직. (결과를 기다리지 않고 비동기 Fire & Forget)
-        process_sourcing_job.remote(job_id, video_url, product_info_text, product_info_url)
-        
-        # 메시지 즉시 정상 확인 처리(Acknowledge) -> 향후 안정성을 위해 작업 완료 시 ACK 처리로 변경 가능
+        handle_source_message(body)
         ch.basic_ack(delivery_tag=method.delivery_tag)
 
     except json.JSONDecodeError:
         logger.error(f"잘못된 JSON 형식 수신: {body}")
+        ch.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
+    except ValueError as e:
+        logger.error(f"잘못된 source command payload 수신: {e}")
         ch.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
     except Exception as e:
         logger.error(f"메시지 소비 중 에러: {e}")
@@ -46,11 +71,7 @@ def mq_message_callback(ch, method, properties, body):
         ch.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
 
 def start_worker():
-    # 1. Ray 초기화 (기존 클러스터가 있으면 재접속 시도 가능)
-    ray.init(ignore_reinit_error=True)
-    logger.info("✅ Ray Environment Initialized!")
-    
-    # 2. RabbitMQ 연결 재시도 루프
+    # 1. RabbitMQ 연결 재시도 루프
     while True:
         try:
             logger.info(f"🐰 RabbitMQ ({settings.amqp_url}) 연결 시도 중...")
@@ -69,7 +90,7 @@ def start_worker():
                 }
             )
             
-            channel.basic_qos(prefetch_count=8) # 동시에 처리할 최대 메시지 (가용 워커 수)
+            channel.basic_qos(prefetch_count=1)
             channel.basic_consume(
                 queue=settings.rabbitmq_agent_source_queue,
                 on_message_callback=mq_message_callback

@@ -1,0 +1,76 @@
+import unittest
+
+from src.agent.interview_slots import (
+    build_interview_strategy_context,
+    determine_question_slots,
+    is_final_confirmation_answer,
+    parse_answer_into_slots,
+)
+
+
+class InterviewSlotsTest(unittest.TestCase):
+    def test_determine_question_slots_prioritizes_phase1_slots(self):
+        mode, slots = determine_question_slots(
+            video_type="상품홍보",
+            required_slots=["target_duration_sec", "target_audience", "core_message"],
+            filled_slots={},
+        )
+
+        self.assertEqual(mode, "phase1_batch")
+        self.assertEqual(slots, ["target_duration_sec", "target_audience"])
+
+    def test_parse_answer_into_slots_extracts_duration_and_narration(self):
+        extracted = parse_answer_into_slots(
+            "30초 정도로 하고 AI 보이스로 진행할게요",
+            ["target_duration_sec", "narration_type"],
+        )
+
+        self.assertEqual(extracted["target_duration_sec"], 30)
+        self.assertEqual(extracted["narration_type"], "AI_TTS")
+
+    def test_parse_answer_into_slots_ignores_non_answer_passthrough_values(self):
+        extracted = parse_answer_into_slots(
+            "잘 모르겠어요",
+            ["target_audience", "core_message"],
+        )
+
+        self.assertEqual(extracted, {})
+
+    def test_parse_answer_into_slots_extracts_url_without_forcing_product_name(self):
+        extracted = parse_answer_into_slots(
+            "링크만 보낼게요 https://example.com/item",
+            ["product_name", "product_url"],
+        )
+
+        self.assertEqual(extracted["product_url"], "https://example.com/item")
+        self.assertNotIn("product_name", extracted)
+
+    def test_is_final_confirmation_answer_detects_completion_intent(self):
+        self.assertTrue(is_final_confirmation_answer("없어요. 이대로 충분해요"))
+        self.assertFalse(is_final_confirmation_answer("타겟은 20대 직장인이에요"))
+
+    def test_parse_answer_into_slots_maps_numbered_answers_to_target_slots(self):
+        extracted = parse_answer_into_slots(
+            "① 25초 정도로 갈게요 ② 20대 직장인 여성분들이요 ③ AI 보이스로 할게요",
+            ["target_duration_sec", "target_audience", "narration_type"],
+        )
+
+        self.assertEqual(extracted["target_duration_sec"], 25)
+        self.assertEqual(extracted["target_audience"], "20대 직장인 여성분들이요")
+        self.assertEqual(extracted["narration_type"], "AI_TTS")
+
+    def test_build_interview_strategy_context_reflects_video_type_and_profile(self):
+        context = build_interview_strategy_context(
+            video_type="상품홍보",
+            benchmark_profile={"pacing_cluster": "fast_hook", "subtitle_cluster": "text_driven", "narration_cluster": "dense_voiceover"},
+            content_classification={"content_category": "상품홍보"},
+            target_slots=["core_message", "cta_intent"],
+        )
+
+        self.assertEqual(context["pacing_cluster"], "fast_hook")
+        self.assertEqual(context["content_category"], "상품홍보")
+        self.assertIn("CTA", context["strategy_hint"])
+
+
+if __name__ == "__main__":
+    unittest.main()

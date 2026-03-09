@@ -1,4 +1,6 @@
-# 🚀 [GPU Server] BUKAE AI 파이프라인 백그라운드 구동 가이드 (Conda 버젼)
+# 🚀 [GPU Server] BUKAE AI 파이프라인 백그라운드 구동 가이드
+
+> 최신 공유 GPU 서버 실행 기준은 [`SHARED_GPU_RUNBOOK.md`](/Users/sehyeon/bukae/bukae-ai/SHARED_GPU_RUNBOOK.md) 를 우선 참고하세요.
 
 > **💡 아키텍처 현황 인지**
 > 현재 Spring Boot 백엔드(`api-server`) 및 기존 Celery 워커(`worker`)는 모두 **GitHub Actions를 통해 AWS EC2 인스턴스에 배포되어 가동 중**입니다. 

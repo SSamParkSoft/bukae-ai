@@ -17,16 +17,25 @@ import uuid
 import tempfile
 import requests
 import numpy as np
-from datetime import datetime
+from datetime import datetime, UTC
 from typing import Dict, Any
 
 from src.utils.settings import settings
-from src.utils.status_logger import logger, status_logger
+from src.utils.status_logger import logger, status_logger, get_runtime_status_context
+from src.pipeline.analysis_execution import run_analysis_tasks
+from src.pipeline.analysis_lane_pool import get_analysis_lane_pool
+from src.pipeline.analysis_quality import (
+    build_benchmark_profile,
+    build_hook_signal_metrics,
+    build_scene_pacing_metrics,
+    build_sequence_pattern_metrics,
+    build_text_rhythm_metrics,
+    build_voice_style_metrics,
+    build_windowed_hook_metrics,
+    infer_face_presence,
+)
 from src.pipeline.storage import upload_to_supabase
-from src.pipeline.analysis_vision_task import run_vision_analysis
-from src.pipeline.analysis_audio_ocr_task import run_audio_ocr_analysis
-from src.engine.vision.content_classifier import classify_content_category
-from src.engine.vision.gemini_vision_analyzer import analyze_video_with_gemini_vision
+from src.utils.storage_paths import build_artifact_storage_key
 
 class NumpyEncoder(json.JSONEncoder):
     """
@@ -41,7 +50,6 @@ class NumpyEncoder(json.JSONEncoder):
         elif isinstance(obj, np.ndarray):
             return obj.tolist()
         return super(NumpyEncoder, self).default(obj)
-
 # 데코레이터를 붙이지 않은 일반 함수 (메인 컨트롤러 역할)
 def orchestrate_analysis(job_id: str, video_path: str, product_info_text: str = None, product_info_url: str = None) -> None:
     """
@@ -54,30 +62,75 @@ def orchestrate_analysis(job_id: str, video_path: str, product_info_text: str = 
     logger.info(f"[{job_id}] 🚀 [Epic 3 - Orchestrator] 13대 지표 파이프라인 융합 가동")
     
     try:
+        from src.pipeline.analysis_vision_task import run_vision_analysis
+        from src.pipeline.analysis_audio_ocr_task import run_audio_ocr_analysis
+        from src.pipeline.clip_classification_task import run_clip_classification
+        from src.engine.vision.content_classifier import classify_content_category
+        from src.engine.vision.gemini_vision_analyzer import analyze_video_with_gemini_vision
+
+        is_empty_product = not product_info_text and not product_info_url
+        if is_empty_product:
+            actual_product_info = {
+                "client_request": "아직 상품/서비스에 대한 구체적인 정보가 제공되지 않았습니다."
+            }
+        else:
+            actual_product_info = {
+                "client_request": product_info_text if product_info_text else "제공된 설명 없음",
+                "reference_url": product_info_url if product_info_url else "제공된 링크 없음"
+            }
+
         # 진행률 실시간 중계 (유저 프론트엔드 UI 화면 변경 유도)
-        status_logger.push_log(job_id, "ANALYZING", "🧠 13대 지표 쌍끌이 분석 엔진 가동 (Vision/Audio/NLP)...")
+        status_logger.push_log(
+            job_id,
+            "ANALYZING",
+            "🧠 13대 지표 쌍끌이 분석 엔진 가동 (Vision/Audio/NLP)...",
+            extra_data={
+                "state_snapshot": {
+                    "productInfo": actual_product_info,
+                }
+            },
+        )
         
         # 1. 병렬 GPU 액터 방출 (Fan-out)
         # 8대의 RTX 2080 Ti(총 8개의 num_gpus 가용 자원) 중 2개를 각각 끌어다 백그라운드 연산 시작
-        vision_future = run_vision_analysis.remote(job_id, video_path)
-        audio_ocr_future = run_audio_ocr_analysis.remote(job_id, video_path)
-        
-        # 2. 동기화 대기 (Barrier / Join)
-        # 가장 무거운 OCR/Whisper 연산이 끝날때까지 CPU 기반 주 스레드를 멈춰놓고 대기합니다.
-        vision_results, audio_ocr_results = ray.get([vision_future, audio_ocr_future])
+        vision_results, audio_ocr_results = run_analysis_tasks(
+            job_id,
+            video_path,
+            run_vision_analysis,
+            run_audio_ocr_analysis,
+        )
 
         # 3. 데이터 융합 및 Skeleton JSON 작성
         logger.info(f"[{job_id}] ✨ 병렬 AI 분석 100% 완료! Skeleton.json 병합 시작...")
 
         # [3-A] 콘텐츠 카테고리 자동 분류 (STT 키워드 기반)
         transcript_preview = audio_ocr_results.get("transcript_preview", "")
-        content_classification = classify_content_category(
-            transcript_preview=transcript_preview,
-            ocr_texts=[],
+        detected_ocr_texts = audio_ocr_results.get("detected_texts", [])
+        face_appears_in_video, face_presence_evidence = infer_face_presence(vision_results)
+        scene_pacing_metrics = build_scene_pacing_metrics(vision_results.get("cuts", []))
+        sequence_pattern_metrics = build_sequence_pattern_metrics(vision_results.get("cuts", []))
+        hook_signal_metrics = build_hook_signal_metrics(
+            vision_results.get("cuts", []),
+            audio_ocr_results.get("speech_intervals", []),
         )
-        logger.info(
-            f"[{job_id}] 🏷️ 콘텐츠 카테고리 자동 분류: {content_classification['content_category']} "
-            f"(신뢰도: {content_classification['category_confidence']:.2f})"
+        text_rhythm_metrics = build_text_rhythm_metrics(
+            detected_ocr_texts,
+            top_ratio=audio_ocr_results.get("text_top_ratio", 0.0),
+            mid_ratio=audio_ocr_results.get("text_mid_ratio", 0.0),
+            bottom_ratio=audio_ocr_results.get("text_bottom_ratio", 0.0),
+            total_detected_texts=audio_ocr_results.get("unique_detected_text_count", 0),
+        )
+        voice_style_metrics = build_voice_style_metrics(
+            audio_ocr_results.get("speech_intervals", []),
+            cps=audio_ocr_results.get("cps", 0.0),
+            silence_ratio=audio_ocr_results.get("silence_ratio", 1.0),
+            avg_segment_duration_sec=audio_ocr_results.get("avg_segment_duration_sec", 0.0),
+            voice_type=audio_ocr_results.get("voice_type", "unknown"),
+        )
+        windowed_hook_metrics = build_windowed_hook_metrics(
+            vision_results.get("cuts", []),
+            audio_ocr_results.get("speech_intervals", []),
+            detected_ocr_texts,
         )
 
         # [3-B] Gemini Vision 심층 분석 + Google Grounding
@@ -86,12 +139,26 @@ def orchestrate_analysis(job_id: str, video_path: str, product_info_text: str = 
         gemini_vision_result: Dict[str, Any] = {}
         grounding_insight: str = ""
 
+        clip_result: Dict[str, Any] = {}
         if os.path.exists(video_path):
             try:
                 import asyncio
                 from src.agent.llm_client import llm_client as _llm_client
 
                 status_logger.push_log(job_id, "ANALYZING", "🤖 Gemini Vision AI 영상 심층 분석 시작...")
+                if settings.analysis_actor_pool_enabled:
+                    clip_result = get_analysis_lane_pool().run_clip_classification(
+                        job_id,
+                        video_path,
+                        settings.gemini_vision_max_frames,
+                    )
+                else:
+                    clip_future = run_clip_classification.remote(
+                        job_id,
+                        video_path,
+                        settings.gemini_vision_max_frames,
+                    )
+                    clip_result = ray.get(clip_future)
 
                 # orchestrator는 동기 함수이므로 asyncio.run()으로 비동기 코드 실행
                 gemini_vision_result = asyncio.run(
@@ -99,7 +166,8 @@ def orchestrate_analysis(job_id: str, video_path: str, product_info_text: str = 
                         video_path=video_path,
                         transcript_preview=transcript_preview,
                         llm_client=_llm_client,
-                        max_frames=10,
+                        max_frames=settings.gemini_vision_max_frames,
+                        precomputed_clip_result=clip_result,
                     )
                 )
                 logger.info(
@@ -133,14 +201,43 @@ def orchestrate_analysis(job_id: str, video_path: str, product_info_text: str = 
         else:
             logger.warning(f"[{job_id}] 영상 파일 없음 → Gemini Vision 분석 건너뜀")
 
+        content_classification = classify_content_category(
+            transcript_preview=transcript_preview,
+            ocr_texts=detected_ocr_texts,
+            clip_category=clip_result.get("clip_category", "미분류"),
+            clip_confidence=clip_result.get("clip_confidence", 0.0),
+        )
+        benchmark_profile = build_benchmark_profile(
+            content_classification,
+            scene_pacing_metrics,
+            sequence_pattern_metrics,
+            text_rhythm_metrics,
+            voice_style_metrics,
+            {"face_appears_in_video": face_appears_in_video, "evidence": face_presence_evidence},
+        )
+        logger.info(
+            f"[{job_id}] 🏷️ 콘텐츠 카테고리 자동 분류: {content_classification['content_category']} "
+            f"(신뢰도: {content_classification['category_confidence']:.2f})"
+        )
+
         skeleton_payload = {
             "job_id": job_id,
             "total_cuts": vision_results.get("total_cuts", 0),
             "vision_metrics": {
                 "person_ratio": vision_results.get("person_ratio", 0.0),
                 "product_ratio": vision_results.get("product_ratio", 0.0),
-                "scenes": vision_results.get("cuts", [])
+                "person_detected_frame_ratio": vision_results.get("person_detected_frame_ratio", 0.0),
+                "max_person_ratio": vision_results.get("max_person_ratio", 0.0),
+                "scenes": vision_results.get("cuts", []),
             },
+            "face_presence": {
+                "face_appears_in_video": face_appears_in_video,
+                "evidence": face_presence_evidence,
+            },
+            "scene_pacing_metrics": scene_pacing_metrics,
+            "sequence_pattern_metrics": sequence_pattern_metrics,
+            "hook_signal_metrics": hook_signal_metrics,
+            "windowed_hook_metrics": windowed_hook_metrics,
             "audio_metrics": {
                 # 기존 13대 지표 (변경 없음)
                 "cps_speed": audio_ocr_results.get("cps", 0.0),
@@ -155,13 +252,22 @@ def orchestrate_analysis(job_id: str, video_path: str, product_info_text: str = 
             "nlp_layout_metrics": {
                 "top_ratio": audio_ocr_results.get("text_top_ratio", 0.0),
                 "mid_ratio": audio_ocr_results.get("text_mid_ratio", 0.0),
-                "bottom_ratio": audio_ocr_results.get("text_bottom_ratio", 0.0)
+                "bottom_ratio": audio_ocr_results.get("text_bottom_ratio", 0.0),
+                "detected_texts": detected_ocr_texts,
+                "unique_detected_text_count": audio_ocr_results.get("unique_detected_text_count", 0),
             },
+            "text_rhythm_metrics": text_rhythm_metrics,
+            "voice_style_metrics": voice_style_metrics,
+            "benchmark_profile": benchmark_profile,
             # 콘텐츠 자동 분류 블록 (STT 키워드 기반 + CLIP 보강)
             "content_classification": {
                 "content_category": content_classification.get("content_category", "미분류"),
                 "detected_keywords": content_classification.get("detected_keywords", []),
                 "category_confidence": content_classification.get("category_confidence", 0.0),
+                "matched_transcript_keywords": content_classification.get("matched_transcript_keywords", []),
+                "matched_ocr_keywords": content_classification.get("matched_ocr_keywords", []),
+                "signal_sources": content_classification.get("signal_sources", []),
+                "clip_boost": content_classification.get("clip_boost", 0.0),
                 "voice_type": audio_ocr_results.get("voice_type", "unknown"),
                 "voice_type_confidence": audio_ocr_results.get("voice_type_confidence", 0.0),
                 "voice_type_reason": audio_ocr_results.get("voice_type_reason", ""),
@@ -185,7 +291,7 @@ def orchestrate_analysis(job_id: str, video_path: str, product_info_text: str = 
             },
             # [신규] Google Search Grounding 트렌드 인사이트
             "grounding_insight": grounding_insight,
-            "analyzed_at": datetime.utcnow().isoformat() + "Z"
+            "analyzed_at": datetime.now(UTC).isoformat().replace("+00:00", "Z")
         }
         
         # Numpy 타입들이 포함된 skeleton_payload를 순수 파이썬 dict로 세척 (Sanitization for SQLiteSaver)
@@ -202,7 +308,10 @@ def orchestrate_analysis(job_id: str, video_path: str, product_info_text: str = 
                 f.write(json_dumps_str)
                 
             logger.info(f"[{job_id}] 📦 Supabase {settings.supabase_bucket_name} Storage로 분석 지표 업로드...")
-            skeleton_public_url = upload_to_supabase(json_local_path, json_filename)
+            skeleton_public_url = upload_to_supabase(
+                json_local_path,
+                build_artifact_storage_key(job_id, "skeleton.json"),
+            )
             
         # 원본 비디오 파일 클린업 (선택: 용량 관리를 위해 분석이 끝난 소스 영상 파기)
         if os.path.exists(video_path):
@@ -223,7 +332,18 @@ def orchestrate_analysis(job_id: str, video_path: str, product_info_text: str = 
             job_id, 
             "ANALYZING", 
             summary_msg, 
-            extra_data={"skeletonUrl": skeleton_public_url}
+            extra_data={
+                "skeletonUrl": skeleton_public_url,
+                "state_snapshot": {
+                    "skeletonData": safe_skeleton_payload,
+                    "productInfo": actual_product_info,
+                    "chatHistory": [],
+                    "missingGaps": [],
+                    "skeletonUrl": skeleton_public_url,
+                    "videoType": safe_skeleton_payload.get("video_type"),
+                    "totalCuts": skeleton_payload["total_cuts"],
+                },
+            }
         )
         
         # -------------------------------------------------------------
@@ -231,23 +351,16 @@ def orchestrate_analysis(job_id: str, video_path: str, product_info_text: str = 
         # 여기서 백엔드로 완료 웹훅을 쏘지 않고, 그래프 엔진으로 제어권을 바로 넘김
         # -------------------------------------------------------------
         from src.agent.workflow import start_agent_workflow
-        
-        # 상품 텍스트나 URL 중 하나라도 들어왔다면 그 값을 담고, 
-        # 두 개 다 없다면 완벽하게 비워진 중립(Empty) 객체를 넘깁니다.
-        is_empty_product = not product_info_text and not product_info_url
-        
-        if is_empty_product:
-            actual_product_info = {
-                "client_request": "아직 상품/서비스에 대한 구체적인 정보가 제공되지 않았습니다."
-            }
-        else:
-            actual_product_info = {
-                "client_request": product_info_text if product_info_text else "제공된 설명 없음",
-                "reference_url": product_info_url if product_info_url else "제공된 링크 없음"
-            }
+        runtime_context = get_runtime_status_context()
         
         # 에러 방지를 위해 세척된 safe_skeleton_payload를 주입합니다.
-        start_agent_workflow(job_id, safe_skeleton_payload, actual_product_info)
+        start_agent_workflow(
+            job_id,
+            safe_skeleton_payload,
+            actual_product_info,
+            runtime_context.get("state_version"),
+            runtime_context.get("workflow_version"),
+        )
 
     except Exception as e:
         logger.error(f"[{job_id}] ⚠️ 오케스트레이션 중 치명적 오류 파생 (Fall-back 시도): {str(e)}")

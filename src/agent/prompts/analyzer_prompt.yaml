@@ -40,6 +40,23 @@ prompt_template: >
   skeleton_dump의 audio_metrics.transcript_preview를 읽어 영상의 실제 내용을 파악해.
   게임 용어, 음식 용어 등이 있다면 video_analysis_summary에 구체적으로 언급해 ("솔랭", "바론" 등).
 
+  [룰셋 0-C-1] OCR 및 Hook 지표 활용:
+  skeleton_dump의 nlp_layout_metrics.detected_texts, scene_pacing_metrics, hook_signal_metrics를 함께 읽어.
+  첫 3초 안의 컷 밀도와 음성 커버리지가 높으면 "강한 초반 훅"으로 해석하고, 화면 텍스트가 실제 무엇을 말하는지도 요약에 반영해.
+  detected_texts 안에 카테고리나 판매 포인트를 암시하는 문자열이 있으면 reasoning과 video_analysis_summary에서 적극 활용해.
+
+  [룰셋 0-C-2] 시퀀스/텍스트/보이스 리듬 지표 활용:
+  skeleton_dump의 sequence_pattern_metrics, text_rhythm_metrics, voice_style_metrics, windowed_hook_metrics도 함께 읽어.
+  - micro_cut_ratio, pace_change_score가 높으면 템포가 공격적이라고 해석해.
+  - text_density_level이 높으면 자막 의존형 숏츠로 해석해.
+  - speech_rhythm_type, speech_onset_sec를 읽고 보이스 진입 타이밍과 말의 밀도를 요약해.
+  - first_1_sec / first_3_sec / first_5_sec 윈도우별 훅 강도 차이도 설명해.
+
+  [룰셋 0-C-3] benchmark_profile 활용:
+  skeleton_dump의 benchmark_profile이 있으면 이 값을 "Python이 미리 정리한 벤치마크 클러스터 해석"으로 간주해.
+  reasoning과 video_analysis_summary에서 pacing_cluster, subtitle_cluster, narration_cluster를 적극 활용하고,
+  어떤 유형의 숏츠 문법인지 한 문장으로 명확히 정리해.
+
   [룰셋 0-D] voice_type(음성 유형) 오판독 방지 (매우 중요):
   skeleton_dump의 content_classification.voice_type 값을 최우선으로 확인해.
   - voice_type='tts': 이미 TTS 나레이션 사용 확정 → 나레이션 방식 질문(Gap) 생략 가능
@@ -62,7 +79,8 @@ prompt_template: >
   이들을 Gaps에 포함해.
 
   [룰셋 3] Phase 2 콘텐츠 핵심/스타일 취향 질문 (is_batch_done=True 이고 is_content_batch_done=False 인 경우):
-  - video_type별 핵심 소구점: 예) 상품홍보라면 가장 강력한 장점 1개, 개인브랜딩이라면 본인을 짧게 소개.
+  - 상품/상세 정보 여부 확인: video_type이 '상품홍보'인데 product_info나 chat_history 등에 구체적인 상품명, 설명, URL이 없다면, "어떤 상품인지 구체적인 상품명이나 상세페이지 URL 부탁드립니다."라는 Gap을 반드시 1순위로 포함해.
+  - video_type별 핵심 소구점: 예) 상품홍보라면 가장 강력한 장점/변화, 개인브랜딩이라면 본인을 짧게 소개.
   - 레퍼런스 스타일 취향: "참고자료에서 살리고 싶은 부분이나 바꾸고 싶은 부분"
   이 항목들을 Gaps에 포함해.
 

@@ -82,6 +82,8 @@ _CATEGORY_KEYWORDS: List[Tuple[str, List[str]]] = [
 def classify_content_category(
     transcript_preview: str = "",
     ocr_texts: Optional[List[str]] = None,
+    clip_category: str = "미분류",
+    clip_confidence: float = 0.0,
 ) -> Dict[str, Any]:
     """
     STT 대사 미리보기(transcript_preview)와 OCR 텍스트를 종합하여
@@ -89,6 +91,8 @@ def classify_content_category(
 
     :param transcript_preview: STT로 추출된 대사 요약 (최대 500자)
     :param ocr_texts: OCR 엔진이 화면에서 읽어낸 텍스트 리스트
+    :param clip_category: CLIP이 추론한 카테고리 라벨
+    :param clip_confidence: CLIP 카테고리 신뢰도 (0.0 ~ 1.0)
     :return: content_category, detected_keywords, category_confidence 딕셔너리
     """
     if ocr_texts is None:
@@ -107,21 +111,54 @@ def classify_content_category(
 
     # 카테고리별 키워드 매칭 점수 계산
     best_category = "미분류"
-    best_score = 0
+    best_score = 0.0
     best_matched_keywords: List[str] = []
+    best_transcript_keywords: List[str] = []
+    best_ocr_keywords: List[str] = []
+    best_clip_boost = 0.0
+
+    transcript_text = transcript_preview.lower()
+    ocr_text = " ".join(ocr_texts).lower()
+
+    clip_to_category = {
+        "게임": "게임",
+        "음식·먹방": "음식·먹방",
+        "스포츠·운동": "스포츠·운동",
+        "여행·일상": "여행·일상",
+        "상품홍보": "상품홍보",
+        "뷰티·패션": "뷰티·패션",
+        "교육·정보": "교육·정보",
+    }
+    normalized_clip_category = clip_to_category.get(clip_category, "미분류")
+    clip_confidence = max(0.0, min(float(clip_confidence), 1.0))
 
     for category, keywords in _CATEGORY_KEYWORDS:
         matched: List[str] = []
+        transcript_matches: List[str] = []
+        ocr_matches: List[str] = []
         for keyword in keywords:
-            if keyword.lower() in combined_text:
+            keyword_lower = keyword.lower()
+            if keyword_lower in combined_text:
                 matched.append(keyword)
+            if keyword_lower in transcript_text:
+                transcript_matches.append(keyword)
+            if keyword_lower in ocr_text:
+                ocr_matches.append(keyword)
 
         # 매칭 점수: 고유 키워드 매칭 수 기준
-        score = len(matched)
+        score = float(len(matched))
+        clip_boost = 0.0
+        if normalized_clip_category == category:
+            clip_boost = round(clip_confidence * 2.0, 4)
+            score += clip_boost
+
         if score > best_score:
             best_score = score
             best_category = category
             best_matched_keywords = matched
+            best_transcript_keywords = transcript_matches
+            best_ocr_keywords = ocr_matches
+            best_clip_boost = clip_boost
 
     # 최소 1개 이상 키워드가 매칭된 경우에만 카테고리 확정
     # 0개 매칭 시 "미분류" 유지
@@ -131,6 +168,12 @@ def classify_content_category(
             "content_category": "미분류",
             "detected_keywords": [],
             "category_confidence": 0.0,
+            "matched_transcript_keywords": [],
+            "matched_ocr_keywords": [],
+            "signal_sources": [],
+            "clip_category": normalized_clip_category,
+            "clip_confidence": clip_confidence,
+            "clip_boost": 0.0,
         }
 
     # 신뢰도: 매칭 키워드 수에 비례해 로그 스케일로 계산 (최대 0.95 캡)
@@ -139,11 +182,25 @@ def classify_content_category(
 
     logger.info(
         f"[ContentClassifier] 카테고리 분류 완료 → '{best_category}' "
-        f"(매칭 키워드 {best_score}개: {best_matched_keywords[:5]}..., 신뢰도: {confidence:.2f})"
+        f"(매칭 점수 {best_score:.2f}, clip_boost={best_clip_boost:.2f}, "
+        f"키워드: {best_matched_keywords[:5]}..., 신뢰도: {confidence:.2f})"
     )
 
     return {
         "content_category": best_category,
         "detected_keywords": best_matched_keywords,
         "category_confidence": round(confidence, 2),
+        "matched_transcript_keywords": best_transcript_keywords,
+        "matched_ocr_keywords": best_ocr_keywords,
+        "signal_sources": [
+            source for source, keywords in (
+                ("transcript", best_transcript_keywords),
+                ("ocr", best_ocr_keywords),
+                ("clip", [normalized_clip_category] if best_clip_boost > 0 else []),
+            )
+            if keywords
+        ],
+        "clip_category": normalized_clip_category,
+        "clip_confidence": clip_confidence,
+        "clip_boost": round(best_clip_boost, 4),
     }

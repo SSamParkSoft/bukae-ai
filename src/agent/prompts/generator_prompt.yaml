@@ -38,7 +38,18 @@ prompt_template: >
   아래 벤치마킹 수치 요약을 먼저 정독해. 이 숫자들이 filming_guide의 production_specs에 그대로 반영되어야 해:
   {benchmark_stats_text}
 
-  원본 영상의 전체 13대 지표(Raw Skeleton) 참고용:
+  아래는 벤치마킹 evidence 묶음이야. hook, pacing, 콘텐츠 분류, 얼굴 등장 근거를 반드시 활용해:
+  {benchmark_evidence_text}
+
+  아래는 Python이 미리 정리한 생성 전략 컨텍스트야. 톤앤매너와 핵심 집중 포인트를 이 기준으로 맞춰:
+  {generation_strategy_dump}
+
+  특히 sequence_pattern_metrics, text_rhythm_metrics, voice_style_metrics, windowed_hook_metrics를 읽고
+  컷 전개 리듬, 자막 밀도, 보이스 진입 타이밍을 촬영 지시와 대본에 반영해.
+  benchmark_profile이 있으면 이 영상을 어떤 숏츠 문법 클러스터로 따라가야 하는지 기준으로 사용해.
+  analysis_evidence_summary가 있으면 사람이 읽을 수 있는 핵심 근거 요약으로 간주하고, filming_guide의 benchmark_rationale에 자연스럽게 반영해.
+
+  원본 영상의 핵심 Skeleton 요약본 참고용:
   {skeleton_dump}
 
   클라이언트가 제공한 콘텐츠 기획 정보:
@@ -46,6 +57,9 @@ prompt_template: >
 
   인터뷰 기록 (핵심 소구점, 레퍼런스 스타일, 타겟 등 유저 답변):
   {chat_dump}
+
+  구조화된 인터뷰 슬롯 요약:
+  {filled_slots_dump}
 
   [얼굴 등장 지시 — 절대 준수]
   {face_instruction}
@@ -59,6 +73,7 @@ prompt_template: >
   - 각 씬 narration 글자수 ÷ duration_sec ≈ target_cps (±1.5 허용).
   - silence_ratio 비율만큼의 씬은 narration="" (무음 처리).
   - face_appears_in_video=False이면 subject에 얼굴 단어 절대 금지.
+  - differentiation.target_audience, differentiation.core_message, differentiation.cta는 generation_strategy_dump 안의 hint 값과 충돌하면 hint를 우선 반영.
 
   [script_markdown 작성 규격 ★매우 중요★]
   반드시 아래 4단 테이블 형식(헤더 포함)으로만 반환해. 줄글 금지.

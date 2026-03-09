@@ -28,10 +28,16 @@ class GeminiClient:
         api_key = settings.gemini_api_key
         if not api_key:
             logger.warning("[GeminiClient] GEMINI_API_KEY가 환경 변수에 없습니다. 시스템 동작이 실패할 수 있습니다.")
-            
-        self.client = genai.Client(api_key=api_key)
+
+        self.api_key = api_key
+        self.client = None
         self.model_name = model_name
         self._prompt_cache = {}
+
+    def _get_client(self):
+        if self.client is None:
+            self.client = genai.Client(api_key=self.api_key)
+        return self.client
 
     def load_prompt(self, prompt_name: str) -> Dict[str, str]:
         """
@@ -67,7 +73,7 @@ class GeminiClient:
         )
         
         # genai>=1.0.0 SDK의 aio 클라이언트 사용
-        response = await self.client.aio.models.generate_content(
+        response = await self._get_client().aio.models.generate_content(
             model=self.model_name,
             contents=prompt,
             config=config
@@ -93,7 +99,7 @@ class GeminiClient:
         )
         
         try:
-            response = await self.client.aio.models.generate_content(
+            response = await self._get_client().aio.models.generate_content(
                 model=self.model_name,
                 contents=prompt,
                 config=config
@@ -229,7 +235,7 @@ class GeminiClient:
         )
 
         try:
-            response = await self.client.aio.models.generate_content(
+            response = await self._get_client().aio.models.generate_content(
                 model=self.model_name,
                 contents=contents,
                 config=config,
@@ -264,7 +270,7 @@ class GeminiClient:
         )
 
         try:
-            response = await self.client.aio.models.generate_content(
+            response = await self._get_client().aio.models.generate_content(
                 model=self.model_name,
                 contents=prompt,
                 config=config,
