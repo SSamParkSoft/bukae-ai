@@ -4,15 +4,17 @@ from uuid import uuid4
 
 
 _DEFAULT_SLOT_ORDER = [
+    "product_name",
+    "product_url",
+    "core_message",
+    "product_problem",
+    "product_proof",
     "target_duration_sec",
     "target_audience",
     "narration_type",
     "face_plan",
-    "core_message",
     "style_preference",
     "cta_intent",
-    "product_name",
-    "product_url",
 ]
 
 _NON_ANSWER_PATTERNS = (
@@ -95,7 +97,7 @@ def default_required_slots(
         slots.append("face_plan")
 
     if video_type == "상품홍보":
-        slots.append("cta_intent")
+        slots.extend(["product_problem", "product_proof", "cta_intent"])
         if not has_product_info:
             slots.extend(["product_name", "product_url"])
 
@@ -131,8 +133,21 @@ def determine_question_slots(
     if video_type == "미분류":
         return "phase0_purpose", ["video_type"]
 
+    if video_type == "상품홍보":
+        product_foundation_group = ["product_name", "product_url", "core_message"]
+        product_foundation_slots = [slot for slot in product_foundation_group if slot in unfilled]
+        if product_foundation_slots and (
+            "product_name" in product_foundation_slots or "core_message" in product_foundation_slots
+        ):
+            return "phase1_product", product_foundation_slots
+
+        product_detail_group = ["product_problem", "product_proof", "cta_intent"]
+        product_detail_slots = [slot for slot in product_detail_group if slot in unfilled]
+        if product_detail_slots and bool(filled_slots.get("product_name") or filled_slots.get("core_message")):
+            return "phase2_product_detail", product_detail_slots
+
     phase1_group = ["face_plan", "narration_type", "target_duration_sec", "target_audience"]
-    phase2_group = ["product_name", "product_url", "core_message", "style_preference", "cta_intent"]
+    phase2_group = ["style_preference", "cta_intent"]
 
     phase1_slots = [slot for slot in phase1_group if slot in unfilled]
     if phase1_slots:
@@ -184,9 +199,9 @@ def parse_answer_into_slots(answer: str, target_slots: list[str]) -> dict[str, A
 
     if "face_plan" in target_slots:
         face_source = _extract_slot_focus_text("face_plan", slot_segments, normalized_answer)
-        if any(keyword in face_source for keyword in ["안 보여", "안보여", "안 나와", "안나와", "미노출", "안 나왔으면", "노출 안", "안 비출", "no"]):
+        if any(keyword in face_source for keyword in ["안 보여", "안보여", "안 나와", "안나와", "미노출", "안 나왔으면", "노출 안", "안 비출", "no"]) or _is_negative_answer(face_source):
             extracted["face_plan"] = "얼굴 미노출"
-        elif any(keyword in face_source for keyword in ["보여", "출연", "등장", "나와", "나올", "보일", "yes"]):
+        elif any(keyword in face_source for keyword in ["보여", "출연", "등장", "나와", "나올", "보일", "yes"]) or _is_affirmative_answer(face_source):
             extracted["face_plan"] = "얼굴 노출"
 
     if "product_url" in target_slots:
@@ -194,7 +209,12 @@ def parse_answer_into_slots(answer: str, target_slots: list[str]) -> dict[str, A
         if url_match:
             extracted["product_url"] = url_match.group(0).rstrip(".,)")
 
-    if "product_name" in target_slots and "product_name" not in extracted:
+    foundation_slots = {slot for slot in target_slots if slot in {"product_name", "product_url", "core_message"}}
+    if (
+        "product_name" in target_slots
+        and "product_name" not in extracted
+        and foundation_slots.issubset({"product_name", "product_url"})
+    ):
         product_name_source = _extract_slot_focus_text("product_name", slot_segments, normalized_answer)
         if "product_url" in extracted:
             candidate_name = product_name_source.replace(extracted["product_url"], "").strip(" ,")
@@ -203,9 +223,19 @@ def parse_answer_into_slots(answer: str, target_slots: list[str]) -> dict[str, A
         elif product_name_source and not _is_non_answer(product_name_source) and not is_url_only_answer:
             extracted["product_name"] = product_name_source
 
+    foundation_values = _extract_product_foundation_values(
+        normalized_answer=normalized_answer,
+        target_slots=target_slots,
+        already_extracted=extracted,
+        is_url_only_answer=is_url_only_answer,
+    )
+    extracted.update({key: value for key, value in foundation_values.items() if value and key not in extracted})
+
     passthrough_slots = {
         "target_audience",
         "core_message",
+        "product_problem",
+        "product_proof",
         "style_preference",
         "cta_intent",
         "video_type",
@@ -219,6 +249,10 @@ def parse_answer_into_slots(answer: str, target_slots: list[str]) -> dict[str, A
             and not _is_non_answer(slot_value)
             and not _is_delegated_decision(slot_value)
         ):
+            if slot == "target_audience":
+                slot_value = _clean_target_audience_text(slot_value)
+            elif slot in {"core_message", "product_problem", "product_proof"}:
+                slot_value = _strip_trailing_delegation(slot_value)
             extracted[slot] = slot_value
 
     return extracted
@@ -267,6 +301,7 @@ def build_slot_preferences(answer: str, target_slots: list[str], extracted_slots
         slot_text = _extract_slot_focus_text(slot, slot_segments, normalized_answer).strip()
         if not slot_text:
             continue
+        cleaned_slot_text = _strip_trailing_delegation(slot_text).strip()
 
         if _is_delegated_decision(slot_text):
             preferences[slot] = {
@@ -280,7 +315,7 @@ def build_slot_preferences(answer: str, target_slots: list[str], extracted_slots
             preferences[slot] = {
                 "decision_mode": "user_provided",
                 "confidence": _DEFAULT_SLOT_CONFIDENCE["user_provided"],
-                "raw_answer": slot_text,
+                "raw_answer": cleaned_slot_text or slot_text,
                 "value": extracted_slots[slot],
             }
             continue
@@ -337,14 +372,16 @@ def build_creative_brief(
 
     return {
         "video_type": video_type,
-        "target_audience": filled_slots.get("target_audience", ""),
+        "target_audience": _clean_target_audience_text(str(filled_slots.get("target_audience", ""))),
         "target_duration_sec": filled_slots.get("target_duration_sec"),
         "narration_type": filled_slots.get("narration_type", ""),
         "face_plan": filled_slots.get("face_plan", ""),
         "core_message": filled_slots.get("core_message", ""),
+        "product_problem": filled_slots.get("product_problem", ""),
+        "product_proof": filled_slots.get("product_proof", ""),
         "style_preference": filled_slots.get("style_preference", ""),
         "cta_intent": filled_slots.get("cta_intent", ""),
-        "product_name": filled_slots.get("product_name") or product_info.get("product_name", ""),
+        "product_name": filled_slots.get("product_name") or _clean_product_hint(product_info.get("product_name", "")),
         "product_url": filled_slots.get("product_url") or product_info.get("reference_url", ""),
         "hook_model": benchmark_dna.get("hook_model", ""),
         "edit_rhythm": benchmark_dna.get("edit_rhythm", ""),
@@ -360,9 +397,12 @@ def summarize_creative_brief(creative_brief: dict[str, Any] | None) -> str:
     lines = []
     ordered_keys = [
         ("video_type", "영상 유형"),
+        ("product_name", "상품/서비스"),
         ("lead_angle", "추천 기획 각도"),
         ("target_audience", "타겟 시청자"),
         ("core_message", "핵심 메시지"),
+        ("product_problem", "해결하는 문제"),
+        ("product_proof", "신뢰 근거"),
         ("target_duration_sec", "목표 길이"),
         ("narration_type", "나레이션"),
         ("face_plan", "얼굴 노출"),
@@ -372,6 +412,8 @@ def summarize_creative_brief(creative_brief: dict[str, Any] | None) -> str:
 
     for key, label in ordered_keys:
         value = creative_brief.get(key)
+        if key == "target_audience":
+            value = _clean_target_audience_text(str(value)) if value is not None else value
         if _is_slot_filled(value):
             lines.append(f"- {label}: {value}")
 
@@ -425,6 +467,32 @@ def _is_delegated_decision(value: str) -> bool:
     return any(pattern in lowered for pattern in _DELEGATION_PATTERNS)
 
 
+def _is_affirmative_answer(value: str) -> bool:
+    lowered = value.strip().lower()
+    if not lowered:
+        return False
+    if _is_negative_answer(lowered):
+        return False
+    return bool(
+        re.search(
+            r"^(응|네|예|맞아|맞아요|그래|그럴게|그럴거야|가능|괜찮아)\b|"
+            r"\b(나와도|보여줄|보일|출연할|등장할)\b",
+            lowered,
+        )
+    )
+
+
+def _is_negative_answer(value: str) -> bool:
+    lowered = value.strip().lower()
+    return bool(
+        re.search(
+            r"^(아니|안돼|안 돼|싫어)\b|"
+            r"\b(안해|안 할|안할|안나와|안 나와|미노출|말고|빼고|no)\b",
+            lowered,
+        )
+    )
+
+
 def _extract_duration_seconds(value: str) -> int | None:
     duration_match = re.search(r"(\d{1,3})\s*(?:~|-|에서|내외)?\s*(\d{1,3})?\s*초", value)
     if not duration_match:
@@ -432,6 +500,24 @@ def _extract_duration_seconds(value: str) -> int | None:
     first_value = int(duration_match.group(1))
     second_value = int(duration_match.group(2)) if duration_match.group(2) else first_value
     return max(15, min(60, int(round((first_value + second_value) / 2))))
+
+
+def _clean_target_audience_text(value: str) -> str:
+    cleaned = re.sub(r"(?:한\s*)?\d{1,3}\s*(?:~|-|에서|내외)?\s*\d{0,3}\s*초(?:정도)?[?？]?", "", value)
+    cleaned = re.sub(r"\b(?:이고|이고요|이고 한|한)\b", " ", cleaned)
+    cleaned = re.sub(r"(?:이고요?|인데요?|인데|이고)\s*$", "", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,.?")
+    return cleaned
+
+
+def _strip_trailing_delegation(value: str) -> str:
+    cleaned = re.sub(
+        r"(?:[, ]*(?:나머진?|나머지는|그 외는?|그건|스타일은?|cta는?|타겟은?).{0,20}?(?:알아서|정해줘|추천해줘|골라줘).*)$",
+        "",
+        value,
+        flags=re.IGNORECASE,
+    )
+    return cleaned.strip(" ,.?")
 
 
 def _segment_answer(answer: str) -> list[str]:
@@ -510,3 +596,50 @@ def _extract_slot_focus_text(slot: str, slot_segments: dict[str, str], normalize
         return (match.group(1) or "").strip()
 
     return normalized_answer
+
+
+def _extract_product_foundation_values(
+    *,
+    normalized_answer: str,
+    target_slots: list[str],
+    already_extracted: dict[str, Any],
+    is_url_only_answer: bool,
+) -> dict[str, str]:
+    extracted: dict[str, str] = {}
+    if is_url_only_answer:
+        return extracted
+    base_text = normalized_answer
+
+    existing_url = already_extracted.get("product_url")
+    if existing_url:
+        base_text = base_text.replace(existing_url, " ")
+    base_text = _strip_trailing_delegation(base_text)
+    base_text = re.sub(r"(?:링크는?\s*(?:없어요|없고|없음))", " ", base_text)
+    base_text = re.sub(r"\s+", " ", base_text).strip(" ,.?")
+
+    if "product_name" in target_slots and "product_name" not in already_extracted:
+        product_name_match = re.match(r"(.+?)(?:이야|예요|입니다|이고|인데|야|고)\s+(.+)", base_text)
+        if product_name_match:
+            candidate_name = product_name_match.group(1).strip(" ,.?")
+            if candidate_name and not _is_non_answer(candidate_name):
+                extracted["product_name"] = candidate_name
+                base_text = product_name_match.group(2).strip(" ,.?")
+        elif len(base_text) <= 24 and not _is_non_answer(base_text):
+            extracted["product_name"] = base_text
+
+    if "core_message" in target_slots and "core_message" not in already_extracted:
+        core_text = re.sub(r"^(?:상품명은|제품명은|제품은|상품은)\s*", "", base_text).strip(" ,.?")
+        core_text = _strip_trailing_delegation(core_text)
+        if core_text and not _is_non_answer(core_text) and not _is_delegated_decision(core_text):
+            extracted["core_message"] = core_text
+
+    return extracted
+
+
+def _clean_product_hint(value: str) -> str:
+    cleaned = str(value or "").strip()
+    if not cleaned:
+        return ""
+    if "아직 상품/서비스에 대한 구체적인 정보가 제공되지 않았습니다" in cleaned:
+        return ""
+    return cleaned

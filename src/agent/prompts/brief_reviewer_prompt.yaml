@@ -35,6 +35,8 @@ prompt_template: >
   [목표]
   - 지금까지 모은 정보로 "이 영상을 어떤 각도로 찍어야 제일 잘 터질지" 하나로 정리해.
   - benchmark의 좋은 문법은 살리되, 유저 콘텐츠의 고유 메시지가 흐려지지 않게 해.
+  - 상품홍보라면 creative_brief 안의 product_problem, product_proof, core_message를 서로 분리해서 읽고 섞지 마.
+  - 상품홍보라면 "무엇이 문제인지", "왜 믿어야 하는지", "그래서 무엇을 하게 만들지"가 final_angle과 core_promise에 분명히 드러나야 해.
   - 촬영 시 흔들리기 쉬운 리스크를 risk_checks로 짚어.
   - generator가 scenes와 script를 만들 때 바로 활용할 수 있게 아주 구체적인 문구를 작성해.
 

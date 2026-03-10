@@ -16,12 +16,25 @@ class InterviewSlotsTest(unittest.TestCase):
     def test_determine_question_slots_prioritizes_phase1_slots(self):
         mode, slots = determine_question_slots(
             video_type="상품홍보",
-            required_slots=["target_duration_sec", "target_audience", "core_message"],
+            required_slots=["product_name", "product_url", "core_message", "product_problem", "product_proof", "target_duration_sec", "target_audience"],
             filled_slots={},
         )
 
-        self.assertEqual(mode, "phase1_batch")
-        self.assertEqual(slots, ["target_duration_sec", "target_audience"])
+        self.assertEqual(mode, "phase1_product")
+        self.assertEqual(slots, ["product_name", "product_url", "core_message"])
+
+    def test_determine_question_slots_promotes_product_detail_after_foundation(self):
+        mode, slots = determine_question_slots(
+            video_type="상품홍보",
+            required_slots=["product_name", "core_message", "product_problem", "product_proof", "cta_intent", "target_duration_sec"],
+            filled_slots={
+                "product_name": "태양열 청소기",
+                "core_message": "72시간 자동 충전",
+            },
+        )
+
+        self.assertEqual(mode, "phase2_product_detail")
+        self.assertEqual(slots, ["product_problem", "product_proof", "cta_intent"])
 
     def test_parse_answer_into_slots_extracts_duration_and_narration(self):
         extracted = parse_answer_into_slots(
@@ -73,6 +86,43 @@ class InterviewSlotsTest(unittest.TestCase):
         self.assertEqual(extracted["narration_type"], "AI_TTS")
         self.assertEqual(extracted["target_duration_sec"], 30)
         self.assertNotIn("target_audience", extracted)
+
+    def test_parse_answer_into_slots_reads_affirmative_face_answer_from_context(self):
+        extracted = parse_answer_into_slots(
+            "응 그럴거야",
+            ["face_plan"],
+        )
+
+        self.assertEqual(extracted["face_plan"], "얼굴 노출")
+
+    def test_parse_answer_into_slots_cleans_target_audience_when_duration_is_mixed(self):
+        extracted = parse_answer_into_slots(
+            "40-60대 주부이고 한 40초정도?",
+            ["target_audience", "target_duration_sec"],
+        )
+
+        self.assertEqual(extracted["target_duration_sec"], 40)
+        self.assertEqual(extracted["target_audience"], "40-60대 주부")
+
+    def test_parse_answer_into_slots_extracts_product_foundation_and_keeps_delegation_out(self):
+        extracted = parse_answer_into_slots(
+            "태양열 자동 충전 청소기고 72시간 동안 배터리가 자동 충전돼. 나머진 알아서 해줘",
+            ["product_name", "core_message", "style_preference"],
+        )
+
+        self.assertEqual(extracted["product_name"], "태양열 자동 충전 청소기")
+        self.assertIn("72시간 동안 배터리가 자동 충전돼", extracted["core_message"])
+        self.assertNotIn("style_preference", extracted)
+
+    def test_parse_answer_into_slots_extracts_product_problem_and_proof(self):
+        extracted = parse_answer_into_slots(
+            "① 충전 케이블을 계속 꽂아둬야 해서 귀찮아요 ② 태양열로 72시간 자동 충전되고 KC 인증도 있어요 ③ 구매하러 오게 만들고 싶어요",
+            ["product_problem", "product_proof", "cta_intent"],
+        )
+
+        self.assertEqual(extracted["product_problem"], "충전 케이블을 계속 꽂아둬야 해서 귀찮아요")
+        self.assertIn("72시간 자동 충전", extracted["product_proof"])
+        self.assertIn("구매하러 오게", extracted["cta_intent"])
 
     def test_build_interview_strategy_context_reflects_video_type_and_profile(self):
         context = build_interview_strategy_context(

@@ -334,7 +334,7 @@ def _build_benchmark_dna(skeleton_data: dict, face_appears_in_video: bool) -> di
     narration_cluster = benchmark_profile.get("narration_cluster", "music_or_visual_first")
 
     return {
-        "hook_model": gemini_vision_analysis.get("hook_strategy", ""),
+        "hook_model": _compact_hook_model(gemini_vision_analysis.get("hook_strategy", "")),
         "story_arc": gemini_vision_analysis.get("story_structure", ""),
         "edit_rhythm": pacing_cluster,
         "subtitle_style": subtitle_cluster,
@@ -410,7 +410,7 @@ def _infer_cta(video_type: str) -> str:
 
 
 def _infer_core_message(video_type: str, product_info: dict) -> str:
-    product_hint = product_info.get("product_name") or product_info.get("client_request") or "이 콘텐츠"
+    product_hint = _clean_product_hint(product_info.get("product_name")) or _clean_product_hint(product_info.get("client_request")) or "이 상품"
     if video_type == "상품홍보":
         return f"{product_hint}가 해결해 주는 가장 큰 변화 한 가지를 강하게 전달"
     if video_type == "정보튜토리얼":
@@ -425,17 +425,21 @@ def _build_candidate_angles(
     filled_slots: dict,
     product_info: dict,
 ) -> list[str]:
-    product_name = filled_slots.get("product_name") or product_info.get("product_name") or "이 콘텐츠"
-    target_audience = filled_slots.get("target_audience") or "핵심 타겟 시청자"
+    product_name = _clean_product_hint(filled_slots.get("product_name")) or _clean_product_hint(product_info.get("product_name")) or "이 상품"
+    target_audience = _normalize_target_audience_hint(filled_slots.get("target_audience")) or "핵심 타겟 시청자"
     hook_model = benchmark_dna.get("hook_model") or "문제 제기형 훅"
+    product_problem = _clean_product_hint(filled_slots.get("product_problem")) or "가장 불편한 순간"
+    product_proof = _clean_product_hint(filled_slots.get("product_proof"))
 
     angles = [
-        f"{hook_model}을 앞세워 {target_audience}의 공감 문제를 먼저 던진 뒤 {product_name} 해결책으로 수렴",
+        f"{hook_model}을 앞세워 {target_audience}이 겪는 '{product_problem}'를 먼저 꺼낸 뒤 {product_name} 해결책으로 수렴",
         f"벤치마크의 템포를 유지하되 {product_name}의 차별 포인트를 3컷 안에 압축 노출",
     ]
 
     if video_type == "상품홍보":
         angles.append(f"{product_name} 사용 전/후 체감 변화를 짧은 비교 구조로 설계")
+        if product_proof:
+            angles.append(f"{product_proof} 근거를 빠른 자막과 클로즈업 컷으로 먼저 각인")
     elif video_type == "정보튜토리얼":
         angles.append(f"{product_name} 관련 핵심 팁을 '몰랐죠?' 유형의 정보형 훅으로 전개")
     else:
@@ -457,6 +461,8 @@ def _build_open_decisions(
         "target_duration_sec": "몇 초 길이로 설계할지 정해야 씬 수와 대사 밀도를 맞출 수 있습니다.",
         "target_audience": "누구에게 꽂히는 영상인지 정해야 훅과 소구점을 더 날카롭게 잡을 수 있습니다.",
         "core_message": "시청자가 영상 끝에 기억해야 할 핵심 메시지가 필요합니다.",
+        "product_problem": "상품이 해결하는 핵심 불편이 있어야 훅을 공감형으로 설계할 수 있습니다.",
+        "product_proof": "시청자가 믿을 만한 숫자, 기능, 가격, 후기 같은 근거가 필요합니다.",
         "style_preference": "레퍼런스에서 어떤 스타일을 살리고 무엇을 바꿀지 방향을 정해야 합니다.",
         "cta_intent": "영상 마지막에 어떤 행동을 유도할지 정해야 CTA가 선명해집니다.",
         "product_name": "상품명을 알아야 레퍼런스 문법을 실제 제품에 맞춰 이식할 수 있습니다.",
@@ -467,11 +473,13 @@ def _build_open_decisions(
         "product_url": 15,
         "target_audience": 20,
         "core_message": 25,
-        "target_duration_sec": 30,
-        "style_preference": 35,
-        "cta_intent": 40,
-        "face_plan": 45,
-        "narration_type": 50,
+        "product_problem": 30,
+        "product_proof": 35,
+        "target_duration_sec": 40,
+        "style_preference": 45,
+        "cta_intent": 50,
+        "face_plan": 55,
+        "narration_type": 60,
     }
 
     decisions: list[dict] = []
@@ -495,3 +503,35 @@ def _build_open_decisions(
     if video_type == "미분류":
         return decisions[:1]
     return decisions[:4]
+
+
+def _compact_hook_model(hook_strategy: str) -> str:
+    lowered = str(hook_strategy or "").lower()
+    if any(keyword in lowered for keyword in ["문제", "불편", "단점"]):
+        return "문제 제기형 훅"
+    if any(keyword in lowered for keyword in ["반전", "의외", "필요 없다"]):
+        return "반전형 훅"
+    if any(keyword in lowered for keyword in ["비교", "전후"]):
+        return "비교형 훅"
+    compact = str(hook_strategy or "").strip()
+    if not compact:
+        return ""
+    return compact.split(".")[0][:48].strip()
+
+
+def _clean_product_hint(value: object) -> str:
+    cleaned = str(value or "").strip()
+    if not cleaned:
+        return ""
+    if "아직 상품/서비스에 대한 구체적인 정보가 제공되지 않았습니다" in cleaned:
+        return ""
+    return cleaned
+
+
+def _normalize_target_audience_hint(value: object) -> str:
+    cleaned = str(value or "").strip()
+    if not cleaned:
+        return ""
+    cleaned = cleaned.replace("한 40초정도?", "").replace("한 40초 정도?", "")
+    cleaned = cleaned.strip(" ,.?")
+    return cleaned

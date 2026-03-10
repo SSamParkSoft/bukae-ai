@@ -48,6 +48,8 @@ prompt_template: >
   generation_strategy_dump 안의 creative_brief, benchmark_dna, candidate_angles를 읽고
   "유저와 이미 합의된 기획 방향"을 filming_guide.differentiation과 scenes에 직접 반영해.
   creative_brief_review가 있으면 final_angle, hook_line, tone_direction, risk_checks를 가장 우선적인 생성 지시로 사용해.
+  특히 상품홍보라면 creative_brief.product_problem, creative_brief.product_proof, creative_brief.core_message를 우선 읽고
+  "어떤 불편을 해결하는지"와 "왜 믿어야 하는지"가 첫 3컷 안에 드러나게 설계해.
 
   특히 sequence_pattern_metrics, text_rhythm_metrics, voice_style_metrics, windowed_hook_metrics를 읽고
   컷 전개 리듬, 자막 밀도, 보이스 진입 타이밍을 촬영 지시와 대본에 반영해.
@@ -79,6 +81,7 @@ prompt_template: >
   - silence_ratio 비율만큼의 씬은 narration="" (무음 처리).
   - face_appears_in_video=False이면 subject에 얼굴 단어 절대 금지.
   - differentiation.target_audience, differentiation.core_message, differentiation.cta는 generation_strategy_dump 안의 hint 값과 충돌하면 hint를 우선 반영.
+  - 상품홍보면 초반 씬 안에 product_problem과 product_proof를 각각 최소 한 번은 직접 반영해.
   - creative_brief.lead_angle이 있으면 전체 장면 전개는 그 angle을 중심으로 설계.
   - creative_brief_review.hook_line이 있으면 첫 장면 narration/subtitle 설계의 출발점으로 우선 활용.
   - creative_brief_review.risk_checks를 읽고 어긋나기 쉬운 포인트를 director_note 또는 benchmark_rationale에서 방지해.

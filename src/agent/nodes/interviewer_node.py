@@ -6,8 +6,10 @@ Analyzer가 찾아낸 기획의 빈틈(Missing Gaps)을 바탕으로, 유저에�
 
 [고도화: Phase 기반 배치 인터뷰 v4]
 - Phase 0 (조건부): video_type='미분류'인 경우 영상 목적 단독 질문
+- Phase 1 Product: 상품홍보에서 상품명/링크/핵심 장점 먼저 확보
 - Phase 1 (배치1): 기술(얼굴/나레이션/길이) + 타겟 시청자 질문
-- Phase 2 (배치2): 콘텐츠 핵심 소구점(도메인 맞춤) + 레퍼런스 스타일 취향 질문
+- Phase 2 Product: 상품홍보에서 해결 문제/신뢰 근거/CTA 확보
+- Phase 2 (배치2): 레퍼런스 스타일 취향 질문
 - Phase 3 (최종확인): 추가 내용 여부 마지막 확인
 """
 from uuid import uuid4
@@ -100,6 +102,14 @@ async def interview_gap_node(state: AgentState) -> AgentState:
             target_slots=target_slots,
         )
         prompt = None
+
+    elif interview_mode == "phase1_product":
+        question_text = _build_phase1_product_question()
+        prompt = None
+
+    elif interview_mode == "phase2_product_detail":
+        question_text = _build_phase2_product_detail_question()
+        prompt = None
         
     elif interview_mode == "phase2_content":
         product_info = state.get("product_info", {})
@@ -136,6 +146,8 @@ async def interview_gap_node(state: AgentState) -> AgentState:
         logger.error(f"[{job_id}] 질문 생성 실패: {e}")
         if interview_mode == "phase0_purpose":
             question_text = "어떤 종류의 숏츠 영상을 기획하고 계신가요?"
+        elif interview_mode == "phase1_product":
+            question_text = _build_phase1_product_question()
         elif interview_mode == "phase1_batch":
             question_text = _build_phase1_batch_question(
                 video_type=video_type,
@@ -215,7 +227,25 @@ async def interview_gap_node(state: AgentState) -> AgentState:
     logger.info(f"[{job_id}] ⏸️ [Interviewer Node] 유저 답변 대기 (interrupt_after).")
 
     # 상태 업데이트
-    if interview_mode == "phase1_batch":
+    if interview_mode == "phase1_product":
+        return {
+            "current_question": question_text,
+            "current_question_id": question_id,
+            "current_target_slots": target_slots,
+            "current_interview_mode": interview_mode,
+            "chat_history": new_chat_history,
+            "trace_log": trace_entries,
+        }
+    elif interview_mode == "phase2_product_detail":
+        return {
+            "current_question": question_text,
+            "current_question_id": question_id,
+            "current_target_slots": target_slots,
+            "current_interview_mode": interview_mode,
+            "chat_history": new_chat_history,
+            "trace_log": trace_entries,
+        }
+    elif interview_mode == "phase1_batch":
         return {
             "current_question": question_text,
             "current_question_id": question_id,
@@ -260,10 +290,12 @@ def _determine_dialogue_step(
         return "phase0_purpose", ["video_type"]
 
     if _should_request_brief_review(
+        video_type=video_type,
         required_slots=required_slots,
         filled_slots=filled_slots,
         creative_brief=creative_brief,
         brief_review_done=brief_review_done,
+        open_decisions=open_decisions,
     ):
         return "brief_review", []
 
@@ -280,17 +312,30 @@ def _determine_dialogue_step(
 
 def _should_request_brief_review(
     *,
+    video_type: str,
     required_slots: list[str],
     filled_slots: dict,
     creative_brief: dict,
     brief_review_done: bool,
+    open_decisions: list[dict],
 ) -> bool:
     if brief_review_done or not creative_brief:
         return False
 
     core_slots = {"target_duration_sec", "target_audience", "core_message", "cta_intent", "style_preference"}
     filled_core_count = sum(1 for slot in core_slots if filled_slots.get(slot))
-    return filled_core_count >= 2 and len(required_slots) <= max(3, filled_core_count + 1)
+    if video_type == "상품홍보":
+        has_product_foundation = bool(filled_slots.get("product_name") or filled_slots.get("product_url"))
+        has_product_detail = bool(filled_slots.get("product_problem") or filled_slots.get("product_proof"))
+        if not has_product_foundation or not filled_slots.get("core_message") or not filled_slots.get("target_audience") or not has_product_detail:
+            return False
+
+    remaining_required_slots = [slot for slot in required_slots if not filled_slots.get(slot)]
+    top_priority_slots = {decision.get("slot") for decision in open_decisions[:2] if decision.get("slot")}
+    if top_priority_slots.intersection({"product_name", "product_url", "core_message", "target_audience", "product_problem", "product_proof"}):
+        return False
+
+    return filled_core_count >= 3 and len(remaining_required_slots) <= 1
 
 
 def _build_brief_review_question(
@@ -359,6 +404,28 @@ def _build_phase1_batch_question(
             numbered_questions.append(f"{_to_circled_number(index)} {question}")
 
     return "\n\n".join(lines + numbered_questions)
+
+
+def _build_phase1_product_question() -> str:
+    return "\n\n".join(
+        [
+            "상품홍보로 방향을 잡았어요. 이제 상품 정보를 먼저 정확히 맞출게요.",
+            "① 홍보할 상품이나 서비스 이름이 뭐예요?",
+            "② 상세페이지나 참고 링크가 있나요? 없으면 '없어요'라고 답해 주세요.",
+            "③ 이번 영상에서 가장 세게 밀고 싶은 핵심 장점은 뭐예요?",
+        ]
+    )
+
+
+def _build_phase2_product_detail_question() -> str:
+    return "\n\n".join(
+        [
+            "상품 이해를 더 정확히 하려고 해요. 두세 가지만 더 확인할게요.",
+            "① 이 상품이 해결하는 가장 큰 불편이나 문제는 뭐예요?",
+            "② 시청자가 바로 믿을 만한 근거는 뭐예요? 예: 숫자, 기능, 후기, 인증, 가격",
+            "③ 영상 끝에서 유도하고 싶은 행동이 있나요? 없으면 '추천해줘'라고 답해 주세요.",
+        ]
+    )
 
 
 def _to_circled_number(index: int) -> str:

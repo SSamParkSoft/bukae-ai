@@ -82,6 +82,42 @@ class AnalyzerNodeTest(unittest.TestCase):
         self.assertEqual(result["filled_slots"]["target_audience"], "20~30대 자취 가구")
         self.assertIn("target_audience", result["creative_brief"])
         self.assertGreaterEqual(len(result["candidate_angles"]), 1)
+        self.assertEqual(result["benchmark_dna"]["hook_model"], "문제 제기형 훅")
+
+    def test_analyzer_does_not_leak_placeholder_product_text_into_brief(self):
+        state = {
+            "job_id": "job-123",
+            "skeleton_data": {
+                "vision_metrics": {"person_ratio": 0.2},
+                "content_classification": {"voice_type": "tts"},
+                "benchmark_profile": {},
+                "gemini_vision_analysis": {"hook_strategy": "청소기 먼지통의 불편함을 보여주는 문제 제기"},
+            },
+            "product_info": {"client_request": "아직 상품/서비스에 대한 구체적인 정보가 제공되지 않았습니다."},
+            "chat_history": [],
+            "filled_slots": {},
+            "trace_log": [],
+            "is_final_confirm_done": False,
+        }
+
+        with patch(
+            "src.agent.nodes.analyzer_node.llm_client.generate_json_structured_async",
+            new=AsyncMock(
+                return_value={
+                    "reasoning": "테스트",
+                    "video_analysis_summary": "요약",
+                    "missing_gaps": ["상품명", "핵심 장점"],
+                    "is_final_confirm_done": False,
+                    "video_type": "상품홍보",
+                    "required_slots": ["product_name", "core_message", "target_audience"],
+                    "interview_strategy": "짧게 묻기",
+                }
+            ),
+        ), patch("src.utils.status_logger.status_logger.push_log"):
+            result = asyncio.run(analyze_gap_node(state))
+
+        self.assertNotIn("아직 상품/서비스", result["creative_brief"]["core_message"])
+        self.assertEqual(result["benchmark_dna"]["hook_model"], "문제 제기형 훅")
 
 
 if __name__ == "__main__":
