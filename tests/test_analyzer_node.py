@@ -44,6 +44,7 @@ class AnalyzerNodeTest(unittest.TestCase):
         self.assertIn("creative_brief", result)
         self.assertIn("candidate_angles", result)
         self.assertIsInstance(result["open_decisions"], list)
+        self.assertIsInstance(result["decision_cards"], list)
         self.assertEqual(result["open_decisions"][0]["slot"], "target_audience")
 
     def test_analyzer_infers_delegated_target_audience_into_brief(self):
@@ -118,6 +119,42 @@ class AnalyzerNodeTest(unittest.TestCase):
 
         self.assertNotIn("아직 상품/서비스", result["creative_brief"]["core_message"])
         self.assertEqual(result["benchmark_dna"]["hook_model"], "문제 제기형 훅")
+
+    def test_analyzer_drops_optional_product_url_when_product_name_exists(self):
+        state = {
+            "job_id": "job-123",
+            "skeleton_data": {
+                "vision_metrics": {"person_ratio": 0.2},
+                "content_classification": {"voice_type": "tts"},
+                "benchmark_profile": {},
+                "gemini_vision_analysis": {"hook_strategy": "문제 제기형 훅"},
+            },
+            "product_info": {"client_request": "청소기 홍보"},
+            "chat_history": [],
+            "filled_slots": {"product_name": "무선 로봇청소기"},
+            "trace_log": [],
+            "is_final_confirm_done": False,
+        }
+
+        with patch(
+            "src.agent.nodes.analyzer_node.llm_client.generate_json_structured_async",
+            new=AsyncMock(
+                return_value={
+                    "reasoning": "테스트",
+                    "video_analysis_summary": "요약",
+                    "missing_gaps": ["상품명", "핵심 장점"],
+                    "is_final_confirm_done": False,
+                    "video_type": "상품홍보",
+                    "required_slots": ["product_name", "product_url", "core_message", "target_audience"],
+                    "interview_strategy": "짧게 묻기",
+                }
+            ),
+        ), patch("src.utils.status_logger.status_logger.push_log"):
+            result = asyncio.run(analyze_gap_node(state))
+
+        self.assertIn("product_name", result["required_slots"])
+        self.assertIn("core_message", result["required_slots"])
+        self.assertNotIn("product_url", result["required_slots"])
 
 
 if __name__ == "__main__":

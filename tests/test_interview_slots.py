@@ -2,10 +2,13 @@ import unittest
 
 from src.agent.interview_slots import (
     analyze_answer_signals,
+    build_decision_cards,
     build_interview_strategy_context,
     build_creative_brief,
     determine_question_slots,
     is_brief_confirmation_answer,
+    is_confirmation_accept_answer,
+    is_confirmation_reject_answer,
     is_final_confirmation_answer,
     summarize_creative_brief,
     parse_answer_into_slots,
@@ -21,7 +24,7 @@ class InterviewSlotsTest(unittest.TestCase):
         )
 
         self.assertEqual(mode, "phase1_product")
-        self.assertEqual(slots, ["product_name", "product_url", "core_message"])
+        self.assertEqual(slots, ["product_name"])
 
     def test_determine_question_slots_promotes_product_detail_after_foundation(self):
         mode, slots = determine_question_slots(
@@ -34,7 +37,20 @@ class InterviewSlotsTest(unittest.TestCase):
         )
 
         self.assertEqual(mode, "phase2_product_detail")
-        self.assertEqual(slots, ["product_problem", "product_proof", "cta_intent"])
+        self.assertEqual(slots, ["product_problem"])
+
+    def test_build_decision_cards_marks_confirmed_and_suggested_status(self):
+        cards = build_decision_cards(
+            required_slots=["product_name", "target_audience"],
+            filled_slots={"product_name": "무선 청소기"},
+            open_decisions=[{"slot": "target_audience", "reason": "타겟 시청자가 필요합니다.", "priority": 20}],
+            slot_preferences={"target_audience": {"decision_mode": "agent_suggested"}},
+        )
+
+        by_slot = {card["slot"]: card for card in cards}
+        self.assertEqual(by_slot["product_name"]["status"], "confirmed")
+        self.assertEqual(by_slot["target_audience"]["status"], "suggested")
+        self.assertEqual(by_slot["target_audience"]["source"], "agent")
 
     def test_parse_answer_into_slots_extracts_duration_and_narration(self):
         extracted = parse_answer_into_slots(
@@ -124,6 +140,16 @@ class InterviewSlotsTest(unittest.TestCase):
         self.assertIn("72시간 자동 충전", extracted["product_proof"])
         self.assertIn("구매하러 오게", extracted["cta_intent"])
 
+    def test_parse_answer_into_slots_keeps_product_detail_conservative_for_unstructured_answer(self):
+        extracted = parse_answer_into_slots(
+            "자동으로 청소하는 거고 후기가 좋아",
+            ["product_problem", "product_proof", "cta_intent"],
+        )
+
+        self.assertNotIn("product_problem", extracted)
+        self.assertIn("후기", extracted["product_proof"])
+        self.assertNotIn("cta_intent", extracted)
+
     def test_build_interview_strategy_context_reflects_video_type_and_profile(self):
         context = build_interview_strategy_context(
             video_type="상품홍보",
@@ -153,6 +179,11 @@ class InterviewSlotsTest(unittest.TestCase):
     def test_is_brief_confirmation_answer_detects_acceptance(self):
         self.assertTrue(is_brief_confirmation_answer("좋아요. 이대로 진행해줘"))
         self.assertFalse(is_brief_confirmation_answer("타겟은 20대 직장인이에요"))
+
+    def test_confirmation_answer_helpers(self):
+        self.assertTrue(is_confirmation_accept_answer("네"))
+        self.assertTrue(is_confirmation_accept_answer("좋아요"))
+        self.assertTrue(is_confirmation_reject_answer("아니"))
 
     def test_build_and_summarize_creative_brief(self):
         creative_brief = build_creative_brief(

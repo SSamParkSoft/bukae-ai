@@ -2,7 +2,11 @@ import asyncio
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from src.agent.nodes.generator_node import _build_generator_prompt_payload, _generate_with_validation_retry
+from src.agent.nodes.generator_node import (
+    _apply_claim_safety_guardrail,
+    _build_generator_prompt_payload,
+    _generate_with_validation_retry,
+)
 
 
 class GeneratorNodeTest(unittest.TestCase):
@@ -168,6 +172,36 @@ class GeneratorNodeTest(unittest.TestCase):
         self.assertTrue(review["approved"])
         self.assertEqual(llm_mock.await_count, 2)
         self.assertEqual(reviewer_mock.await_count, 2)
+
+    def test_claim_safety_guardrail_rejects_leaked_risky_claim(self):
+        normalized = {
+            "approved": True,
+            "verdict": "",
+            "benchmark_fit_score": 5,
+            "claim_safety_score": 5,
+            "shootability_score": 5,
+            "script_alignment_score": 5,
+            "cta_clarity_score": 5,
+            "corrective_actions": [],
+            "risk_flags": [],
+        }
+
+        _apply_claim_safety_guardrail(
+            normalized,
+            generation_strategy_context={
+                "claim_safety_report": {
+                    "status": "blocked",
+                    "risky_claims": ["핵융합"],
+                    "resolution": "unsupported_real_claim",
+                }
+            },
+            filming_guide={"hook_strategy": "핵융합 발전으로 72시간 충전"},
+            script="핵융합 발전 로봇청소기",
+        )
+
+        self.assertFalse(normalized["approved"])
+        self.assertEqual(normalized["claim_safety_score"], 2)
+        self.assertIn("claim_safety_risk", normalized["risk_flags"])
 
 
 if __name__ == "__main__":

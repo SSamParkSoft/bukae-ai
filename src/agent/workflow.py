@@ -16,12 +16,19 @@ from src.utils.storage_paths import build_artifact_storage_key
 from src.pipeline.storage import upload_to_supabase
 from src.agent.interview_slots import (
     analyze_answer_signals,
+    build_decision_cards,
     build_creative_brief,
     create_trace_entry,
     is_brief_confirmation_answer,
+    is_confirmation_accept_answer,
+    is_confirmation_reject_answer,
     is_final_confirmation_answer,
+    slot_label,
+    normalize_decision_cards,
     normalize_open_decisions,
 )
+from src.agent.nodes.claim_safety_node import resolve_claim_safety_answer
+from src.agent.nodes.product_collector_node import collect_product_facts_node
 
 from src.agent.graph_state import AgentState
 
@@ -32,6 +39,10 @@ def route_after_analysis(state: AgentState) -> Literal["interviewer", "generator
     chat_history = state.get("chat_history", [])
     is_final_confirm_done = state.get("is_final_confirm_done", False)
     brief_review_done = state.get("brief_review_done", False)
+    claim_safety_report = dict(state.get("claim_safety_report", {}) or {})
+
+    if claim_safety_report.get("status") == "clarify" and len(chat_history) < 12 and not is_final_confirm_done:
+        return "interviewer"
 
     if (open_decisions or (not brief_review_done and state.get("creative_brief"))) and len(chat_history) < 12 and not is_final_confirm_done:
         return "interviewer"
@@ -86,11 +97,122 @@ async def _resume_agent_workflow_async(
     chat_history = list(state.get("chat_history", []))
     chat_history.append({"role": "user", "content": str(user_answer)})
     state["chat_history"] = chat_history
+    if state.get("current_interview_mode") == "answer_confirm":
+        pending_confirmation = dict(state.get("pending_confirmation", {}) or {})
+        pending_slots = dict(pending_confirmation.get("slots", {}) or {})
+        pending_preferences = dict(pending_confirmation.get("slot_preferences", {}) or {})
+        if is_confirmation_accept_answer(user_answer):
+            state["filled_slots"] = _merge_dicts(state.get("filled_slots", {}), pending_slots)
+            state["slot_preferences"] = _merge_dicts(state.get("slot_preferences", {}), pending_preferences)
+            state["trace_log"] = list(state.get("trace_log", [])) + [
+                create_trace_entry(
+                    "INTERVIEW_CONFIRM_ACCEPTED",
+                    question_id=state.get("current_question_id"),
+                    confirmed_slots=pending_slots,
+                    answer=str(user_answer),
+                )
+            ]
+        elif is_confirmation_reject_answer(user_answer):
+            state["trace_log"] = list(state.get("trace_log", [])) + [
+                create_trace_entry(
+                    "INTERVIEW_CONFIRM_REJECTED",
+                    question_id=state.get("current_question_id"),
+                    rejected_slots=list(pending_slots.keys()),
+                    answer=str(user_answer),
+                )
+            ]
+        else:
+            state["filled_slots"] = _merge_dicts(state.get("filled_slots", {}), pending_slots)
+            state["slot_preferences"] = _merge_dicts(state.get("slot_preferences", {}), pending_preferences)
+            state["trace_log"] = list(state.get("trace_log", [])) + [
+                create_trace_entry(
+                    "INTERVIEW_CONFIRM_BYPASSED",
+                    question_id=state.get("current_question_id"),
+                    confirmed_slots=pending_slots,
+                    answer=str(user_answer),
+                )
+            ]
+        state["pending_confirmation"] = {}
+        state["current_question"] = None
+        state["current_question_id"] = None
+        state["current_target_slots"] = []
+        state["current_interview_mode"] = None
+        await _execute_workflow(state)
+        return
     prior_target_slots = list(state.get("current_target_slots", []))
     answer_signals = analyze_answer_signals(user_answer, prior_target_slots)
     extracted_slots = answer_signals["extracted_slots"]
+    confirmation_prompt = _build_answer_confirmation_question(prior_target_slots, answer_signals)
+    if confirmation_prompt:
+        pending_confirmation = {
+            "slots": extracted_slots,
+            "slot_preferences": answer_signals["slot_preferences"],
+        }
+        state["pending_confirmation"] = pending_confirmation
+        question_id = f"confirm-{state.get('current_question_id') or 'followup'}"
+        state["current_question"] = confirmation_prompt
+        state["current_question_id"] = question_id
+        state["current_interview_mode"] = "answer_confirm"
+        chat_history.append({"role": "assistant", "content": confirmation_prompt})
+        state["chat_history"] = chat_history
+        state["trace_log"] = list(state.get("trace_log", [])) + [
+            create_trace_entry(
+                "INTERVIEW_CONFIRM_REQUESTED",
+                question_id=question_id,
+                target_slots=prior_target_slots,
+                answer=str(user_answer),
+                extracted_slots=extracted_slots,
+            )
+        ]
+        from src.utils.status_logger import status_logger
+        status_logger.push_log(
+            job_id=job_id,
+            stage="INTERVIEW_PENDING",
+            message=confirmation_prompt,
+            extra_data={
+                "question": confirmation_prompt,
+                "state_snapshot": {
+                    "skeletonData": state.get("skeleton_data", {}),
+                    "productInfo": state.get("product_info", {}),
+                    "currentQuestion": confirmation_prompt,
+                    "currentQuestionId": question_id,
+                    "currentTargetSlots": prior_target_slots,
+                    "pendingConfirmation": pending_confirmation,
+                    "chatHistory": chat_history,
+                    "missingGaps": state.get("missing_gaps", []),
+                    "faceAppearsInVideo": state.get("face_appears_in_video"),
+                    "videoType": state.get("video_type"),
+                    "analysisEvidenceSummary": state.get("analysis_evidence_summary"),
+                    "benchmarkDna": state.get("benchmark_dna", {}),
+                    "candidateAngles": state.get("candidate_angles", []),
+                    "creativeBrief": state.get("creative_brief", {}),
+                    "creativeBriefReview": state.get("creative_brief_review", {}),
+                    "productFacts": state.get("product_facts", {}),
+                    "planningMode": state.get("planning_mode"),
+                    "claimSafetyReport": state.get("claim_safety_report", {}),
+                    "shotStrategy": state.get("shot_strategy", {}),
+                    "decisionCards": state.get("decision_cards", []),
+                    "openDecisions": state.get("open_decisions", []),
+                    "requiredSlots": state.get("required_slots", []),
+                    "filledSlots": state.get("filled_slots", {}),
+                    "slotPreferences": state.get("slot_preferences", {}),
+                    "interviewPlan": state.get("interview_plan"),
+                    "briefReviewDone": state.get("brief_review_done", False),
+                    "briefReviewerDone": state.get("brief_reviewer_done", False),
+                    "currentInterviewMode": "answer_confirm",
+                    "traceLog": state.get("trace_log", []),
+                },
+            },
+        )
+        return
     state["filled_slots"] = _merge_dicts(state.get("filled_slots", {}), extracted_slots)
     state["slot_preferences"] = _merge_dicts(state.get("slot_preferences", {}), answer_signals["slot_preferences"])
+    state["decision_cards"] = build_decision_cards(
+        required_slots=state.get("required_slots", []),
+        filled_slots=state.get("filled_slots", {}),
+        open_decisions=state.get("open_decisions", []),
+        slot_preferences=state.get("slot_preferences", {}),
+    )
     state["trace_log"] = list(state.get("trace_log", [])) + [
         create_trace_entry(
             "INTERVIEW_ANSWER",
@@ -101,11 +223,23 @@ async def _resume_agent_workflow_async(
             answer_signals=answer_signals,
         )
     ]
+    if state.get("current_interview_mode") == "claim_safety":
+        resolved_report = resolve_claim_safety_answer(state.get("claim_safety_report"), user_answer)
+        state["claim_safety_report"] = resolved_report
+        state["trace_log"].append(
+            create_trace_entry(
+                "CLAIM_SAFETY_RESOLVED",
+                status=resolved_report.get("status"),
+                resolution=resolved_report.get("resolution"),
+                risky_claims=resolved_report.get("risky_claims", []),
+            )
+        )
     if state.get("current_interview_mode") == "brief_review" and is_brief_confirmation_answer(user_answer):
         state["brief_review_done"] = True
     state["current_question"] = None
     state["current_question_id"] = None
     state["current_target_slots"] = []
+    state["pending_confirmation"] = {}
     state["current_interview_mode"] = None
     if not prior_target_slots and is_final_confirmation_answer(user_answer):
         state["is_final_confirm_done"] = True
@@ -115,10 +249,19 @@ async def _resume_agent_workflow_async(
 
 async def _execute_workflow(state: AgentState) -> AgentState:
     job_id = state.get("job_id", "unknown")
-    analyze_gap_node, interview_gap_node, review_creative_brief_node, generate_guide_node = _get_node_functions()
+    analyze_gap_node, delta_plan_node, assess_claim_safety_node, interview_gap_node, review_creative_brief_node, build_shot_strategy_node, generate_guide_node = _get_node_functions()
 
-    analyzed_updates = await analyze_gap_node(state)
+    is_resume_turn = bool(state.get("chat_history"))
+    if is_resume_turn:
+        analyzed_updates = delta_plan_node(state)
+    else:
+        analyzed_updates = await analyze_gap_node(state)
     state = _merge_state(state, analyzed_updates)
+    state["planning_mode"] = "delta" if is_resume_turn else "full"
+    collector_updates = collect_product_facts_node(state)
+    state = _merge_state(state, collector_updates)
+    claim_updates = assess_claim_safety_node(state)
+    state = _merge_state(state, claim_updates)
 
     next_node = route_after_analysis(state)
     logger.info(f"[{job_id}] 🔀 [Workflow] 다음 노드 결정: {next_node}")
@@ -129,6 +272,8 @@ async def _execute_workflow(state: AgentState) -> AgentState:
 
     reviewed_updates = await review_creative_brief_node(state)
     state = _merge_state(state, reviewed_updates)
+    shot_strategy_updates = await build_shot_strategy_node(state)
+    state = _merge_state(state, shot_strategy_updates)
 
     generated_updates = await generate_guide_node(state)
     state = _merge_state(state, generated_updates)
@@ -161,6 +306,7 @@ def _build_initial_state(
         "current_question": None,
         "current_question_id": None,
         "current_target_slots": [],
+        "pending_confirmation": {},
         "is_final_confirm_done": False,
         "video_analysis_summary": None,
         "analysis_evidence_summary": None,
@@ -168,6 +314,11 @@ def _build_initial_state(
         "candidate_angles": [],
         "creative_brief": {},
         "creative_brief_review": {},
+        "product_facts": {},
+        "planning_mode": None,
+        "claim_safety_report": {},
+        "shot_strategy": {},
+        "decision_cards": [],
         "open_decisions": [],
         "required_slots": [],
         "filled_slots": {},
@@ -180,6 +331,7 @@ def _build_initial_state(
         "final_filming_guide": None,
         "final_script": None,
         "final_output_review": None,
+        "generation_review_score": {},
         "has_error": False,
         "error_message": None,
     }
@@ -212,6 +364,9 @@ def _hydrate_state(
     state["current_question"] = _read_snapshot(state_snapshot, "currentQuestion", "current_question")
     state["current_question_id"] = _read_snapshot(state_snapshot, "currentQuestionId", "current_question_id")
     state["current_target_slots"] = list(_read_snapshot(state_snapshot, "currentTargetSlots", "current_target_slots", default=[]))
+    state["pending_confirmation"] = dict(
+        _read_snapshot(state_snapshot, "pendingConfirmation", "pending_confirmation", default={})
+    )
     state["chat_history"] = list(_read_snapshot(state_snapshot, "chatHistory", "chat_history", default=[]))
     state["is_final_confirm_done"] = _read_snapshot(
         state_snapshot, "isFinalConfirmDone", "is_final_confirm_done", default=False
@@ -228,6 +383,19 @@ def _hydrate_state(
     state["creative_brief_review"] = dict(
         _read_snapshot(state_snapshot, "creativeBriefReview", "creative_brief_review", default={})
     )
+    state["product_facts"] = dict(
+        _read_snapshot(state_snapshot, "productFacts", "product_facts", default={})
+    )
+    state["planning_mode"] = _read_snapshot(state_snapshot, "planningMode", "planning_mode")
+    state["claim_safety_report"] = dict(
+        _read_snapshot(state_snapshot, "claimSafetyReport", "claim_safety_report", default={})
+    )
+    state["shot_strategy"] = dict(
+        _read_snapshot(state_snapshot, "shotStrategy", "shot_strategy", default={})
+    )
+    state["decision_cards"] = normalize_decision_cards(
+        _read_snapshot(state_snapshot, "decisionCards", "decision_cards", default=[])
+    )
     state["open_decisions"] = normalize_open_decisions(
         _read_snapshot(state_snapshot, "openDecisions", "open_decisions", default=[])
     )
@@ -238,9 +406,19 @@ def _hydrate_state(
     state["final_output_review"] = _read_snapshot(
         state_snapshot, "finalOutputReview", "final_output_review"
     )
+    state["generation_review_score"] = dict(
+        _read_snapshot(state_snapshot, "generationReviewScore", "generation_review_score", default={})
+    )
     state["required_slots"] = list(_read_snapshot(state_snapshot, "requiredSlots", "required_slots", default=[]))
     state["filled_slots"] = dict(_read_snapshot(state_snapshot, "filledSlots", "filled_slots", default={}))
     state["slot_preferences"] = dict(_read_snapshot(state_snapshot, "slotPreferences", "slot_preferences", default={}))
+    if not state.get("decision_cards") and state.get("open_decisions"):
+        state["decision_cards"] = build_decision_cards(
+            required_slots=state.get("required_slots", []),
+            filled_slots=state.get("filled_slots", {}),
+            open_decisions=state.get("open_decisions", []),
+            slot_preferences=state.get("slot_preferences", {}),
+        )
     state["interview_plan"] = _read_snapshot(state_snapshot, "interviewPlan", "interview_plan")
     state["brief_review_done"] = _read_snapshot(
         state_snapshot, "briefReviewDone", "brief_review_done", default=False
@@ -294,11 +472,38 @@ def _read_snapshot(snapshot: dict, *keys: str, default=None):
 
 def _get_node_functions():
     from src.agent.nodes.analyzer_node import analyze_gap_node
+    from src.agent.nodes.analyzer_node import delta_plan_node
     from src.agent.nodes.brief_reviewer_node import review_creative_brief_node
+    from src.agent.nodes.claim_safety_node import assess_claim_safety_node
     from src.agent.nodes.interviewer_node import interview_gap_node
+    from src.agent.nodes.shot_strategist_node import build_shot_strategy_node
     from src.agent.nodes.generator_node import generate_guide_node
 
-    return analyze_gap_node, interview_gap_node, review_creative_brief_node, generate_guide_node
+    return analyze_gap_node, delta_plan_node, assess_claim_safety_node, interview_gap_node, review_creative_brief_node, build_shot_strategy_node, generate_guide_node
+
+
+def _build_answer_confirmation_question(target_slots: list[str], answer_signals: dict[str, Any]) -> str | None:
+    if len(target_slots) != 1:
+        return None
+
+    slot = target_slots[0]
+    extracted_slots = dict(answer_signals.get("extracted_slots", {}) or {})
+    slot_preferences = dict(answer_signals.get("slot_preferences", {}) or {})
+    if slot not in extracted_slots:
+        return None
+
+    raw_answer = str((slot_preferences.get(slot, {}) or {}).get("raw_answer", "")).strip()
+    if not raw_answer or len(raw_answer) > 8:
+        return None
+
+    if slot not in {"face_plan", "narration_type"}:
+        return None
+
+    value = extracted_slots.get(slot)
+    return (
+        f"제가 이해한 건 {slot_label(slot)}이(가) '{value}'라는 뜻이에요. "
+        "맞으면 '네'라고 답해 주세요. 아니면 바로 수정해 주세요."
+    )
 
 
 def _finalize_epic4_workflow(job_id: str, final_state: dict):
@@ -356,10 +561,16 @@ def _finalize_epic4_workflow(job_id: str, final_state: dict):
                     "candidateAngles": final_state.get("candidate_angles", []),
                     "creativeBrief": final_state.get("creative_brief", {}),
                     "creativeBriefReview": final_state.get("creative_brief_review", {}),
+                    "productFacts": final_state.get("product_facts", {}),
+                    "planningMode": final_state.get("planning_mode"),
+                    "claimSafetyReport": final_state.get("claim_safety_report", {}),
+                    "shotStrategy": final_state.get("shot_strategy", {}),
+                    "decisionCards": final_state.get("decision_cards", []),
                     "openDecisions": final_state.get("open_decisions", []),
                     "isFinalConfirmDone": final_state.get("is_final_confirm_done", False),
                     "briefReviewDone": final_state.get("brief_review_done", False),
                     "briefReviewerDone": final_state.get("brief_reviewer_done", False),
+                    "pendingConfirmation": final_state.get("pending_confirmation", {}),
                     "requiredSlots": final_state.get("required_slots", []),
                     "filledSlots": final_state.get("filled_slots", {}),
                     "slotPreferences": final_state.get("slot_preferences", {}),
@@ -377,6 +588,7 @@ def _finalize_epic4_workflow(job_id: str, final_state: dict):
                     "finalFilmingGuide": filming_guide_json,
                     "finalScript": script_markdown,
                     "finalOutputReview": final_state.get("final_output_review"),
+                    "generationReviewScore": final_state.get("generation_review_score", {}),
                 },
             }
         )

@@ -47,7 +47,12 @@ prompt_template: >
   {generation_strategy_dump}
   generation_strategy_dump 안의 creative_brief, benchmark_dna, candidate_angles를 읽고
   "유저와 이미 합의된 기획 방향"을 filming_guide.differentiation과 scenes에 직접 반영해.
+  generation_strategy_dump 안의 product_facts가 있으면 상품명, 핵심 장점, 해결 문제, 근거를 사실 레이어로 우선 반영해.
   creative_brief_review가 있으면 final_angle, hook_line, tone_direction, risk_checks를 가장 우선적인 생성 지시로 사용해.
+  claim_safety_report가 있으면 status, risky_claims, safe_usage_instruction을 먼저 읽고
+  사실 여부가 불명확한 표현은 실제 기능이나 성능처럼 단정하지 마.
+  shot_strategy가 있으면 opening_hook, scene_flow, proof_insertion, cta_timing을 먼저 읽고
+  장면 순서와 설득 흐름은 그 전략을 우선 따라.
   특히 상품홍보라면 creative_brief.product_problem, creative_brief.product_proof, creative_brief.core_message를 우선 읽고
   "어떤 불편을 해결하는지"와 "왜 믿어야 하는지"가 첫 3컷 안에 드러나게 설계해.
 
@@ -85,6 +90,7 @@ prompt_template: >
   - creative_brief.lead_angle이 있으면 전체 장면 전개는 그 angle을 중심으로 설계.
   - creative_brief_review.hook_line이 있으면 첫 장면 narration/subtitle 설계의 출발점으로 우선 활용.
   - creative_brief_review.risk_checks를 읽고 어긋나기 쉬운 포인트를 director_note 또는 benchmark_rationale에서 방지해.
+  - claim_safety_report.status가 clarify 또는 blocked이면 risky_claims를 사실 claim으로 쓰지 말고, 검증 가능한 표현으로 순화해.
   - filming_guide와 script의 문장은 바로 촬영 가능한 지시형 문장으로 쓰고, 추상적인 수식은 줄여.
   - 한 줄만 읽어도 이해되게 써. 어려운 업계 용어와 과장된 표현은 피해야 해.
 

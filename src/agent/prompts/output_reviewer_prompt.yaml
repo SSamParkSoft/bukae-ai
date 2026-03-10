@@ -31,6 +31,12 @@ prompt_template: >
   [승인 규칙]
   - 바로 촬영 가능한 수준이면 approved=true
   - 결과는 맞지만 중요한 수정이 필요하면 approved=false
+  - 아래 5개 점수를 각각 1~5로 매겨
+    - benchmark_fit_score
+    - claim_safety_score
+    - shootability_score
+    - script_alignment_score
+    - cta_clarity_score
   - corrective_actions에는 다시 생성할 때 꼭 고쳐야 할 지시만 4개 이내로 적는다.
   - verdict는 한 문장으로 짧게 적는다.
   - risk_flags는 놓치면 결과물이 흔들릴 포인트만 적는다.

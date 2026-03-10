@@ -27,6 +27,9 @@ class BriefReviewerNodeTest(unittest.TestCase):
             "src.agent.nodes.brief_reviewer_node.llm_client.generate_json_structured_async",
             new=AsyncMock(
                 return_value={
+                    "confirmed_summary": "- 영상 유형: 상품홍보\n- 타겟 시청자: 20대 자취생",
+                    "proposed_summary": "불편함을 먼저 던지고 해결책으로 수렴하는 방향",
+                    "pending_summary": "CTA 한 줄만 마지막으로 확인하면 돼요.",
                     "final_angle": "불편함을 먼저 던지고 해결책으로 수렴",
                     "hook_line": "이거 아직도 이렇게 비우세요?",
                     "tone_direction": "빠르고 비교형",
@@ -42,6 +45,7 @@ class BriefReviewerNodeTest(unittest.TestCase):
             result = asyncio.run(review_creative_brief_node(state))
 
         self.assertTrue(result["brief_reviewer_done"])
+        self.assertIn("confirmed_summary", result["creative_brief_review"])
         self.assertEqual(result["creative_brief_review"]["final_angle"], "불편함을 먼저 던지고 해결책으로 수렴")
         self.assertEqual(result["trace_log"][0]["event_type"], "BRIEF_REVIEWER_RESULT")
 

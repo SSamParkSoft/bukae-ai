@@ -20,11 +20,12 @@ from src.agent.interview_slots import (
     build_interview_strategy_context,
     create_trace_entry,
     determine_question_slots,
+    normalize_decision_cards,
     normalize_open_decisions,
+    slot_label,
     summarize_creative_brief,
     summarize_filled_slots,
 )
-from src.agent.llm_client import llm_client
 
 _PHASE3_CONFIRM_QUESTION = (
     "거의 다 왔어요. 마지막으로 꼭 넣고 싶은 내용이 있나요? "
@@ -52,14 +53,17 @@ async def interview_gap_node(state: AgentState) -> AgentState:
     creative_brief = dict(state.get("creative_brief", {}))
     benchmark_dna = dict(state.get("benchmark_dna", {}))
     candidate_angles = list(state.get("candidate_angles", []))
+    decision_cards = normalize_decision_cards(state.get("decision_cards", []))
     open_decisions = normalize_open_decisions(state.get("open_decisions", []))
     slot_preferences = dict(state.get("slot_preferences", {}))
     brief_review_done = state.get("brief_review_done", False)
+    claim_safety_report = dict(state.get("claim_safety_report", {}))
+    needs_claim_clarification = claim_safety_report.get("status") == "clarify"
 
     # ---------------------------------------------------------------
     # 종료/스킵 조건
     # ---------------------------------------------------------------
-    if not gaps or len(chat_history) >= 10 or is_final_confirm_done:
+    if (not gaps and not needs_claim_clarification) or len(chat_history) >= 10 or is_final_confirm_done:
         logger.info(f"[{job_id}] 💬 [Interviewer Node] 인터뷰 종료 조건 충족. 질문 생략.")
         return {"current_question": None}
 
@@ -70,9 +74,11 @@ async def interview_gap_node(state: AgentState) -> AgentState:
         video_type=video_type,
         required_slots=required_slots,
         filled_slots=filled_slots,
+        decision_cards=decision_cards,
         open_decisions=open_decisions,
         creative_brief=creative_brief,
         brief_review_done=brief_review_done,
+        claim_safety_report=claim_safety_report,
     )
     logger.info(f"[{job_id}] 💬 [Interviewer Node] {interview_mode} 질문 생성 target_slots={target_slots}")
     interview_strategy_context = build_interview_strategy_context(
@@ -82,14 +88,11 @@ async def interview_gap_node(state: AgentState) -> AgentState:
         target_slots=target_slots,
     )
 
-    # ---------------------------------------------------------------
-    # 프롬프트 파일 로딩 및 질문 생성
-    # ---------------------------------------------------------------
-    prompt_data = llm_client.load_prompt("interviewer_prompt")
-    system_instruction = prompt_data.get("system_instruction", "")
+    if interview_mode == "claim_safety":
+        question_text = _build_claim_safety_question(claim_safety_report)
 
-    if interview_mode == "phase0_purpose":
-        prompt = prompt_data.get("phase0_template", "").strip()
+    elif interview_mode == "phase0_purpose":
+        question_text = _build_phase0_purpose_question()
 
     elif interview_mode == "phase1_batch":
         product_info = state.get("product_info", {})
@@ -100,76 +103,34 @@ async def interview_gap_node(state: AgentState) -> AgentState:
             has_product_info=has_product_info,
             is_first_turn=is_first_turn,
             target_slots=target_slots,
+            decision_cards=decision_cards,
         )
-        prompt = None
 
     elif interview_mode == "phase1_product":
-        question_text = _build_phase1_product_question()
-        prompt = None
+        question_text = _build_phase1_product_question(target_slots, decision_cards)
 
     elif interview_mode == "phase2_product_detail":
-        question_text = _build_phase2_product_detail_question()
-        prompt = None
+        question_text = _build_phase2_product_detail_question(target_slots, decision_cards)
         
     elif interview_mode == "phase2_content":
-        product_info = state.get("product_info", {})
-        has_product_info = bool(product_info and any(v for v in product_info.values()))
-        prompt = prompt_data.get("phase2_content_template", "").format(
+        question_text = _build_phase2_content_question(
             video_type=video_type,
-            has_product_info=has_product_info,
             target_slots=", ".join(target_slots),
             filled_slots_summary=summarize_filled_slots(filled_slots),
-            interview_strategy_context=interview_strategy_context,
-            candidate_angles_summary="\n".join(f"- {angle}" for angle in candidate_angles) or "- 아직 정리 전",
-            benchmark_dna_summary=_summarize_benchmark_dna(benchmark_dna),
-            creative_brief_summary=summarize_creative_brief(creative_brief),
+            decision_cards=decision_cards,
         )
 
     elif interview_mode == "brief_review":
         question_text = _build_brief_review_question(
             creative_brief=creative_brief,
+            creative_brief_review=state.get("creative_brief_review", {}),
             candidate_angles=candidate_angles,
+            decision_cards=decision_cards,
             open_decisions=open_decisions,
         )
-        prompt = None
 
     else:
         question_text = _PHASE3_CONFIRM_QUESTION
-        prompt = None
-
-    # LLM 호출
-    try:
-        if prompt is not None:
-            question_text = await llm_client.generate_text_async(system_instruction, prompt)
-            question_text = question_text.strip()
-    except Exception as e:
-        logger.error(f"[{job_id}] 질문 생성 실패: {e}")
-        if interview_mode == "phase0_purpose":
-            question_text = "어떤 종류의 숏츠 영상을 기획하고 계신가요?"
-        elif interview_mode == "phase1_product":
-            question_text = _build_phase1_product_question()
-        elif interview_mode == "phase1_batch":
-            question_text = _build_phase1_batch_question(
-                video_type=video_type,
-                has_product_info=bool(state.get("product_info") and any(v for v in state.get("product_info", {}).values())),
-                is_first_turn=len(chat_history) == 0,
-                target_slots=target_slots,
-            )
-        elif interview_mode == "phase2_content":
-            product_info = state.get("product_info", {})
-            has_product_info = bool(product_info and any(v for v in product_info.values()))
-            if video_type == "상품홍보" and not has_product_info:
-                question_text = "기획을 위해 혹시 판매하실 상품의 이름과 상세페이지 URL을 알려주실 수 있을까요? 그리고 가장 강력한 소구점 1가지는 무엇인가요?"
-            else:
-                question_text = "이 영상의 가장 강력한 핵심 소구점은 무엇인가요? 그리고 참고하신 영상에서 살리거나 변형하고 싶은 스타일이 있다면 편하게 말씀해 주세요!"
-        elif interview_mode == "brief_review":
-            question_text = _build_brief_review_question(
-                creative_brief=creative_brief,
-                candidate_angles=candidate_angles,
-                open_decisions=open_decisions,
-            )
-        else:
-            question_text = _PHASE3_CONFIRM_QUESTION
 
     logger.info(f"[{job_id}] 💬 [Interviewer Node] [{interview_mode}] 생성된 질문: {question_text}")
     question_id = str(uuid4())
@@ -209,6 +170,9 @@ async def interview_gap_node(state: AgentState) -> AgentState:
                 "benchmarkDna": benchmark_dna,
                 "candidateAngles": candidate_angles,
                 "creativeBrief": creative_brief,
+                "productFacts": state.get("product_facts", {}),
+                "decisionCards": decision_cards,
+                "claimSafetyReport": claim_safety_report,
                 "openDecisions": open_decisions,
                 "isBatchDone": interview_mode == "phase1_batch" or state.get("is_batch_done", False),
                 "isContentBatchDone": interview_mode == "phase2_content" or state.get("is_content_batch_done", False),
@@ -281,11 +245,19 @@ def _determine_dialogue_step(
     video_type: str,
     required_slots: list[str],
     filled_slots: dict,
+    decision_cards: list[dict],
     open_decisions: list[dict],
     creative_brief: dict,
     brief_review_done: bool,
+    claim_safety_report: dict,
 ) -> tuple[str, list[str]]:
-    prioritized_slots = [decision.get("slot") for decision in open_decisions if decision.get("slot")]
+    if claim_safety_report.get("status") == "clarify":
+        return "claim_safety", []
+
+    pending_cards = [card for card in decision_cards if card.get("status") != "confirmed"]
+    prioritized_slots = [card.get("slot") for card in pending_cards if card.get("slot")]
+    if not prioritized_slots:
+        prioritized_slots = [decision.get("slot") for decision in open_decisions if decision.get("slot")]
     if video_type == "미분류":
         return "phase0_purpose", ["video_type"]
 
@@ -295,6 +267,7 @@ def _determine_dialogue_step(
         filled_slots=filled_slots,
         creative_brief=creative_brief,
         brief_review_done=brief_review_done,
+        decision_cards=decision_cards,
         open_decisions=open_decisions,
     ):
         return "brief_review", []
@@ -317,6 +290,7 @@ def _should_request_brief_review(
     filled_slots: dict,
     creative_brief: dict,
     brief_review_done: bool,
+    decision_cards: list[dict],
     open_decisions: list[dict],
 ) -> bool:
     if brief_review_done or not creative_brief:
@@ -325,25 +299,67 @@ def _should_request_brief_review(
     core_slots = {"target_duration_sec", "target_audience", "core_message", "cta_intent", "style_preference"}
     filled_core_count = sum(1 for slot in core_slots if filled_slots.get(slot))
     if video_type == "상품홍보":
-        has_product_foundation = bool(filled_slots.get("product_name") or filled_slots.get("product_url"))
+        has_product_foundation = bool(filled_slots.get("product_name"))
         has_product_detail = bool(filled_slots.get("product_problem") or filled_slots.get("product_proof"))
         if not has_product_foundation or not filled_slots.get("core_message") or not filled_slots.get("target_audience") or not has_product_detail:
             return False
 
     remaining_required_slots = [slot for slot in required_slots if not filled_slots.get(slot)]
-    top_priority_slots = {decision.get("slot") for decision in open_decisions[:2] if decision.get("slot")}
+    pending_cards = [card for card in decision_cards if card.get("status") != "confirmed"]
+    top_priority_slots = {card.get("slot") for card in pending_cards[:2] if card.get("slot")}
+    if not top_priority_slots:
+        top_priority_slots = {decision.get("slot") for decision in open_decisions[:2] if decision.get("slot")}
     if top_priority_slots.intersection({"product_name", "product_url", "core_message", "target_audience", "product_problem", "product_proof"}):
         return False
 
     return filled_core_count >= 3 and len(remaining_required_slots) <= 1
 
 
+def _build_claim_safety_question(claim_safety_report: dict) -> str:
+    return (
+        claim_safety_report.get("question")
+        or "지금 상품 설명에 사실 여부가 애매한 표현이 있어요. 실제 기능인지, 콘셉트/과장 표현인지 먼저 알려주세요."
+    )
+
+
 def _build_brief_review_question(
     *,
     creative_brief: dict,
+    creative_brief_review: dict | None = None,
     candidate_angles: list[str],
+    decision_cards: list[dict],
     open_decisions: list[dict],
 ) -> str:
+    creative_brief_review = creative_brief_review or {}
+    pending_cards = [card for card in decision_cards if card.get("status") != "confirmed"]
+    confirmed_summary = str(creative_brief_review.get("confirmed_summary", "")).strip()
+    proposed_summary = str(creative_brief_review.get("proposed_summary", "")).strip()
+    pending_summary = str(creative_brief_review.get("pending_summary", "")).strip()
+
+    if confirmed_summary or proposed_summary:
+        lines = ["지금까지 들은 내용을 이렇게 정리했어요."]
+        lines.append(confirmed_summary or summarize_creative_brief(creative_brief))
+        if proposed_summary:
+            lines.append("")
+            lines.append(f"제가 추천하는 방향은 {proposed_summary}")
+        elif candidate_angles:
+            lines.append("")
+            lines.append(f"제가 추천하는 방향은 {candidate_angles[0]}")
+        if pending_summary:
+            lines.append("")
+            lines.append(f"아직 확인이 필요한 건 {pending_summary}")
+        elif pending_cards:
+            pending_labels = ", ".join(card["goal"].replace("을(를) 확정한다.", "").replace("을 확정한다.", "").replace("를 확정한다.", "") for card in pending_cards[:2])
+            lines.append("")
+            lines.append(f"아직 확인이 필요한 건 {pending_labels} 정도예요.")
+        elif open_decisions:
+            pending_labels = ", ".join(slot_label(decision["slot"]) for decision in open_decisions[:2])
+            lines.append("")
+            lines.append(f"아직 확인이 필요한 건 {pending_labels} 정도예요.")
+        lines.append("")
+        lines.append("맞으면 '이대로 진행'이라고 답해 주세요. 바꾸고 싶은 점이 있으면 바로 말해 주세요.")
+        return "\n".join(lines)
+
     lines = [
         "지금까지 들은 내용을 바탕으로 이렇게 이해했어요.",
         summarize_creative_brief(creative_brief),
@@ -351,9 +367,13 @@ def _build_brief_review_question(
     if candidate_angles:
         lines.append("추천 기획 각도")
         lines.extend(f"- {angle}" for angle in candidate_angles[:2])
-    if open_decisions:
+    if pending_cards:
         lines.append(
-            f"아직 확정이 필요한 항목은 {', '.join(decision['slot'] for decision in open_decisions[:2])} 정도예요."
+            f"아직 확정이 필요한 항목은 {', '.join(card['goal'].replace('을(를) 확정한다.', '').replace('을 확정한다.', '').replace('를 확정한다.', '') for card in pending_cards[:2])} 정도예요."
+        )
+    elif open_decisions:
+        lines.append(
+            f"아직 확정이 필요한 항목은 {', '.join(slot_label(decision['slot']) for decision in open_decisions[:2])} 정도예요."
         )
     lines.append("맞으면 '이대로 진행'이라고 답해 주세요. 바꾸고 싶은 점이 있으면 바로 말해 주세요.")
     return "\n".join(lines)
@@ -376,56 +396,121 @@ def _build_phase1_batch_question(
     has_product_info: bool,
     is_first_turn: bool,
     target_slots: list[str],
+    decision_cards: list[dict],
 ) -> str:
-    lines: list[str] = []
+    target_slot = target_slots[0] if target_slots else "target_audience"
+    decision_card = _find_decision_card(decision_cards, target_slot)
+    why_needed = _decision_why_needed(decision_card, target_slot)
 
     if is_first_turn and has_product_info:
-        if video_type == "상품홍보":
-            lines.append("상품 정보 확인했어요. 이걸 바탕으로 방향을 빠르게 잡아볼게요.")
-        elif video_type == "엔터테인먼트":
-            lines.append("콘텐츠 정보 확인했어요. 이걸 바탕으로 방향을 빠르게 잡아볼게요.")
-        else:
-            lines.append("정보 확인했어요. 이걸 바탕으로 방향을 빠르게 잡아볼게요.")
-        lines.append("시작 전에 필요한 것만 짧게 여쭐게요.")
+        intro = "상품 정보는 확인했어요."
+    elif is_first_turn and video_type == "엔터테인먼트":
+        intro = "콘텐츠 방향은 확인했어요."
     else:
-        lines.append("시작 전에 필요한 것만 짧게 여쭐게요.")
+        intro = "이제 촬영 설정을 맞출게요."
 
-    numbered_questions: list[str] = []
     question_map = {
-        "face_plan": "얼굴을 직접 보여주실 건가요?",
-        "narration_type": "나레이션은 직접 녹음할까요, AI 보이스(TTS)로 갈까요?",
-        "target_duration_sec": "목표 길이는 몇 초로 할까요? (15~60초)",
-        "target_audience": "이 영상은 어떤 분들에게 가장 잘 맞을까요?",
+        "face_plan": f"{{intro}} 지금은 얼굴 노출 방식 정보가 더 필요해요. {why_needed} 얼굴을 보여줄지, 안 보여줄지 알려주세요.",
+        "narration_type": f"{{intro}} 지금은 나레이션 방식 정보가 더 필요해요. {why_needed} 직접 녹음할지, AI TTS로 갈지 알려주세요.",
+        "target_duration_sec": f"{{intro}} 지금은 목표 길이 정보가 더 필요해요. {why_needed} 몇 초로 만들고 싶은지 알려주세요.",
+        "target_audience": f"{{intro}} 지금은 타겟 시청자 정보가 더 필요해요. {why_needed} 이 영상을 가장 좋아할 사람을 알려주세요.",
     }
-
-    for index, slot in enumerate(target_slots, start=1):
-        question = question_map.get(slot)
-        if question:
-            numbered_questions.append(f"{_to_circled_number(index)} {question}")
-
-    return "\n\n".join(lines + numbered_questions)
+    question = question_map.get(
+        target_slot,
+        f"{intro} 지금 필요한 정보 하나만 짧게 알려주세요.",
+    )
+    return question.format(intro=intro)
 
 
-def _build_phase1_product_question() -> str:
-    return "\n\n".join(
-        [
-            "상품홍보로 방향을 잡았어요. 이제 상품 정보를 먼저 정확히 맞출게요.",
-            "① 홍보할 상품이나 서비스 이름이 뭐예요?",
-            "② 상세페이지나 참고 링크가 있나요? 없으면 '없어요'라고 답해 주세요.",
-            "③ 이번 영상에서 가장 세게 밀고 싶은 핵심 장점은 뭐예요?",
-        ]
+def _build_phase1_product_question(target_slots: list[str], decision_cards: list[dict]) -> str:
+    target_slot = target_slots[0] if target_slots else "product_name"
+    decision_card = _find_decision_card(decision_cards, target_slot)
+    why_needed = _decision_why_needed(decision_card, target_slot)
+    question_map = {
+        "product_name": f"상품홍보로 방향은 잡혔어요. 그런데 지금은 어떤 상품인지 정보가 부족해요. {why_needed} 홍보할 상품 이름이나 어떤 제품인지 알려주세요.",
+        "core_message": f"상품은 확인했어요. 지금은 가장 세게 밀고 싶은 핵심 장점 정보가 부족해요. {why_needed} 이 상품을 한마디로 팔리게 만드는 포인트를 알려주세요.",
+        "product_url": f"상품은 확인했어요. 참고 링크가 있으면 기획을 더 정확히 맞출 수 있어요. {why_needed} 링크가 있으면 보내주시고, 없으면 '없어요'라고 답해 주세요.",
+    }
+    return question_map.get(
+        target_slot,
+        "상품홍보로 방향은 잡혔어요. 지금 필요한 상품 정보 하나만 짧게 알려주세요.",
     )
 
 
-def _build_phase2_product_detail_question() -> str:
-    return "\n\n".join(
-        [
-            "상품 이해를 더 정확히 하려고 해요. 두세 가지만 더 확인할게요.",
-            "① 이 상품이 해결하는 가장 큰 불편이나 문제는 뭐예요?",
-            "② 시청자가 바로 믿을 만한 근거는 뭐예요? 예: 숫자, 기능, 후기, 인증, 가격",
-            "③ 영상 끝에서 유도하고 싶은 행동이 있나요? 없으면 '추천해줘'라고 답해 주세요.",
-        ]
+def _build_phase2_product_detail_question(target_slots: list[str], decision_cards: list[dict]) -> str:
+    target_slot = target_slots[0] if target_slots else "product_problem"
+    decision_card = _find_decision_card(decision_cards, target_slot)
+    why_needed = _decision_why_needed(decision_card, target_slot)
+    question_map = {
+        "product_problem": f"지금은 이 상품이 해결하는 문제 정보가 부족해요. {why_needed} 시청자가 가장 크게 불편해하는 순간이 뭔지 알려주세요.",
+        "product_proof": f"지금은 시청자가 바로 믿게 되는 근거 정보가 부족해요. {why_needed} 숫자, 기능, 후기, 인증, 가격 중에서 믿을 포인트 하나를 알려주세요.",
+        "cta_intent": f"지금은 영상 끝에서 어떤 행동을 유도할지 정보가 없어요. {why_needed} 구매, 문의, 클릭, 저장 중 어떤 반응을 만들고 싶은지 알려주세요. 정하기 어렵다면 '추천해줘'라고 답해 주세요.",
+    }
+    return question_map.get(
+        target_slot,
+        "지금은 상품 이해에 필요한 정보 하나가 부족해요. 그 정보 하나만 짧게 알려주세요.",
     )
+
+
+def _build_phase0_purpose_question() -> str:
+    return "지금은 만들고 싶은 영상 주제 정보가 없어요. 어떤 숏츠를 만들고 싶은지 한 줄로 알려주세요. 예를 들면 상품 홍보, 브이로그, 리뷰처럼 말해주면 돼요."
+
+
+def _build_phase2_content_question(*, video_type: str, target_slots: str, filled_slots_summary: str, decision_cards: list[dict]) -> str:
+    target_slot = target_slots.split(", ")[0] if target_slots else ""
+    decision_card = _find_decision_card(decision_cards, target_slot)
+    why_needed = _decision_why_needed(decision_card, target_slot)
+    if video_type == "상품홍보":
+        return (
+            "지금은 레퍼런스에서 꼭 살릴 연출 스타일 정보가 더 필요해요. "
+            f"{why_needed} 참고 영상에서 꼭 가져가고 싶은 톤이나 편집 느낌이 있다면 알려주세요. "
+            "없으면 '추천해줘'라고 답해 주세요."
+        )
+    return (
+        "지금은 영상의 스타일 방향을 더 맞춰야 해요. "
+        f"현재 정리된 정보는 아래와 같아요.\n{filled_slots_summary}\n"
+        f"{why_needed} 여기서 아직 비어 있는 {target_slots} 방향 하나만 짧게 알려주세요."
+    )
+
+
+def _find_decision_card(decision_cards: list[dict], slot: str) -> dict:
+    for card in decision_cards:
+        if card.get("slot") == slot:
+            return card
+    return {}
+
+
+def _decision_why_needed(decision_card: dict, slot: str) -> str:
+    why_needed = str(decision_card.get("why_needed", "")).strip()
+    if not why_needed:
+        return f"{slot_label(slot)}을 정확히 잡아야 다음 기획 단계로 넘어갈 수 있어요."
+    why_needed = why_needed.rstrip(". ")
+    return f"{why_needed}. "
+
+
+def _join_labels(labels: list[str]) -> str:
+    if not labels:
+        return "핵심"
+    if len(labels) == 1:
+        return labels[0]
+    if len(labels) == 2:
+        return _join_two_labels(labels[0], labels[1])
+    return f"{', '.join(labels[:-1])}, 그리고 {labels[-1]}"
+
+
+def _join_two_labels(left: str, right: str) -> str:
+    particle = "과" if _ends_with_batchim(left) else "와"
+    return f"{left}{particle} {right}"
+
+
+def _ends_with_batchim(text: str) -> bool:
+    cleaned = text.strip()
+    if not cleaned:
+        return False
+    last_char = cleaned[-1]
+    if not ("가" <= last_char <= "힣"):
+        return False
+    return (ord(last_char) - ord("가")) % 28 != 0
 
 
 def _to_circled_number(index: int) -> str:

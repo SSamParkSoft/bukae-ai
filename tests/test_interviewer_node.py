@@ -3,6 +3,7 @@ import unittest
 from src.agent.nodes.interviewer_node import (
     _PHASE3_CONFIRM_QUESTION,
     _build_brief_review_question,
+    _build_claim_safety_question,
     _build_phase1_batch_question,
     _build_phase1_product_question,
     _build_phase2_product_detail_question,
@@ -17,12 +18,11 @@ class InterviewerNodeTest(unittest.TestCase):
             has_product_info=False,
             is_first_turn=False,
             target_slots=["face_plan", "target_duration_sec", "target_audience"],
+            decision_cards=[],
         )
 
-        self.assertIn("① 얼굴을 직접 보여주실 건가요?", question)
-        self.assertIn("② 목표 길이는 몇 초로 할까요? (15~60초)", question)
-        self.assertIn("③ 이 영상은 어떤 분들에게 가장 잘 맞을까요?", question)
-        self.assertNotIn("나레이션은 직접 녹음할까요", question)
+        self.assertIn("얼굴 노출 방식 정보가 더 필요해요", question)
+        self.assertNotIn("나레이션 방식", question)
 
     def test_build_phase1_batch_question_uses_product_aware_opening_for_first_turn(self):
         question = _build_phase1_batch_question(
@@ -30,10 +30,11 @@ class InterviewerNodeTest(unittest.TestCase):
             has_product_info=True,
             is_first_turn=True,
             target_slots=["target_duration_sec"],
+            decision_cards=[],
         )
 
-        self.assertTrue(question.startswith("상품 정보 확인했어요."))
-        self.assertIn("① 목표 길이는 몇 초로 할까요? (15~60초)", question)
+        self.assertTrue(question.startswith("상품 정보는 확인했어요."))
+        self.assertIn("목표 길이 정보가 더 필요해요", question)
 
     def test_phase3_confirm_question_is_exact_fixed_text(self):
         self.assertEqual(
@@ -43,19 +44,43 @@ class InterviewerNodeTest(unittest.TestCase):
         )
 
     def test_build_phase1_product_question_requests_product_foundation(self):
-        question = _build_phase1_product_question()
+        question = _build_phase1_product_question(["product_name", "core_message"], [])
 
-        self.assertIn("상품홍보로 방향을 잡았어요.", question)
-        self.assertIn("상품이나 서비스 이름", question)
-        self.assertIn("상세페이지나 참고 링크", question)
-        self.assertIn("핵심 장점", question)
+        self.assertIn("어떤 상품인지 정보가 부족해요", question)
+        self.assertIn("홍보할 상품 이름", question)
+
+    def test_build_phase1_product_question_only_mentions_requested_slots(self):
+        question = _build_phase1_product_question(["core_message"], [])
+
+        self.assertIn("핵심 장점 정보가 부족해요", question)
+        self.assertIn("팔리게 만드는 포인트", question)
 
     def test_build_phase2_product_detail_question_requests_problem_and_proof(self):
-        question = _build_phase2_product_detail_question()
+        question = _build_phase2_product_detail_question(["product_problem", "product_proof", "cta_intent"], [])
 
-        self.assertIn("해결하는 가장 큰 불편", question)
-        self.assertIn("믿을 만한 근거", question)
-        self.assertIn("유도하고 싶은 행동", question)
+        self.assertIn("해결하는 문제 정보가 부족해요", question)
+        self.assertIn("가장 크게 불편해하는 순간", question)
+
+    def test_build_phase2_product_detail_question_only_mentions_requested_slots(self):
+        question = _build_phase2_product_detail_question(["cta_intent"], [])
+
+        self.assertNotIn("한 번에 알려주세요", question)
+        self.assertIn("어떤 행동을 유도할지 정보가 없어요", question)
+
+    def test_question_builders_use_decision_card_reason(self):
+        question = _build_phase1_product_question(
+            ["product_name"],
+            [{"slot": "product_name", "why_needed": "상품명을 알아야 레퍼런스 문법을 실제 제품에 맞춰 이식할 수 있습니다."}],
+        )
+
+        self.assertIn("레퍼런스 문법", question)
+
+    def test_build_claim_safety_question_prefers_report_question(self):
+        question = _build_claim_safety_question(
+            {"question": "실제 기능인지, 콘셉트 표현인지 먼저 알려주세요."}
+        )
+
+        self.assertEqual(question, "실제 기능인지, 콘셉트 표현인지 먼저 알려주세요.")
 
     def test_determine_dialogue_step_prefers_brief_review_when_brief_ready(self):
         mode, slots = _determine_dialogue_step(
@@ -68,9 +93,11 @@ class InterviewerNodeTest(unittest.TestCase):
                 "core_message": "먼지 비움이 쉬움",
                 "product_problem": "먼지 비울 때 손이 더러워짐",
             },
+            decision_cards=[],
             open_decisions=[],
             creative_brief={"video_type": "상품홍보", "core_message": "먼지 비움이 쉬움"},
             brief_review_done=False,
+            claim_safety_report={},
         )
 
         self.assertEqual(mode, "brief_review")
@@ -84,13 +111,15 @@ class InterviewerNodeTest(unittest.TestCase):
                 "target_duration_sec": 30,
                 "target_audience": "40~60대 주부",
             },
+            decision_cards=[{"slot": "product_name", "goal": "상품 이름을 확정한다."}],
             open_decisions=[{"slot": "product_name"}, {"slot": "core_message"}],
             creative_brief={"video_type": "상품홍보"},
             brief_review_done=False,
+            claim_safety_report={},
         )
 
         self.assertEqual(mode, "phase1_product")
-        self.assertEqual(slots, ["product_name", "core_message"])
+        self.assertEqual(slots, ["product_name"])
 
     def test_determine_dialogue_step_requires_product_detail_before_brief_review(self):
         mode, slots = _determine_dialogue_step(
@@ -102,13 +131,30 @@ class InterviewerNodeTest(unittest.TestCase):
                 "target_audience": "40~60대 주부",
                 "core_message": "72시간 자동 충전",
             },
+            decision_cards=[{"slot": "product_problem", "goal": "해결하는 문제를 확정한다."}],
             open_decisions=[{"slot": "product_problem"}, {"slot": "product_proof"}],
             creative_brief={"video_type": "상품홍보", "core_message": "72시간 자동 충전"},
             brief_review_done=False,
+            claim_safety_report={},
         )
 
         self.assertEqual(mode, "phase2_product_detail")
-        self.assertEqual(slots, ["product_problem", "product_proof"])
+        self.assertEqual(slots, ["product_problem"])
+
+    def test_determine_dialogue_step_prioritizes_claim_safety(self):
+        mode, slots = _determine_dialogue_step(
+            video_type="상품홍보",
+            required_slots=["product_name", "core_message"],
+            filled_slots={"product_name": "로봇청소기"},
+            decision_cards=[],
+            open_decisions=[],
+            creative_brief={"video_type": "상품홍보"},
+            brief_review_done=False,
+            claim_safety_report={"status": "clarify", "risky_claims": ["핵융합"]},
+        )
+
+        self.assertEqual(mode, "claim_safety")
+        self.assertEqual(slots, [])
 
     def test_build_brief_review_question_includes_summary_and_confirmation(self):
         question = _build_brief_review_question(
@@ -117,13 +163,21 @@ class InterviewerNodeTest(unittest.TestCase):
                 "lead_angle": "문제 제기 -> 해결",
                 "target_audience": "20대 자취생",
             },
+            creative_brief_review={
+                "confirmed_summary": "- 영상 유형: 상품홍보\n- 타겟 시청자: 20대 자취생",
+                "proposed_summary": "문제 제기 뒤 해결책으로 빠르게 수렴하는 방향",
+                "pending_summary": "CTA 한 줄만 더 확인하면 돼요.",
+            },
             candidate_angles=["문제 제기 -> 해결", "전/후 비교"],
+            decision_cards=[{"slot": "cta_intent", "goal": "마지막 행동 유도를 확정한다."}],
             open_decisions=[{"slot": "cta_intent"}],
         )
 
-        self.assertIn("이렇게 이해했어요", question)
-        self.assertIn("추천 기획 각도", question)
+        self.assertIn("이렇게 정리했어요", question)
+        self.assertIn("제가 추천하는 방향", question)
+        self.assertIn("CTA 한 줄만 더 확인", question)
         self.assertIn("이대로 진행", question)
+        self.assertNotIn("cta_intent", question)
 
 
 if __name__ == "__main__":

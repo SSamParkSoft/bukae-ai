@@ -12,6 +12,7 @@ import numpy as np
 from src.utils.status_logger import logger
 from src.agent.graph_state import AgentState
 from src.agent.interview_slots import (
+    build_decision_cards,
     build_creative_brief,
     create_trace_entry,
     normalize_open_decisions,
@@ -180,9 +181,15 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
         required_slots = normalize_required_slots(
             response_data.get("required_slots", []),
             video_type=video_type,
-            has_product_info=bool(state.get("product_info") and any(state.get("product_info", {}).values())),
+            has_product_info=_has_structured_product_identity(state.get("product_info", {})),
             face_appears_in_video=face_appears_in_video,
             voice_type=voice_type,
+        )
+        required_slots = _relax_optional_product_slots(
+            required_slots=required_slots,
+            video_type=video_type,
+            filled_slots=merged_filled_slots,
+            product_info=state.get("product_info", {}),
         )
         candidate_angles = _build_candidate_angles(
             video_type=video_type,
@@ -204,6 +211,12 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
                 slot_preferences=slot_preferences,
                 video_type=video_type,
             )
+        )
+        decision_cards = build_decision_cards(
+            required_slots=required_slots,
+            filled_slots=merged_filled_slots,
+            open_decisions=open_decisions,
+            slot_preferences=slot_preferences,
         )
         gaps = _normalize_missing_gaps(
             [decision.get("question") or decision.get("reason") or decision.get("slot", "") for decision in open_decisions]
@@ -242,6 +255,8 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
                         "benchmarkDna": benchmark_dna,
                         "candidateAngles": candidate_angles,
                         "creativeBrief": creative_brief,
+                        "productFacts": state.get("product_facts", {}),
+                        "decisionCards": decision_cards,
                         "openDecisions": open_decisions,
                         "interviewPlan": interview_strategy,
                         "briefReviewDone": state.get("brief_review_done", False),
@@ -273,6 +288,7 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
             "benchmark_dna": benchmark_dna,
             "candidate_angles": candidate_angles,
             "creative_brief": creative_brief,
+            "decision_cards": decision_cards,
             "open_decisions": open_decisions,
             "interview_plan": interview_strategy,
             "trace_log": [
@@ -300,9 +316,106 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
             "benchmark_dna": {},
             "candidate_angles": [],
             "creative_brief": {},
+            "decision_cards": [],
             "open_decisions": [],
             "interview_plan": "",
         }
+
+
+def delta_plan_node(state: AgentState) -> AgentState:
+    job_id = state.get("job_id", "unknown")
+    logger.info(f"[{job_id}] 🧭 [Delta Planner] 기존 benchmark 분석을 재사용해 다음 decision만 재계산합니다.")
+
+    skeleton_data_raw = state.get("skeleton_data", {})
+    filled_slots = dict(state.get("filled_slots", {}))
+    slot_preferences = dict(state.get("slot_preferences", {}))
+    face_appears_in_video = state.get("face_appears_in_video")
+    if face_appears_in_video is None:
+        face_appears_in_video, _ = infer_face_presence(skeleton_data_raw.get("vision_metrics", {}))
+
+    raw_video_type = filled_slots.get("video_type") or state.get("video_type", "미분류")
+    video_type = _normalize_video_type(str(raw_video_type))
+    voice_type = skeleton_data_raw.get("content_classification", {}).get("voice_type")
+    benchmark_dna = dict(state.get("benchmark_dna", {}) or _build_benchmark_dna(skeleton_data_raw, face_appears_in_video))
+    analysis_evidence_summary = state.get("analysis_evidence_summary") or summarize_analysis_evidence(skeleton_data_raw)
+    inferred_slots = _infer_slots_from_context(
+        video_type=video_type,
+        filled_slots=filled_slots,
+        slot_preferences=slot_preferences,
+        product_info=state.get("product_info", {}),
+        skeleton_data=skeleton_data_raw,
+        benchmark_dna=benchmark_dna,
+    )
+    merged_filled_slots = dict(filled_slots)
+    merged_filled_slots.update({k: v for k, v in inferred_slots.items() if v is not None and not merged_filled_slots.get(k)})
+    required_slots = normalize_required_slots(
+        state.get("required_slots", []),
+        video_type=video_type,
+        has_product_info=_has_structured_product_identity(state.get("product_info", {})),
+        face_appears_in_video=face_appears_in_video,
+        voice_type=voice_type,
+    )
+    required_slots = _relax_optional_product_slots(
+        required_slots=required_slots,
+        video_type=video_type,
+        filled_slots=merged_filled_slots,
+        product_info=state.get("product_info", {}),
+    )
+    candidate_angles = _build_candidate_angles(
+        video_type=video_type,
+        benchmark_dna=benchmark_dna,
+        filled_slots=merged_filled_slots,
+        product_info=state.get("product_info", {}),
+    )
+    creative_brief = build_creative_brief(
+        video_type=video_type,
+        filled_slots=merged_filled_slots,
+        benchmark_dna=benchmark_dna,
+        product_info=state.get("product_info", {}),
+        candidate_angles=candidate_angles,
+    )
+    open_decisions = normalize_open_decisions(
+        _build_open_decisions(
+            required_slots=required_slots,
+            filled_slots=merged_filled_slots,
+            slot_preferences=slot_preferences,
+            video_type=video_type,
+        )
+    )
+    decision_cards = build_decision_cards(
+        required_slots=required_slots,
+        filled_slots=merged_filled_slots,
+        open_decisions=open_decisions,
+        slot_preferences=slot_preferences,
+    )
+    gaps = _normalize_missing_gaps(
+        [decision.get("question") or decision.get("reason") or decision.get("slot", "") for decision in open_decisions]
+    )
+
+    logger.info(
+        f"[{job_id}] 🧭 [Delta Planner] video_type={video_type}, open_decisions={len(open_decisions)}, required_slots={len(required_slots)}"
+    )
+    return {
+        "missing_gaps": gaps,
+        "face_appears_in_video": face_appears_in_video,
+        "video_type": video_type,
+        "analysis_evidence_summary": analysis_evidence_summary,
+        "required_slots": required_slots,
+        "filled_slots": inferred_slots,
+        "benchmark_dna": benchmark_dna,
+        "candidate_angles": candidate_angles,
+        "creative_brief": creative_brief,
+        "decision_cards": decision_cards,
+        "open_decisions": open_decisions,
+        "trace_log": [
+            create_trace_entry(
+                "DELTA_PLANNER_RESULT",
+                video_type=video_type,
+                open_decision_count=len(open_decisions),
+                required_slots=required_slots,
+            )
+        ],
+    }
 
 
 def _normalize_video_type(raw_video_type: str | None) -> str:
@@ -505,6 +618,22 @@ def _build_open_decisions(
     return decisions[:4]
 
 
+def _relax_optional_product_slots(
+    *,
+    required_slots: list[str],
+    video_type: str,
+    filled_slots: dict,
+    product_info: dict,
+) -> list[str]:
+    if video_type != "상품홍보":
+        return required_slots
+
+    if filled_slots.get("product_name") or _clean_product_hint(product_info.get("product_name")):
+        return [slot for slot in required_slots if slot != "product_url"]
+
+    return required_slots
+
+
 def _compact_hook_model(hook_strategy: str) -> str:
     lowered = str(hook_strategy or "").lower()
     if any(keyword in lowered for keyword in ["문제", "불편", "단점"]):
@@ -535,3 +664,10 @@ def _normalize_target_audience_hint(value: object) -> str:
     cleaned = cleaned.replace("한 40초정도?", "").replace("한 40초 정도?", "")
     cleaned = cleaned.strip(" ,.?")
     return cleaned
+
+
+def _has_structured_product_identity(product_info: dict) -> bool:
+    if not product_info:
+        return False
+    identity_keys = ("product_name", "product_url", "reference_url", "service_name")
+    return any(_clean_product_hint(product_info.get(key)) for key in identity_keys)

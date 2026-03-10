@@ -26,8 +26,11 @@ prompt_template: >
   구조화된 슬롯 요약:
   {filled_slots_summary}
 
-  아직 미확정인 open_decisions:
-  {open_decisions_dump}
+  아직 미확정인 decision_cards:
+  {decision_cards_dump}
+
+  product_facts:
+  {product_facts_dump}
 
   product_info:
   {product_info_dump}
@@ -36,11 +39,15 @@ prompt_template: >
   - 지금까지 모은 정보로 "이 영상을 어떤 각도로 찍어야 제일 잘 터질지" 하나로 정리해.
   - benchmark의 좋은 문법은 살리되, 유저 콘텐츠의 고유 메시지가 흐려지지 않게 해.
   - 상품홍보라면 creative_brief 안의 product_problem, product_proof, core_message를 서로 분리해서 읽고 섞지 마.
+  - product_facts가 있으면 유저 답변을 압축 정리한 사실 레이어로 보고 final_angle, core_promise, risk_checks에 우선 반영해.
   - 상품홍보라면 "무엇이 문제인지", "왜 믿어야 하는지", "그래서 무엇을 하게 만들지"가 final_angle과 core_promise에 분명히 드러나야 해.
   - 촬영 시 흔들리기 쉬운 리스크를 risk_checks로 짚어.
   - generator가 scenes와 script를 만들 때 바로 활용할 수 있게 아주 구체적인 문구를 작성해.
 
   [출력 규칙]
+  - confirmed_summary: 이미 확정된 내용을 사용자가 바로 이해할 수 있는 2~4줄 요약
+  - proposed_summary: 에이전트가 추천하는 기획 방향을 1~2줄로 정리
+  - pending_summary: 아직 최종 확인이 필요한 내용이 있으면 한 줄로 정리. 없으면 빈 문자열
   - final_angle: 이 영상의 최종 기획 각도 한 줄
   - hook_line: 첫 3초 훅에 바로 쓸 수 있는 문장
   - tone_direction: 말투/편집 무드 요약

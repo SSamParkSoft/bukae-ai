@@ -37,6 +37,9 @@ def build_generation_strategy_context(
     creative_brief_review: dict | None = None,
     benchmark_dna: dict | None = None,
     candidate_angles: list[str] | None = None,
+    product_facts: dict | None = None,
+    claim_safety_report: dict | None = None,
+    shot_strategy: dict | None = None,
 ) -> dict:
     benchmark_profile = benchmark_profile or {}
     analysis_evidence_summary = analysis_evidence_summary or {}
@@ -45,6 +48,9 @@ def build_generation_strategy_context(
     creative_brief_review = creative_brief_review or {}
     benchmark_dna = benchmark_dna or {}
     candidate_angles = candidate_angles or []
+    product_facts = product_facts or {}
+    claim_safety_report = claim_safety_report or {}
+    shot_strategy = shot_strategy or {}
 
     tone_rules = {
         "상품홍보": "강한 CTA와 핵심 장점 압축이 중요합니다.",
@@ -73,6 +79,9 @@ def build_generation_strategy_context(
         "creative_brief_review": creative_brief_review,
         "benchmark_dna": benchmark_dna,
         "candidate_angles": candidate_angles,
+        "product_facts": product_facts,
+        "claim_safety_report": claim_safety_report,
+        "shot_strategy": shot_strategy,
     }
 
 

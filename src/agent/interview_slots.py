@@ -17,6 +17,21 @@ _DEFAULT_SLOT_ORDER = [
     "cta_intent",
 ]
 
+_SLOT_LABEL_MAP = {
+    "product_name": "상품 이름",
+    "product_url": "상품 링크",
+    "core_message": "핵심 장점",
+    "product_problem": "해결하는 문제",
+    "product_proof": "믿을 근거",
+    "target_duration_sec": "목표 길이",
+    "target_audience": "타겟 시청자",
+    "narration_type": "나레이션 방식",
+    "face_plan": "얼굴 노출 방식",
+    "style_preference": "스타일 방향",
+    "cta_intent": "마지막 행동 유도",
+    "video_type": "영상 유형",
+}
+
 _NON_ANSWER_PATTERNS = (
     "없어요",
     "없습니다",
@@ -99,7 +114,7 @@ def default_required_slots(
     if video_type == "상품홍보":
         slots.extend(["product_problem", "product_proof", "cta_intent"])
         if not has_product_info:
-            slots.extend(["product_name", "product_url"])
+            slots.extend(["product_name"])
 
     return _dedupe_slots(slots)
 
@@ -122,6 +137,78 @@ def normalize_required_slots(
     return _dedupe_slots(candidate + fallback)
 
 
+def slot_label(slot: str) -> str:
+    return _SLOT_LABEL_MAP.get(slot, slot)
+
+
+def normalize_decision_cards(decision_cards: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    normalized: list[dict[str, Any]] = []
+    seen_ids = set()
+    for card in decision_cards or []:
+        decision_id = str((card or {}).get("decision_id", "")).strip()
+        if not decision_id or decision_id in seen_ids:
+            continue
+        seen_ids.add(decision_id)
+        normalized.append(
+            {
+                "decision_id": decision_id,
+                "slot": str((card or {}).get("slot", "")).strip(),
+                "goal": str((card or {}).get("goal", "")).strip(),
+                "why_needed": str((card or {}).get("why_needed", "")).strip(),
+                "acceptance_criteria": str((card or {}).get("acceptance_criteria", "")).strip(),
+                "evidence_needed": list((card or {}).get("evidence_needed", []) or []),
+                "source": str((card or {}).get("source", "")).strip() or "user",
+                "confidence": _safe_float((card or {}).get("confidence", 0.0)),
+                "status": str((card or {}).get("status", "")).strip() or "open",
+                "priority": _safe_int((card or {}).get("priority", 50), default=50),
+            }
+        )
+    normalized.sort(key=lambda item: item["priority"])
+    return normalized
+
+
+def build_decision_cards(
+    *,
+    required_slots: list[str] | None = None,
+    filled_slots: dict[str, Any] | None = None,
+    open_decisions: list[dict[str, Any]],
+    slot_preferences: dict[str, Any],
+) -> list[dict[str, Any]]:
+    required_slots = required_slots or []
+    filled_slots = filled_slots or {}
+    open_decision_map = {decision.get("slot", ""): decision for decision in normalize_open_decisions(open_decisions)}
+    candidate_slots = _dedupe_slots(
+        list(required_slots)
+        + list(open_decision_map.keys())
+        + [slot for slot in slot_preferences.keys() if slot]
+    )
+    cards: list[dict[str, Any]] = []
+    for slot in candidate_slots:
+        decision = open_decision_map.get(slot, {})
+        preference = slot_preferences.get(slot, {}) or {}
+        delegated = preference.get("decision_mode") == "agent_suggested"
+        filled_value = filled_slots.get(slot)
+        is_confirmed = _is_slot_filled(filled_value)
+        status = "confirmed" if is_confirmed else "suggested" if delegated else "open"
+        source = "agent" if delegated and not is_confirmed else "user"
+        confidence = 0.55 if delegated else 0.95 if is_confirmed else 0.0
+        cards.append(
+            {
+                "decision_id": f"decision:{slot}",
+                "slot": slot,
+                "goal": f"{slot_label(slot)}을(를) 확정한다.",
+                "why_needed": decision.get("reason") or decision.get("question") or f"{slot_label(slot)} 정보가 더 필요합니다.",
+                "acceptance_criteria": f"{slot_label(slot)} 정보가 구체적으로 정리되어 다음 기획 단계로 넘길 수 있어야 합니다.",
+                "evidence_needed": [slot],
+                "source": source,
+                "confidence": confidence,
+                "status": status,
+                "priority": _safe_int(decision.get("priority", 50), default=50),
+            }
+        )
+    return normalize_decision_cards(cards)
+
+
 def determine_question_slots(
     *,
     video_type: str,
@@ -134,28 +221,28 @@ def determine_question_slots(
         return "phase0_purpose", ["video_type"]
 
     if video_type == "상품홍보":
-        product_foundation_group = ["product_name", "product_url", "core_message"]
+        product_foundation_group = ["product_name", "core_message", "product_url"]
         product_foundation_slots = [slot for slot in product_foundation_group if slot in unfilled]
         if product_foundation_slots and (
             "product_name" in product_foundation_slots or "core_message" in product_foundation_slots
         ):
-            return "phase1_product", product_foundation_slots
+            return "phase1_product", product_foundation_slots[:1]
 
         product_detail_group = ["product_problem", "product_proof", "cta_intent"]
         product_detail_slots = [slot for slot in product_detail_group if slot in unfilled]
         if product_detail_slots and bool(filled_slots.get("product_name") or filled_slots.get("core_message")):
-            return "phase2_product_detail", product_detail_slots
+            return "phase2_product_detail", product_detail_slots[:1]
 
     phase1_group = ["face_plan", "narration_type", "target_duration_sec", "target_audience"]
     phase2_group = ["style_preference", "cta_intent"]
 
     phase1_slots = [slot for slot in phase1_group if slot in unfilled]
     if phase1_slots:
-        return "phase1_batch", phase1_slots
+        return "phase1_batch", phase1_slots[:1]
 
     phase2_slots = [slot for slot in phase2_group if slot in unfilled]
     if phase2_slots:
-        return "phase2_content", phase2_slots
+        return "phase2_content", phase2_slots[:1]
 
     return "phase3_confirm", []
 
@@ -230,14 +317,18 @@ def parse_answer_into_slots(answer: str, target_slots: list[str]) -> dict[str, A
         is_url_only_answer=is_url_only_answer,
     )
     extracted.update({key: value for key, value in foundation_values.items() if value and key not in extracted})
+    product_detail_values = _extract_product_detail_values(
+        normalized_answer=normalized_answer,
+        target_slots=target_slots,
+        already_extracted=extracted,
+        slot_segments=slot_segments,
+    )
+    extracted.update({key: value for key, value in product_detail_values.items() if value and key not in extracted})
 
     passthrough_slots = {
         "target_audience",
         "core_message",
-        "product_problem",
-        "product_proof",
         "style_preference",
-        "cta_intent",
         "video_type",
     }
     for slot in target_slots:
@@ -289,6 +380,18 @@ def is_final_confirmation_answer(answer: str) -> bool:
 def is_brief_confirmation_answer(answer: str) -> bool:
     lowered = " ".join(answer.strip().split()).lower()
     return any(pattern in lowered for pattern in _BRIEF_CONFIRM_PATTERNS)
+
+
+def is_confirmation_accept_answer(answer: str) -> bool:
+    lowered = " ".join(answer.strip().split()).lower()
+    if is_brief_confirmation_answer(answer) or is_final_confirmation_answer(answer):
+        return True
+    return _is_affirmative_answer(lowered)
+
+
+def is_confirmation_reject_answer(answer: str) -> bool:
+    lowered = " ".join(answer.strip().split()).lower()
+    return _is_negative_answer(lowered)
 
 
 def build_slot_preferences(answer: str, target_slots: list[str], extracted_slots: dict[str, Any]) -> dict[str, Any]:
@@ -447,6 +550,20 @@ def _dedupe_slots(slots: list[str]) -> list[str]:
             seen.add(slot)
             ordered.append(slot)
     return ordered
+
+
+def _safe_int(value: Any, *, default: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_float(value: Any) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def _is_slot_filled(value: Any) -> bool:
@@ -632,6 +749,57 @@ def _extract_product_foundation_values(
         core_text = _strip_trailing_delegation(core_text)
         if core_text and not _is_non_answer(core_text) and not _is_delegated_decision(core_text):
             extracted["core_message"] = core_text
+
+    return extracted
+
+
+def _extract_product_detail_values(
+    *,
+    normalized_answer: str,
+    target_slots: list[str],
+    already_extracted: dict[str, Any],
+    slot_segments: dict[str, str],
+) -> dict[str, str]:
+    extracted: dict[str, str] = {}
+    detail_slots = {slot for slot in target_slots if slot in {"product_problem", "product_proof", "cta_intent"}}
+    if not detail_slots:
+        return extracted
+
+    cleaned_answer = _strip_trailing_delegation(normalized_answer)
+    clauses = [
+        clause.strip(" ,.?")
+        for clause in re.split(r"[,\n]|(?:\s+그리고\s+)|(?:\s+근데\s+)|(?:\s+그래서\s+)", cleaned_answer)
+        if clause.strip(" ,.?")
+    ]
+
+    proof_keywords = ("후기", "리뷰", "인증", "보증", "평점", "별점", "kc", "특허", "정품", "배터리", "시간", "숫자", "판매", "기능")
+    problem_keywords = ("불편", "귀찮", "번거", "힘들", "문제", "먼지", "충전", "손에", "무거", "소음", "시간이 오래", "걸려")
+    cta_keywords = ("구매", "주문", "문의", "상담", "방문", "클릭", "들어오", "보러", "문의하", "사게", "사보", "알아보")
+
+    proof_clause = next((clause for clause in clauses if any(keyword in clause.lower() for keyword in proof_keywords)), "")
+    problem_clause = next((clause for clause in clauses if any(keyword in clause for keyword in problem_keywords)), "")
+    cta_clause = next((clause for clause in clauses if any(keyword in clause for keyword in cta_keywords)), "")
+
+    if "product_problem" in target_slots and "product_problem" not in already_extracted:
+        segmented_problem = slot_segments.get("product_problem", "").strip()
+        if segmented_problem and not _is_non_answer(segmented_problem):
+            extracted["product_problem"] = _strip_trailing_delegation(segmented_problem)
+        elif problem_clause:
+            extracted["product_problem"] = problem_clause
+
+    if "product_proof" in target_slots and "product_proof" not in already_extracted:
+        segmented_proof = slot_segments.get("product_proof", "").strip()
+        if segmented_proof and not _is_non_answer(segmented_proof):
+            extracted["product_proof"] = _strip_trailing_delegation(segmented_proof)
+        elif proof_clause:
+            extracted["product_proof"] = proof_clause
+
+    if "cta_intent" in target_slots and "cta_intent" not in already_extracted:
+        segmented_cta = slot_segments.get("cta_intent", "").strip()
+        if segmented_cta and not _is_delegated_decision(segmented_cta) and not _is_non_answer(segmented_cta):
+            extracted["cta_intent"] = _strip_trailing_delegation(segmented_cta)
+        elif cta_clause and not _is_delegated_decision(cta_clause):
+            extracted["cta_intent"] = cta_clause
 
     return extracted
 

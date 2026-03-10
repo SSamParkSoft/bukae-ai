@@ -15,7 +15,8 @@ async def review_creative_brief_node(state: AgentState) -> AgentState:
     candidate_angles = list(state.get("candidate_angles", []))
     benchmark_dna = dict(state.get("benchmark_dna", {}))
     analysis_evidence_summary = dict(state.get("analysis_evidence_summary", {}))
-    open_decisions = list(state.get("open_decisions", []))
+    decision_cards = list(state.get("decision_cards", []))
+    product_facts = dict(state.get("product_facts", {}))
 
     if not creative_brief:
         logger.info(f"[{job_id}] 🧠 [Brief Reviewer] 정리할 creative brief가 없어 리뷰를 생략합니다.")
@@ -31,13 +32,17 @@ async def review_creative_brief_node(state: AgentState) -> AgentState:
         benchmark_dna_dump=json.dumps(benchmark_dna, ensure_ascii=False),
         analysis_evidence_dump=json.dumps(analysis_evidence_summary, ensure_ascii=False),
         filled_slots_summary=summarize_filled_slots(state.get("filled_slots", {})),
-        open_decisions_dump=json.dumps(open_decisions, ensure_ascii=False),
+        decision_cards_dump=json.dumps(decision_cards, ensure_ascii=False),
+        product_facts_dump=json.dumps(product_facts, ensure_ascii=False),
         product_info_dump=json.dumps(state.get("product_info", {}), ensure_ascii=False),
     )
 
     schema = {
         "type": "object",
         "properties": {
+            "confirmed_summary": {"type": "string"},
+            "proposed_summary": {"type": "string"},
+            "pending_summary": {"type": "string"},
             "final_angle": {"type": "string"},
             "hook_line": {"type": "string"},
             "tone_direction": {"type": "string"},
@@ -49,6 +54,9 @@ async def review_creative_brief_node(state: AgentState) -> AgentState:
             "risk_checks": {"type": "array", "items": {"type": "string"}},
         },
         "required": [
+            "confirmed_summary",
+            "proposed_summary",
+            "pending_summary",
             "final_angle",
             "hook_line",
             "tone_direction",

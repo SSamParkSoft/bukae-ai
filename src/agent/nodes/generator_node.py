@@ -120,6 +120,9 @@ async def generate_guide_node(state: AgentState) -> AgentState:
         creative_brief_review=state.get("creative_brief_review", {}),
         benchmark_dna=state.get("benchmark_dna", {}),
         candidate_angles=state.get("candidate_angles", []),
+        product_facts=state.get("product_facts", {}),
+        claim_safety_report=state.get("claim_safety_report", {}),
+        shot_strategy=state.get("shot_strategy", {}),
     )
     generation_strategy_dump = json.dumps(
         generation_strategy_context,
@@ -275,6 +278,7 @@ async def generate_guide_node(state: AgentState) -> AgentState:
             "final_filming_guide": filming_guide,
             "final_script": script,
             "final_output_review": output_review,
+            "generation_review_score": _extract_generation_review_score(output_review),
             "trace_log": [
                 create_trace_entry(
                     "GENERATOR_OUTPUT",
@@ -426,10 +430,25 @@ async def _review_generated_output(
         "properties": {
             "approved": {"type": "boolean"},
             "verdict": {"type": "string"},
+            "benchmark_fit_score": {"type": "integer"},
+            "claim_safety_score": {"type": "integer"},
+            "shootability_score": {"type": "integer"},
+            "script_alignment_score": {"type": "integer"},
+            "cta_clarity_score": {"type": "integer"},
             "corrective_actions": {"type": "array", "items": {"type": "string"}},
             "risk_flags": {"type": "array", "items": {"type": "string"}},
         },
-        "required": ["approved", "verdict", "corrective_actions", "risk_flags"],
+        "required": [
+            "approved",
+            "verdict",
+            "benchmark_fit_score",
+            "claim_safety_score",
+            "shootability_score",
+            "script_alignment_score",
+            "cta_clarity_score",
+            "corrective_actions",
+            "risk_flags",
+        ],
     }
 
     try:
@@ -445,16 +464,12 @@ async def _review_generated_output(
             prompt=prompt,
             schema=schema,
         )
-        normalized = {
-            "approved": bool(review.get("approved", True)),
-            "verdict": str(review.get("verdict", "")).strip(),
-            "corrective_actions": [
-                str(item).strip() for item in review.get("corrective_actions", []) if str(item).strip()
-            ][:4],
-            "risk_flags": [
-                str(item).strip() for item in review.get("risk_flags", []) if str(item).strip()
-            ][:4],
-        }
+        normalized = _normalize_output_review(
+            review=review,
+            generation_strategy_context=generation_strategy_context,
+            filming_guide=filming_guide,
+            script=script,
+        )
         logger.info(
             f"[{job_id}] 🎬 [Generator Node] output reviewer verdict: "
             f"approved={normalized['approved']} verdict={normalized['verdict']}"
@@ -463,3 +478,93 @@ async def _review_generated_output(
     except Exception as exc:
         logger.warning(f"[{job_id}] 🎬 [Generator Node] output reviewer 실행 실패, 생성 결과는 유지합니다: {exc}")
         return None
+
+
+def _normalize_output_review(
+    *,
+    review: dict,
+    generation_strategy_context: dict,
+    filming_guide: dict,
+    script: str,
+) -> dict:
+    normalized = {
+        "approved": bool(review.get("approved", True)),
+        "verdict": str(review.get("verdict", "")).strip(),
+        "benchmark_fit_score": _clamp_review_score(review.get("benchmark_fit_score")),
+        "claim_safety_score": _clamp_review_score(review.get("claim_safety_score")),
+        "shootability_score": _clamp_review_score(review.get("shootability_score")),
+        "script_alignment_score": _clamp_review_score(review.get("script_alignment_score")),
+        "cta_clarity_score": _clamp_review_score(review.get("cta_clarity_score")),
+        "corrective_actions": [
+            str(item).strip() for item in review.get("corrective_actions", []) if str(item).strip()
+        ][:4],
+        "risk_flags": [
+            str(item).strip() for item in review.get("risk_flags", []) if str(item).strip()
+        ][:4],
+    }
+
+    low_scores = [
+        normalized["benchmark_fit_score"],
+        normalized["claim_safety_score"],
+        normalized["shootability_score"],
+        normalized["script_alignment_score"],
+        normalized["cta_clarity_score"],
+    ]
+    if any(score <= 2 for score in low_scores):
+        normalized["approved"] = False
+        if not normalized["verdict"]:
+            normalized["verdict"] = "결과물 품질 점수 중 낮은 항목이 있어 보완이 필요합니다."
+
+    _apply_claim_safety_guardrail(normalized, generation_strategy_context, filming_guide, script)
+    return normalized
+
+
+def _extract_generation_review_score(review: dict | None) -> dict:
+    if not review:
+        return {}
+    return {
+        "approved": bool(review.get("approved", False)),
+        "benchmark_fit_score": _clamp_review_score(review.get("benchmark_fit_score")),
+        "claim_safety_score": _clamp_review_score(review.get("claim_safety_score")),
+        "shootability_score": _clamp_review_score(review.get("shootability_score")),
+        "script_alignment_score": _clamp_review_score(review.get("script_alignment_score")),
+        "cta_clarity_score": _clamp_review_score(review.get("cta_clarity_score")),
+    }
+
+
+def _clamp_review_score(value: object) -> int:
+    try:
+        score = int(value)
+    except (TypeError, ValueError):
+        score = 5
+    return max(1, min(5, score))
+
+
+def _apply_claim_safety_guardrail(
+    normalized: dict,
+    generation_strategy_context: dict,
+    filming_guide: dict,
+    script: str,
+) -> None:
+    claim_safety_report = generation_strategy_context.get("claim_safety_report", {}) or {}
+    status = str(claim_safety_report.get("status", "")).strip()
+    risky_claims = [str(item).strip() for item in claim_safety_report.get("risky_claims", []) if str(item).strip()]
+    resolution = str(claim_safety_report.get("resolution", "")).strip()
+    if not risky_claims or status not in {"clarify", "blocked", "resolved"}:
+        return
+
+    unsafe_text = f"{json.dumps(filming_guide, ensure_ascii=False)}\n{script}"
+    leaked_claims = [claim for claim in risky_claims if claim and claim in unsafe_text]
+    if not leaked_claims:
+        return
+
+    if status in {"clarify", "blocked"} or resolution == "concept_only":
+        normalized["approved"] = False
+        normalized["claim_safety_score"] = min(normalized["claim_safety_score"], 2)
+        message = f"검증되지 않은 표현({', '.join(leaked_claims)})이 결과물에 사실처럼 남아 있습니다."
+        if message not in normalized["corrective_actions"]:
+            normalized["corrective_actions"] = (normalized["corrective_actions"] + [message])[:4]
+        if "claim_safety_risk" not in normalized["risk_flags"]:
+            normalized["risk_flags"] = (normalized["risk_flags"] + ["claim_safety_risk"])[:4]
+        if not normalized["verdict"]:
+            normalized["verdict"] = "검증되지 않은 claim이 결과물에 남아 있어 보완이 필요합니다."
