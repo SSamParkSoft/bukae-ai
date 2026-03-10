@@ -12,6 +12,7 @@ Epic 3 Orchestrator: Analysis Controller
 """
 import os
 import json
+import asyncio
 import ray
 import uuid
 import tempfile
@@ -50,6 +51,47 @@ class NumpyEncoder(json.JSONEncoder):
         elif isinstance(obj, np.ndarray):
             return obj.tolist()
         return super(NumpyEncoder, self).default(obj)
+
+
+async def _run_post_analysis_llm(
+    *,
+    job_id: str,
+    video_path: str,
+    transcript_preview: str,
+    llm_client,
+    max_frames: int,
+    clip_result: Dict[str, Any],
+    analyze_video_with_gemini_vision,
+) -> tuple[Dict[str, Any], str]:
+    # Vision/Grounding을 하나의 event loop에서 처리해 transport 정리 시점을 안정화합니다.
+    gemini_vision_result = await analyze_video_with_gemini_vision(
+        video_path=video_path,
+        transcript_preview=transcript_preview,
+        llm_client=llm_client,
+        max_frames=max_frames,
+        precomputed_clip_result=clip_result,
+    )
+    logger.info(
+        f"[{job_id}] 👁️‍🗨️ Gemini Vision 심층 분석 완료 → "
+        f"콘텐츠: {gemini_vision_result.get('detected_content_type', '미상')}, "
+        f"게임명: {gemini_vision_result.get('game_title_guess', '없음')}"
+    )
+
+    grounding_insight = ""
+    grounding_query = gemini_vision_result.get("grounding_search_query", "")
+    if grounding_query:
+        logger.info(f"[{job_id}] 🔍 Google Grounding 검색 시작: {grounding_query}")
+        grounding_insight = await llm_client.generate_grounded_content_async(
+            prompt=(
+                f"'{grounding_query}' 에 대한 유튜브 숏츠 트렌드를 3줄 이내로 한국어로 요약해줘. "
+                f"알고리즘 친화도, 주요 트렌드, 주목할 연출 코드 중심으로."
+            )
+        )
+        logger.info(f"[{job_id}] 🔍 Google Grounding 컨텍스트 확보 ({len(grounding_insight)}자)")
+
+    return gemini_vision_result, grounding_insight
+
+
 # 데코레이터를 붙이지 않은 일반 함수 (메인 컨트롤러 역할)
 def orchestrate_analysis(job_id: str, video_path: str, product_info_text: str = None, product_info_url: str = None) -> None:
     """
@@ -142,7 +184,6 @@ def orchestrate_analysis(job_id: str, video_path: str, product_info_text: str = 
         clip_result: Dict[str, Any] = {}
         if os.path.exists(video_path):
             try:
-                import asyncio
                 from src.agent.llm_client import llm_client as _llm_client
 
                 status_logger.push_log(job_id, "ANALYZING", "🤖 Gemini Vision AI 영상 심층 분석 시작...")
@@ -160,37 +201,17 @@ def orchestrate_analysis(job_id: str, video_path: str, product_info_text: str = 
                     )
                     clip_result = ray.get(clip_future)
 
-                # orchestrator는 동기 함수이므로 asyncio.run()으로 비동기 코드 실행
-                gemini_vision_result = asyncio.run(
-                    analyze_video_with_gemini_vision(
+                gemini_vision_result, grounding_insight = asyncio.run(
+                    _run_post_analysis_llm(
+                        job_id=job_id,
                         video_path=video_path,
                         transcript_preview=transcript_preview,
                         llm_client=_llm_client,
                         max_frames=settings.gemini_vision_max_frames,
-                        precomputed_clip_result=clip_result,
+                        clip_result=clip_result,
+                        analyze_video_with_gemini_vision=analyze_video_with_gemini_vision,
                     )
                 )
-                logger.info(
-                    f"[{job_id}] 👁️‍🗨️ Gemini Vision 심층 분석 완료 → "
-                    f"콘텐츠: {gemini_vision_result.get('detected_content_type', '미상')}, "
-                    f"게임명: {gemini_vision_result.get('game_title_guess', '없음')}"
-                )
-
-                # Grounding 검색: Vision이 생성한 검색 쿼리가 있을 때만 실행
-                grounding_query = gemini_vision_result.get("grounding_search_query", "")
-                if grounding_query:
-                    logger.info(f"[{job_id}] 🔍 Google Grounding 검색 시작: {grounding_query}")
-                    grounding_insight = asyncio.run(
-                        _llm_client.generate_grounded_content_async(
-                            prompt=(
-                                f"'{grounding_query}' 에 대한 유튜브 숏츠 트렌드를 3줄 이내로 한국어로 요약해줘. "
-                                f"알고리즘 친화도, 주요 트렌드, 주목할 연출 코드 중심으로."
-                            )
-                        )
-                    )
-                    logger.info(
-                        f"[{job_id}] 🔍 Google Grounding 컨텍스트 확보 ({len(grounding_insight)}자)"
-                    )
 
             except Exception as vision_e:
                 # Vision/Grounding 실패는 비치명적 — 기본 Skeleton으로만 계속 진행

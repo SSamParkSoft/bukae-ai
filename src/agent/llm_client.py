@@ -11,6 +11,7 @@ Google Gemini API 래퍼 클래스입니다.
 import os
 import json
 import yaml
+import asyncio
 from typing import Dict, Any, Optional
 
 # 최신 google-genai (>=1.0) SDK
@@ -30,14 +31,28 @@ class GeminiClient:
             logger.warning("[GeminiClient] GEMINI_API_KEY가 환경 변수에 없습니다. 시스템 동작이 실패할 수 있습니다.")
 
         self.api_key = api_key
-        self.client = None
         self.model_name = model_name or settings.gemini_model_name
         self._prompt_cache = {}
 
-    def _get_client(self):
-        if self.client is None:
-            self.client = genai.Client(api_key=self.api_key)
-        return self.client
+    def _create_client(self):
+        return genai.Client(api_key=self.api_key)
+
+    def _close_client(self, client) -> None:
+        try:
+            client.close()
+        except Exception as close_error:
+            logger.warning(f"[GeminiClient] client 종료 중 경고: {close_error}")
+
+    def _generate_content_sync(self, *, contents, config):
+        client = self._create_client()
+        try:
+            return client.models.generate_content(
+                model=self.model_name,
+                contents=contents,
+                config=config,
+            )
+        finally:
+            self._close_client(client)
 
     def load_prompt(self, prompt_name: str) -> Dict[str, str]:
         """
@@ -72,13 +87,11 @@ class GeminiClient:
             temperature=0.7 # 약간의 창의성 허용
         )
         
-        # genai>=1.0.0 SDK의 aio 클라이언트 사용
-        response = await self._get_client().aio.models.generate_content(
-            model=self.model_name,
+        response = await asyncio.to_thread(
+            self._generate_content_sync,
             contents=prompt,
-            config=config
+            config=config,
         )
-        
         return response.text
 
     async def generate_json_structured_async(self, system_instruction: str, prompt: str, schema: Dict[str, Any]) -> Dict[str, Any]:
@@ -99,10 +112,10 @@ class GeminiClient:
         )
         
         try:
-            response = await self._get_client().aio.models.generate_content(
-                model=self.model_name,
+            response = await asyncio.to_thread(
+                self._generate_content_sync,
                 contents=prompt,
-                config=config
+                config=config,
             )
             # JSON 텍스트 파싱하여 dict 반환
             return json.loads(response.text)
@@ -235,8 +248,8 @@ class GeminiClient:
         )
 
         try:
-            response = await self._get_client().aio.models.generate_content(
-                model=self.model_name,
+            response = await asyncio.to_thread(
+                self._generate_content_sync,
                 contents=contents,
                 config=config,
             )
@@ -270,8 +283,8 @@ class GeminiClient:
         )
 
         try:
-            response = await self._get_client().aio.models.generate_content(
-                model=self.model_name,
+            response = await asyncio.to_thread(
+                self._generate_content_sync,
                 contents=prompt,
                 config=config,
             )
