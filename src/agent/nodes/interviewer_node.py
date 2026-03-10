@@ -74,25 +74,16 @@ async def interview_gap_node(state: AgentState) -> AgentState:
         prompt = prompt_data.get("phase0_template", "").strip()
 
     elif interview_mode == "phase1_batch":
-        is_entertainment = (video_type == "엔터테인먼트")
-        include_face = face_appears_in_video and not is_entertainment
-        include_narration = not is_entertainment
-
         product_info = state.get("product_info", {})
         has_product_info = bool(product_info and any(v for v in product_info.values()))
         is_first_turn = len(chat_history) == 0
-
-        prompt = prompt_data.get("phase1_batch_template", "").format(
-            include_face=include_face,
-            include_narration=include_narration,
-            face_appears_in_video=face_appears_in_video,
+        question_text = _build_phase1_batch_question(
             video_type=video_type,
             has_product_info=has_product_info,
             is_first_turn=is_first_turn,
-            target_slots=", ".join(target_slots),
-            filled_slots_summary=summarize_filled_slots(filled_slots),
-            interview_strategy_context=interview_strategy_context,
+            target_slots=target_slots,
         )
+        prompt = None
         
     elif interview_mode == "phase2_content":
         product_info = state.get("product_info", {})
@@ -110,14 +101,20 @@ async def interview_gap_node(state: AgentState) -> AgentState:
 
     # LLM 호출
     try:
-        question_text = await llm_client.generate_text_async(system_instruction, prompt)
-        question_text = question_text.strip()
+        if prompt is not None:
+            question_text = await llm_client.generate_text_async(system_instruction, prompt)
+            question_text = question_text.strip()
     except Exception as e:
         logger.error(f"[{job_id}] 질문 생성 실패: {e}")
         if interview_mode == "phase0_purpose":
             question_text = "어떤 종류의 숏츠 영상을 기획하고 계신가요?"
         elif interview_mode == "phase1_batch":
-            question_text = "기획을 위해 몇 가지 여쭤볼게요 :) 몇 초짜리 숏츠를 목표로 하시나요? (15초~60초) 그리고 주로 어떤 분들이 보게 될까요?"
+            question_text = _build_phase1_batch_question(
+                video_type=video_type,
+                has_product_info=bool(state.get("product_info") and any(v for v in state.get("product_info", {}).values())),
+                is_first_turn=len(chat_history) == 0,
+                target_slots=target_slots,
+            )
         elif interview_mode == "phase2_content":
             product_info = state.get("product_info", {})
             has_product_info = bool(product_info and any(v for v in product_info.values()))
@@ -203,3 +200,44 @@ async def interview_gap_node(state: AgentState) -> AgentState:
             "chat_history": new_chat_history,
             "trace_log": trace_entries,
         }
+
+
+def _build_phase1_batch_question(
+    *,
+    video_type: str,
+    has_product_info: bool,
+    is_first_turn: bool,
+    target_slots: list[str],
+) -> str:
+    lines: list[str] = []
+
+    if is_first_turn and has_product_info:
+        if video_type == "상품홍보":
+            lines.append("전달해주신 상품 정보를 확인했습니다! 이 내용을 바탕으로 매력적인 홍보 숏츠를 기획해 드릴게요.")
+        elif video_type == "엔터테인먼트":
+            lines.append("전달해주신 콘텐츠 정보를 확인했습니다! 이 내용을 바탕으로 숏츠 기획을 빠르게 잡아볼게요.")
+        else:
+            lines.append("전달해주신 정보를 확인했습니다! 이 내용을 바탕으로 숏츠 기획을 구체화해 볼게요.")
+        lines.append("시작 전 영상 설정과 타겟에 대해 몇 가지만 여쭤볼게요 :)")
+    else:
+        lines.append("시작 전 영상 설정과 타겟에 대해 몇 가지만 여쭤볼게요 :)")
+
+    numbered_questions: list[str] = []
+    question_map = {
+        "face_plan": "벤치마킹 영상처럼 직접 얼굴을 보여주시면서 상품을 소개하실 계획이 있으신가요?",
+        "narration_type": "나레이션은 직접 녹음하시나요, 아니면 AI 보이스(TTS)를 사용하실 예정인가요?",
+        "target_duration_sec": "몇 초짜리 숏츠를 목표로 하시나요? (15~60초)",
+        "target_audience": "이 영상은 주로 어떤 분들(타겟 시청자)에게 가장 잘 어필할까요?",
+    }
+
+    for index, slot in enumerate(target_slots, start=1):
+        question = question_map.get(slot)
+        if question:
+            numbered_questions.append(f"{_to_circled_number(index)} {question}")
+
+    return "\n\n".join(lines + numbered_questions)
+
+
+def _to_circled_number(index: int) -> str:
+    circled = {1: "①", 2: "②", 3: "③", 4: "④"}
+    return circled.get(index, f"{index}.")

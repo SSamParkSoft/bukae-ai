@@ -148,6 +148,41 @@ class WorkflowTest(unittest.TestCase):
 
         self.assertTrue(captured_state["is_final_confirm_done"])
 
+    def test_resume_uses_preserved_target_slots_to_fill_structured_slots(self):
+        state_snapshot = {
+            "skeletonData": {"total_cuts": 1},
+            "productInfo": {"client_request": "청소기 홍보"},
+            "currentQuestion": "질문",
+            "currentQuestionId": "q-phase1",
+            "currentTargetSlots": ["face_plan", "narration_type", "target_duration_sec", "target_audience"],
+            "chatHistory": [{"role": "assistant", "content": "질문"}],
+            "filledSlots": {"core_message": "가성비 청소기"},
+        }
+
+        captured_state = {}
+
+        async def execute_workflow_stub(state):
+            captured_state.update(state)
+            return state
+
+        with patch("src.agent.workflow._execute_workflow", new=execute_workflow_stub):
+            workflow.asyncio.run(
+                workflow._resume_agent_workflow_async(
+                    "job-123",
+                    "얼굴 나올거고 tts사용하고 한 30초로 할거고 타겟 시청자는 너가 선별해줘",
+                    state_snapshot,
+                    4,
+                    "v2",
+                )
+            )
+
+        self.assertEqual(captured_state["filled_slots"]["core_message"], "가성비 청소기")
+        self.assertEqual(captured_state["filled_slots"]["face_plan"], "얼굴 노출")
+        self.assertEqual(captured_state["filled_slots"]["narration_type"], "AI_TTS")
+        self.assertEqual(captured_state["filled_slots"]["target_duration_sec"], 30)
+        self.assertEqual(captured_state["current_target_slots"], [])
+        self.assertIsNone(captured_state["current_question"])
+
 
 if __name__ == "__main__":
     unittest.main()

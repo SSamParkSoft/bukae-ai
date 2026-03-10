@@ -149,9 +149,9 @@ def parse_answer_into_slots(answer: str, target_slots: list[str]) -> dict[str, A
 
     if "face_plan" in target_slots:
         face_source = slot_segments.get("face_plan", normalized_answer)
-        if any(keyword in face_source for keyword in ["안 보여", "안보여", "안 나와", "안나와", "미노출", "안 나왔으면", "no"]):
+        if any(keyword in face_source for keyword in ["안 보여", "안보여", "안 나와", "안나와", "미노출", "안 나왔으면", "노출 안", "안 비출", "no"]):
             extracted["face_plan"] = "얼굴 미노출"
-        elif any(keyword in face_source for keyword in ["보여", "출연", "등장", "나와", "yes"]):
+        elif any(keyword in face_source for keyword in ["보여", "출연", "등장", "나와", "나올", "보일", "yes"]):
             extracted["face_plan"] = "얼굴 노출"
 
     if "product_url" in target_slots:

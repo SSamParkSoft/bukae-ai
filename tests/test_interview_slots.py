@@ -59,6 +59,17 @@ class InterviewSlotsTest(unittest.TestCase):
         self.assertEqual(extracted["target_audience"], "20대 직장인 여성분들이요")
         self.assertEqual(extracted["narration_type"], "AI_TTS")
 
+    def test_parse_answer_into_slots_extracts_face_plan_from_colloquial_phrase(self):
+        extracted = parse_answer_into_slots(
+            "얼굴 나올거고 tts사용하고 한 30초로 할거고 타겟 시청자는 너가 선별해줘",
+            ["face_plan", "narration_type", "target_duration_sec", "target_audience"],
+        )
+
+        self.assertEqual(extracted["face_plan"], "얼굴 노출")
+        self.assertEqual(extracted["narration_type"], "AI_TTS")
+        self.assertEqual(extracted["target_duration_sec"], 30)
+        self.assertIn("타겟 시청자는", extracted["target_audience"])
+
     def test_build_interview_strategy_context_reflects_video_type_and_profile(self):
         context = build_interview_strategy_context(
             video_type="상품홍보",
