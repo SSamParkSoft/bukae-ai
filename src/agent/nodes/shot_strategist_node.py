@@ -27,6 +27,7 @@ async def build_shot_strategy_node(state: AgentState) -> AgentState:
         analysis_evidence_dump=json.dumps(state.get("analysis_evidence_summary", {}), ensure_ascii=False),
         claim_safety_dump=json.dumps(state.get("claim_safety_report", {}), ensure_ascii=False),
         product_facts_dump=json.dumps(state.get("product_facts", {}), ensure_ascii=False),
+        brand_persona_dump=json.dumps(state.get("brand_persona", {}), ensure_ascii=False),
     )
 
     schema = {
@@ -34,6 +35,8 @@ async def build_shot_strategy_node(state: AgentState) -> AgentState:
         "properties": {
             "opening_hook": {"type": "string"},
             "scene_flow": {"type": "array", "items": {"type": "string"}},
+            "product_focus": {"type": "string"},
+            "proof_points_to_surface": {"type": "array", "items": {"type": "string"}},
             "visual_priority": {"type": "string"},
             "proof_insertion": {"type": "string"},
             "cta_timing": {"type": "string"},
@@ -42,6 +45,8 @@ async def build_shot_strategy_node(state: AgentState) -> AgentState:
         "required": [
             "opening_hook",
             "scene_flow",
+            "product_focus",
+            "proof_points_to_surface",
             "visual_priority",
             "proof_insertion",
             "cta_timing",
@@ -54,6 +59,11 @@ async def build_shot_strategy_node(state: AgentState) -> AgentState:
             system_instruction=system_instruction,
             prompt=prompt,
             schema=schema,
+        )
+        strategy = _apply_product_fact_defaults(
+            strategy,
+            state.get("product_facts", {}),
+            state.get("creative_brief", {}),
         )
         logger.info(f"[{job_id}] 🎞️ [Shot Strategist] opening_hook={strategy.get('opening_hook', '')}")
         return {
@@ -77,3 +87,29 @@ async def build_shot_strategy_node(state: AgentState) -> AgentState:
                 )
             ],
         }
+
+
+def _apply_product_fact_defaults(
+    strategy: dict,
+    product_facts: dict | None,
+    creative_brief: dict | None = None,
+) -> dict:
+    strategy = dict(strategy or {})
+    product_facts = dict(product_facts or {})
+    creative_brief = dict(creative_brief or {})
+    benefits = [str(item).strip() for item in product_facts.get("primary_benefits", []) or [] if str(item).strip()]
+    proofs = [str(item).strip() for item in product_facts.get("proof_points", []) or [] if str(item).strip()]
+    specs = [str(item).strip() for item in product_facts.get("spec_points", []) or [] if str(item).strip()]
+    prices = [str(item).strip() for item in product_facts.get("price_points", []) or [] if str(item).strip()]
+
+    if not str(strategy.get("product_focus", "")).strip():
+        strategy["product_focus"] = (
+            benefits[0]
+            if benefits else
+            str(product_facts.get("summary", "")).strip() or
+            str(creative_brief.get("core_message", "")).strip()
+        )
+    surface_points = [str(item).strip() for item in strategy.get("proof_points_to_surface", []) or [] if str(item).strip()]
+    if not surface_points:
+        strategy["proof_points_to_surface"] = (proofs[:2] + specs[:1] + prices[:1])[:3]
+    return strategy

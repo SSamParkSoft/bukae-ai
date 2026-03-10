@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import Mock, patch
 
 from src.agent.nodes.product_collector_node import collect_product_facts_node
 
@@ -41,6 +42,69 @@ class ProductCollectorNodeTest(unittest.TestCase):
         )
 
         self.assertEqual(result["product_facts"], {})
+
+    def test_collect_product_facts_from_product_info_text(self):
+        result = collect_product_facts_node(
+            {
+                "job_id": "job-456",
+                "video_type": "상품홍보",
+                "filled_slots": {},
+                "product_info": {
+                    "client_request": "CleanBot R7 Pro는 6000Pa 흡입력과 자동 먼지 비움 기능이 있는 무선 로봇청소기예요. 현재 20% 할인 중이고 후기 평점도 좋아요.",
+                    "reference_url": "https://example.com/product",
+                },
+            }
+        )
+
+        facts = result["product_facts"]
+        self.assertEqual(facts["product_name"], "CleanBot R7 Pro")
+        self.assertEqual(facts["reference_url"], "https://example.com/product")
+        self.assertEqual(facts["category_hint"], "가전/청소")
+        self.assertTrue(any("6000Pa" in point for point in facts["proof_points"]))
+        self.assertTrue(any("20%" in point for point in facts["proof_points"]))
+        self.assertTrue(any("자동 먼지 비움" in point for point in facts["primary_benefits"]))
+        self.assertGreaterEqual(facts["completeness_score"], 0.4)
+
+    def test_collect_product_facts_reads_reference_page_metadata(self):
+        mock_response = Mock()
+        mock_response.text = """
+        <html>
+          <head>
+            <title>CleanBot R7 Pro | Smart Home</title>
+            <meta property="og:description" content="6000Pa 흡입력, 자동 먼지 비움, 20% 할인 중인 로봇청소기. 리뷰 1,284개, 평점 4.8/5" />
+          </head>
+          <body>
+            <h1>CleanBot R7 Pro</h1>
+            <p>자동 먼지 비움</p>
+            <p>6000Pa 흡입력</p>
+            <p>20% 할인</p>
+            <p>리뷰 1,284개</p>
+          </body>
+        </html>
+        """
+        mock_response.raise_for_status.return_value = None
+
+        with patch("src.agent.nodes.product_collector_node.requests.get", return_value=mock_response):
+            result = collect_product_facts_node(
+                {
+                    "job_id": "job-789",
+                    "video_type": "상품홍보",
+                    "filled_slots": {},
+                    "product_info": {
+                        "reference_url": "https://example.com/product",
+                    },
+                }
+            )
+
+        facts = result["product_facts"]
+        self.assertEqual(facts["product_name"], "CleanBot R7 Pro")
+        self.assertEqual(facts["reference_page_title"], "CleanBot R7 Pro | Smart Home")
+        self.assertTrue(any("자동 먼지 비움" in point for point in facts["primary_benefits"]))
+        self.assertTrue(any("6000Pa" in point for point in facts["proof_points"]))
+        self.assertTrue(any("20%" in point for point in facts["proof_points"]))
+        self.assertTrue(any("6000Pa" in point for point in facts["spec_points"]))
+        self.assertTrue(any("20%" in point for point in facts["price_points"]))
+        self.assertTrue(any("리뷰 1,284개" in point for point in facts["review_signals"]))
 
 
 if __name__ == "__main__":

@@ -130,6 +130,14 @@ class InterviewSlotsTest(unittest.TestCase):
         self.assertIn("72시간 동안 배터리가 자동 충전돼", extracted["core_message"])
         self.assertNotIn("style_preference", extracted)
 
+    def test_parse_answer_into_slots_does_not_treat_discount_as_core_message(self):
+        extracted = parse_answer_into_slots(
+            "이 제품 현재 20% 할인중이야",
+            ["core_message"],
+        )
+
+        self.assertNotIn("core_message", extracted)
+
     def test_parse_answer_into_slots_extracts_product_problem_and_proof(self):
         extracted = parse_answer_into_slots(
             "① 충전 케이블을 계속 꽂아둬야 해서 귀찮아요 ② 태양열로 72시간 자동 충전되고 KC 인증도 있어요 ③ 구매하러 오게 만들고 싶어요",
@@ -149,6 +157,14 @@ class InterviewSlotsTest(unittest.TestCase):
         self.assertNotIn("product_problem", extracted)
         self.assertIn("후기", extracted["product_proof"])
         self.assertNotIn("cta_intent", extracted)
+
+    def test_parse_answer_into_slots_accepts_single_product_problem_answer(self):
+        extracted = parse_answer_into_slots(
+            "배터리가 빨리 꺼지는 거요",
+            ["product_problem"],
+        )
+
+        self.assertIn("배터리가 빨리 꺼지는 거", extracted["product_problem"])
 
     def test_build_interview_strategy_context_reflects_video_type_and_profile(self):
         context = build_interview_strategy_context(

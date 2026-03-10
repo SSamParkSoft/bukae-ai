@@ -34,6 +34,9 @@ async def review_creative_brief_node(state: AgentState) -> AgentState:
         filled_slots_summary=summarize_filled_slots(state.get("filled_slots", {})),
         decision_cards_dump=json.dumps(decision_cards, ensure_ascii=False),
         product_facts_dump=json.dumps(product_facts, ensure_ascii=False),
+        brand_persona_dump=json.dumps(state.get("brand_persona", {}), ensure_ascii=False),
+        session_memory_dump=json.dumps(state.get("session_memory", {}), ensure_ascii=False),
+        long_term_memory_dump=json.dumps(state.get("long_term_memory", {}), ensure_ascii=False),
         product_info_dump=json.dumps(state.get("product_info", {}), ensure_ascii=False),
     )
 

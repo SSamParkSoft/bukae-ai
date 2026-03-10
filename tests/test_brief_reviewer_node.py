@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from src.agent.nodes.brief_reviewer_node import review_creative_brief_node
+from src.agent.nodes.interviewer_node import _build_brief_review_question
 
 
 class BriefReviewerNodeTest(unittest.TestCase):
@@ -54,6 +55,26 @@ class BriefReviewerNodeTest(unittest.TestCase):
 
         self.assertEqual(result["creative_brief_review"], {})
         self.assertFalse(result["brief_reviewer_done"])
+
+    def test_build_brief_review_question_includes_product_facts_summary(self):
+        question = _build_brief_review_question(
+            creative_brief={"video_type": "상품홍보", "core_message": "자동 먼지 비움"},
+            creative_brief_review={"confirmed_summary": "- 영상 유형: 상품홍보"},
+            candidate_angles=["문제 제기 -> 해결"],
+            decision_cards=[],
+            open_decisions=[],
+            product_facts={
+                "product_name": "CleanBot R7 Pro",
+                "primary_benefits": ["자동 먼지 비움"],
+                "problem_statement": "배터리가 빨리 꺼지는 불편",
+                "proof_points": ["20% 할인"],
+                "cta_goal": "구매 유도",
+            },
+        )
+
+        self.assertIn("- 상품: CleanBot R7 Pro", question)
+        self.assertIn("- 핵심 장점: 자동 먼지 비움", question)
+        self.assertIn("- 해결하는 문제: 배터리가 빨리 꺼지는 불편", question)
 
 
 if __name__ == "__main__":

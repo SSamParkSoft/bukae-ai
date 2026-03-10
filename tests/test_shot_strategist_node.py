@@ -24,6 +24,8 @@ class ShotStrategistNodeTest(unittest.TestCase):
                 return_value={
                     "opening_hook": "먼지통 비울 때 손 더러워지죠?",
                     "scene_flow": ["문제", "해결", "근거", "CTA"],
+                    "product_focus": "",
+                    "proof_points_to_surface": [],
                     "visual_priority": "먼지통 비움과 제품 클로즈업",
                     "proof_insertion": "중반에 핵심 기능과 후기 자막",
                     "cta_timing": "장점 직후 1회",
@@ -34,6 +36,7 @@ class ShotStrategistNodeTest(unittest.TestCase):
             result = asyncio.run(build_shot_strategy_node(state))
 
         self.assertEqual(result["shot_strategy"]["opening_hook"], "먼지통 비울 때 손 더러워지죠?")
+        self.assertIn("먼지 비움이 쉬운 청소기", result["shot_strategy"]["product_focus"])
         self.assertEqual(result["trace_log"][0]["event_type"], "SHOT_STRATEGY_RESULT")
 
 

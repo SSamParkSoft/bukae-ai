@@ -21,7 +21,7 @@ class InterviewerNodeTest(unittest.TestCase):
             decision_cards=[],
         )
 
-        self.assertIn("얼굴 노출 방식 정보가 더 필요해요", question)
+        self.assertIn("얼굴을 어떻게 보여줄지 먼저 정할게요", question)
         self.assertNotIn("나레이션 방식", question)
 
     def test_build_phase1_batch_question_uses_product_aware_opening_for_first_turn(self):
@@ -34,7 +34,7 @@ class InterviewerNodeTest(unittest.TestCase):
         )
 
         self.assertTrue(question.startswith("상품 정보는 확인했어요."))
-        self.assertIn("목표 길이 정보가 더 필요해요", question)
+        self.assertIn("영상 길이부터 맞출게요", question)
 
     def test_phase3_confirm_question_is_exact_fixed_text(self):
         self.assertEqual(
@@ -46,26 +46,26 @@ class InterviewerNodeTest(unittest.TestCase):
     def test_build_phase1_product_question_requests_product_foundation(self):
         question = _build_phase1_product_question(["product_name", "core_message"], [])
 
-        self.assertIn("어떤 상품인지 정보가 부족해요", question)
-        self.assertIn("홍보할 상품 이름", question)
+        self.assertIn("어떤 상품인지 정확히 맞출게요", question)
+        self.assertIn("상품 이름이나 제품 종류", question)
 
     def test_build_phase1_product_question_only_mentions_requested_slots(self):
         question = _build_phase1_product_question(["core_message"], [])
 
-        self.assertIn("핵심 장점 정보가 부족해요", question)
-        self.assertIn("팔리게 만드는 포인트", question)
+        self.assertIn("무엇을 제일 앞에 내세울지 정할게요", question)
+        self.assertIn("기억하게 만들 핵심 장점", question)
 
     def test_build_phase2_product_detail_question_requests_problem_and_proof(self):
         question = _build_phase2_product_detail_question(["product_problem", "product_proof", "cta_intent"], [])
 
-        self.assertIn("해결하는 문제 정보가 부족해요", question)
-        self.assertIn("가장 크게 불편해하는 순간", question)
+        self.assertIn("어떤 불편을 해결하는지 먼저 잡고 싶어요", question)
+        self.assertIn("가장 답답해하는 순간", question)
 
     def test_build_phase2_product_detail_question_only_mentions_requested_slots(self):
         question = _build_phase2_product_detail_question(["cta_intent"], [])
 
         self.assertNotIn("한 번에 알려주세요", question)
-        self.assertIn("어떤 행동을 유도할지 정보가 없어요", question)
+        self.assertIn("마지막 행동도 같이 정할게요", question)
 
     def test_question_builders_use_decision_card_reason(self):
         question = _build_phase1_product_question(

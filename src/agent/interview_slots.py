@@ -342,6 +342,8 @@ def parse_answer_into_slots(answer: str, target_slots: list[str]) -> dict[str, A
         ):
             if slot == "target_audience":
                 slot_value = _clean_target_audience_text(slot_value)
+            elif slot == "core_message" and _looks_like_promotional_proof(slot_value):
+                continue
             elif slot in {"core_message", "product_problem", "product_proof"}:
                 slot_value = _strip_trailing_delegation(slot_value)
             extracted[slot] = slot_value
@@ -472,6 +474,8 @@ def build_creative_brief(
     benchmark_dna = benchmark_dna or {}
     product_info = product_info or {}
     candidate_angles = candidate_angles or []
+    inferred_product_name = extract_product_name_from_info(product_info)
+    inferred_reference_url = extract_reference_url_from_info(product_info)
 
     return {
         "video_type": video_type,
@@ -484,8 +488,8 @@ def build_creative_brief(
         "product_proof": filled_slots.get("product_proof", ""),
         "style_preference": filled_slots.get("style_preference", ""),
         "cta_intent": filled_slots.get("cta_intent", ""),
-        "product_name": filled_slots.get("product_name") or _clean_product_hint(product_info.get("product_name", "")),
-        "product_url": filled_slots.get("product_url") or product_info.get("reference_url", ""),
+        "product_name": filled_slots.get("product_name") or inferred_product_name,
+        "product_url": filled_slots.get("product_url") or inferred_reference_url,
         "hook_model": benchmark_dna.get("hook_model", ""),
         "edit_rhythm": benchmark_dna.get("edit_rhythm", ""),
         "visual_formula": benchmark_dna.get("visual_formula", ""),
@@ -540,6 +544,74 @@ def normalize_open_decisions(open_decisions: list[dict[str, Any]] | None) -> lis
             }
         )
     return normalized
+
+
+def extract_product_text_from_info(product_info: dict[str, Any] | None) -> str:
+    if not product_info:
+        return ""
+    candidates = [
+        product_info.get("product_info_text"),
+        product_info.get("productInfoText"),
+        product_info.get("client_request"),
+        product_info.get("description"),
+        product_info.get("summary"),
+    ]
+    for value in candidates:
+        cleaned = _clean_product_hint(value)
+        if cleaned:
+            return cleaned
+    return ""
+
+
+def extract_reference_url_from_info(product_info: dict[str, Any] | None) -> str:
+    if not product_info:
+        return ""
+    for key in ("product_url", "product_info_url", "productInfoUrl", "reference_url", "referenceUrl"):
+        cleaned = _clean_product_hint(product_info.get(key))
+        if cleaned and cleaned != "제공된 링크 없음":
+            return cleaned
+    text = extract_product_text_from_info(product_info)
+    match = re.search(r"https?://\S+", text)
+    return match.group(0).rstrip(".,)") if match else ""
+
+
+def extract_product_name_from_info(product_info: dict[str, Any] | None) -> str:
+    if not product_info:
+        return ""
+    for key in ("product_name", "productName", "service_name", "serviceName"):
+        cleaned = _clean_product_hint(product_info.get(key))
+        if cleaned:
+            return cleaned
+
+    text = extract_product_text_from_info(product_info)
+    if not text:
+        return ""
+
+    labeled_patterns = (
+        r"(?:상품명|제품명|모델명|서비스명)\s*[:：]\s*([^\n,;/]+)",
+        r"(?:상품명|제품명|모델명|서비스명)\s*은\s*([^\n,;/]+)",
+    )
+    for pattern in labeled_patterns:
+        match = re.search(pattern, text, re.IGNORECASE)
+        if match:
+            return _clean_product_hint(match.group(1).strip())
+
+    english_candidates = [
+        _clean_product_hint(match.group(1).strip())
+        for match in re.finditer(
+            r"([A-Z][A-Za-z0-9]+(?:\s+[A-Za-z0-9][A-Za-z0-9-]*){1,4})(?:은|는|이|가|을|를|의)?(?=\s|$|[,.!/])",
+            text,
+        )
+    ]
+    english_candidates = [candidate for candidate in english_candidates if candidate]
+    if english_candidates:
+        return max(english_candidates, key=len)
+
+    first_line = text.splitlines()[0].strip()
+    first_line = re.sub(r"https?://\S+", "", first_line).strip(" ,-")
+    if 2 <= len(first_line) <= 40 and not any(token in first_line for token in ("설명", "특징", "스펙", "장점", "혜택")):
+        return _clean_product_hint(first_line)
+    return ""
 
 
 def _dedupe_slots(slots: list[str]) -> list[str]:
@@ -747,7 +819,12 @@ def _extract_product_foundation_values(
     if "core_message" in target_slots and "core_message" not in already_extracted:
         core_text = re.sub(r"^(?:상품명은|제품명은|제품은|상품은)\s*", "", base_text).strip(" ,.?")
         core_text = _strip_trailing_delegation(core_text)
-        if core_text and not _is_non_answer(core_text) and not _is_delegated_decision(core_text):
+        if (
+            core_text
+            and not _is_non_answer(core_text)
+            and not _is_delegated_decision(core_text)
+            and not _looks_like_promotional_proof(core_text)
+        ):
             extracted["core_message"] = core_text
 
     return extracted
@@ -773,7 +850,10 @@ def _extract_product_detail_values(
     ]
 
     proof_keywords = ("후기", "리뷰", "인증", "보증", "평점", "별점", "kc", "특허", "정품", "배터리", "시간", "숫자", "판매", "기능")
-    problem_keywords = ("불편", "귀찮", "번거", "힘들", "문제", "먼지", "충전", "손에", "무거", "소음", "시간이 오래", "걸려")
+    problem_keywords = (
+        "불편", "귀찮", "번거", "힘들", "문제", "먼지", "충전", "손에", "무거", "소음",
+        "시간이 오래", "걸려", "빨리 꺼", "금방 꺼", "오래 못", "짧아", "방전", "배터리가 너무 빨리",
+    )
     cta_keywords = ("구매", "주문", "문의", "상담", "방문", "클릭", "들어오", "보러", "문의하", "사게", "사보", "알아보")
 
     proof_clause = next((clause for clause in clauses if any(keyword in clause.lower() for keyword in proof_keywords)), "")
@@ -786,6 +866,8 @@ def _extract_product_detail_values(
             extracted["product_problem"] = _strip_trailing_delegation(segmented_problem)
         elif problem_clause:
             extracted["product_problem"] = problem_clause
+        elif len(detail_slots) == 1 and not _is_non_answer(cleaned_answer) and not _is_delegated_decision(cleaned_answer):
+            extracted["product_problem"] = cleaned_answer
 
     if "product_proof" in target_slots and "product_proof" not in already_extracted:
         segmented_proof = slot_segments.get("product_proof", "").strip()
@@ -793,6 +875,8 @@ def _extract_product_detail_values(
             extracted["product_proof"] = _strip_trailing_delegation(segmented_proof)
         elif proof_clause:
             extracted["product_proof"] = proof_clause
+        elif len(detail_slots) == 1 and not _is_non_answer(cleaned_answer) and not _is_delegated_decision(cleaned_answer):
+            extracted["product_proof"] = cleaned_answer
 
     if "cta_intent" in target_slots and "cta_intent" not in already_extracted:
         segmented_cta = slot_segments.get("cta_intent", "").strip()
@@ -800,6 +884,8 @@ def _extract_product_detail_values(
             extracted["cta_intent"] = _strip_trailing_delegation(segmented_cta)
         elif cta_clause and not _is_delegated_decision(cta_clause):
             extracted["cta_intent"] = cta_clause
+        elif len(detail_slots) == 1 and not _is_non_answer(cleaned_answer) and not _is_delegated_decision(cleaned_answer):
+            extracted["cta_intent"] = cleaned_answer
 
     return extracted
 
@@ -811,3 +897,12 @@ def _clean_product_hint(value: str) -> str:
     if "아직 상품/서비스에 대한 구체적인 정보가 제공되지 않았습니다" in cleaned:
         return ""
     return cleaned
+
+
+def _looks_like_promotional_proof(value: str) -> bool:
+    lowered = value.lower()
+    promo_keywords = ("할인", "후기", "리뷰", "평점", "별점", "%", "쿠폰", "이벤트", "특가")
+    benefit_keywords = ("자동", "흡입", "충전", "배터리", "절약", "강력", "편해", "깨끗", "비움", "센서")
+    if any(keyword in lowered for keyword in promo_keywords) and not any(keyword in lowered for keyword in benefit_keywords):
+        return True
+    return False

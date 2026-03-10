@@ -48,11 +48,14 @@ prompt_template: >
   generation_strategy_dump 안의 creative_brief, benchmark_dna, candidate_angles를 읽고
   "유저와 이미 합의된 기획 방향"을 filming_guide.differentiation과 scenes에 직접 반영해.
   generation_strategy_dump 안의 product_facts가 있으면 상품명, 핵심 장점, 해결 문제, 근거를 사실 레이어로 우선 반영해.
+  generation_strategy_dump 안의 brand_persona가 있으면 tone_profile, trust_style, cta_style, banned_expressions를 반드시 반영해.
   creative_brief_review가 있으면 final_angle, hook_line, tone_direction, risk_checks를 가장 우선적인 생성 지시로 사용해.
   claim_safety_report가 있으면 status, risky_claims, safe_usage_instruction을 먼저 읽고
   사실 여부가 불명확한 표현은 실제 기능이나 성능처럼 단정하지 마.
   shot_strategy가 있으면 opening_hook, scene_flow, proof_insertion, cta_timing을 먼저 읽고
   장면 순서와 설득 흐름은 그 전략을 우선 따라.
+  shot_strategy.product_focus가 있으면 첫 3컷 안에 그 포인트가 직접 드러나야 해.
+  shot_strategy.proof_points_to_surface가 있으면 중반 이후 장면과 자막에 최소 1개 이상은 그대로 반영해.
   특히 상품홍보라면 creative_brief.product_problem, creative_brief.product_proof, creative_brief.core_message를 우선 읽고
   "어떤 불편을 해결하는지"와 "왜 믿어야 하는지"가 첫 3컷 안에 드러나게 설계해.
 

@@ -40,6 +40,9 @@ def build_generation_strategy_context(
     product_facts: dict | None = None,
     claim_safety_report: dict | None = None,
     shot_strategy: dict | None = None,
+    brand_persona: dict | None = None,
+    session_memory: dict | None = None,
+    long_term_memory: dict | None = None,
 ) -> dict:
     benchmark_profile = benchmark_profile or {}
     analysis_evidence_summary = analysis_evidence_summary or {}
@@ -51,6 +54,9 @@ def build_generation_strategy_context(
     product_facts = product_facts or {}
     claim_safety_report = claim_safety_report or {}
     shot_strategy = shot_strategy or {}
+    brand_persona = brand_persona or {}
+    session_memory = session_memory or {}
+    long_term_memory = long_term_memory or {}
 
     tone_rules = {
         "상품홍보": "강한 CTA와 핵심 장점 압축이 중요합니다.",
@@ -80,6 +86,18 @@ def build_generation_strategy_context(
         "benchmark_dna": benchmark_dna,
         "candidate_angles": candidate_angles,
         "product_facts": product_facts,
+        "product_fact_focus": {
+            "product_name": product_facts.get("product_name", ""),
+            "primary_benefit": ((product_facts.get("primary_benefits") or [""])[0] if product_facts.get("primary_benefits") else ""),
+            "problem_statement": product_facts.get("problem_statement", ""),
+            "proof_point": ((product_facts.get("proof_points") or [""])[0] if product_facts.get("proof_points") else ""),
+            "spec_point": ((product_facts.get("spec_points") or [""])[0] if product_facts.get("spec_points") else ""),
+            "price_point": ((product_facts.get("price_points") or [""])[0] if product_facts.get("price_points") else ""),
+            "review_signal": ((product_facts.get("review_signals") or [""])[0] if product_facts.get("review_signals") else ""),
+        },
+        "brand_persona": brand_persona,
+        "session_memory": session_memory,
+        "long_term_memory": long_term_memory,
         "claim_safety_report": claim_safety_report,
         "shot_strategy": shot_strategy,
     }

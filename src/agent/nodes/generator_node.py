@@ -123,6 +123,9 @@ async def generate_guide_node(state: AgentState) -> AgentState:
         product_facts=state.get("product_facts", {}),
         claim_safety_report=state.get("claim_safety_report", {}),
         shot_strategy=state.get("shot_strategy", {}),
+        brand_persona=state.get("brand_persona", {}),
+        session_memory=state.get("session_memory", {}),
+        long_term_memory=state.get("long_term_memory", {}),
     )
     generation_strategy_dump = json.dumps(
         generation_strategy_context,
@@ -516,6 +519,7 @@ def _normalize_output_review(
             normalized["verdict"] = "결과물 품질 점수 중 낮은 항목이 있어 보완이 필요합니다."
 
     _apply_claim_safety_guardrail(normalized, generation_strategy_context, filming_guide, script)
+    _apply_product_fact_guardrail(normalized, generation_strategy_context, filming_guide, script)
     return normalized
 
 
@@ -568,3 +572,46 @@ def _apply_claim_safety_guardrail(
             normalized["risk_flags"] = (normalized["risk_flags"] + ["claim_safety_risk"])[:4]
         if not normalized["verdict"]:
             normalized["verdict"] = "검증되지 않은 claim이 결과물에 남아 있어 보완이 필요합니다."
+
+
+def _apply_product_fact_guardrail(
+    normalized: dict,
+    generation_strategy_context: dict,
+    filming_guide: dict,
+    script: str,
+) -> None:
+    product_facts = generation_strategy_context.get("product_facts", {}) or {}
+    shot_strategy = generation_strategy_context.get("shot_strategy", {}) or {}
+    if not product_facts:
+        return
+
+    expected_tokens: list[str] = []
+    for value in [
+        product_facts.get("product_name"),
+        ((product_facts.get("primary_benefits") or [""])[0] if product_facts.get("primary_benefits") else ""),
+        ((product_facts.get("proof_points") or [""])[0] if product_facts.get("proof_points") else ""),
+        ((shot_strategy.get("proof_points_to_surface") or [""])[0] if shot_strategy.get("proof_points_to_surface") else ""),
+        shot_strategy.get("product_focus"),
+    ]:
+        token = str(value or "").strip()
+        if token and len(token) >= 2 and token not in expected_tokens:
+            expected_tokens.append(token)
+
+    if not expected_tokens:
+        return
+
+    rendered_text = f"{json.dumps(filming_guide, ensure_ascii=False)}\n{script}"
+    matched = [token for token in expected_tokens if token in rendered_text]
+    if matched:
+        return
+
+    normalized["approved"] = False
+    normalized["benchmark_fit_score"] = min(normalized["benchmark_fit_score"], 3)
+    normalized["script_alignment_score"] = min(normalized["script_alignment_score"], 3)
+    message = "상품명/핵심 장점/근거가 결과물에 충분히 드러나지 않습니다."
+    if message not in normalized["corrective_actions"]:
+        normalized["corrective_actions"] = (normalized["corrective_actions"] + [message])[:4]
+    if "product_fact_missing" not in normalized["risk_flags"]:
+        normalized["risk_flags"] = (normalized["risk_flags"] + ["product_fact_missing"])[:4]
+    if not normalized["verdict"]:
+        normalized["verdict"] = "상품 사실 반영이 약해 보완이 필요합니다."

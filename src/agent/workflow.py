@@ -28,7 +28,9 @@ from src.agent.interview_slots import (
     normalize_open_decisions,
 )
 from src.agent.nodes.claim_safety_node import resolve_claim_safety_answer
+from src.agent.nodes.brand_persona_node import infer_brand_persona_node
 from src.agent.nodes.product_collector_node import collect_product_facts_node
+from src.agent.llm_client import llm_client
 
 from src.agent.graph_state import AgentState
 
@@ -141,6 +143,18 @@ async def _resume_agent_workflow_async(
         return
     prior_target_slots = list(state.get("current_target_slots", []))
     answer_signals = analyze_answer_signals(user_answer, prior_target_slots)
+    if prior_target_slots and not answer_signals["extracted_slots"]:
+        llm_interpreted = await _interpret_answer_with_llm(
+            user_answer=user_answer,
+            target_slots=prior_target_slots,
+            current_question=state.get("current_question"),
+            existing_extracted=answer_signals["extracted_slots"],
+        )
+        if llm_interpreted:
+            answer_signals["extracted_slots"] = _merge_dicts(
+                answer_signals.get("extracted_slots", {}),
+                llm_interpreted,
+            )
     extracted_slots = answer_signals["extracted_slots"]
     confirmation_prompt = _build_answer_confirmation_question(prior_target_slots, answer_signals)
     if confirmation_prompt:
@@ -188,6 +202,9 @@ async def _resume_agent_workflow_async(
                     "creativeBrief": state.get("creative_brief", {}),
                     "creativeBriefReview": state.get("creative_brief_review", {}),
                     "productFacts": state.get("product_facts", {}),
+                    "sessionMemory": state.get("session_memory", {}),
+                    "longTermMemory": state.get("long_term_memory", {}),
+                    "brandPersona": state.get("brand_persona", {}),
                     "planningMode": state.get("planning_mode"),
                     "claimSafetyReport": state.get("claim_safety_report", {}),
                     "shotStrategy": state.get("shot_strategy", {}),
@@ -251,6 +268,11 @@ async def _execute_workflow(state: AgentState) -> AgentState:
     job_id = state.get("job_id", "unknown")
     analyze_gap_node, delta_plan_node, assess_claim_safety_node, interview_gap_node, review_creative_brief_node, build_shot_strategy_node, generate_guide_node = _get_node_functions()
 
+    collector_updates = collect_product_facts_node(state)
+    state = _merge_state(state, collector_updates)
+    state = _apply_product_facts_to_state(state)
+    state = _refresh_memory_and_persona(state)
+
     is_resume_turn = bool(state.get("chat_history"))
     if is_resume_turn:
         analyzed_updates = delta_plan_node(state)
@@ -260,6 +282,8 @@ async def _execute_workflow(state: AgentState) -> AgentState:
     state["planning_mode"] = "delta" if is_resume_turn else "full"
     collector_updates = collect_product_facts_node(state)
     state = _merge_state(state, collector_updates)
+    state = _apply_product_facts_to_state(state)
+    state = _refresh_memory_and_persona(state)
     claim_updates = assess_claim_safety_node(state)
     state = _merge_state(state, claim_updates)
 
@@ -315,6 +339,9 @@ def _build_initial_state(
         "creative_brief": {},
         "creative_brief_review": {},
         "product_facts": {},
+        "session_memory": {},
+        "long_term_memory": _load_long_term_memory(product_info),
+        "brand_persona": {},
         "planning_mode": None,
         "claim_safety_report": {},
         "shot_strategy": {},
@@ -386,6 +413,20 @@ def _hydrate_state(
     state["product_facts"] = dict(
         _read_snapshot(state_snapshot, "productFacts", "product_facts", default={})
     )
+    state["session_memory"] = dict(
+        _read_snapshot(state_snapshot, "sessionMemory", "session_memory", default={})
+    )
+    state["long_term_memory"] = dict(
+        _read_snapshot(
+            state_snapshot,
+            "longTermMemory",
+            "long_term_memory",
+            default=_load_long_term_memory(state.get("product_info", {})),
+        )
+    )
+    state["brand_persona"] = dict(
+        _read_snapshot(state_snapshot, "brandPersona", "brand_persona", default={})
+    )
     state["planning_mode"] = _read_snapshot(state_snapshot, "planningMode", "planning_mode")
     state["claim_safety_report"] = dict(
         _read_snapshot(state_snapshot, "claimSafetyReport", "claim_safety_report", default={})
@@ -411,6 +452,8 @@ def _hydrate_state(
     )
     state["required_slots"] = list(_read_snapshot(state_snapshot, "requiredSlots", "required_slots", default=[]))
     state["filled_slots"] = dict(_read_snapshot(state_snapshot, "filledSlots", "filled_slots", default={}))
+    state = _apply_product_facts_to_state(state)
+    state = _refresh_memory_and_persona(state)
     state["slot_preferences"] = dict(_read_snapshot(state_snapshot, "slotPreferences", "slot_preferences", default={}))
     if not state.get("decision_cards") and state.get("open_decisions"):
         state["decision_cards"] = build_decision_cards(
@@ -463,6 +506,87 @@ def _merge_dicts(base: dict[str, Any], incoming: dict[str, Any]) -> dict[str, An
     return merged
 
 
+def _apply_product_facts_to_state(state: AgentState) -> AgentState:
+    product_facts = dict(state.get("product_facts", {}) or {})
+    if not product_facts:
+        return state
+
+    fact_slots = _filled_slots_from_product_facts(product_facts)
+    if not fact_slots:
+        return state
+
+    merged = dict(state)
+    merged["filled_slots"] = _merge_dicts(merged.get("filled_slots", {}), fact_slots)
+    return merged  # type: ignore[return-value]
+
+
+def _refresh_memory_and_persona(state: AgentState) -> AgentState:
+    refreshed = dict(state)
+    refreshed["long_term_memory"] = _merge_dicts(
+        _load_long_term_memory(refreshed.get("product_info", {})),
+        refreshed.get("long_term_memory", {}) or {},
+    )
+    refreshed["session_memory"] = _merge_dicts(
+        _build_session_memory(refreshed),
+        refreshed.get("session_memory", {}) or {},
+    )
+    persona_updates = infer_brand_persona_node(refreshed)
+    refreshed["brand_persona"] = _merge_dicts(
+        persona_updates.get("brand_persona", {}) or {},
+        refreshed.get("brand_persona", {}) or {},
+    )
+    return refreshed  # type: ignore[return-value]
+
+
+def _filled_slots_from_product_facts(product_facts: dict[str, Any]) -> dict[str, Any]:
+    benefits = list(product_facts.get("primary_benefits", []) or [])
+    proof_points = list(product_facts.get("proof_points", []) or [])
+
+    return {
+        "product_name": product_facts.get("product_name") or None,
+        "product_url": product_facts.get("reference_url") or None,
+        "core_message": (benefits[0] if benefits else product_facts.get("summary")) or None,
+        "product_problem": product_facts.get("problem_statement") or None,
+        "product_proof": (" / ".join(proof_points[:2]) if proof_points else None),
+        "cta_intent": product_facts.get("cta_goal") or None,
+        "target_audience": product_facts.get("target_audience_hint") or None,
+    }
+
+
+def _load_long_term_memory(product_info: dict[str, Any] | None) -> dict[str, Any]:
+    product_info = dict(product_info or {})
+    for key in ("long_term_memory", "longTermMemory", "brand_profile", "brandProfile", "brand_memory"):
+        value = product_info.get(key)
+        if isinstance(value, dict):
+            return dict(value)
+    return {}
+
+
+def _build_session_memory(state: AgentState) -> dict[str, Any]:
+    filled_slots = dict(state.get("filled_slots", {}) or {})
+    product_facts = dict(state.get("product_facts", {}) or {})
+    brand_persona = dict(state.get("brand_persona", {}) or {})
+    decision_cards = list(state.get("decision_cards", []) or [])
+    chat_history = list(state.get("chat_history", []) or [])
+    return {
+        "known_facts": {
+            "video_type": state.get("video_type", "미분류"),
+            "product_name": filled_slots.get("product_name") or product_facts.get("product_name") or "",
+            "core_message": filled_slots.get("core_message") or "",
+            "target_audience": filled_slots.get("target_audience") or "",
+            "cta_intent": filled_slots.get("cta_intent") or "",
+        },
+        "recent_preferences": {
+            "style_preference": filled_slots.get("style_preference") or "",
+            "narration_type": filled_slots.get("narration_type") or "",
+            "face_plan": filled_slots.get("face_plan") or "",
+        },
+        "pending_decisions": [card.get("goal", "") for card in decision_cards if card.get("status") != "confirmed"][:4],
+        "assistant_persona": brand_persona.get("persona_summary", ""),
+        "chat_turn_count": len(chat_history),
+    }
+
+
 def _read_snapshot(snapshot: dict, *keys: str, default=None):
     for key in keys:
         if key in snapshot:
@@ -504,6 +628,58 @@ def _build_answer_confirmation_question(target_slots: list[str], answer_signals:
         f"제가 이해한 건 {slot_label(slot)}이(가) '{value}'라는 뜻이에요. "
         "맞으면 '네'라고 답해 주세요. 아니면 바로 수정해 주세요."
     )
+
+
+async def _interpret_answer_with_llm(
+    *,
+    user_answer: str,
+    target_slots: list[str],
+    current_question: str | None,
+    existing_extracted: dict[str, Any],
+) -> dict[str, Any]:
+    supported_slots = {
+        "core_message",
+        "product_problem",
+        "product_proof",
+        "cta_intent",
+        "target_audience",
+        "style_preference",
+    }
+    if not target_slots or any(slot not in supported_slots for slot in target_slots):
+        return {}
+
+    prompt_data = llm_client.load_prompt("answer_interpreter_prompt")
+    schema = {
+        "type": "object",
+        "properties": {
+            "extracted_slots": {"type": "object"},
+            "confidence": {"type": "number"},
+            "rationale": {"type": "string"},
+        },
+        "required": ["extracted_slots", "confidence", "rationale"],
+    }
+    try:
+        response = await llm_client.generate_json_structured_async(
+            system_instruction=prompt_data.get("system_instruction", ""),
+            prompt=prompt_data.get("prompt_template", "").format(
+                target_slots_dump=json.dumps(target_slots, ensure_ascii=False),
+                current_question=str(current_question or ""),
+                user_answer=str(user_answer or ""),
+                existing_extracted_dump=json.dumps(existing_extracted or {}, ensure_ascii=False),
+            ),
+            schema=schema,
+        )
+        confidence = float(response.get("confidence", 0.0) or 0.0)
+        extracted = {
+            key: value for key, value in dict(response.get("extracted_slots", {}) or {}).items()
+            if key in target_slots and str(value).strip()
+        }
+        if confidence < 0.7:
+            return {}
+        return extracted
+    except Exception as exc:
+        logger.warning(f"[Workflow] 답변 LLM 해석을 건너뜁니다: {exc}")
+        return {}
 
 
 def _finalize_epic4_workflow(job_id: str, final_state: dict):
@@ -562,6 +738,9 @@ def _finalize_epic4_workflow(job_id: str, final_state: dict):
                     "creativeBrief": final_state.get("creative_brief", {}),
                     "creativeBriefReview": final_state.get("creative_brief_review", {}),
                     "productFacts": final_state.get("product_facts", {}),
+                    "sessionMemory": final_state.get("session_memory", {}),
+                    "longTermMemory": final_state.get("long_term_memory", {}),
+                    "brandPersona": final_state.get("brand_persona", {}),
                     "planningMode": final_state.get("planning_mode"),
                     "claimSafetyReport": final_state.get("claim_safety_report", {}),
                     "shotStrategy": final_state.get("shot_strategy", {}),

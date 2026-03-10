@@ -38,6 +38,10 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(state["claim_safety_report"], {})
         self.assertEqual(state["decision_cards"], [])
         self.assertEqual(state["product_facts"], {})
+        self.assertEqual(state["session_memory"]["chat_turn_count"], 1)
+        self.assertEqual(state["session_memory"]["known_facts"]["video_type"], "상품홍보")
+        self.assertEqual(state["long_term_memory"], {})
+        self.assertIn("tone_profile", state["brand_persona"])
 
     def test_hydrate_state_reads_product_facts(self):
         state = workflow._hydrate_state(
@@ -46,6 +50,9 @@ class WorkflowTest(unittest.TestCase):
                 "skeletonData": {},
                 "productInfo": {},
                 "productFacts": {"product_name": "무선 청소기", "completeness_score": 0.8},
+                "sessionMemory": {"chat_turn_count": 2},
+                "longTermMemory": {"brand_name": "CleanBot"},
+                "brandPersona": {"tone_profile": "짧고 분명하게"},
                 "planningMode": "delta",
                 "generationReviewScore": {"approved": True, "benchmark_fit_score": 4},
             },
@@ -53,8 +60,45 @@ class WorkflowTest(unittest.TestCase):
 
         self.assertEqual(state["product_facts"]["product_name"], "무선 청소기")
         self.assertEqual(state["product_facts"]["completeness_score"], 0.8)
+        self.assertEqual(state["session_memory"]["chat_turn_count"], 2)
+        self.assertEqual(state["long_term_memory"]["brand_name"], "CleanBot")
+        self.assertEqual(state["brand_persona"]["tone_profile"], "짧고 분명하게")
         self.assertEqual(state["planning_mode"], "delta")
         self.assertTrue(state["generation_review_score"]["approved"])
+        self.assertEqual(state["filled_slots"]["product_name"], "무선 청소기")
+
+    def test_apply_product_facts_to_state_maps_slots(self):
+        state = workflow._apply_product_facts_to_state(
+            {
+                "filled_slots": {},
+                "product_facts": {
+                    "product_name": "CleanBot R7 Pro",
+                    "reference_url": "https://example.com/product",
+                    "primary_benefits": ["자동 먼지 비움", "6000Pa 흡입력"],
+                    "problem_statement": "배터리가 빨리 꺼지는 불편",
+                    "proof_points": ["20% 할인", "후기 평점 4.8"],
+                    "cta_goal": "구매 유도",
+                    "target_audience_hint": "20~40대 실사용자",
+                },
+            }
+        )
+
+        self.assertEqual(state["filled_slots"]["product_name"], "CleanBot R7 Pro")
+        self.assertEqual(state["filled_slots"]["product_url"], "https://example.com/product")
+        self.assertEqual(state["filled_slots"]["core_message"], "자동 먼지 비움")
+        self.assertEqual(state["filled_slots"]["product_problem"], "배터리가 빨리 꺼지는 불편")
+        self.assertIn("20% 할인", state["filled_slots"]["product_proof"])
+        self.assertEqual(state["filled_slots"]["cta_intent"], "구매 유도")
+
+    def test_load_long_term_memory_from_product_info(self):
+        state = workflow._build_initial_state(
+            "job-123",
+            {},
+            {"brandProfile": {"brand_name": "CleanBot", "preferred_tone": "실용적"}},
+        )
+
+        self.assertEqual(state["long_term_memory"]["brand_name"], "CleanBot")
+        self.assertEqual(state["long_term_memory"]["preferred_tone"], "실용적")
 
     def test_hydrate_state_prefers_explicit_runtime_versions(self):
         state = workflow._hydrate_state(
@@ -243,6 +287,37 @@ class WorkflowTest(unittest.TestCase):
         by_slot = {card["slot"]: card for card in captured_state["decision_cards"]}
         self.assertEqual(captured_state["filled_slots"]["product_name"], "무선 청소기")
         self.assertEqual(by_slot["product_name"]["status"], "confirmed")
+
+    def test_resume_accepts_single_product_problem_answer_with_fallback(self):
+        state_snapshot = {
+            "skeletonData": {"total_cuts": 1},
+            "productInfo": {"client_request": "상품"},
+            "currentQuestion": "사람들이 가장 답답해하는 순간을 말해 주세요.",
+            "currentQuestionId": "q-problem",
+            "currentTargetSlots": ["product_problem"],
+            "chatHistory": [{"role": "assistant", "content": "사람들이 가장 답답해하는 순간을 말해 주세요."}],
+            "requiredSlots": ["product_problem"],
+            "openDecisions": [{"slot": "product_problem", "reason": "해결 문제를 알아야 합니다.", "priority": 10}],
+        }
+
+        captured_state = {}
+
+        async def execute_workflow_stub(state):
+            captured_state.update(state)
+            return state
+
+        with patch("src.agent.workflow._execute_workflow", new=execute_workflow_stub):
+            workflow.asyncio.run(
+                workflow._resume_agent_workflow_async(
+                    "job-123",
+                    "한 번 돌리고 나면 손이 더 많이 가",
+                    state_snapshot,
+                    None,
+                    None,
+                )
+            )
+
+        self.assertEqual(captured_state["filled_slots"]["product_problem"], "한 번 돌리고 나면 손이 더 많이 가")
 
     def test_resume_requests_confirmation_for_short_inferred_face_answer(self):
         state_snapshot = {

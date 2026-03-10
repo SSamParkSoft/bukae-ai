@@ -127,6 +127,7 @@ async def interview_gap_node(state: AgentState) -> AgentState:
             candidate_angles=candidate_angles,
             decision_cards=decision_cards,
             open_decisions=open_decisions,
+            product_facts=state.get("product_facts", {}),
         )
 
     else:
@@ -171,6 +172,9 @@ async def interview_gap_node(state: AgentState) -> AgentState:
                 "candidateAngles": candidate_angles,
                 "creativeBrief": creative_brief,
                 "productFacts": state.get("product_facts", {}),
+                "sessionMemory": state.get("session_memory", {}),
+                "longTermMemory": state.get("long_term_memory", {}),
+                "brandPersona": state.get("brand_persona", {}),
                 "decisionCards": decision_cards,
                 "claimSafetyReport": claim_safety_report,
                 "openDecisions": open_decisions,
@@ -329,15 +333,21 @@ def _build_brief_review_question(
     candidate_angles: list[str],
     decision_cards: list[dict],
     open_decisions: list[dict],
+    product_facts: dict | None = None,
 ) -> str:
     creative_brief_review = creative_brief_review or {}
+    product_facts = product_facts or {}
     pending_cards = [card for card in decision_cards if card.get("status") != "confirmed"]
     confirmed_summary = str(creative_brief_review.get("confirmed_summary", "")).strip()
     proposed_summary = str(creative_brief_review.get("proposed_summary", "")).strip()
     pending_summary = str(creative_brief_review.get("pending_summary", "")).strip()
+    product_fact_summary = _summarize_product_facts_for_review(product_facts)
 
     if confirmed_summary or proposed_summary:
         lines = ["지금까지 들은 내용을 이렇게 정리했어요."]
+        if product_fact_summary:
+            lines.append(product_fact_summary)
+            lines.append("")
         lines.append(confirmed_summary or summarize_creative_brief(creative_brief))
         if proposed_summary:
             lines.append("")
@@ -362,8 +372,11 @@ def _build_brief_review_question(
 
     lines = [
         "지금까지 들은 내용을 바탕으로 이렇게 이해했어요.",
-        summarize_creative_brief(creative_brief),
     ]
+    if product_fact_summary:
+        lines.append(product_fact_summary)
+        lines.append("")
+    lines.append(summarize_creative_brief(creative_brief))
     if candidate_angles:
         lines.append("추천 기획 각도")
         lines.extend(f"- {angle}" for angle in candidate_angles[:2])
@@ -376,6 +389,42 @@ def _build_brief_review_question(
             f"아직 확정이 필요한 항목은 {', '.join(slot_label(decision['slot']) for decision in open_decisions[:2])} 정도예요."
         )
     lines.append("맞으면 '이대로 진행'이라고 답해 주세요. 바꾸고 싶은 점이 있으면 바로 말해 주세요.")
+    return "\n".join(lines)
+
+
+def _summarize_product_facts_for_review(product_facts: dict) -> str:
+    if not product_facts:
+        return ""
+
+    lines: list[str] = []
+    product_name = str(product_facts.get("product_name", "")).strip()
+    if product_name:
+        lines.append(f"- 상품: {product_name}")
+
+    benefits = [str(item).strip() for item in product_facts.get("primary_benefits", []) or [] if str(item).strip()]
+    if benefits:
+        lines.append(f"- 핵심 장점: {benefits[0]}")
+
+    problem_statement = str(product_facts.get("problem_statement", "")).strip()
+    if problem_statement:
+        lines.append(f"- 해결하는 문제: {problem_statement}")
+
+    proof_points = [str(item).strip() for item in product_facts.get("proof_points", []) or [] if str(item).strip()]
+    if proof_points:
+        lines.append(f"- 믿을 근거: {proof_points[0]}")
+
+    spec_points = [str(item).strip() for item in product_facts.get("spec_points", []) or [] if str(item).strip()]
+    if spec_points:
+        lines.append(f"- 핵심 스펙: {spec_points[0]}")
+
+    price_points = [str(item).strip() for item in product_facts.get("price_points", []) or [] if str(item).strip()]
+    if price_points:
+        lines.append(f"- 가격/혜택: {price_points[0]}")
+
+    cta_goal = str(product_facts.get("cta_goal", "")).strip()
+    if cta_goal:
+        lines.append(f"- 유도할 행동: {cta_goal}")
+
     return "\n".join(lines)
 
 
@@ -410,10 +459,10 @@ def _build_phase1_batch_question(
         intro = "이제 촬영 설정을 맞출게요."
 
     question_map = {
-        "face_plan": f"{{intro}} 지금은 얼굴 노출 방식 정보가 더 필요해요. {why_needed} 얼굴을 보여줄지, 안 보여줄지 알려주세요.",
-        "narration_type": f"{{intro}} 지금은 나레이션 방식 정보가 더 필요해요. {why_needed} 직접 녹음할지, AI TTS로 갈지 알려주세요.",
-        "target_duration_sec": f"{{intro}} 지금은 목표 길이 정보가 더 필요해요. {why_needed} 몇 초로 만들고 싶은지 알려주세요.",
-        "target_audience": f"{{intro}} 지금은 타겟 시청자 정보가 더 필요해요. {why_needed} 이 영상을 가장 좋아할 사람을 알려주세요.",
+        "face_plan": f"{{intro}} 얼굴을 어떻게 보여줄지 먼저 정할게요. {why_needed} 얼굴이 나와도 되는지 알려주세요.",
+        "narration_type": f"{{intro}} 전달 방식을 먼저 맞출게요. {why_needed} 직접 녹음할지, AI TTS로 갈지 알려주세요.",
+        "target_duration_sec": f"{{intro}} 영상 길이부터 맞출게요. {why_needed} 몇 초 정도로 만들고 싶은지 알려주세요.",
+        "target_audience": f"{{intro}} 누구에게 보여줄 영상인지 먼저 잡을게요. {why_needed} 가장 잘 맞는 시청자를 알려주세요.",
     }
     question = question_map.get(
         target_slot,
@@ -427,9 +476,9 @@ def _build_phase1_product_question(target_slots: list[str], decision_cards: list
     decision_card = _find_decision_card(decision_cards, target_slot)
     why_needed = _decision_why_needed(decision_card, target_slot)
     question_map = {
-        "product_name": f"상품홍보로 방향은 잡혔어요. 그런데 지금은 어떤 상품인지 정보가 부족해요. {why_needed} 홍보할 상품 이름이나 어떤 제품인지 알려주세요.",
-        "core_message": f"상품은 확인했어요. 지금은 가장 세게 밀고 싶은 핵심 장점 정보가 부족해요. {why_needed} 이 상품을 한마디로 팔리게 만드는 포인트를 알려주세요.",
-        "product_url": f"상품은 확인했어요. 참고 링크가 있으면 기획을 더 정확히 맞출 수 있어요. {why_needed} 링크가 있으면 보내주시고, 없으면 '없어요'라고 답해 주세요.",
+        "product_name": f"상품홍보로 방향은 잡혔어요. 먼저 어떤 상품인지 정확히 맞출게요. {why_needed} 상품 이름이나 제품 종류를 알려주세요.",
+        "core_message": f"상품은 확인했어요. 이제 무엇을 제일 앞에 내세울지 정할게요. {why_needed} 이 상품을 한마디로 기억하게 만들 핵심 장점을 알려주세요.",
+        "product_url": f"상품은 확인했어요. 참고할 링크가 있으면 기획을 더 정확히 맞출 수 있어요. {why_needed} 링크가 있으면 보내주시고, 없으면 '없어요'라고 답해 주세요.",
     }
     return question_map.get(
         target_slot,
@@ -442,9 +491,9 @@ def _build_phase2_product_detail_question(target_slots: list[str], decision_card
     decision_card = _find_decision_card(decision_cards, target_slot)
     why_needed = _decision_why_needed(decision_card, target_slot)
     question_map = {
-        "product_problem": f"지금은 이 상품이 해결하는 문제 정보가 부족해요. {why_needed} 시청자가 가장 크게 불편해하는 순간이 뭔지 알려주세요.",
-        "product_proof": f"지금은 시청자가 바로 믿게 되는 근거 정보가 부족해요. {why_needed} 숫자, 기능, 후기, 인증, 가격 중에서 믿을 포인트 하나를 알려주세요.",
-        "cta_intent": f"지금은 영상 끝에서 어떤 행동을 유도할지 정보가 없어요. {why_needed} 구매, 문의, 클릭, 저장 중 어떤 반응을 만들고 싶은지 알려주세요. 정하기 어렵다면 '추천해줘'라고 답해 주세요.",
+        "product_problem": f"이 상품이 어떤 불편을 해결하는지 먼저 잡고 싶어요. {why_needed} 사람들이 가장 답답해하는 순간을 한 가지로 말해 주세요.",
+        "product_proof": f"이제 왜 믿어야 하는지만 잡으면 돼요. {why_needed} 숫자, 기능, 후기, 인증, 가격 중에서 바로 믿게 되는 근거 하나를 알려주세요.",
+        "cta_intent": f"마지막 행동도 같이 정할게요. {why_needed} 영상 끝에서 구매, 문의, 클릭, 저장 중 어떤 반응을 만들고 싶은지 말해 주세요. 어렵다면 '추천해줘'라고 답해 주세요.",
     }
     return question_map.get(
         target_slot,
@@ -462,12 +511,12 @@ def _build_phase2_content_question(*, video_type: str, target_slots: str, filled
     why_needed = _decision_why_needed(decision_card, target_slot)
     if video_type == "상품홍보":
         return (
-            "지금은 레퍼런스에서 꼭 살릴 연출 스타일 정보가 더 필요해요. "
-            f"{why_needed} 참고 영상에서 꼭 가져가고 싶은 톤이나 편집 느낌이 있다면 알려주세요. "
+            "레퍼런스에서 어떤 느낌을 가져갈지도 정할게요. "
+            f"{why_needed} 참고 영상에서 꼭 살리고 싶은 톤이나 편집 느낌이 있다면 알려주세요. "
             "없으면 '추천해줘'라고 답해 주세요."
         )
     return (
-        "지금은 영상의 스타일 방향을 더 맞춰야 해요. "
+        "이제 영상 스타일을 맞출게요. "
         f"현재 정리된 정보는 아래와 같아요.\n{filled_slots_summary}\n"
         f"{why_needed} 여기서 아직 비어 있는 {target_slots} 방향 하나만 짧게 알려주세요."
     )

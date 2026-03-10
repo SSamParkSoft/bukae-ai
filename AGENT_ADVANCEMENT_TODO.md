@@ -15,13 +15,10 @@
 - 최종 산출물 생성은 [`src/agent/nodes/generator_node.py`](./src/agent/nodes/generator_node.py) 와 관련 prompt yaml이 맡는다.
 
 ## Current Pain Points
-- 매 턴마다 analyzer를 다시 실행해서 planner가 아니라 `재분류기`처럼 보인다.
-- 질문이 이전보다 좋아졌지만 여전히 내부적으로는 `slot` 중심이다.
-- 상품 URL이 있어도 실제 product fact를 수집하지 않는다.
-- 과장되거나 비현실적인 claim을 막는 safety layer가 없다.
-- brief review가 내부 planning 결과를 너무 직접적으로 드러낸다.
-- generator는 여전히 `한 번에 최종본 생성` 비중이 크다.
-- output reviewer가 있지만 평가 기준과 재생성 규칙이 더 선명해야 한다.
+- 도메인별 상품 상세 페이지 파서는 아직 얕다.
+- 브랜드별 장기 메모리는 현재 `product_info`/snapshot 기반 주입까지만 구현됐다.
+- QAQC 시나리오 셋과 회귀 스캐폴드는 들어갔지만 실제 live eval은 아직 돌리지 않았다.
+- acceptance 항목 일부는 구현 완료지만 운영 로그 기준 정량 검증은 남아 있다.
 
 ## Target Architecture
 - `Full Planner`
@@ -115,8 +112,8 @@
 - `answer_confirm` 확인 질문 추가 완료
 
 ### P0-4. Product Collector 추가
-- [ ] 상품 URL이 있으면 실제 상품 정보를 수집하는 collector 노드를 추가한다.
-- [ ] 추출 대상: 상품명, 카테고리, 가격대, 핵심 기능, 숫자 근거, 인증, 리뷰 포인트
+- [x] 상품 URL이 있으면 실제 상품 정보를 수집하는 collector 노드를 추가한다.
+- [x] 추출 대상: 상품명, 카테고리, 가격대, 핵심 기능, 숫자 근거, 인증, 리뷰 포인트
 - [x] URL이 없으면 collector는 skip 한다.
 - [x] collector 결과는 `product_facts`에 저장한다.
 - [ ] acceptance: URL이 있는 상품홍보 케이스에서 질문 수가 줄고 core message 품질이 올라간다.
@@ -128,8 +125,10 @@
 - `src/agent/prompts/product_collector_prompt.yaml`
 - 상태:
 - 1차 로컬 collector 구현 완료
-- 현재는 유저가 준 상품명/핵심 장점/문제/근거/CTA를 `product_facts`로 정리
-- URL 기반 실제 상품 페이지 수집은 아직 미착수
+- 유저가 준 상품명/핵심 장점/문제/근거/CTA를 `product_facts`로 정리
+- URL 기반 상품 페이지 메타/본문 수집 구현 완료
+- 가격/스펙/리뷰 신호 추출 구현 완료
+- 아직 남은 건 도메인별 상세 파서와 정교한 spec table 해석
 
 ### P0-5. Claim Safety Checker 추가
 - [x] 비현실적 claim을 `real`, `marketing_exaggeration`, `joke_concept`, `unclear`로 분류한다.
@@ -186,21 +185,21 @@
 ## P2. Memory and Personalization
 
 ### P2-1. Session vs Long-term Memory 분리
-- [ ] 현재 snapshot은 session state로 유지한다.
-- [ ] 별도 long-term memory에는 사용자/브랜드 취향만 저장한다.
-- [ ] 예: 금칙어, 선호 CTA, 선호 말투, 얼굴 노출 선호, 자주 쓰는 훅 구조
+- [x] 현재 snapshot은 session state로 유지한다.
+- [x] 별도 long-term memory에는 사용자/브랜드 취향만 저장한다.
+- [x] 예: 금칙어, 선호 CTA, 선호 말투, 얼굴 노출 선호, 자주 쓰는 훅 구조
 
 ### P2-2. Brand Persona Layer
-- [ ] 브랜드별 톤앤매너, 신뢰 표현 방식, CTA 강도를 profile로 분리한다.
-- [ ] 브랜드 safety rule을 generator/reviewer에 주입한다.
+- [x] 브랜드별 톤앤매너, 신뢰 표현 방식, CTA 강도를 profile로 분리한다.
+- [x] 브랜드 safety rule을 generator/reviewer에 주입한다.
 
 ## QAQC / Eval Plan
-- [ ] 시나리오 셋 30개 구축
+- [x] 시나리오 셋 30개 구축
 - [ ] 상품홍보 15개
 - [ ] 브이로그 5개
 - [ ] 정보/리뷰 5개
 - [ ] 과장/허위 claim 5개
-- [ ] 평가 항목 정의
+- [x] 평가 항목 정의
 - [ ] 반복 질문률
 - [ ] 인터뷰 완료까지 평균 턴 수
 - [ ] 상품 식별 정보 누락률
@@ -213,7 +212,7 @@
 ## Recommended Execution Order
 - [x] P0-1 Delta Planner
 - [x] P0-5 Claim Safety Checker
-- [ ] P0-4 Product Collector
+- [x] P0-4 Product Collector
 - [x] P0-2 Decision Card
 - [x] P0-3 One Question Policy 완성
 - [x] P0-6 Brief Review UX 정리
@@ -228,3 +227,8 @@
 - [x] 질문은 항상 한 번에 하나만 나간다.
 - [ ] 최종 filming guide와 script가 benchmark 구조와 유저 의도를 함께 반영한다.
 - [ ] QAQC 시나리오에서 회귀 없이 점수가 유지된다.
+
+## Practical Status
+- 아키텍처/워크플로 TODO는 사실상 구현 완료
+- 남은 일은 운영 로그 기반 acceptance 검증과 live eval 실행
+- 따라서 이 문서는 추가 설계 TODO라기보다 구현 완료 상태 메모에 가깝다

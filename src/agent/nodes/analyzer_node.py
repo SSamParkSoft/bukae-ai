@@ -15,6 +15,7 @@ from src.agent.interview_slots import (
     build_decision_cards,
     build_creative_brief,
     create_trace_entry,
+    extract_product_name_from_info,
     normalize_open_decisions,
     normalize_required_slots,
 )
@@ -256,6 +257,9 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
                         "candidateAngles": candidate_angles,
                         "creativeBrief": creative_brief,
                         "productFacts": state.get("product_facts", {}),
+                        "sessionMemory": state.get("session_memory", {}),
+                        "longTermMemory": state.get("long_term_memory", {}),
+                        "brandPersona": state.get("brand_persona", {}),
                         "decisionCards": decision_cards,
                         "openDecisions": open_decisions,
                         "interviewPlan": interview_strategy,
@@ -523,7 +527,7 @@ def _infer_cta(video_type: str) -> str:
 
 
 def _infer_core_message(video_type: str, product_info: dict) -> str:
-    product_hint = _clean_product_hint(product_info.get("product_name")) or _clean_product_hint(product_info.get("client_request")) or "이 상품"
+    product_hint = extract_product_name_from_info(product_info) or _clean_product_hint(product_info.get("client_request")) or "이 상품"
     if video_type == "상품홍보":
         return f"{product_hint}가 해결해 주는 가장 큰 변화 한 가지를 강하게 전달"
     if video_type == "정보튜토리얼":
@@ -538,7 +542,7 @@ def _build_candidate_angles(
     filled_slots: dict,
     product_info: dict,
 ) -> list[str]:
-    product_name = _clean_product_hint(filled_slots.get("product_name")) or _clean_product_hint(product_info.get("product_name")) or "이 상품"
+    product_name = _clean_product_hint(filled_slots.get("product_name")) or extract_product_name_from_info(product_info) or "이 상품"
     target_audience = _normalize_target_audience_hint(filled_slots.get("target_audience")) or "핵심 타겟 시청자"
     hook_model = benchmark_dna.get("hook_model") or "문제 제기형 훅"
     product_problem = _clean_product_hint(filled_slots.get("product_problem")) or "가장 불편한 순간"
@@ -628,7 +632,7 @@ def _relax_optional_product_slots(
     if video_type != "상품홍보":
         return required_slots
 
-    if filled_slots.get("product_name") or _clean_product_hint(product_info.get("product_name")):
+    if filled_slots.get("product_name") or extract_product_name_from_info(product_info):
         return [slot for slot in required_slots if slot != "product_url"]
 
     return required_slots
@@ -670,4 +674,4 @@ def _has_structured_product_identity(product_info: dict) -> bool:
     if not product_info:
         return False
     identity_keys = ("product_name", "product_url", "reference_url", "service_name")
-    return any(_clean_product_hint(product_info.get(key)) for key in identity_keys)
+    return any(_clean_product_hint(product_info.get(key)) for key in identity_keys) or bool(extract_product_name_from_info(product_info))

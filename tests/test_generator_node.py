@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, patch
 
 from src.agent.nodes.generator_node import (
     _apply_claim_safety_guardrail,
+    _apply_product_fact_guardrail,
     _build_generator_prompt_payload,
     _generate_with_validation_retry,
 )
@@ -202,6 +203,40 @@ class GeneratorNodeTest(unittest.TestCase):
         self.assertFalse(normalized["approved"])
         self.assertEqual(normalized["claim_safety_score"], 2)
         self.assertIn("claim_safety_risk", normalized["risk_flags"])
+
+    def test_product_fact_guardrail_rejects_outputs_without_product_facts(self):
+        normalized = {
+            "approved": True,
+            "verdict": "",
+            "benchmark_fit_score": 5,
+            "claim_safety_score": 5,
+            "shootability_score": 5,
+            "script_alignment_score": 5,
+            "cta_clarity_score": 5,
+            "corrective_actions": [],
+            "risk_flags": [],
+        }
+
+        _apply_product_fact_guardrail(
+            normalized,
+            generation_strategy_context={
+                "product_facts": {
+                    "product_name": "CleanBot R7 Pro",
+                    "primary_benefits": ["자동 먼지 비움"],
+                    "proof_points": ["6000Pa 흡입력"],
+                },
+                "shot_strategy": {
+                    "product_focus": "자동 먼지 비움",
+                    "proof_points_to_surface": ["6000Pa 흡입력"],
+                },
+            },
+            filming_guide={"hook_strategy": "혁신적인 청소기"},
+            script="새로운 청소 경험을 소개합니다.",
+        )
+
+        self.assertFalse(normalized["approved"])
+        self.assertIn("product_fact_missing", normalized["risk_flags"])
+        self.assertIn("상품명/핵심 장점/근거가 결과물에 충분히 드러나지 않습니다.", normalized["corrective_actions"])
 
 
 if __name__ == "__main__":
