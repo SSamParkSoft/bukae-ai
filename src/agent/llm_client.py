@@ -1,7 +1,7 @@
 """
 Epic 4: Gemini API LLM Wrapper
 ==============================
-Google Gemini API (`gemini-2.5-flash` 추천)와 통신하는 래퍼 클래스입니다.
+Google Gemini API 래퍼 클래스입니다.
 
 [설계 의도]
 - `google-genai` 최신 공식 SDK 활용 반영 (AsyncClient 지원)
@@ -21,9 +21,9 @@ from src.utils.settings import settings
 from src.utils.status_logger import logger
 
 class GeminiClient:
-    def __init__(self, model_name: str = "gemini-2.5-flash"):
+    def __init__(self, model_name: str | None = None):
         """
-        :param model_name: 기본 추천은 빠르고 저렴하며 1M 토큰을 지원하는 'gemini-2.5-flash'
+        :param model_name: 미지정 시 settings.gemini_model_name 사용
         """
         api_key = settings.gemini_api_key
         if not api_key:
@@ -31,7 +31,7 @@ class GeminiClient:
 
         self.api_key = api_key
         self.client = None
-        self.model_name = model_name
+        self.model_name = model_name or settings.gemini_model_name
         self._prompt_cache = {}
 
     def _get_client(self):
@@ -288,4 +288,4 @@ class GeminiClient:
 
 
 # 싱글톤 인스턴스: 각 노드에서 재활용
-llm_client = GeminiClient(model_name="gemini-2.5-flash")
+llm_client = GeminiClient()

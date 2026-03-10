@@ -38,14 +38,24 @@ class AgentState(TypedDict):
     is_final_confirm_done: Optional[bool] # 유저에게 최종 추가/강조할 내용이 없는지 물어보고 넘어갔는지 여부
     video_analysis_summary: Optional[str]  # 벤치마킹 영상 분석 요약 (analyzer_node가 생성, SSE로 유저에게 먼저 표시)
     analysis_evidence_summary: Optional[Dict[str, Any]]
+    benchmark_dna: Optional[Dict[str, Any]]
+    candidate_angles: List[str]
+    creative_brief: Optional[Dict[str, Any]]
+    creative_brief_review: Optional[Dict[str, Any]]
+    open_decisions: List[Dict[str, Any]]
     required_slots: List[str]
     filled_slots: Dict[str, Any]
+    slot_preferences: Dict[str, Any]
     interview_plan: Optional[str]
+    brief_review_done: Optional[bool]
+    brief_reviewer_done: Optional[bool]
+    current_interview_mode: Optional[str]
     trace_log: List[Dict[str, Any]]
     
     # 4. 최종 결과물 (Output Artifacts)
     final_filming_guide: Optional[Dict[str, Any]]
     final_script: Optional[str]
+    final_output_review: Optional[Dict[str, Any]]
     
     # 5. 에러 상태 (System Fault Tolerance)
     has_error: Optional[bool]

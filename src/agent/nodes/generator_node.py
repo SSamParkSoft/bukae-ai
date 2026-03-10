@@ -116,6 +116,10 @@ async def generate_guide_node(state: AgentState) -> AgentState:
         benchmark_profile=skeleton_data.get("benchmark_profile", {}),
         analysis_evidence_summary=state.get("analysis_evidence_summary", {}),
         filled_slots=state.get("filled_slots", {}),
+        creative_brief=state.get("creative_brief", {}),
+        creative_brief_review=state.get("creative_brief_review", {}),
+        benchmark_dna=state.get("benchmark_dna", {}),
+        candidate_angles=state.get("candidate_angles", []),
     )
     generation_strategy_dump = json.dumps(
         generation_strategy_context,
@@ -256,11 +260,12 @@ async def generate_guide_node(state: AgentState) -> AgentState:
             face_appears_in_video=face_appears_in_video,
             video_type=video_type,
         )
-        filming_guide, script = await _generate_with_validation_retry(
+        filming_guide, script, output_review = await _generate_with_validation_retry(
             system_instruction=system_instruction,
             prompt=prompt,
             schema=schema,
             validation_context=validation_context,
+            generation_strategy_context=generation_strategy_context,
             job_id=job_id,
         )
 
@@ -269,12 +274,15 @@ async def generate_guide_node(state: AgentState) -> AgentState:
         return {
             "final_filming_guide": filming_guide,
             "final_script": script,
+            "final_output_review": output_review,
             "trace_log": [
                 create_trace_entry(
                     "GENERATOR_OUTPUT",
                     scene_count=len(filming_guide.get("scenes", [])),
                     filled_slots=dict(state.get("filled_slots", {})),
                     evidence_headline=(state.get("analysis_evidence_summary") or {}).get("headline"),
+                    review_approved=(output_review or {}).get("approved"),
+                    review_verdict=(output_review or {}).get("verdict"),
                 )
             ],
         }
@@ -320,10 +328,13 @@ async def _generate_with_validation_retry(
     prompt: str,
     schema: dict,
     validation_context: dict,
+    generation_strategy_context: dict,
     job_id: str,
-) -> tuple[dict, str]:
+) -> tuple[dict, str, dict | None]:
     active_prompt = prompt
     last_error: Exception | None = None
+    last_review: dict | None = None
+    last_outputs: tuple[dict, str] | None = None
 
     for attempt in range(2):
         response_data = await llm_client.generate_json_structured_async(
@@ -333,17 +344,48 @@ async def _generate_with_validation_retry(
         )
         filming_guide = response_data.get("filming_guide", {})
         script = response_data.get("script_markdown", "")
+        last_outputs = (filming_guide, script)
         _clamp_target_duration(job_id, filming_guide)
 
         try:
             validate_generated_outputs(filming_guide, script, validation_context)
-            return filming_guide, script
         except ArtifactValidationError as exc:
             last_error = exc
             if attempt == 1:
                 raise
             logger.warning(f"[{job_id}] 🎬 [Generator Node] validation 실패로 1회 재시도합니다: {exc}")
             active_prompt = prompt + _build_retry_prompt_suffix(str(exc))
+            continue
+
+        review_result = await _review_generated_output(
+            job_id=job_id,
+            filming_guide=filming_guide,
+            script=script,
+            generation_strategy_context=generation_strategy_context,
+            validation_context=validation_context,
+        )
+        last_review = review_result
+        if review_result and not review_result.get("approved", True):
+            corrective_actions = review_result.get("corrective_actions", [])
+            verdict = review_result.get("verdict", "최종 품질 기준 미달")
+            if attempt == 1:
+                logger.warning(
+                    f"[{job_id}] 🎬 [Generator Node] reviewer가 재검수 후에도 보완을 요청했지만 현재 결과를 반환합니다: {verdict}"
+                )
+                return filming_guide, script, review_result
+
+            logger.warning(
+                f"[{job_id}] 🎬 [Generator Node] reviewer 보완 요청으로 1회 재시도합니다: {verdict}"
+            )
+            active_prompt = prompt + _build_retry_prompt_suffix(
+                "\n".join([verdict] + list(corrective_actions))
+            )
+            continue
+
+        return filming_guide, script, review_result
+
+    if last_outputs:
+        return last_outputs[0], last_outputs[1], last_review
 
     raise last_error or ArtifactValidationError("generator validation retry failed")
 
@@ -366,3 +408,58 @@ def _build_retry_prompt_suffix(validation_error: str) -> str:
         "- script_markdown의 scene row 수는 scenes 개수와 거의 맞아야 합니다.\n"
         "- 씬 번호는 1부터 연속이어야 하고, 전체 duration 합은 target_duration_sec과 크게 어긋나면 안 됩니다.\n"
     )
+
+
+async def _review_generated_output(
+    *,
+    job_id: str,
+    filming_guide: dict,
+    script: str,
+    generation_strategy_context: dict,
+    validation_context: dict,
+) -> dict | None:
+    prompt_data = llm_client.load_prompt("output_reviewer_prompt")
+    system_instruction = prompt_data.get("system_instruction", "")
+    prompt_template = prompt_data.get("prompt_template", "")
+    schema = {
+        "type": "object",
+        "properties": {
+            "approved": {"type": "boolean"},
+            "verdict": {"type": "string"},
+            "corrective_actions": {"type": "array", "items": {"type": "string"}},
+            "risk_flags": {"type": "array", "items": {"type": "string"}},
+        },
+        "required": ["approved", "verdict", "corrective_actions", "risk_flags"],
+    }
+
+    try:
+        prompt = prompt_template.format(
+            video_type=validation_context.get("video_type", "미분류"),
+            generation_strategy_dump=json.dumps(generation_strategy_context, ensure_ascii=False, cls=NumpyEncoder),
+            validation_context_dump=json.dumps(validation_context, ensure_ascii=False, cls=NumpyEncoder),
+            filming_guide_dump=json.dumps(filming_guide, ensure_ascii=False, cls=NumpyEncoder),
+            script_dump=script,
+        )
+        review = await llm_client.generate_json_structured_async(
+            system_instruction=system_instruction,
+            prompt=prompt,
+            schema=schema,
+        )
+        normalized = {
+            "approved": bool(review.get("approved", True)),
+            "verdict": str(review.get("verdict", "")).strip(),
+            "corrective_actions": [
+                str(item).strip() for item in review.get("corrective_actions", []) if str(item).strip()
+            ][:4],
+            "risk_flags": [
+                str(item).strip() for item in review.get("risk_flags", []) if str(item).strip()
+            ][:4],
+        }
+        logger.info(
+            f"[{job_id}] 🎬 [Generator Node] output reviewer verdict: "
+            f"approved={normalized['approved']} verdict={normalized['verdict']}"
+        )
+        return normalized
+    except Exception as exc:
+        logger.warning(f"[{job_id}] 🎬 [Generator Node] output reviewer 실행 실패, 생성 결과는 유지합니다: {exc}")
+        return None

@@ -18,9 +18,16 @@ from src.agent.interview_slots import (
     build_interview_strategy_context,
     create_trace_entry,
     determine_question_slots,
+    normalize_open_decisions,
+    summarize_creative_brief,
     summarize_filled_slots,
 )
 from src.agent.llm_client import llm_client
+
+_PHASE3_CONFIRM_QUESTION = (
+    "거의 다 왔어요. 마지막으로 꼭 넣고 싶은 내용이 있나요? "
+    "없으면 '없어요'나 '충분해요'라고 답해 주세요."
+)
 
 
 async def interview_gap_node(state: AgentState) -> AgentState:
@@ -40,6 +47,12 @@ async def interview_gap_node(state: AgentState) -> AgentState:
     skeleton_data = state.get("skeleton_data", {})
     benchmark_profile = skeleton_data.get("benchmark_profile", {})
     content_classification = skeleton_data.get("content_classification", {})
+    creative_brief = dict(state.get("creative_brief", {}))
+    benchmark_dna = dict(state.get("benchmark_dna", {}))
+    candidate_angles = list(state.get("candidate_angles", []))
+    open_decisions = normalize_open_decisions(state.get("open_decisions", []))
+    slot_preferences = dict(state.get("slot_preferences", {}))
+    brief_review_done = state.get("brief_review_done", False)
 
     # ---------------------------------------------------------------
     # 종료/스킵 조건
@@ -51,10 +64,13 @@ async def interview_gap_node(state: AgentState) -> AgentState:
     # ---------------------------------------------------------------
     # Phase 판별
     # ---------------------------------------------------------------
-    interview_mode, target_slots = determine_question_slots(
+    interview_mode, target_slots = _determine_dialogue_step(
         video_type=video_type,
         required_slots=required_slots,
         filled_slots=filled_slots,
+        open_decisions=open_decisions,
+        creative_brief=creative_brief,
+        brief_review_done=brief_review_done,
     )
     logger.info(f"[{job_id}] 💬 [Interviewer Node] {interview_mode} 질문 생성 target_slots={target_slots}")
     interview_strategy_context = build_interview_strategy_context(
@@ -94,10 +110,22 @@ async def interview_gap_node(state: AgentState) -> AgentState:
             target_slots=", ".join(target_slots),
             filled_slots_summary=summarize_filled_slots(filled_slots),
             interview_strategy_context=interview_strategy_context,
+            candidate_angles_summary="\n".join(f"- {angle}" for angle in candidate_angles) or "- 아직 정리 전",
+            benchmark_dna_summary=_summarize_benchmark_dna(benchmark_dna),
+            creative_brief_summary=summarize_creative_brief(creative_brief),
         )
 
+    elif interview_mode == "brief_review":
+        question_text = _build_brief_review_question(
+            creative_brief=creative_brief,
+            candidate_angles=candidate_angles,
+            open_decisions=open_decisions,
+        )
+        prompt = None
+
     else:
-        prompt = prompt_data.get("phase3_template", "").strip()
+        question_text = _PHASE3_CONFIRM_QUESTION
+        prompt = None
 
     # LLM 호출
     try:
@@ -122,8 +150,14 @@ async def interview_gap_node(state: AgentState) -> AgentState:
                 question_text = "기획을 위해 혹시 판매하실 상품의 이름과 상세페이지 URL을 알려주실 수 있을까요? 그리고 가장 강력한 소구점 1가지는 무엇인가요?"
             else:
                 question_text = "이 영상의 가장 강력한 핵심 소구점은 무엇인가요? 그리고 참고하신 영상에서 살리거나 변형하고 싶은 스타일이 있다면 편하게 말씀해 주세요!"
+        elif interview_mode == "brief_review":
+            question_text = _build_brief_review_question(
+                creative_brief=creative_brief,
+                candidate_angles=candidate_angles,
+                open_decisions=open_decisions,
+            )
         else:
-            question_text = "네, 거의 다 됐어요! 영상에 더 강조하거나 추가하고 싶은 내용이 있으신가요? 없으시면 '없어요'라고 말씀해 주세요."
+            question_text = _PHASE3_CONFIRM_QUESTION
 
     logger.info(f"[{job_id}] 💬 [Interviewer Node] [{interview_mode}] 생성된 질문: {question_text}")
     question_id = str(uuid4())
@@ -160,13 +194,20 @@ async def interview_gap_node(state: AgentState) -> AgentState:
                 "videoType": video_type,
                 "benchmarkProfile": benchmark_profile,
                 "analysisEvidenceSummary": state.get("analysis_evidence_summary"),
+                "benchmarkDna": benchmark_dna,
+                "candidateAngles": candidate_angles,
+                "creativeBrief": creative_brief,
+                "openDecisions": open_decisions,
                 "isBatchDone": interview_mode == "phase1_batch" or state.get("is_batch_done", False),
                 "isContentBatchDone": interview_mode == "phase2_content" or state.get("is_content_batch_done", False),
                 "isFinalConfirmDone": is_final_confirm_done,
+                "briefReviewDone": interview_mode == "brief_review" or brief_review_done,
                 "requiredSlots": required_slots,
                 "filledSlots": filled_slots,
+                "slotPreferences": slot_preferences,
                 "interviewPlan": state.get("interview_plan"),
                 "interviewStrategyContext": interview_strategy_context,
+                "currentInterviewMode": interview_mode,
                 "traceLog": list(state.get("trace_log", [])) + trace_entries,
             },
         },
@@ -179,6 +220,7 @@ async def interview_gap_node(state: AgentState) -> AgentState:
             "current_question": question_text,
             "current_question_id": question_id,
             "current_target_slots": target_slots,
+            "current_interview_mode": interview_mode,
             "chat_history": new_chat_history,
             "is_batch_done": True,
             "trace_log": trace_entries,
@@ -188,6 +230,7 @@ async def interview_gap_node(state: AgentState) -> AgentState:
             "current_question": question_text,
             "current_question_id": question_id,
             "current_target_slots": target_slots,
+            "current_interview_mode": interview_mode,
             "chat_history": new_chat_history,
             "is_content_batch_done": True,
             "trace_log": trace_entries,
@@ -197,9 +240,89 @@ async def interview_gap_node(state: AgentState) -> AgentState:
             "current_question": question_text,
             "current_question_id": question_id,
             "current_target_slots": target_slots,
+            "current_interview_mode": interview_mode,
             "chat_history": new_chat_history,
             "trace_log": trace_entries,
         }
+
+
+def _determine_dialogue_step(
+    *,
+    video_type: str,
+    required_slots: list[str],
+    filled_slots: dict,
+    open_decisions: list[dict],
+    creative_brief: dict,
+    brief_review_done: bool,
+) -> tuple[str, list[str]]:
+    prioritized_slots = [decision.get("slot") for decision in open_decisions if decision.get("slot")]
+    if video_type == "미분류":
+        return "phase0_purpose", ["video_type"]
+
+    if _should_request_brief_review(
+        required_slots=required_slots,
+        filled_slots=filled_slots,
+        creative_brief=creative_brief,
+        brief_review_done=brief_review_done,
+    ):
+        return "brief_review", []
+
+    mode, slots = determine_question_slots(
+        video_type=video_type,
+        required_slots=required_slots,
+        filled_slots=filled_slots,
+    )
+    if prioritized_slots:
+        slot_set = set(slots)
+        slots = [slot for slot in prioritized_slots if slot in slot_set] or slots
+    return mode, slots
+
+
+def _should_request_brief_review(
+    *,
+    required_slots: list[str],
+    filled_slots: dict,
+    creative_brief: dict,
+    brief_review_done: bool,
+) -> bool:
+    if brief_review_done or not creative_brief:
+        return False
+
+    core_slots = {"target_duration_sec", "target_audience", "core_message", "cta_intent", "style_preference"}
+    filled_core_count = sum(1 for slot in core_slots if filled_slots.get(slot))
+    return filled_core_count >= 2 and len(required_slots) <= max(3, filled_core_count + 1)
+
+
+def _build_brief_review_question(
+    *,
+    creative_brief: dict,
+    candidate_angles: list[str],
+    open_decisions: list[dict],
+) -> str:
+    lines = [
+        "지금까지 들은 내용을 바탕으로 이렇게 이해했어요.",
+        summarize_creative_brief(creative_brief),
+    ]
+    if candidate_angles:
+        lines.append("추천 기획 각도")
+        lines.extend(f"- {angle}" for angle in candidate_angles[:2])
+    if open_decisions:
+        lines.append(
+            f"아직 확정이 필요한 항목은 {', '.join(decision['slot'] for decision in open_decisions[:2])} 정도예요."
+        )
+    lines.append("맞으면 '이대로 진행'이라고 답해 주세요. 바꾸고 싶은 점이 있으면 바로 말해 주세요.")
+    return "\n".join(lines)
+
+
+def _summarize_benchmark_dna(benchmark_dna: dict) -> str:
+    if not benchmark_dna:
+        return "아직 정리된 benchmark DNA가 없습니다."
+    lines = []
+    for key in ["hook_model", "story_arc", "edit_rhythm", "subtitle_style", "voice_style", "visual_formula"]:
+        value = benchmark_dna.get(key)
+        if value:
+            lines.append(f"- {key}: {value}")
+    return "\n".join(lines) if lines else "아직 정리된 benchmark DNA가 없습니다."
 
 
 def _build_phase1_batch_question(
@@ -213,21 +336,21 @@ def _build_phase1_batch_question(
 
     if is_first_turn and has_product_info:
         if video_type == "상품홍보":
-            lines.append("전달해주신 상품 정보를 확인했습니다! 이 내용을 바탕으로 매력적인 홍보 숏츠를 기획해 드릴게요.")
+            lines.append("상품 정보 확인했어요. 이걸 바탕으로 방향을 빠르게 잡아볼게요.")
         elif video_type == "엔터테인먼트":
-            lines.append("전달해주신 콘텐츠 정보를 확인했습니다! 이 내용을 바탕으로 숏츠 기획을 빠르게 잡아볼게요.")
+            lines.append("콘텐츠 정보 확인했어요. 이걸 바탕으로 방향을 빠르게 잡아볼게요.")
         else:
-            lines.append("전달해주신 정보를 확인했습니다! 이 내용을 바탕으로 숏츠 기획을 구체화해 볼게요.")
-        lines.append("시작 전 영상 설정과 타겟에 대해 몇 가지만 여쭤볼게요 :)")
+            lines.append("정보 확인했어요. 이걸 바탕으로 방향을 빠르게 잡아볼게요.")
+        lines.append("시작 전에 필요한 것만 짧게 여쭐게요.")
     else:
-        lines.append("시작 전 영상 설정과 타겟에 대해 몇 가지만 여쭤볼게요 :)")
+        lines.append("시작 전에 필요한 것만 짧게 여쭐게요.")
 
     numbered_questions: list[str] = []
     question_map = {
-        "face_plan": "벤치마킹 영상처럼 직접 얼굴을 보여주시면서 상품을 소개하실 계획이 있으신가요?",
-        "narration_type": "나레이션은 직접 녹음하시나요, 아니면 AI 보이스(TTS)를 사용하실 예정인가요?",
-        "target_duration_sec": "몇 초짜리 숏츠를 목표로 하시나요? (15~60초)",
-        "target_audience": "이 영상은 주로 어떤 분들(타겟 시청자)에게 가장 잘 어필할까요?",
+        "face_plan": "얼굴을 직접 보여주실 건가요?",
+        "narration_type": "나레이션은 직접 녹음할까요, AI 보이스(TTS)로 갈까요?",
+        "target_duration_sec": "목표 길이는 몇 초로 할까요? (15~60초)",
+        "target_audience": "이 영상은 어떤 분들에게 가장 잘 맞을까요?",
     }
 
     for index, slot in enumerate(target_slots, start=1):

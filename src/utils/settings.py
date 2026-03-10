@@ -46,6 +46,7 @@ class Settings(BaseSettings):
 
     # Gemini API
     gemini_api_key: str = ""
+    gemini_model_name: str = "gemini-3.1-flash-lite-preview"
 
     # Analysis quality tuning
     scene_detection_threshold: float = 27.0

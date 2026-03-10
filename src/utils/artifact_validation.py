@@ -33,10 +33,18 @@ def build_generation_strategy_context(
     benchmark_profile: dict | None,
     analysis_evidence_summary: dict | None,
     filled_slots: dict | None,
+    creative_brief: dict | None = None,
+    creative_brief_review: dict | None = None,
+    benchmark_dna: dict | None = None,
+    candidate_angles: list[str] | None = None,
 ) -> dict:
     benchmark_profile = benchmark_profile or {}
     analysis_evidence_summary = analysis_evidence_summary or {}
     filled_slots = filled_slots or {}
+    creative_brief = creative_brief or {}
+    creative_brief_review = creative_brief_review or {}
+    benchmark_dna = benchmark_dna or {}
+    candidate_angles = candidate_angles or []
 
     tone_rules = {
         "상품홍보": "강한 CTA와 핵심 장점 압축이 중요합니다.",
@@ -51,6 +59,7 @@ def build_generation_strategy_context(
     return {
         "video_type": video_type,
         "tone_rule": tone_rules.get(video_type, "핵심 메시지와 시청자 이해를 우선하세요."),
+        "copy_style_rule": "쉬운 말, 짧은 문장, 한 문장에 하나의 행동만 담기",
         "benchmark_cluster": benchmark_profile.get("benchmark_cluster", "unknown"),
         "profile_summary": benchmark_profile.get("profile_summary", ""),
         "focus_points": benchmark_profile.get("recommended_focus_points", []),
@@ -60,6 +69,10 @@ def build_generation_strategy_context(
         "core_message_hint": filled_slots.get("core_message", ""),
         "style_preference_hint": filled_slots.get("style_preference", ""),
         "cta_hint": filled_slots.get("cta_intent", ""),
+        "creative_brief": creative_brief,
+        "creative_brief_review": creative_brief_review,
+        "benchmark_dna": benchmark_dna,
+        "candidate_angles": candidate_angles,
     }
 
 

@@ -11,7 +11,12 @@ import json
 import numpy as np
 from src.utils.status_logger import logger
 from src.agent.graph_state import AgentState
-from src.agent.interview_slots import create_trace_entry, normalize_required_slots
+from src.agent.interview_slots import (
+    build_creative_brief,
+    create_trace_entry,
+    normalize_open_decisions,
+    normalize_required_slots,
+)
 from src.agent.llm_client import llm_client
 from src.pipeline.analysis_quality import infer_face_presence, summarize_analysis_evidence
 
@@ -68,6 +73,8 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
     skeleton_dump = json.dumps(skeleton_for_llm, ensure_ascii=False, indent=2, cls=NumpyEncoder)
     product_dump = json.dumps(state.get("product_info", {}), ensure_ascii=False, indent=2, cls=NumpyEncoder)
     chat_dump = json.dumps(state.get("chat_history", []), ensure_ascii=False, indent=2, cls=NumpyEncoder)
+    filled_slots = dict(state.get("filled_slots", {}))
+    slot_preferences = dict(state.get("slot_preferences", {}))
     
     # 2. 프롬프트 로딩 및 구성
     prompt_data = llm_client.load_prompt("analyzer_prompt")
@@ -91,7 +98,8 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
             "video_analysis_summary": {
                 "type": "string",
                 "description": (
-                    "벤치마킹 영상의 특성을 유저에게 친근하면서도 프로페셔널 마케터 수준으로 깊이 있게 안내하는 매우 상세한 딥다이브 리포트 마크다운 텍스트.\n"
+                    "벤치마킹 영상의 특성을 유저에게 쉽고 분명하게 설명하는 마크다운 리포트 텍스트.\n"
+                    "토스식 UX writing처럼 짧은 문장과 쉬운 한국어를 쓰고, 과한 수식은 금지한다.\n"
                     "아래 구조(마크다운 헤딩)를 반드시 지켜서 작성해줘:\n\n"
                     "### 📝 핵심 요약\n(영상의 타겟과 목적, 전체적인 주제에 대해 gemini_vision_analysis의 core_summary를 기반으로 요약)\n\n"
                     "### ⏱️ 첫 3초 시선 강탈 전략 (Hook)\n(hook_strategy 내용 묘사)\n\n"
@@ -158,6 +166,17 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
         is_final_confirm_done = bool(state.get("is_final_confirm_done")) or response_data.get("is_final_confirm_done", False)
         video_type = _normalize_video_type(response_data.get("video_type", "미분류"))
         voice_type = skeleton_data_raw.get("content_classification", {}).get("voice_type")
+        benchmark_dna = _build_benchmark_dna(skeleton_data_raw, face_appears_in_video)
+        inferred_slots = _infer_slots_from_context(
+            video_type=video_type,
+            filled_slots=filled_slots,
+            slot_preferences=slot_preferences,
+            product_info=state.get("product_info", {}),
+            skeleton_data=skeleton_data_raw,
+            benchmark_dna=benchmark_dna,
+        )
+        merged_filled_slots = dict(filled_slots)
+        merged_filled_slots.update({k: v for k, v in inferred_slots.items() if v is not None and not merged_filled_slots.get(k)})
         required_slots = normalize_required_slots(
             response_data.get("required_slots", []),
             video_type=video_type,
@@ -165,6 +184,30 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
             face_appears_in_video=face_appears_in_video,
             voice_type=voice_type,
         )
+        candidate_angles = _build_candidate_angles(
+            video_type=video_type,
+            benchmark_dna=benchmark_dna,
+            filled_slots=merged_filled_slots,
+            product_info=state.get("product_info", {}),
+        )
+        creative_brief = build_creative_brief(
+            video_type=video_type,
+            filled_slots=merged_filled_slots,
+            benchmark_dna=benchmark_dna,
+            product_info=state.get("product_info", {}),
+            candidate_angles=candidate_angles,
+        )
+        open_decisions = normalize_open_decisions(
+            _build_open_decisions(
+                required_slots=required_slots,
+                filled_slots=merged_filled_slots,
+                slot_preferences=slot_preferences,
+                video_type=video_type,
+            )
+        )
+        gaps = _normalize_missing_gaps(
+            [decision.get("question") or decision.get("reason") or decision.get("slot", "") for decision in open_decisions]
+        ) or gaps
         interview_strategy = response_data.get("interview_strategy", "").strip()
         # 벤치마킹 영상 분석 요약 (Gemini가 생성, 없으면 빈 문자열로 처리)
         video_analysis_summary = response_data.get("video_analysis_summary", "")
@@ -194,8 +237,14 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
                         "faceAppearsInVideo": skeleton_for_llm["face_appears_in_video"],
                         "isFinalConfirmDone": is_final_confirm_done,
                         "requiredSlots": required_slots,
-                        "filledSlots": state.get("filled_slots", {}),
+                        "filledSlots": merged_filled_slots,
+                        "slotPreferences": slot_preferences,
+                        "benchmarkDna": benchmark_dna,
+                        "candidateAngles": candidate_angles,
+                        "creativeBrief": creative_brief,
+                        "openDecisions": open_decisions,
                         "interviewPlan": interview_strategy,
+                        "briefReviewDone": state.get("brief_review_done", False),
                         "traceLog": list(state.get("trace_log", []))
                         + [
                             create_trace_entry(
@@ -203,6 +252,7 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
                                 video_type=video_type,
                                 required_slots=required_slots,
                                 missing_gaps=gaps,
+                                candidate_angles=candidate_angles,
                             )
                         ],
                     }
@@ -219,6 +269,11 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
             "video_analysis_summary": video_analysis_summary,
             "analysis_evidence_summary": analysis_evidence_summary,
             "required_slots": required_slots,
+            "filled_slots": inferred_slots,
+            "benchmark_dna": benchmark_dna,
+            "candidate_angles": candidate_angles,
+            "creative_brief": creative_brief,
+            "open_decisions": open_decisions,
             "interview_plan": interview_strategy,
             "trace_log": [
                 create_trace_entry(
@@ -226,6 +281,7 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
                     video_type=video_type,
                     required_slots=required_slots,
                     missing_gaps=gaps,
+                    candidate_angles=candidate_angles,
                     evidence_headline=analysis_evidence_summary.get("headline"),
                 )
             ],
@@ -241,6 +297,10 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
             "video_type": "미분류",
             "analysis_evidence_summary": None,
             "required_slots": [],
+            "benchmark_dna": {},
+            "candidate_angles": [],
+            "creative_brief": {},
+            "open_decisions": [],
             "interview_plan": "",
         }
 
@@ -262,3 +322,176 @@ def _normalize_missing_gaps(raw_gaps: list[str] | None) -> list[str]:
         if len(ordered) >= _MAX_MISSING_GAPS:
             break
     return ordered
+
+
+def _build_benchmark_dna(skeleton_data: dict, face_appears_in_video: bool) -> dict:
+    benchmark_profile = skeleton_data.get("benchmark_profile", {})
+    content_classification = skeleton_data.get("content_classification", {})
+    gemini_vision_analysis = skeleton_data.get("gemini_vision_analysis", {})
+    voice_type = content_classification.get("voice_type", "unknown")
+    pacing_cluster = benchmark_profile.get("pacing_cluster", "balanced_pacing")
+    subtitle_cluster = benchmark_profile.get("subtitle_cluster", "visual_led")
+    narration_cluster = benchmark_profile.get("narration_cluster", "music_or_visual_first")
+
+    return {
+        "hook_model": gemini_vision_analysis.get("hook_strategy", ""),
+        "story_arc": gemini_vision_analysis.get("story_structure", ""),
+        "edit_rhythm": pacing_cluster,
+        "subtitle_style": subtitle_cluster,
+        "voice_style": voice_type,
+        "visual_formula": gemini_vision_analysis.get("visual_style", ""),
+        "face_presence_model": "face-led" if face_appears_in_video else "product-led",
+        "reference_content_type": gemini_vision_analysis.get("detected_content_type", ""),
+        "narration_cluster": narration_cluster,
+    }
+
+
+def _infer_slots_from_context(
+    *,
+    video_type: str,
+    filled_slots: dict,
+    slot_preferences: dict,
+    product_info: dict,
+    skeleton_data: dict,
+    benchmark_dna: dict,
+) -> dict:
+    inferred: dict[str, object] = {}
+    content_classification = skeleton_data.get("content_classification", {})
+    benchmark_profile = skeleton_data.get("benchmark_profile", {})
+
+    for slot, preference in slot_preferences.items():
+        if slot in filled_slots:
+            continue
+        if preference.get("decision_mode") != "agent_suggested":
+            continue
+
+        if slot == "target_audience":
+            inferred[slot] = (
+                product_info.get("target_audience")
+                or skeleton_data.get("gemini_vision_analysis", {}).get("estimated_audience")
+                or _infer_target_audience(video_type, content_classification, benchmark_profile)
+            )
+        elif slot == "style_preference":
+            inferred[slot] = _infer_style_preference(benchmark_dna)
+        elif slot == "cta_intent":
+            inferred[slot] = _infer_cta(video_type)
+        elif slot == "core_message":
+            inferred[slot] = _infer_core_message(video_type, product_info)
+
+    return inferred
+
+
+def _infer_target_audience(video_type: str, content_classification: dict, benchmark_profile: dict) -> str:
+    estimated = (content_classification.get("estimated_audience") or "").strip()
+    if estimated:
+        return estimated
+
+    if video_type == "상품홍보":
+        return "청소 편의성과 가성비에 민감한 20~40대 실사용자"
+    if video_type == "정보튜토리얼":
+        return "짧은 시간에 핵심 정보만 빠르게 얻고 싶은 실전형 시청자"
+    if video_type == "개인브랜딩":
+        return "전문성과 캐릭터를 동시에 보고 싶은 잠재 팔로워"
+    return benchmark_profile.get("profile_summary", "") or "레퍼런스 영상 문법에 익숙한 숏폼 시청자"
+
+
+def _infer_style_preference(benchmark_dna: dict) -> str:
+    pace = benchmark_dna.get("edit_rhythm", "balanced_pacing")
+    subtitle = benchmark_dna.get("subtitle_style", "visual_led")
+    return f"{pace} 기반의 빠른 템포와 {subtitle} 자막 문법을 살린 숏폼 스타일"
+
+
+def _infer_cta(video_type: str) -> str:
+    if video_type == "상품홍보":
+        return "구매 전환이 일어나도록 장점 직후에 행동 유도"
+    if video_type == "이벤트장소홍보":
+        return "방문 욕구를 만들고 일정/장소 확인 행동 유도"
+    return "영상 말미에 저장/팔로우/댓글 같은 가벼운 반응 유도"
+
+
+def _infer_core_message(video_type: str, product_info: dict) -> str:
+    product_hint = product_info.get("product_name") or product_info.get("client_request") or "이 콘텐츠"
+    if video_type == "상품홍보":
+        return f"{product_hint}가 해결해 주는 가장 큰 변화 한 가지를 강하게 전달"
+    if video_type == "정보튜토리얼":
+        return f"{product_hint}와 관련해 시청자가 바로 써먹을 수 있는 한 가지 핵심 팁"
+    return f"{product_hint}만의 핵심 매력을 짧고 강하게 각인"
+
+
+def _build_candidate_angles(
+    *,
+    video_type: str,
+    benchmark_dna: dict,
+    filled_slots: dict,
+    product_info: dict,
+) -> list[str]:
+    product_name = filled_slots.get("product_name") or product_info.get("product_name") or "이 콘텐츠"
+    target_audience = filled_slots.get("target_audience") or "핵심 타겟 시청자"
+    hook_model = benchmark_dna.get("hook_model") or "문제 제기형 훅"
+
+    angles = [
+        f"{hook_model}을 앞세워 {target_audience}의 공감 문제를 먼저 던진 뒤 {product_name} 해결책으로 수렴",
+        f"벤치마크의 템포를 유지하되 {product_name}의 차별 포인트를 3컷 안에 압축 노출",
+    ]
+
+    if video_type == "상품홍보":
+        angles.append(f"{product_name} 사용 전/후 체감 변화를 짧은 비교 구조로 설계")
+    elif video_type == "정보튜토리얼":
+        angles.append(f"{product_name} 관련 핵심 팁을 '몰랐죠?' 유형의 정보형 훅으로 전개")
+    else:
+        angles.append(f"{product_name}의 매력을 벤치마크 리듬에 맞춘 인물/제품 교차 컷으로 전달")
+
+    return angles[:3]
+
+
+def _build_open_decisions(
+    *,
+    required_slots: list[str],
+    filled_slots: dict,
+    slot_preferences: dict,
+    video_type: str,
+) -> list[dict]:
+    question_map = {
+        "face_plan": "얼굴 노출 방식은 벤치마킹처럼 직접 등장할지, 제품/손 위주로 갈지 정해야 합니다.",
+        "narration_type": "나레이션을 직접 녹음할지 AI TTS로 갈지 확정이 필요합니다.",
+        "target_duration_sec": "몇 초 길이로 설계할지 정해야 씬 수와 대사 밀도를 맞출 수 있습니다.",
+        "target_audience": "누구에게 꽂히는 영상인지 정해야 훅과 소구점을 더 날카롭게 잡을 수 있습니다.",
+        "core_message": "시청자가 영상 끝에 기억해야 할 핵심 메시지가 필요합니다.",
+        "style_preference": "레퍼런스에서 어떤 스타일을 살리고 무엇을 바꿀지 방향을 정해야 합니다.",
+        "cta_intent": "영상 마지막에 어떤 행동을 유도할지 정해야 CTA가 선명해집니다.",
+        "product_name": "상품명을 알아야 레퍼런스 문법을 실제 제품에 맞춰 이식할 수 있습니다.",
+        "product_url": "상세페이지나 참고 URL이 있으면 제품 소구점을 훨씬 정확히 반영할 수 있습니다.",
+    }
+    priority_map = {
+        "product_name": 10,
+        "product_url": 15,
+        "target_audience": 20,
+        "core_message": 25,
+        "target_duration_sec": 30,
+        "style_preference": 35,
+        "cta_intent": 40,
+        "face_plan": 45,
+        "narration_type": 50,
+    }
+
+    decisions: list[dict] = []
+    for slot in required_slots:
+        if filled_slots.get(slot):
+            continue
+        preference = slot_preferences.get(slot, {})
+        reason = question_map.get(slot, f"{slot} 결정을 내려야 합니다.")
+        if preference.get("decision_mode") == "agent_suggested":
+            reason = f"유저가 {slot} 결정을 에이전트에게 위임했습니다. 제안안을 확인받아야 합니다."
+        decisions.append(
+            {
+                "slot": slot,
+                "question": reason,
+                "reason": reason,
+                "priority": priority_map.get(slot, 50),
+            }
+        )
+
+    decisions.sort(key=lambda item: item["priority"])
+    if video_type == "미분류":
+        return decisions[:1]
+    return decisions[:4]

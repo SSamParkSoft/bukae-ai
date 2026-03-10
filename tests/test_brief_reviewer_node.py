@@ -1,0 +1,56 @@
+import asyncio
+import unittest
+from unittest.mock import AsyncMock, patch
+
+from src.agent.nodes.brief_reviewer_node import review_creative_brief_node
+
+
+class BriefReviewerNodeTest(unittest.TestCase):
+    def test_review_creative_brief_node_returns_structured_review(self):
+        state = {
+            "job_id": "job-123",
+            "video_type": "상품홍보",
+            "creative_brief": {
+                "video_type": "상품홍보",
+                "target_audience": "20대 자취생",
+                "core_message": "먼지 비움이 쉬운 청소기",
+            },
+            "candidate_angles": ["문제 제기 -> 해결"],
+            "benchmark_dna": {"hook_model": "문제 제기형 훅"},
+            "analysis_evidence_summary": {"headline": "빠른 컷과 강한 훅"},
+            "filled_slots": {"target_duration_sec": 30},
+            "open_decisions": [],
+            "product_info": {"client_request": "청소기 홍보"},
+        }
+
+        with patch(
+            "src.agent.nodes.brief_reviewer_node.llm_client.generate_json_structured_async",
+            new=AsyncMock(
+                return_value={
+                    "final_angle": "불편함을 먼저 던지고 해결책으로 수렴",
+                    "hook_line": "이거 아직도 이렇게 비우세요?",
+                    "tone_direction": "빠르고 비교형",
+                    "audience_frame": "20대 자취생",
+                    "core_promise": "먼지 비움이 쉬운 청소 루틴",
+                    "shot_focus": "제품 사용 장면과 먼지통 비움 클로즈업",
+                    "differentiation_note": "레퍼런스보다 더 생활 밀착형 문제 상황을 강조",
+                    "must_keep_signals": ["빠른 컷", "문제 제기형 훅"],
+                    "risk_checks": ["제품명이 빠지지 않게", "CTA가 약해지지 않게"],
+                }
+            ),
+        ):
+            result = asyncio.run(review_creative_brief_node(state))
+
+        self.assertTrue(result["brief_reviewer_done"])
+        self.assertEqual(result["creative_brief_review"]["final_angle"], "불편함을 먼저 던지고 해결책으로 수렴")
+        self.assertEqual(result["trace_log"][0]["event_type"], "BRIEF_REVIEWER_RESULT")
+
+    def test_review_creative_brief_node_skips_without_brief(self):
+        result = asyncio.run(review_creative_brief_node({"job_id": "job-123", "creative_brief": {}}))
+
+        self.assertEqual(result["creative_brief_review"], {})
+        self.assertFalse(result["brief_reviewer_done"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -94,13 +94,15 @@ class WorkflowTest(unittest.TestCase):
                 AsyncMock(return_value={"missing_gaps": ["타겟 고객"]}),
                 AsyncMock(return_value={"current_question": "질문"}),
                 AsyncMock(),
+                AsyncMock(),
             ),
         ) as get_nodes_mock:
             result = workflow.asyncio.run(workflow._execute_workflow(initial_state))
 
         self.assertEqual(result["current_question"], "질문")
-        _, interview_mock, generator_mock = get_nodes_mock.return_value
+        _, interview_mock, reviewer_mock, generator_mock = get_nodes_mock.return_value
         interview_mock.assert_awaited_once()
+        reviewer_mock.assert_not_called()
         generator_mock.assert_not_called()
 
     def test_execute_workflow_runs_generator_when_no_gap_exists(self):
@@ -111,12 +113,14 @@ class WorkflowTest(unittest.TestCase):
             return_value=(
                 AsyncMock(return_value={"missing_gaps": []}),
                 AsyncMock(),
+                AsyncMock(return_value={"creative_brief_review": {"final_angle": "각도"}}),
                 AsyncMock(return_value={"final_filming_guide": {"ok": True}, "final_script": "script"}),
             ),
         ), patch("src.agent.workflow._finalize_epic4_workflow", new=Mock()) as finalize_mock:
             result = workflow.asyncio.run(workflow._execute_workflow(initial_state))
 
         self.assertEqual(result["final_script"], "script")
+        self.assertEqual(result["creative_brief_review"]["final_angle"], "각도")
         finalize_mock.assert_called_once()
 
     def test_resume_marks_final_confirm_done_when_user_says_no_more_input(self):
@@ -182,6 +186,37 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(captured_state["filled_slots"]["target_duration_sec"], 30)
         self.assertEqual(captured_state["current_target_slots"], [])
         self.assertIsNone(captured_state["current_question"])
+
+    def test_resume_marks_brief_review_done_when_user_accepts_summary(self):
+        state_snapshot = {
+            "skeletonData": {"total_cuts": 1},
+            "productInfo": {"client_request": "청소기 홍보"},
+            "currentQuestion": "브리프 확인",
+            "currentQuestionId": "q-brief",
+            "currentInterviewMode": "brief_review",
+            "creativeBrief": {"video_type": "상품홍보", "core_message": "핵심"},
+            "chatHistory": [{"role": "assistant", "content": "브리프 확인"}],
+        }
+
+        captured_state = {}
+
+        async def execute_workflow_stub(state):
+            captured_state.update(state)
+            return state
+
+        with patch("src.agent.workflow._execute_workflow", new=execute_workflow_stub):
+            workflow.asyncio.run(
+                workflow._resume_agent_workflow_async(
+                    "job-123",
+                    "좋아요, 이대로 진행해줘",
+                    state_snapshot,
+                    4,
+                    "v2",
+                )
+            )
+
+        self.assertTrue(captured_state["brief_review_done"])
+        self.assertIsNone(captured_state["current_interview_mode"])
 
 
 if __name__ == "__main__":

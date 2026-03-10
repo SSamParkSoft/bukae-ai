@@ -65,8 +65,11 @@ class GeneratorNodeTest(unittest.TestCase):
             ]
         )
 
-        with patch("src.agent.nodes.generator_node.llm_client.generate_json_structured_async", new=llm_mock):
-            guide, script = asyncio.run(
+        with patch("src.agent.nodes.generator_node.llm_client.generate_json_structured_async", new=llm_mock), patch(
+            "src.agent.nodes.generator_node._review_generated_output",
+            new=AsyncMock(return_value={"approved": True, "verdict": "ok", "corrective_actions": [], "risk_flags": []}),
+        ):
+            guide, script, review = asyncio.run(
                 _generate_with_validation_retry(
                     system_instruction="system",
                     prompt="prompt",
@@ -78,13 +81,93 @@ class GeneratorNodeTest(unittest.TestCase):
                         "face_appears_in_video": False,
                         "video_type": "상품홍보",
                     },
+                    generation_strategy_context={"video_type": "상품홍보"},
                     job_id="job-123",
                 )
             )
 
         self.assertEqual(guide["scenes"][0]["subject"], "제품 클로즈업")
         self.assertIn("00:00~00:30", script)
+        self.assertTrue(review["approved"])
         self.assertEqual(llm_mock.await_count, 2)
+
+    def test_generate_with_validation_retry_retries_once_on_reviewer_feedback(self):
+        llm_mock = AsyncMock(
+            side_effect=[
+                {
+                    "filming_guide": {
+                        "meta": {"target_duration_sec": 30},
+                        "production_specs": {
+                            "target_cps": 4.0,
+                            "target_silence_ratio": 0.2,
+                            "recommended_cut_count": 1,
+                        },
+                        "camera_guide": {"face_instruction": "얼굴 노출 가능"},
+                        "differentiation": {"cta": "지금 구매", "core_message": "먼지 비움이 쉬움"},
+                        "scenes": [{"scene_number": 1, "duration_sec": 30, "subject": "제품 클로즈업", "camera_action": "고정", "director_note": "연출이 다소 추상적"}],
+                    },
+                    "script_markdown": "| 타임라인 |\n| :--- |\n| 00:00~00:30 | 장면 | 대사 | 지시 |",
+                },
+                {
+                    "filming_guide": {
+                        "meta": {"target_duration_sec": 30},
+                        "production_specs": {
+                            "target_cps": 4.0,
+                            "target_silence_ratio": 0.2,
+                            "recommended_cut_count": 1,
+                        },
+                        "camera_guide": {"face_instruction": "얼굴 노출 가능"},
+                        "differentiation": {"cta": "지금 구매", "core_message": "먼지 비움이 쉬움"},
+                        "scenes": [{"scene_number": 1, "duration_sec": 30, "subject": "제품 클로즈업", "camera_action": "고정", "director_note": "먼지통 비우는 장면을 상단 구도로 짧게 보여주기"}],
+                    },
+                    "script_markdown": "| 타임라인 |\n| :--- |\n| 00:00~00:30 | 장면 | 대사 | 지시 |",
+                },
+            ]
+        )
+
+        reviewer_mock = AsyncMock(
+            side_effect=[
+                {
+                    "approved": False,
+                    "verdict": "장면 지시가 조금 더 구체적이어야 합니다.",
+                    "corrective_actions": ["director_note를 더 구체적으로 쓰세요."],
+                    "risk_flags": ["추상적인 연출 문구"],
+                },
+                {
+                    "approved": True,
+                    "verdict": "ok",
+                    "corrective_actions": [],
+                    "risk_flags": [],
+                },
+            ]
+        )
+
+        with patch("src.agent.nodes.generator_node.llm_client.generate_json_structured_async", new=llm_mock), patch(
+            "src.agent.nodes.generator_node._review_generated_output",
+            new=reviewer_mock,
+        ):
+            guide, script, review = asyncio.run(
+                _generate_with_validation_retry(
+                    system_instruction="system",
+                    prompt="prompt",
+                    schema={},
+                    validation_context={
+                        "total_cuts": 1,
+                        "cps": 4.0,
+                        "silence_ratio": 0.2,
+                        "face_appears_in_video": True,
+                        "video_type": "상품홍보",
+                    },
+                    generation_strategy_context={"video_type": "상품홍보"},
+                    job_id="job-123",
+                )
+            )
+
+        self.assertIn("먼지통 비우는 장면", guide["scenes"][0]["director_note"])
+        self.assertIn("00:00~00:30", script)
+        self.assertTrue(review["approved"])
+        self.assertEqual(llm_mock.await_count, 2)
+        self.assertEqual(reviewer_mock.await_count, 2)
 
 
 if __name__ == "__main__":

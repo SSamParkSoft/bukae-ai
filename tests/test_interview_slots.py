@@ -1,9 +1,13 @@
 import unittest
 
 from src.agent.interview_slots import (
+    analyze_answer_signals,
     build_interview_strategy_context,
+    build_creative_brief,
     determine_question_slots,
+    is_brief_confirmation_answer,
     is_final_confirmation_answer,
+    summarize_creative_brief,
     parse_answer_into_slots,
 )
 
@@ -68,7 +72,7 @@ class InterviewSlotsTest(unittest.TestCase):
         self.assertEqual(extracted["face_plan"], "얼굴 노출")
         self.assertEqual(extracted["narration_type"], "AI_TTS")
         self.assertEqual(extracted["target_duration_sec"], 30)
-        self.assertIn("타겟 시청자는", extracted["target_audience"])
+        self.assertNotIn("target_audience", extracted)
 
     def test_build_interview_strategy_context_reflects_video_type_and_profile(self):
         context = build_interview_strategy_context(
@@ -81,6 +85,42 @@ class InterviewSlotsTest(unittest.TestCase):
         self.assertEqual(context["pacing_cluster"], "fast_hook")
         self.assertEqual(context["content_category"], "상품홍보")
         self.assertIn("CTA", context["strategy_hint"])
+
+    def test_analyze_answer_signals_marks_delegated_slot(self):
+        result = analyze_answer_signals(
+            "얼굴은 나올 거고 30초 정도로 하고 타겟은 네가 선별해줘",
+            ["face_plan", "target_duration_sec", "target_audience"],
+        )
+
+        self.assertEqual(result["extracted_slots"]["face_plan"], "얼굴 노출")
+        self.assertEqual(result["extracted_slots"]["target_duration_sec"], 30)
+        self.assertIn("target_audience", result["delegated_slots"])
+        self.assertEqual(
+            result["slot_preferences"]["target_audience"]["decision_mode"],
+            "agent_suggested",
+        )
+
+    def test_is_brief_confirmation_answer_detects_acceptance(self):
+        self.assertTrue(is_brief_confirmation_answer("좋아요. 이대로 진행해줘"))
+        self.assertFalse(is_brief_confirmation_answer("타겟은 20대 직장인이에요"))
+
+    def test_build_and_summarize_creative_brief(self):
+        creative_brief = build_creative_brief(
+            video_type="상품홍보",
+            filled_slots={
+                "target_audience": "20대 자취생",
+                "core_message": "먼지 비움이 쉬운 청소기",
+                "target_duration_sec": 30,
+            },
+            benchmark_dna={"hook_model": "문제 제기형 훅", "edit_rhythm": "fast_hook", "visual_formula": "제품 비교 컷"},
+            product_info={"product_name": "무선 청소기"},
+            candidate_angles=["불편함 -> 해결 구조"],
+        )
+
+        summary = summarize_creative_brief(creative_brief)
+        self.assertIn("영상 유형", summary)
+        self.assertIn("추천 기획 각도", summary)
+        self.assertIn("불편함 -> 해결 구조", summary)
 
 
 if __name__ == "__main__":
