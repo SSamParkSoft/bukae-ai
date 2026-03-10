@@ -342,7 +342,11 @@ def parse_answer_into_slots(answer: str, target_slots: list[str]) -> dict[str, A
         ):
             if slot == "target_audience":
                 slot_value = _clean_target_audience_text(slot_value)
-            elif slot == "core_message" and _looks_like_promotional_proof(slot_value):
+            elif slot == "core_message" and looks_like_promotional_proof(slot_value):
+                continue
+            elif slot == "core_message" and looks_like_problem_statement(slot_value):
+                continue
+            elif slot == "core_message" and looks_like_cta_intent(slot_value):
                 continue
             elif slot in {"core_message", "product_problem", "product_proof"}:
                 slot_value = _strip_trailing_delegation(slot_value)
@@ -823,7 +827,9 @@ def _extract_product_foundation_values(
             core_text
             and not _is_non_answer(core_text)
             and not _is_delegated_decision(core_text)
-            and not _looks_like_promotional_proof(core_text)
+            and not looks_like_promotional_proof(core_text)
+            and not looks_like_problem_statement(core_text)
+            and not looks_like_cta_intent(core_text)
         ):
             extracted["core_message"] = core_text
 
@@ -849,7 +855,7 @@ def _extract_product_detail_values(
         if clause.strip(" ,.?")
     ]
 
-    proof_keywords = ("후기", "리뷰", "인증", "보증", "평점", "별점", "kc", "특허", "정품", "배터리", "시간", "숫자", "판매", "기능")
+    proof_keywords = ("후기", "리뷰", "인증", "보증", "평점", "별점", "kc", "특허", "정품", "배터리", "시간", "숫자", "판매", "기능", "할인", "%", "쿠폰", "이벤트", "특가")
     problem_keywords = (
         "불편", "귀찮", "번거", "힘들", "문제", "먼지", "충전", "손에", "무거", "소음",
         "시간이 오래", "걸려", "빨리 꺼", "금방 꺼", "오래 못", "짧아", "방전", "배터리가 너무 빨리",
@@ -866,7 +872,12 @@ def _extract_product_detail_values(
             extracted["product_problem"] = _strip_trailing_delegation(segmented_problem)
         elif problem_clause:
             extracted["product_problem"] = problem_clause
-        elif len(detail_slots) == 1 and not _is_non_answer(cleaned_answer) and not _is_delegated_decision(cleaned_answer):
+        elif (
+            len(detail_slots) == 1
+            and not _is_non_answer(cleaned_answer)
+            and not _is_delegated_decision(cleaned_answer)
+            and looks_like_problem_statement(cleaned_answer)
+        ):
             extracted["product_problem"] = cleaned_answer
 
     if "product_proof" in target_slots and "product_proof" not in already_extracted:
@@ -875,7 +886,12 @@ def _extract_product_detail_values(
             extracted["product_proof"] = _strip_trailing_delegation(segmented_proof)
         elif proof_clause:
             extracted["product_proof"] = proof_clause
-        elif len(detail_slots) == 1 and not _is_non_answer(cleaned_answer) and not _is_delegated_decision(cleaned_answer):
+        elif (
+            len(detail_slots) == 1
+            and not _is_non_answer(cleaned_answer)
+            and not _is_delegated_decision(cleaned_answer)
+            and looks_like_promotional_proof(cleaned_answer)
+        ):
             extracted["product_proof"] = cleaned_answer
 
     if "cta_intent" in target_slots and "cta_intent" not in already_extracted:
@@ -884,7 +900,12 @@ def _extract_product_detail_values(
             extracted["cta_intent"] = _strip_trailing_delegation(segmented_cta)
         elif cta_clause and not _is_delegated_decision(cta_clause):
             extracted["cta_intent"] = cta_clause
-        elif len(detail_slots) == 1 and not _is_non_answer(cleaned_answer) and not _is_delegated_decision(cleaned_answer):
+        elif (
+            len(detail_slots) == 1
+            and not _is_non_answer(cleaned_answer)
+            and not _is_delegated_decision(cleaned_answer)
+            and looks_like_cta_intent(cleaned_answer)
+        ):
             extracted["cta_intent"] = cleaned_answer
 
     return extracted
@@ -899,10 +920,31 @@ def _clean_product_hint(value: str) -> str:
     return cleaned
 
 
-def _looks_like_promotional_proof(value: str) -> bool:
+def looks_like_promotional_proof(value: str) -> bool:
     lowered = value.lower()
     promo_keywords = ("할인", "후기", "리뷰", "평점", "별점", "%", "쿠폰", "이벤트", "특가")
     benefit_keywords = ("자동", "흡입", "충전", "배터리", "절약", "강력", "편해", "깨끗", "비움", "센서")
     if any(keyword in lowered for keyword in promo_keywords) and not any(keyword in lowered for keyword in benefit_keywords):
         return True
     return False
+
+
+def looks_like_problem_statement(value: str) -> bool:
+    lowered = value.lower()
+    problem_keywords = (
+        "불편", "귀찮", "번거", "힘들", "문제", "무거", "소음",
+        "시간이 오래", "걸려", "빨리 꺼", "금방 꺼", "오래 못", "짧아", "방전",
+        "답답", "불안", "계속 꽂아", "자주 충전", "배터리가 너무 빨리",
+        "손이 더 많이 가", "손이 많이 가", "손이 가", "먼지 묻", "먼지가 묻",
+    )
+    return any(keyword in lowered for keyword in problem_keywords)
+
+
+def looks_like_cta_intent(value: str) -> bool:
+    lowered = value.lower()
+    cta_keywords = (
+        "구매", "주문", "문의", "상담", "방문", "클릭", "들어오", "보러",
+        "신청", "예약", "저장", "공유", "팔로우", "문의하", "사게", "사보",
+        "알아보", "추천해줘",
+    )
+    return any(keyword in lowered for keyword in cta_keywords)

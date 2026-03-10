@@ -166,6 +166,22 @@ class InterviewSlotsTest(unittest.TestCase):
 
         self.assertIn("배터리가 빨리 꺼지는 거", extracted["product_problem"])
 
+    def test_parse_answer_into_slots_accepts_single_product_proof_answer(self):
+        extracted = parse_answer_into_slots(
+            "지금 20% 할인 중이고 후기 평점도 좋아요",
+            ["product_proof"],
+        )
+
+        self.assertIn("20% 할인", extracted["product_proof"])
+
+    def test_parse_answer_into_slots_does_not_treat_benefit_as_problem(self):
+        extracted = parse_answer_into_slots(
+            "자동으로 청소해줘서 편해요",
+            ["product_problem"],
+        )
+
+        self.assertNotIn("product_problem", extracted)
+
     def test_build_interview_strategy_context_reflects_video_type_and_profile(self):
         context = build_interview_strategy_context(
             video_type="상품홍보",

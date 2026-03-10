@@ -23,6 +23,9 @@ from src.agent.interview_slots import (
     is_confirmation_accept_answer,
     is_confirmation_reject_answer,
     is_final_confirmation_answer,
+    looks_like_cta_intent,
+    looks_like_problem_statement,
+    looks_like_promotional_proof,
     slot_label,
     normalize_decision_cards,
     normalize_open_decisions,
@@ -207,6 +210,7 @@ async def _resume_agent_workflow_async(
                     "brandPersona": state.get("brand_persona", {}),
                     "planningMode": state.get("planning_mode"),
                     "claimSafetyReport": state.get("claim_safety_report", {}),
+                    "personIdentityHint": state.get("person_identity_hint", {}),
                     "shotStrategy": state.get("shot_strategy", {}),
                     "decisionCards": state.get("decision_cards", []),
                     "openDecisions": state.get("open_decisions", []),
@@ -266,7 +270,16 @@ async def _resume_agent_workflow_async(
 
 async def _execute_workflow(state: AgentState) -> AgentState:
     job_id = state.get("job_id", "unknown")
-    analyze_gap_node, delta_plan_node, assess_claim_safety_node, interview_gap_node, review_creative_brief_node, build_shot_strategy_node, generate_guide_node = _get_node_functions()
+    (
+        analyze_gap_node,
+        delta_plan_node,
+        assess_claim_safety_node,
+        infer_person_identity_hint_node,
+        interview_gap_node,
+        review_creative_brief_node,
+        build_shot_strategy_node,
+        generate_guide_node,
+    ) = _get_node_functions()
 
     collector_updates = collect_product_facts_node(state)
     state = _merge_state(state, collector_updates)
@@ -286,6 +299,8 @@ async def _execute_workflow(state: AgentState) -> AgentState:
     state = _refresh_memory_and_persona(state)
     claim_updates = assess_claim_safety_node(state)
     state = _merge_state(state, claim_updates)
+    identity_updates = infer_person_identity_hint_node(state)
+    state = _merge_state(state, identity_updates)
 
     next_node = route_after_analysis(state)
     logger.info(f"[{job_id}] 🔀 [Workflow] 다음 노드 결정: {next_node}")
@@ -344,6 +359,7 @@ def _build_initial_state(
         "brand_persona": {},
         "planning_mode": None,
         "claim_safety_report": {},
+        "person_identity_hint": {},
         "shot_strategy": {},
         "decision_cards": [],
         "open_decisions": [],
@@ -430,6 +446,9 @@ def _hydrate_state(
     state["planning_mode"] = _read_snapshot(state_snapshot, "planningMode", "planning_mode")
     state["claim_safety_report"] = dict(
         _read_snapshot(state_snapshot, "claimSafetyReport", "claim_safety_report", default={})
+    )
+    state["person_identity_hint"] = dict(
+        _read_snapshot(state_snapshot, "personIdentityHint", "person_identity_hint", default={})
     )
     state["shot_strategy"] = dict(
         _read_snapshot(state_snapshot, "shotStrategy", "shot_strategy", default={})
@@ -600,10 +619,20 @@ def _get_node_functions():
     from src.agent.nodes.brief_reviewer_node import review_creative_brief_node
     from src.agent.nodes.claim_safety_node import assess_claim_safety_node
     from src.agent.nodes.interviewer_node import interview_gap_node
+    from src.agent.nodes.person_identity_hint_node import infer_person_identity_hint_node
     from src.agent.nodes.shot_strategist_node import build_shot_strategy_node
     from src.agent.nodes.generator_node import generate_guide_node
 
-    return analyze_gap_node, delta_plan_node, assess_claim_safety_node, interview_gap_node, review_creative_brief_node, build_shot_strategy_node, generate_guide_node
+    return (
+        analyze_gap_node,
+        delta_plan_node,
+        assess_claim_safety_node,
+        infer_person_identity_hint_node,
+        interview_gap_node,
+        review_creative_brief_node,
+        build_shot_strategy_node,
+        generate_guide_node,
+    )
 
 
 def _build_answer_confirmation_question(target_slots: list[str], answer_signals: dict[str, Any]) -> str | None:
@@ -676,10 +705,33 @@ async def _interpret_answer_with_llm(
         }
         if confidence < 0.7:
             return {}
-        return extracted
+        return _sanitize_interpreted_slots(extracted)
     except Exception as exc:
         logger.warning(f"[Workflow] 답변 LLM 해석을 건너뜁니다: {exc}")
         return {}
+
+
+def _sanitize_interpreted_slots(extracted: dict[str, Any]) -> dict[str, Any]:
+    sanitized: dict[str, Any] = {}
+    for key, value in (extracted or {}).items():
+        text = str(value or "").strip()
+        if not text:
+            continue
+        lowered = text.lower()
+        if key == "core_message":
+            if looks_like_promotional_proof(text) or looks_like_problem_statement(text) or looks_like_cta_intent(text):
+                continue
+        elif key == "product_problem":
+            if not looks_like_problem_statement(text):
+                continue
+        elif key == "product_proof":
+            if not (looks_like_promotional_proof(text) or any(char.isdigit() for char in text) or any(token in lowered for token in ("기능", "인증", "정품", "보증", "후기", "리뷰", "평점", "kc"))):
+                continue
+        elif key == "cta_intent":
+            if not looks_like_cta_intent(text):
+                continue
+        sanitized[key] = text
+    return sanitized
 
 
 def _finalize_epic4_workflow(job_id: str, final_state: dict):
@@ -743,6 +795,7 @@ def _finalize_epic4_workflow(job_id: str, final_state: dict):
                     "brandPersona": final_state.get("brand_persona", {}),
                     "planningMode": final_state.get("planning_mode"),
                     "claimSafetyReport": final_state.get("claim_safety_report", {}),
+                    "personIdentityHint": final_state.get("person_identity_hint", {}),
                     "shotStrategy": final_state.get("shot_strategy", {}),
                     "decisionCards": final_state.get("decision_cards", []),
                     "openDecisions": final_state.get("open_decisions", []),

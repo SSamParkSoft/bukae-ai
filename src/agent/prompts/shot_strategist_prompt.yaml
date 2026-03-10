@@ -28,6 +28,9 @@ prompt_template: >
   brand_persona:
   {brand_persona_dump}
 
+  person_identity_hint:
+  {person_identity_hint_dump}
+
   claim_safety_report:
   {claim_safety_dump}
 
@@ -35,9 +38,10 @@ prompt_template: >
   - generator가 바로 filming guide와 script를 쓰기 전에 따라야 할 shot strategy를 만든다.
   - product_facts가 있으면 상품명, 문제, 근거, CTA를 전략의 기본 사실로 사용한다.
   - brand_persona가 있으면 tone_profile, trust_style, cta_style을 전략 문구에 반영한다.
+  - person_identity_hint가 medium/high면 공인/유명인 실명은 단정하지 말고 safe_phrase 수준의 문맥 힌트만 사용한다.
   - 첫 장면 훅, 중반 설득 구조, proof 삽입 위치, CTA 시점을 명확히 정한다.
   - 상품홍보라면 문제 제기 -> 해결 제시 -> 신뢰 근거 -> 행동 유도 흐름이 드러나야 한다.
-  - claim_safety_report가 있으면 불명확한 표현을 사실 claim처럼 쓰지 않도록 전략 단계에서 먼저 정리한다.
+  - claim_safety_report가 있으면 claim_type, risk_level을 참고해서 불명확한 표현을 사실 claim처럼 쓰지 않도록 전략 단계에서 먼저 정리한다.
 
   [출력 규칙]
   - opening_hook: 첫 장면에서 바로 꺼낼 핵심 훅

@@ -43,6 +43,7 @@ def build_generation_strategy_context(
     brand_persona: dict | None = None,
     session_memory: dict | None = None,
     long_term_memory: dict | None = None,
+    person_identity_hint: dict | None = None,
 ) -> dict:
     benchmark_profile = benchmark_profile or {}
     analysis_evidence_summary = analysis_evidence_summary or {}
@@ -57,6 +58,7 @@ def build_generation_strategy_context(
     brand_persona = brand_persona or {}
     session_memory = session_memory or {}
     long_term_memory = long_term_memory or {}
+    person_identity_hint = person_identity_hint or {}
 
     tone_rules = {
         "상품홍보": "강한 CTA와 핵심 장점 압축이 중요합니다.",
@@ -98,6 +100,7 @@ def build_generation_strategy_context(
         "brand_persona": brand_persona,
         "session_memory": session_memory,
         "long_term_memory": long_term_memory,
+        "person_identity_hint": person_identity_hint,
         "claim_safety_report": claim_safety_report,
         "shot_strategy": shot_strategy,
     }

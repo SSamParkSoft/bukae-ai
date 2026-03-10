@@ -49,6 +49,7 @@ class AgentState(TypedDict):
     brand_persona: Optional[Dict[str, Any]]
     planning_mode: Optional[str]
     claim_safety_report: Optional[Dict[str, Any]]
+    person_identity_hint: Optional[Dict[str, Any]]
     shot_strategy: Optional[Dict[str, Any]]
     decision_cards: List[Dict[str, Any]]
     open_decisions: List[Dict[str, Any]]

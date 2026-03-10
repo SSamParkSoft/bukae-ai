@@ -4,6 +4,7 @@ from src.agent.nodes.interviewer_node import (
     _PHASE3_CONFIRM_QUESTION,
     _build_brief_review_question,
     _build_claim_safety_question,
+    _build_phase0_purpose_question,
     _build_phase1_batch_question,
     _build_phase1_product_question,
     _build_phase2_product_detail_question,
@@ -21,7 +22,7 @@ class InterviewerNodeTest(unittest.TestCase):
             decision_cards=[],
         )
 
-        self.assertIn("얼굴을 어떻게 보여줄지 먼저 정할게요", question)
+        self.assertIn("얼굴 노출 여부부터 정할게요", question)
         self.assertNotIn("나레이션 방식", question)
 
     def test_build_phase1_batch_question_uses_product_aware_opening_for_first_turn(self):
@@ -34,38 +35,38 @@ class InterviewerNodeTest(unittest.TestCase):
         )
 
         self.assertTrue(question.startswith("상품 정보는 확인했어요."))
-        self.assertIn("영상 길이부터 맞출게요", question)
+        self.assertIn("영상 길이부터 정할게요", question)
 
     def test_phase3_confirm_question_is_exact_fixed_text(self):
         self.assertEqual(
             _PHASE3_CONFIRM_QUESTION,
-            "거의 다 왔어요. 마지막으로 꼭 넣고 싶은 내용이 있나요? "
+            "거의 다 왔어요. 꼭 넣고 싶은 내용이 있으면 말해 주세요. "
             "없으면 '없어요'나 '충분해요'라고 답해 주세요.",
         )
 
     def test_build_phase1_product_question_requests_product_foundation(self):
         question = _build_phase1_product_question(["product_name", "core_message"], [])
 
-        self.assertIn("어떤 상품인지 정확히 맞출게요", question)
+        self.assertIn("어떤 상품인지 정확히 알아야 해요", question)
         self.assertIn("상품 이름이나 제품 종류", question)
 
     def test_build_phase1_product_question_only_mentions_requested_slots(self):
         question = _build_phase1_product_question(["core_message"], [])
 
-        self.assertIn("무엇을 제일 앞에 내세울지 정할게요", question)
-        self.assertIn("기억하게 만들 핵심 장점", question)
+        self.assertIn("한 줄 메시지를 잡을게요", question)
+        self.assertIn("기억하게 만들 포인트", question)
 
     def test_build_phase2_product_detail_question_requests_problem_and_proof(self):
         question = _build_phase2_product_detail_question(["product_problem", "product_proof", "cta_intent"], [])
 
-        self.assertIn("어떤 불편을 해결하는지 먼저 잡고 싶어요", question)
+        self.assertIn("해결하는 불편부터 분명히 할게요", question)
         self.assertIn("가장 답답해하는 순간", question)
 
     def test_build_phase2_product_detail_question_only_mentions_requested_slots(self):
         question = _build_phase2_product_detail_question(["cta_intent"], [])
 
         self.assertNotIn("한 번에 알려주세요", question)
-        self.assertIn("마지막 행동도 같이 정할게요", question)
+        self.assertIn("마지막 행동도 정할게요", question)
 
     def test_question_builders_use_decision_card_reason(self):
         question = _build_phase1_product_question(
@@ -81,6 +82,14 @@ class InterviewerNodeTest(unittest.TestCase):
         )
 
         self.assertEqual(question, "실제 기능인지, 콘셉트 표현인지 먼저 알려주세요.")
+
+    def test_build_phase0_purpose_question_uses_conservative_reference_prompt(self):
+        question = _build_phase0_purpose_question(
+            benchmark_dna={"reference_risk_level": "high"},
+            person_identity_hint={"status": "medium"},
+        )
+
+        self.assertIn("공인이나 연설형 문법", question)
 
     def test_determine_dialogue_step_prefers_brief_review_when_brief_ready(self):
         mode, slots = _determine_dialogue_step(

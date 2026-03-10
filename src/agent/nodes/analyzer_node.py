@@ -455,11 +455,16 @@ def _build_benchmark_dna(skeleton_data: dict, face_appears_in_video: bool) -> di
         "story_arc": gemini_vision_analysis.get("story_structure", ""),
         "edit_rhythm": pacing_cluster,
         "subtitle_style": subtitle_cluster,
+        "subtitle_density": "dense" if subtitle_cluster == "text_driven" else "balanced",
         "voice_style": voice_type,
         "visual_formula": gemini_vision_analysis.get("visual_style", ""),
         "face_presence_model": "face-led" if face_appears_in_video else "product-led",
         "reference_content_type": gemini_vision_analysis.get("detected_content_type", ""),
         "narration_cluster": narration_cluster,
+        "proof_style": _infer_proof_style(gemini_vision_analysis, subtitle_cluster),
+        "cta_style": _infer_cta_style(gemini_vision_analysis, content_classification),
+        "reference_risk_level": _infer_reference_risk_level(gemini_vision_analysis, skeleton_data),
+        "public_figure_context": _infer_public_figure_context(gemini_vision_analysis, skeleton_data),
     }
 
 
@@ -552,6 +557,10 @@ def _build_candidate_angles(
         f"{hook_model}을 앞세워 {target_audience}이 겪는 '{product_problem}'를 먼저 꺼낸 뒤 {product_name} 해결책으로 수렴",
         f"벤치마크의 템포를 유지하되 {product_name}의 차별 포인트를 3컷 안에 압축 노출",
     ]
+    proof_style = benchmark_dna.get("proof_style", "")
+    cta_style = benchmark_dna.get("cta_style", "")
+    if proof_style:
+        angles.append(f"{proof_style} 방식으로 근거를 보여 주되 {product_name}의 핵심 장점을 한 컷에 바로 연결")
 
     if video_type == "상품홍보":
         angles.append(f"{product_name} 사용 전/후 체감 변화를 짧은 비교 구조로 설계")
@@ -562,6 +571,8 @@ def _build_candidate_angles(
     else:
         angles.append(f"{product_name}의 매력을 벤치마크 리듬에 맞춘 인물/제품 교차 컷으로 전달")
 
+    if cta_style:
+        angles.append(f"{cta_style} 흐름을 참고하되 유저 콘텐츠에 맞는 CTA로 순화")
     return angles[:3]
 
 
@@ -620,6 +631,49 @@ def _build_open_decisions(
     if video_type == "미분류":
         return decisions[:1]
     return decisions[:4]
+
+
+def _infer_proof_style(gemini_vision_analysis: dict, subtitle_cluster: str) -> str:
+    editing_points = " ".join(gemini_vision_analysis.get("editing_points", []) or [])
+    text = f"{editing_points} {gemini_vision_analysis.get('visual_style', '')}"
+    if "클로즈업" in text or "비교" in text:
+        return "클로즈업과 비교 컷으로 근거를 빠르게 증명"
+    if subtitle_cluster == "text_driven":
+        return "숫자와 기능을 굵은 자막으로 바로 증명"
+    return "장면 전환 중간에 짧은 근거 컷으로 신뢰 확보"
+
+
+def _infer_cta_style(gemini_vision_analysis: dict, content_classification: dict) -> str:
+    viral_elements = " ".join(gemini_vision_analysis.get("viral_elements", []) or [])
+    if any(keyword in viral_elements for keyword in ("댓글", "토론", "논쟁")):
+        return "반응 유도형 CTA"
+    if content_classification.get("content_category") == "상품홍보":
+        return "장점 직후 행동 유도형 CTA"
+    return "가벼운 저장/팔로우 유도형 CTA"
+
+
+def _infer_reference_risk_level(gemini_vision_analysis: dict, skeleton_data: dict) -> str:
+    public_context = _infer_public_figure_context(gemini_vision_analysis, skeleton_data)
+    if public_context:
+        return "high"
+    detected_type = str(gemini_vision_analysis.get("detected_content_type", "")).lower()
+    if any(keyword in detected_type for keyword in ("정치", "연설", "뉴스")):
+        return "high"
+    return "low"
+
+
+def _infer_public_figure_context(gemini_vision_analysis: dict, skeleton_data: dict) -> str:
+    texts = [
+        str(gemini_vision_analysis.get("core_summary", "")),
+        str(gemini_vision_analysis.get("hook_strategy", "")),
+        str(gemini_vision_analysis.get("story_structure", "")),
+        str(skeleton_data.get("audio_metrics", {}).get("transcript_preview", "")),
+        " ".join(str(item) for item in skeleton_data.get("text_metrics", {}).get("detected_texts", []) or []),
+    ]
+    merged = " ".join(texts)
+    if any(keyword in merged for keyword in ("대통령", "후보", "대표", "의원", "장관", "총리", "연설", "정치")):
+        return "public-figure-or-political"
+    return ""
 
 
 def _relax_optional_product_slots(

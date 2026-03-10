@@ -126,6 +126,7 @@ async def generate_guide_node(state: AgentState) -> AgentState:
         brand_persona=state.get("brand_persona", {}),
         session_memory=state.get("session_memory", {}),
         long_term_memory=state.get("long_term_memory", {}),
+        person_identity_hint=state.get("person_identity_hint", {}),
     )
     generation_strategy_dump = json.dumps(
         generation_strategy_context,
@@ -552,6 +553,8 @@ def _apply_claim_safety_guardrail(
 ) -> None:
     claim_safety_report = generation_strategy_context.get("claim_safety_report", {}) or {}
     status = str(claim_safety_report.get("status", "")).strip()
+    claim_type = str(claim_safety_report.get("claim_type", "")).strip()
+    risk_level = str(claim_safety_report.get("risk_level", "")).strip()
     risky_claims = [str(item).strip() for item in claim_safety_report.get("risky_claims", []) if str(item).strip()]
     resolution = str(claim_safety_report.get("resolution", "")).strip()
     if not risky_claims or status not in {"clarify", "blocked", "resolved"}:
@@ -564,8 +567,12 @@ def _apply_claim_safety_guardrail(
 
     if status in {"clarify", "blocked"} or resolution == "concept_only":
         normalized["approved"] = False
-        normalized["claim_safety_score"] = min(normalized["claim_safety_score"], 2)
-        message = f"검증되지 않은 표현({', '.join(leaked_claims)})이 결과물에 사실처럼 남아 있습니다."
+        if risk_level == "high":
+            normalized["claim_safety_score"] = min(normalized["claim_safety_score"], 1)
+        else:
+            normalized["claim_safety_score"] = min(normalized["claim_safety_score"], 2)
+        risk_suffix = f" ({claim_type})" if claim_type else ""
+        message = f"검증되지 않은 표현({', '.join(leaked_claims)})이 결과물에 사실처럼 남아 있습니다{risk_suffix}."
         if message not in normalized["corrective_actions"]:
             normalized["corrective_actions"] = (normalized["corrective_actions"] + [message])[:4]
         if "claim_safety_risk" not in normalized["risk_flags"]:

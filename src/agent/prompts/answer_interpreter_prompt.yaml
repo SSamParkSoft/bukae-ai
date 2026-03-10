@@ -26,6 +26,10 @@ prompt_template: >
   - cta_intent: 영상 끝에서 유도할 행동 한 줄
   - target_audience: 가장 잘 맞는 시청자 한 줄
   - style_preference: 참고하고 싶은 톤/편집 느낌 한 줄
+  - 할인, 후기, 평점, 쿠폰, 이벤트는 보통 core_message가 아니라 product_proof다.
+  - 문제 상황 설명은 core_message가 아니라 product_problem이다.
+  - 구매, 클릭, 문의, 저장 같은 행동은 cta_intent다.
+  - core_message는 "무엇이 좋아서 기억해야 하는지"를 말해야 한다.
   - 확신이 낮으면 extracted_slots를 비워.
   - confidence는 0~1 사이 숫자로 준다.
 

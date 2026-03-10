@@ -1,5 +1,7 @@
+import json
 import re
 from html import unescape
+from urllib.parse import urlparse
 
 import requests
 
@@ -32,33 +34,44 @@ def collect_product_facts_node(state: AgentState) -> AgentState:
     product_url = _clean_text(filled_slots.get("product_url")) or extract_reference_url_from_info(product_info)
     client_request = _clean_text(product_info.get("client_request"))
     page_metadata = _fetch_reference_page_metadata(product_url)
+    reference_domain = _extract_reference_domain(product_url)
+    structured_data = dict(page_metadata.get("structured_data", {}) or {})
     page_text = _clean_text(page_metadata.get("page_text"))
     page_title = _clean_text(page_metadata.get("title"))
     page_description = _clean_text(page_metadata.get("description"))
 
-    product_name = product_name or _extract_product_name_from_page(page_title, page_description)
+    product_name = (
+        product_name
+        or _clean_text(structured_data.get("product_name"))
+        or _extract_product_name_from_page(page_title, page_description)
+    )
     extracted_benefits = _merge_points(
         _extract_benefits_from_text(product_text),
+        list(structured_data.get("benefit_points", []) or []),
         _extract_benefits_from_text(page_description),
         _extract_benefits_from_text(page_text),
     )
     extracted_spec_points = _merge_points(
         _extract_spec_points_from_text(product_text),
+        list(structured_data.get("spec_points", []) or []),
         _extract_spec_points_from_text(page_description),
         _extract_spec_points_from_text(page_text),
     )
     extracted_price_points = _merge_points(
         _extract_price_points_from_text(product_text),
+        list(structured_data.get("price_points", []) or []),
         _extract_price_points_from_text(page_description),
         _extract_price_points_from_text(page_text),
     )
     extracted_review_signals = _merge_points(
         _extract_review_signals_from_text(product_text),
+        list(structured_data.get("review_signals", []) or []),
         _extract_review_signals_from_text(page_description),
         _extract_review_signals_from_text(page_text),
     )
     extracted_proof_points = _merge_points(
         _extract_proof_points_from_text(product_text),
+        list(structured_data.get("proof_points", []) or []),
         _extract_proof_points_from_text(page_description),
         _extract_proof_points_from_text(page_text),
         extracted_spec_points,
@@ -87,6 +100,7 @@ def collect_product_facts_node(state: AgentState) -> AgentState:
         "cta_goal": cta_intent,
         "target_audience_hint": target_audience,
         "reference_url": product_url,
+        "reference_domain": reference_domain,
         "raw_product_text": product_text,
         "reference_page_title": page_title,
         "reference_page_description": page_description,
@@ -99,6 +113,7 @@ def collect_product_facts_node(state: AgentState) -> AgentState:
                 "cta_intent": cta_intent,
                 "target_audience": target_audience,
                 "product_url": product_url,
+                "reference_domain": reference_domain,
                 "product_text": product_text,
                 "reference_page_title": page_title,
                 "reference_page_description": page_description,
@@ -124,6 +139,7 @@ def collect_product_facts_node(state: AgentState) -> AgentState:
             create_trace_entry(
                 "PRODUCT_FACTS_COLLECTED",
                 product_name=product_name,
+                reference_domain=reference_domain,
                 completeness_score=product_facts["completeness_score"],
                 source_fields=product_facts["source_fields"],
             )
@@ -280,7 +296,7 @@ def _extract_review_signals_from_text(text: str) -> list[str]:
 def _extract_product_name_from_page(title: str, description: str) -> str:
     candidate = _clean_text(title)
     if candidate:
-        candidate = re.sub(r"\s*[|\-–]\s*.+$", "", candidate).strip()
+        candidate = re.sub(r"\s*[|\-–:]\s*.+$", "", candidate).strip()
         if 2 <= len(candidate) <= 80:
             return candidate
     description_match = re.search(
@@ -318,13 +334,225 @@ def _fetch_reference_page_metadata(url: str) -> dict[str, str]:
         _extract_meta_content(html, "description")
         or _extract_meta_content(html, "og:description")
     )
+    structured_data = _extract_structured_product_data(url, html)
     visible_text = _extract_visible_page_text(html)
 
     return {
         "title": og_title or title,
         "description": description,
         "page_text": visible_text,
+        "structured_data": structured_data,
     }
+
+
+def _extract_reference_domain(url: str) -> str:
+    if not url:
+        return ""
+    try:
+        return urlparse(url).netloc.lower().removeprefix("www.")
+    except Exception:
+        return ""
+
+
+def _extract_structured_product_data(url: str, html: str) -> dict[str, object]:
+    domain = _extract_reference_domain(url)
+    structured = {
+        "product_name": "",
+        "benefit_points": [],
+        "spec_points": [],
+        "price_points": [],
+        "review_signals": [],
+        "proof_points": [],
+    }
+
+    for payload in _extract_json_ld_payloads(html):
+        for product in _walk_product_nodes(payload):
+            structured["product_name"] = _first_non_empty(
+                structured["product_name"],
+                _clean_text(product.get("name")),
+            )
+            description = _clean_text(product.get("description"))
+            structured["benefit_points"] = _merge_points(
+                list(structured["benefit_points"]),
+                _extract_benefits_from_text(description),
+            )
+            structured["spec_points"] = _merge_points(
+                list(structured["spec_points"]),
+                _extract_spec_points_from_text(description),
+            )
+
+            offers = product.get("offers") or {}
+            if isinstance(offers, list):
+                offers = offers[0] if offers else {}
+            if isinstance(offers, dict):
+                price_value = _clean_text(offers.get("price"))
+                if price_value:
+                    structured["price_points"] = _merge_points(
+                        list(structured["price_points"]),
+                        [_format_price_value(price_value)],
+                    )
+                availability = _clean_text(offers.get("availability"))
+                if availability:
+                    structured["proof_points"] = _merge_points(
+                        list(structured["proof_points"]),
+                        [availability.split("/")[-1]],
+                    )
+
+            aggregate_rating = product.get("aggregateRating") or {}
+            if isinstance(aggregate_rating, dict):
+                rating_value = _clean_text(aggregate_rating.get("ratingValue"))
+                review_count = _clean_text(aggregate_rating.get("reviewCount"))
+                rating_points = []
+                if rating_value:
+                    rating_points.append(f"평점 {rating_value}")
+                if review_count:
+                    rating_points.append(f"리뷰 {review_count}개")
+                structured["review_signals"] = _merge_points(
+                    list(structured["review_signals"]),
+                    rating_points,
+                )
+
+            brand = product.get("brand") or {}
+            brand_name = ""
+            if isinstance(brand, dict):
+                brand_name = _clean_text(brand.get("name"))
+            else:
+                brand_name = _clean_text(brand)
+            if brand_name:
+                structured["proof_points"] = _merge_points(
+                    list(structured["proof_points"]),
+                    [f"브랜드 {brand_name}"],
+                )
+
+    meta_price_points = _merge_points(
+        _extract_meta_price_points(html),
+        _extract_domain_price_points(domain, html),
+    )
+    meta_review_signals = _extract_domain_review_signals(domain, html)
+    meta_spec_points = _extract_domain_spec_points(domain, html)
+
+    structured["price_points"] = _merge_points(list(structured["price_points"]), meta_price_points)
+    structured["review_signals"] = _merge_points(list(structured["review_signals"]), meta_review_signals)
+    structured["spec_points"] = _merge_points(list(structured["spec_points"]), meta_spec_points)
+    structured["proof_points"] = _merge_points(
+        list(structured["proof_points"]),
+        list(structured["price_points"]),
+        list(structured["review_signals"]),
+        list(structured["spec_points"]),
+    )
+    return structured
+
+
+def _extract_json_ld_payloads(html: str) -> list[object]:
+    payloads: list[object] = []
+    matches = re.findall(
+        r"<script[^>]+type=[\"']application/ld\+json[\"'][^>]*>(.*?)</script>",
+        html,
+        re.IGNORECASE | re.DOTALL,
+    )
+    for raw in matches:
+        cleaned = raw.strip()
+        if not cleaned:
+            continue
+        try:
+            payloads.append(json.loads(cleaned))
+        except Exception:
+            continue
+    return payloads
+
+
+def _walk_product_nodes(payload: object) -> list[dict]:
+    nodes: list[dict] = []
+    if isinstance(payload, list):
+        for item in payload:
+            nodes.extend(_walk_product_nodes(item))
+        return nodes
+    if not isinstance(payload, dict):
+        return nodes
+
+    node_type = payload.get("@type")
+    if isinstance(node_type, list):
+        node_types = {str(item).lower() for item in node_type}
+    else:
+        node_types = {str(node_type).lower()} if node_type else set()
+    if "product" in node_types:
+        nodes.append(payload)
+
+    for key in ("@graph", "itemListElement", "mainEntity"):
+        child = payload.get(key)
+        if child:
+            nodes.extend(_walk_product_nodes(child))
+    return nodes
+
+
+def _format_price_value(value: str) -> str:
+    digits = re.sub(r"[^\d]", "", value)
+    if not digits:
+        return value
+    try:
+        return f"{int(digits):,}원"
+    except ValueError:
+        return value
+
+
+def _extract_meta_price_points(html: str) -> list[str]:
+    points: list[str] = []
+    for key in ("product:price:amount", "og:price:amount", "price"):
+        value = _extract_meta_content(html, key)
+        if value:
+            points.append(_format_price_value(value))
+    sale_price = _extract_meta_content(html, "product:sale_price:amount")
+    if sale_price:
+        points.append(f"할인가 {_format_price_value(sale_price)}")
+    return _merge_points(points)
+
+
+def _extract_domain_price_points(domain: str, html: str) -> list[str]:
+    if not domain:
+        return []
+    supported_domains = ("coupang", "smartstore", "11st", "gmarket", "auction", "ssg", "lotteon")
+    if not any(marker in domain for marker in supported_domains):
+        return []
+    matches = []
+    for label, price in re.findall(
+        r"(판매가|정가|할인가|즉시할인|쿠폰가|혜택가)\s*[:：]?\s*([0-9][0-9,]*\s*원)",
+        html,
+        re.IGNORECASE,
+    ):
+        matches.append(f"{label} {price.strip()}")
+    return _merge_points(matches)
+
+
+def _extract_domain_review_signals(domain: str, html: str) -> list[str]:
+    if not domain:
+        return []
+    matches = []
+    for label, count in re.findall(
+        r"(리뷰|상품평|후기)\s*[:：]?\s*([0-9][0-9,]*)\s*개?",
+        html,
+        re.IGNORECASE,
+    ):
+        matches.append(f"{label} {count}개")
+    for label, score in re.findall(
+        r"(평점|별점)\s*[:：]?\s*([0-9]+(?:\.[0-9]+)?)",
+        html,
+        re.IGNORECASE,
+    ):
+        matches.append(f"{label} {score}")
+    return _merge_points(matches)
+
+
+def _extract_domain_spec_points(domain: str, html: str) -> list[str]:
+    if not domain:
+        return []
+    snippets = []
+    for label, value in re.findall(
+        r"(흡입력|배터리|충전 시간|사용 시간|자동 먼지 비움|물걸레|무게|소음)\s*[:：]?\s*([^<]{1,40})",
+        html,
+        re.IGNORECASE,
+    ):
+        snippets.append(f"{label} {value.strip()}")
+    return _merge_points(snippets)
 
 
 def _extract_html_title(html: str) -> str:

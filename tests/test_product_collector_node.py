@@ -106,6 +106,61 @@ class ProductCollectorNodeTest(unittest.TestCase):
         self.assertTrue(any("20%" in point for point in facts["price_points"]))
         self.assertTrue(any("리뷰 1,284개" in point for point in facts["review_signals"]))
 
+    def test_collect_product_facts_reads_json_ld_and_domain_specific_labels(self):
+        mock_response = Mock()
+        mock_response.text = """
+        <html>
+          <head>
+            <title>CleanBot R9 Max : 스마트스토어</title>
+            <meta property="product:price:amount" content="389000" />
+            <script type="application/ld+json">
+              {
+                "@context": "https://schema.org",
+                "@type": "Product",
+                "name": "CleanBot R9 Max",
+                "description": "7200Pa 흡입력과 자동 먼지 비움이 가능한 로봇청소기",
+                "brand": {"@type": "Brand", "name": "CleanBot"},
+                "offers": {
+                  "@type": "Offer",
+                  "price": "389000",
+                  "availability": "https://schema.org/InStock"
+                },
+                "aggregateRating": {
+                  "@type": "AggregateRating",
+                  "ratingValue": "4.9",
+                  "reviewCount": "1284"
+                }
+              }
+            </script>
+          </head>
+          <body>
+            <div>판매가 389,000원</div>
+            <div>상품평 1,284개</div>
+          </body>
+        </html>
+        """
+        mock_response.raise_for_status.return_value = None
+
+        with patch("src.agent.nodes.product_collector_node.requests.get", return_value=mock_response):
+            result = collect_product_facts_node(
+                {
+                    "job_id": "job-jsonld",
+                    "video_type": "상품홍보",
+                    "filled_slots": {},
+                    "product_info": {
+                        "reference_url": "https://smartstore.naver.com/example/products/1",
+                    },
+                }
+            )
+
+        facts = result["product_facts"]
+        self.assertEqual(facts["product_name"], "CleanBot R9 Max")
+        self.assertEqual(facts["reference_domain"], "smartstore.naver.com")
+        self.assertTrue(any("389,000원" in point for point in facts["price_points"]))
+        self.assertTrue(any("평점 4.9" in point for point in facts["review_signals"]))
+        self.assertTrue(any("브랜드 CleanBot" in point for point in facts["proof_points"]))
+        self.assertTrue(any("7200Pa" in point for point in facts["spec_points"]))
+
 
 if __name__ == "__main__":
     unittest.main()

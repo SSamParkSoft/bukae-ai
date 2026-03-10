@@ -36,6 +36,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(state["trace_log"], [])
         self.assertIsNone(state["analysis_evidence_summary"])
         self.assertEqual(state["claim_safety_report"], {})
+        self.assertEqual(state["person_identity_hint"], {})
         self.assertEqual(state["decision_cards"], [])
         self.assertEqual(state["product_facts"], {})
         self.assertEqual(state["session_memory"]["chat_turn_count"], 1)
@@ -54,6 +55,7 @@ class WorkflowTest(unittest.TestCase):
                 "longTermMemory": {"brand_name": "CleanBot"},
                 "brandPersona": {"tone_profile": "짧고 분명하게"},
                 "planningMode": "delta",
+                "personIdentityHint": {"status": "medium", "candidate_name": "윤석열"},
                 "generationReviewScore": {"approved": True, "benchmark_fit_score": 4},
             },
         )
@@ -64,6 +66,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(state["long_term_memory"]["brand_name"], "CleanBot")
         self.assertEqual(state["brand_persona"]["tone_profile"], "짧고 분명하게")
         self.assertEqual(state["planning_mode"], "delta")
+        self.assertEqual(state["person_identity_hint"]["candidate_name"], "윤석열")
         self.assertTrue(state["generation_review_score"]["approved"])
         self.assertEqual(state["filled_slots"]["product_name"], "무선 청소기")
 
@@ -89,6 +92,30 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(state["filled_slots"]["product_problem"], "배터리가 빨리 꺼지는 불편")
         self.assertIn("20% 할인", state["filled_slots"]["product_proof"])
         self.assertEqual(state["filled_slots"]["cta_intent"], "구매 유도")
+
+    def test_sanitize_interpreted_slots_rejects_promotional_core_message(self):
+        sanitized = workflow._sanitize_interpreted_slots(
+            {
+                "core_message": "지금 20% 할인 중이에요",
+                "product_proof": "후기 평점 4.8",
+                "cta_intent": "지금 구매해 주세요",
+            }
+        )
+
+        self.assertNotIn("core_message", sanitized)
+        self.assertIn("product_proof", sanitized)
+        self.assertIn("cta_intent", sanitized)
+
+    def test_sanitize_interpreted_slots_rejects_non_problem_problem(self):
+        sanitized = workflow._sanitize_interpreted_slots(
+            {
+                "product_problem": "자동으로 청소해줘서 편해요",
+                "core_message": "자동으로 청소해줘서 편해요",
+            }
+        )
+
+        self.assertNotIn("product_problem", sanitized)
+        self.assertIn("core_message", sanitized)
 
     def test_load_long_term_memory_from_product_info(self):
         state = workflow._build_initial_state(
@@ -158,6 +185,7 @@ class WorkflowTest(unittest.TestCase):
                 AsyncMock(return_value={"missing_gaps": ["타겟 고객"]}),
                 Mock(return_value={"missing_gaps": ["타겟 고객"], "video_type": "상품홍보"}),
                 Mock(return_value={"claim_safety_report": {"status": "ok"}}),
+                Mock(return_value={"person_identity_hint": {"status": "none"}}),
                 AsyncMock(return_value={"current_question": "질문"}),
                 AsyncMock(),
                 AsyncMock(),
@@ -167,10 +195,11 @@ class WorkflowTest(unittest.TestCase):
             result = workflow.asyncio.run(workflow._execute_workflow(initial_state))
 
         self.assertEqual(result["current_question"], "질문")
-        analyzer_mock, delta_mock, claim_mock, interview_mock, reviewer_mock, strategist_mock, generator_mock = get_nodes_mock.return_value
+        analyzer_mock, delta_mock, claim_mock, identity_mock, interview_mock, reviewer_mock, strategist_mock, generator_mock = get_nodes_mock.return_value
         analyzer_mock.assert_awaited_once()
         delta_mock.assert_not_called()
         claim_mock.assert_called_once()
+        identity_mock.assert_called_once()
         interview_mock.assert_awaited_once()
         reviewer_mock.assert_not_called()
         strategist_mock.assert_not_called()
@@ -185,6 +214,7 @@ class WorkflowTest(unittest.TestCase):
                 AsyncMock(return_value={"missing_gaps": []}),
                 Mock(return_value={"missing_gaps": [], "video_type": "상품홍보"}),
                 Mock(return_value={"claim_safety_report": {"status": "ok"}}),
+                Mock(return_value={"person_identity_hint": {"status": "none"}}),
                 AsyncMock(),
                 AsyncMock(return_value={"creative_brief_review": {"final_angle": "각도"}}),
                 AsyncMock(return_value={"shot_strategy": {"opening_hook": "훅"}}),
@@ -208,6 +238,7 @@ class WorkflowTest(unittest.TestCase):
                 AsyncMock(return_value={"missing_gaps": ["should-not-run"]}),
                 Mock(return_value={"missing_gaps": ["타겟 고객"], "video_type": "상품홍보"}),
                 Mock(return_value={"claim_safety_report": {"status": "ok"}}),
+                Mock(return_value={"person_identity_hint": {"status": "none"}}),
                 AsyncMock(return_value={"current_question": "질문"}),
                 AsyncMock(),
                 AsyncMock(),
@@ -216,10 +247,11 @@ class WorkflowTest(unittest.TestCase):
         ) as get_nodes_mock:
             result = workflow.asyncio.run(workflow._execute_workflow(state))
 
-        analyzer_mock, delta_mock, claim_mock, interview_mock, reviewer_mock, strategist_mock, generator_mock = get_nodes_mock.return_value
+        analyzer_mock, delta_mock, claim_mock, identity_mock, interview_mock, reviewer_mock, strategist_mock, generator_mock = get_nodes_mock.return_value
         analyzer_mock.assert_not_called()
         delta_mock.assert_called_once()
         claim_mock.assert_called_once()
+        identity_mock.assert_called_once()
         interview_mock.assert_awaited_once()
         reviewer_mock.assert_not_called()
         strategist_mock.assert_not_called()

@@ -49,8 +49,9 @@ prompt_template: >
   "유저와 이미 합의된 기획 방향"을 filming_guide.differentiation과 scenes에 직접 반영해.
   generation_strategy_dump 안의 product_facts가 있으면 상품명, 핵심 장점, 해결 문제, 근거를 사실 레이어로 우선 반영해.
   generation_strategy_dump 안의 brand_persona가 있으면 tone_profile, trust_style, cta_style, banned_expressions를 반드시 반영해.
+  generation_strategy_dump 안의 person_identity_hint가 medium/high면 실명 단정 대신 safe_phrase 수준의 보수적 문맥만 사용해.
   creative_brief_review가 있으면 final_angle, hook_line, tone_direction, risk_checks를 가장 우선적인 생성 지시로 사용해.
-  claim_safety_report가 있으면 status, risky_claims, safe_usage_instruction을 먼저 읽고
+  claim_safety_report가 있으면 status, risky_claims, claim_type, risk_level, safe_usage_instruction을 먼저 읽고
   사실 여부가 불명확한 표현은 실제 기능이나 성능처럼 단정하지 마.
   shot_strategy가 있으면 opening_hook, scene_flow, proof_insertion, cta_timing을 먼저 읽고
   장면 순서와 설득 흐름은 그 전략을 우선 따라.

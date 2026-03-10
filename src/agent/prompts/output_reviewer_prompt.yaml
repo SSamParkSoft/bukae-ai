@@ -26,6 +26,8 @@ prompt_template: >
   - creative_brief, creative_brief_review, candidate_angles와 어긋나는지 본다.
   - product_facts와 shot_strategy에 있는 상품명, 핵심 장점, 근거가 실제 장면/대본에 반영됐는지 본다.
   - brand_persona가 있으면 tone_profile, trust_style, banned_expressions에 어긋나지 않는지 본다.
+  - person_identity_hint가 있으면 실명 단정이나 과한 확정 표현이 없는지 본다.
+  - claim_safety_report 안의 claim_type, risk_level, reviewer_instruction과 충돌하는 표현이 없는지 본다.
   - 장면 지시가 실제 촬영 가능한 수준으로 구체적인지 본다.
   - filming_guide와 script가 서로 어긋나지 않는지 본다.
   - 문장이 불필요하게 길거나 추상적이지 않은지 본다.

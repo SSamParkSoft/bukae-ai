@@ -28,7 +28,7 @@ from src.agent.interview_slots import (
 )
 
 _PHASE3_CONFIRM_QUESTION = (
-    "거의 다 왔어요. 마지막으로 꼭 넣고 싶은 내용이 있나요? "
+    "거의 다 왔어요. 꼭 넣고 싶은 내용이 있으면 말해 주세요. "
     "없으면 '없어요'나 '충분해요'라고 답해 주세요."
 )
 
@@ -92,7 +92,10 @@ async def interview_gap_node(state: AgentState) -> AgentState:
         question_text = _build_claim_safety_question(claim_safety_report)
 
     elif interview_mode == "phase0_purpose":
-        question_text = _build_phase0_purpose_question()
+        question_text = _build_phase0_purpose_question(
+            benchmark_dna=benchmark_dna,
+            person_identity_hint=state.get("person_identity_hint", {}),
+        )
 
     elif interview_mode == "phase1_batch":
         product_info = state.get("product_info", {})
@@ -175,6 +178,7 @@ async def interview_gap_node(state: AgentState) -> AgentState:
                 "sessionMemory": state.get("session_memory", {}),
                 "longTermMemory": state.get("long_term_memory", {}),
                 "brandPersona": state.get("brand_persona", {}),
+                "personIdentityHint": state.get("person_identity_hint", {}),
                 "decisionCards": decision_cards,
                 "claimSafetyReport": claim_safety_report,
                 "openDecisions": open_decisions,
@@ -459,10 +463,10 @@ def _build_phase1_batch_question(
         intro = "이제 촬영 설정을 맞출게요."
 
     question_map = {
-        "face_plan": f"{{intro}} 얼굴을 어떻게 보여줄지 먼저 정할게요. {why_needed} 얼굴이 나와도 되는지 알려주세요.",
-        "narration_type": f"{{intro}} 전달 방식을 먼저 맞출게요. {why_needed} 직접 녹음할지, AI TTS로 갈지 알려주세요.",
-        "target_duration_sec": f"{{intro}} 영상 길이부터 맞출게요. {why_needed} 몇 초 정도로 만들고 싶은지 알려주세요.",
-        "target_audience": f"{{intro}} 누구에게 보여줄 영상인지 먼저 잡을게요. {why_needed} 가장 잘 맞는 시청자를 알려주세요.",
+        "face_plan": f"{{intro}} 얼굴 노출 여부부터 정할게요. {why_needed} 얼굴이 나와도 괜찮은지 알려주세요.",
+        "narration_type": f"{{intro}} 전달 방식부터 정할게요. {why_needed} 직접 녹음할지, AI 보이스로 갈지 알려주세요.",
+        "target_duration_sec": f"{{intro}} 영상 길이부터 정할게요. {why_needed} 원하는 길이를 초 단위로 알려주세요.",
+        "target_audience": f"{{intro}} 누구에게 보여줄지 먼저 정할게요. {why_needed} 가장 잘 맞는 시청자를 알려주세요.",
     }
     question = question_map.get(
         target_slot,
@@ -476,9 +480,9 @@ def _build_phase1_product_question(target_slots: list[str], decision_cards: list
     decision_card = _find_decision_card(decision_cards, target_slot)
     why_needed = _decision_why_needed(decision_card, target_slot)
     question_map = {
-        "product_name": f"상품홍보로 방향은 잡혔어요. 먼저 어떤 상품인지 정확히 맞출게요. {why_needed} 상품 이름이나 제품 종류를 알려주세요.",
-        "core_message": f"상품은 확인했어요. 이제 무엇을 제일 앞에 내세울지 정할게요. {why_needed} 이 상품을 한마디로 기억하게 만들 핵심 장점을 알려주세요.",
-        "product_url": f"상품은 확인했어요. 참고할 링크가 있으면 기획을 더 정확히 맞출 수 있어요. {why_needed} 링크가 있으면 보내주시고, 없으면 '없어요'라고 답해 주세요.",
+        "product_name": f"상품홍보로 갈게요. 먼저 어떤 상품인지 정확히 알아야 해요. {why_needed} 상품 이름이나 제품 종류를 알려주세요.",
+        "core_message": f"상품은 확인했어요. 이제 한 줄 메시지를 잡을게요. {why_needed} 이 상품을 한마디로 기억하게 만들 포인트를 알려주세요.",
+        "product_url": f"참고할 링크가 있으면 기획을 더 정확히 맞출 수 있어요. {why_needed} 링크가 있으면 보내주시고, 없으면 '없어요'라고 답해 주세요.",
     }
     return question_map.get(
         target_slot,
@@ -491,9 +495,9 @@ def _build_phase2_product_detail_question(target_slots: list[str], decision_card
     decision_card = _find_decision_card(decision_cards, target_slot)
     why_needed = _decision_why_needed(decision_card, target_slot)
     question_map = {
-        "product_problem": f"이 상품이 어떤 불편을 해결하는지 먼저 잡고 싶어요. {why_needed} 사람들이 가장 답답해하는 순간을 한 가지로 말해 주세요.",
-        "product_proof": f"이제 왜 믿어야 하는지만 잡으면 돼요. {why_needed} 숫자, 기능, 후기, 인증, 가격 중에서 바로 믿게 되는 근거 하나를 알려주세요.",
-        "cta_intent": f"마지막 행동도 같이 정할게요. {why_needed} 영상 끝에서 구매, 문의, 클릭, 저장 중 어떤 반응을 만들고 싶은지 말해 주세요. 어렵다면 '추천해줘'라고 답해 주세요.",
+        "product_problem": f"이 상품이 해결하는 불편부터 분명히 할게요. {why_needed} 사람들이 가장 답답해하는 순간을 한 가지로 말해 주세요.",
+        "product_proof": f"이제 왜 믿어야 하는지만 정할게요. {why_needed} 숫자, 기능, 후기, 인증, 가격 중 바로 믿게 되는 근거 하나를 알려주세요.",
+        "cta_intent": f"마지막 행동도 정할게요. {why_needed} 영상 끝에서 구매, 문의, 클릭, 저장 중 어떤 반응을 만들고 싶은지 말해 주세요. 어렵다면 '추천해줘'라고 답해 주세요.",
     }
     return question_map.get(
         target_slot,
@@ -501,8 +505,15 @@ def _build_phase2_product_detail_question(target_slots: list[str], decision_card
     )
 
 
-def _build_phase0_purpose_question() -> str:
-    return "지금은 만들고 싶은 영상 주제 정보가 없어요. 어떤 숏츠를 만들고 싶은지 한 줄로 알려주세요. 예를 들면 상품 홍보, 브이로그, 리뷰처럼 말해주면 돼요."
+def _build_phase0_purpose_question(*, benchmark_dna: dict | None = None, person_identity_hint: dict | None = None) -> str:
+    benchmark_dna = benchmark_dna or {}
+    person_identity_hint = person_identity_hint or {}
+    if benchmark_dna.get("reference_risk_level") == "high" or person_identity_hint.get("status") in {"medium", "high"}:
+        return (
+            "레퍼런스는 공인이나 연설형 문법에 가까워 보여요. "
+            "이번 영상도 그 방향으로 갈지, 아니면 편집 구조만 참고할지 먼저 알려주세요."
+        )
+    return "어떤 영상을 만들고 싶은지 먼저 알려주세요. 상품 홍보, 브이로그, 리뷰처럼 한 줄로 말해주면 돼요."
 
 
 def _build_phase2_content_question(*, video_type: str, target_slots: str, filled_slots_summary: str, decision_cards: list[dict]) -> str:
