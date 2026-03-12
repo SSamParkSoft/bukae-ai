@@ -48,8 +48,13 @@ def get_runtime_status_context() -> dict:
 def _enrich_state_snapshot(extra_data: dict) -> dict:
     enriched = dict(extra_data)
     state_snapshot = enriched.get("state_snapshot")
+    question = enriched.get("question")
+    if state_snapshot is None and question:
+        state_snapshot = {"currentQuestion": question}
     if isinstance(state_snapshot, dict):
         snapshot = dict(state_snapshot)
+        if question:
+            snapshot.setdefault("currentQuestion", question)
         if "state_version" in enriched:
             snapshot.setdefault("stateVersion", enriched["state_version"])
         if "workflow_version" in enriched:

@@ -22,6 +22,8 @@ def handle_analysis_message(
 ):
     payload = AgentAnalysisCommandPayload.model_validate_json(body.decode("utf-8"))
     state_snapshot = dict(payload.state_snapshot or {})
+    product_info_text = payload.product_info_text or state_snapshot.get("productInfoText")
+    product_info_url = payload.product_info_url or state_snapshot.get("productInfoUrl")
 
     if orchestrate_analysis_fn is None:
         from src.pipeline.analysis_orchestrator import orchestrate_analysis as orchestrate_analysis_fn
@@ -33,14 +35,14 @@ def handle_analysis_message(
     )
     try:
         orchestrate_analysis_fn(
-            payload.job_id,
-            payload.local_video_path,
-            payload.product_info_text,
-            payload.product_info_url,
-            payload.state_snapshot,
-            payload.state_version,
-            payload.command_version,
-            payload.workflow_version,
+            job_id=payload.job_id,
+            video_path=payload.local_video_path,
+            product_info_text=product_info_text,
+            product_info_url=product_info_url,
+            state_snapshot=state_snapshot,
+            state_version=payload.state_version,
+            command_version=payload.command_version,
+            workflow_version=payload.workflow_version,
         )
     finally:
         clear_runtime_status_context()

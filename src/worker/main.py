@@ -30,12 +30,17 @@ def handle_source_message(
     product_info_text = msg.product_info_text or state_snapshot.get("productInfoText")
     product_info_url = msg.product_info_url or state_snapshot.get("productInfoUrl")
     state_version = msg.state_version
+    command_version = msg.command_version
     workflow_version = msg.workflow_version
     analysis_mode = (state_snapshot.get("analysisMode") or "production").lower()
 
     logger.info(f"[메시지 수신] JobID: {job_id}, 타겟: {video_url}")
 
-    set_runtime_status_context(state_version=state_version, workflow_version=workflow_version)
+    set_runtime_status_context(
+        state_version=state_version,
+        command_version=command_version,
+        workflow_version=workflow_version,
+    )
     try:
         status_logger_obj.push_log(job_id, "INIT", "🔗 백그라운드 Agent Worker가 작업을 할당받았습니다.")
         run_sourcing_job_fn(
@@ -44,6 +49,7 @@ def handle_source_message(
             product_info_text,
             product_info_url,
             state_version=state_version,
+            command_version=command_version,
             workflow_version=workflow_version,
             state_snapshot=state_snapshot,
             analysis_mode=analysis_mode,
@@ -106,7 +112,6 @@ def start_worker():
             time.sleep(5)
         except KeyboardInterrupt:
             logger.info("🛑 강제 종료 시그널(Ctrl+C) 수신: 워커를 중단합니다.")
-            ray.shutdown()
             sys.exit(0)
         except Exception as e:
             logger.error(f"예기치 못한 크리티컬 에러 발생: {e}")

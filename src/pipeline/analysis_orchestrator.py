@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 from typing import Dict, Any
 
 from src.utils.settings import settings
-from src.utils.status_logger import logger, status_logger, get_runtime_status_context
+from src.utils.status_logger import logger, status_logger, get_runtime_status_context, set_runtime_status_context
 from src.pipeline.analysis_execution import run_analysis_tasks
 from src.pipeline.analysis_lane_pool import get_analysis_lane_pool
 from src.pipeline.analysis_quality import (
@@ -345,7 +345,17 @@ async def _run_post_analysis_llm(
 
 
 # 데코레이터를 붙이지 않은 일반 함수 (메인 컨트롤러 역할)
-def orchestrate_analysis(job_id: str, video_path: str, product_info_text: str = None, product_info_url: str = None) -> None:
+def orchestrate_analysis(
+    job_id: str,
+    video_path: str,
+    product_info_text: str = None,
+    product_info_url: str = None,
+    *,
+    state_snapshot: dict | None = None,
+    state_version: int | None = None,
+    command_version: int | None = None,
+    workflow_version: str | None = None,
+) -> None:
     """
     비전 모듈과 오디오/자막 모듈을 병렬 실행시키고, 결과물을 합산해 Spring에 보고합니다.
     (예외 발생 시에도 Spring 서버의 상태를 FAILED로 갱신하는 방어 로직 보유)
@@ -354,6 +364,12 @@ def orchestrate_analysis(job_id: str, video_path: str, product_info_text: str = 
     :param video_path: 이전 단계(소싱)에서 다운로드 해둔 비디오의 로컬 머신 경로
     """
     logger.info(f"[{job_id}] 🚀 [Epic 3 - Orchestrator] 13대 지표 파이프라인 융합 가동")
+    if any(value is not None for value in (state_version, command_version, workflow_version)):
+        set_runtime_status_context(
+            state_version=state_version,
+            command_version=command_version,
+            workflow_version=workflow_version,
+        )
     
     try:
         from src.pipeline.analysis_vision_task import run_vision_analysis
@@ -361,6 +377,10 @@ def orchestrate_analysis(job_id: str, video_path: str, product_info_text: str = 
         from src.pipeline.clip_classification_task import run_clip_classification
         from src.engine.vision.content_classifier import classify_content_category
         from src.engine.vision.gemini_vision_analyzer import analyze_video_with_gemini_vision
+
+        if state_snapshot:
+            product_info_text = product_info_text or state_snapshot.get("productInfoText")
+            product_info_url = product_info_url or state_snapshot.get("productInfoUrl")
 
         is_empty_product = not product_info_text and not product_info_url
         if is_empty_product:

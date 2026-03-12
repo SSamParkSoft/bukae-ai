@@ -22,6 +22,7 @@ class WorkerMainTest(unittest.TestCase):
                     "product_info_text": "product text",
                     "product_info_url": "https://example.com/product",
                     "state_version": 3,
+                    "command_version": 9,
                     "workflow_version": "v2",
                     "state_snapshot": {},
                 }
@@ -41,6 +42,7 @@ class WorkerMainTest(unittest.TestCase):
             "product text",
             "https://example.com/product",
             state_version=3,
+            command_version=9,
             workflow_version="v2",
             state_snapshot={},
             analysis_mode="production",
@@ -104,6 +106,7 @@ class WorkerMainTest(unittest.TestCase):
                     "user_id": "550e8400-e29b-41d4-a716-446655440001",
                     "video_url": "https://example.com/video",
                     "state_version": 1,
+                    "command_version": 4,
                     "workflow_version": "v1",
                     "state_snapshot": {
                         "productInfoText": "snapshot text",
@@ -121,6 +124,7 @@ class WorkerMainTest(unittest.TestCase):
             "snapshot text",
             "https://example.com/from-snapshot",
             state_version=1,
+            command_version=4,
             workflow_version="v1",
             state_snapshot={
                 "productInfoText": "snapshot text",
