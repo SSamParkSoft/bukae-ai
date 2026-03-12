@@ -273,8 +273,8 @@ def _determine_dialogue_step(
     prioritized_slots = [card.get("slot") for card in pending_cards if card.get("slot")]
     if not prioritized_slots:
         prioritized_slots = [decision.get("slot") for decision in open_decisions if decision.get("slot")]
-    if video_type == "미분류":
-        return "phase0_purpose", ["video_type"]
+    if video_type == "미분류" and not filled_slots.get("style_preference"):
+        return "phase0_purpose", ["style_preference"]
 
     if _should_request_brief_review(
         video_type=video_type,

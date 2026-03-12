@@ -165,6 +165,36 @@ class InterviewerNodeTest(unittest.TestCase):
         self.assertEqual(mode, "claim_safety")
         self.assertEqual(slots, [])
 
+    def test_determine_dialogue_step_uses_style_preference_for_phase0(self):
+        mode, slots = _determine_dialogue_step(
+            video_type="미분류",
+            required_slots=["target_duration_sec", "target_audience", "style_preference"],
+            filled_slots={},
+            decision_cards=[],
+            open_decisions=[{"slot": "style_preference"}],
+            creative_brief={},
+            brief_review_done=False,
+            claim_safety_report={},
+        )
+
+        self.assertEqual(mode, "phase0_purpose")
+        self.assertEqual(slots, ["style_preference"])
+
+    def test_determine_dialogue_step_moves_past_phase0_when_style_preference_is_filled(self):
+        mode, slots = _determine_dialogue_step(
+            video_type="미분류",
+            required_slots=["target_duration_sec", "target_audience", "style_preference"],
+            filled_slots={"style_preference": "편집 구조만 참고"},
+            decision_cards=[],
+            open_decisions=[{"slot": "target_duration_sec"}],
+            creative_brief={},
+            brief_review_done=False,
+            claim_safety_report={},
+        )
+
+        self.assertEqual(mode, "phase1_batch")
+        self.assertEqual(slots, ["target_duration_sec"])
+
     def test_build_brief_review_question_includes_summary_and_confirmation(self):
         question = _build_brief_review_question(
             creative_brief={
