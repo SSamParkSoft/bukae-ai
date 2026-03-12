@@ -276,6 +276,39 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(result["shot_strategy"]["opening_hook"], "훅")
         finalize_mock.assert_called_once()
 
+    def test_execute_workflow_continues_to_generator_when_interviewer_skips_question(self):
+        initial_state = workflow._build_initial_state(TEST_JOB_ID, {"total_cuts": 1}, {"client_request": "상품"})
+        initial_state["chat_history"] = [{"role": "assistant", "content": f"turn-{index}"} for index in range(10)]
+        initial_state["open_decisions"] = [{"slot": "narration_type", "reason": "나레이션 결정", "priority": 10}]
+
+        with patch(
+            "src.agent.workflow._get_node_functions",
+            return_value=(
+                AsyncMock(return_value={"missing_gaps": ["나레이션"]}),
+                Mock(return_value={"missing_gaps": ["나레이션"], "video_type": "미분류", "open_decisions": [{"slot": "narration_type", "reason": "나레이션 결정", "priority": 10}]}),
+                Mock(return_value={"claim_safety_report": {"status": "ok"}}),
+                Mock(return_value={"person_identity_hint": {"status": "none"}}),
+                AsyncMock(return_value={"current_question": None}),
+                AsyncMock(return_value={"creative_brief_review": {"final_angle": "각도"}}),
+                AsyncMock(return_value={"shot_strategy": {"opening_hook": "훅"}}),
+                AsyncMock(return_value={"final_filming_guide": {"ok": True}, "final_script": "script"}),
+            ),
+        ), patch("src.agent.workflow._finalize_epic4_workflow", new=Mock()) as finalize_mock:
+            result = workflow.asyncio.run(workflow._execute_workflow(initial_state))
+
+        self.assertEqual(result["final_script"], "script")
+        finalize_mock.assert_called_once()
+
+    def test_route_after_analysis_stops_interview_after_max_turns(self):
+        state = workflow._build_initial_state(TEST_JOB_ID, {}, {})
+        state.update({
+            "chat_history": [{"role": "assistant", "content": f"turn-{index}"} for index in range(10)],
+            "open_decisions": [{"slot": "narration_type", "reason": "나레이션 결정", "priority": 10}],
+            "creative_brief": {"video_type": "미분류"},
+        })
+
+        self.assertEqual(workflow.route_after_analysis(state), "generator")
+
     def test_execute_workflow_uses_delta_planner_on_resume_turn(self):
         state = workflow._build_initial_state(TEST_JOB_ID, {"total_cuts": 1}, {"client_request": "상품"})
         state["chat_history"] = [{"role": "assistant", "content": "질문"}]

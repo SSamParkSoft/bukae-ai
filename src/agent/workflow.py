@@ -54,6 +54,7 @@ _NODE_EXECUTION_CONFIG = {
     "shot_strategist": {"route": "quality", "prompt_name": "shot_strategist_prompt"},
     "generator": {"route": "quality", "prompt_name": "generator_prompt"},
 }
+_MAX_INTERVIEW_TURNS = 10
 
 _ALLOWED_VIDEO_TYPES = {
     "상품홍보",
@@ -75,13 +76,13 @@ def route_after_analysis(state: AgentState) -> Literal["interviewer", "generator
     brief_review_done = state.get("brief_review_done", False)
     claim_safety_report = dict(state.get("claim_safety_report", {}) or {})
 
-    if claim_safety_report.get("status") == "clarify" and len(chat_history) < 12 and not is_final_confirm_done:
+    if claim_safety_report.get("status") == "clarify" and len(chat_history) < _MAX_INTERVIEW_TURNS and not is_final_confirm_done:
         return "interviewer"
 
-    if (open_decisions or (not brief_review_done and state.get("creative_brief"))) and len(chat_history) < 12 and not is_final_confirm_done:
+    if (open_decisions or (not brief_review_done and state.get("creative_brief"))) and len(chat_history) < _MAX_INTERVIEW_TURNS and not is_final_confirm_done:
         return "interviewer"
 
-    if gaps and len(chat_history) < 12 and not is_final_confirm_done:
+    if gaps and len(chat_history) < _MAX_INTERVIEW_TURNS and not is_final_confirm_done:
         return "interviewer"
 
     return "generator"
@@ -440,12 +441,15 @@ async def _execute_workflow(state: AgentState, *, resume_from_stage: str | None 
                         prompt_name="interviewer_prompt",
                     )
                     merged_state = _merge_state(state, interview_updates)
-                    _publish_checkpoint(merged_state, "interviewer")
-                    _publish_human_approval_required(
-                        merged_state,
-                        reason=str(merged_state.get("current_question") or "human approval required"),
-                    )
-                    return merged_state
+                    if merged_state.get("current_question"):
+                        _publish_checkpoint(merged_state, "interviewer")
+                        _publish_human_approval_required(
+                            merged_state,
+                            reason=str(merged_state.get("current_question") or "human approval required"),
+                        )
+                        return merged_state
+                    logger.info(f"[{job_id}] 🔀 [Workflow] interviewer 질문 생략 -> 생성 단계로 계속 진행합니다.")
+                    state = merged_state
             else:
                 logger.info(f"[{job_id}] ♻️ checkpoint 기반 재개: {resume_from_stage}")
 
