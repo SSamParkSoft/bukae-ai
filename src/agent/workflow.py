@@ -58,6 +58,16 @@ _NODE_EXECUTION_CONFIG = {
     "generator": {"route": "quality", "prompt_name": "generator_prompt"},
 }
 _MAX_INTERVIEW_TURNS = 10
+_LLM_ONLY_SLOT_SET = {
+    "product_name",
+    "video_type",
+    "core_message",
+    "target_audience",
+    "style_preference",
+    "product_problem",
+    "product_proof",
+    "cta_intent",
+}
 
 _ALLOWED_VIDEO_TYPES = {
     "상품홍보",
@@ -246,11 +256,15 @@ async def _resume_agent_workflow_async(
                 and (normalized_answer.lower() not in _BARE_CONFIRMATION_REPLIES)
             )
         ):
-            corrected_answer_signals = analyze_answer_signals(normalized_answer, confirmation_target_slots)
-            corrected_answer_signals = _normalize_legacy_phase0_answer(
-                corrected_answer_signals,
-                confirmation_target_slots,
+            corrected_answer_signals = _build_answer_signals(
+                answer=normalized_answer,
+                target_slots=confirmation_target_slots,
+                current_question=state.get("current_question"),
             )
+            if _is_llm_only_slot_set(confirmation_target_slots):
+                logger.info(
+                    f"[{job_id}] 🧠 [Workflow] 자유서술 슬롯은 Flash-Lite 전용 해석으로 처리합니다: {confirmation_target_slots}"
+                )
             if _should_prioritize_llm_answer_interpretation(confirmation_target_slots):
                 llm_interpreted = await _interpret_answer_with_llm(
                     user_answer=normalized_answer,
@@ -407,8 +421,15 @@ async def _resume_agent_workflow_async(
     if prior_target_slots and not state.get("current_target_slots"):
         logger.info(f"[{job_id}] 🧩 [Workflow] 누락된 currentTargetSlots를 복원했습니다: {prior_target_slots}")
         state["current_target_slots"] = prior_target_slots
-    answer_signals = analyze_answer_signals(user_answer or "", prior_target_slots)
-    answer_signals = _normalize_legacy_phase0_answer(answer_signals, prior_target_slots)
+    answer_signals = _build_answer_signals(
+        answer=user_answer or "",
+        target_slots=prior_target_slots,
+        current_question=state.get("current_question"),
+    )
+    if _is_llm_only_slot_set(prior_target_slots):
+        logger.info(
+            f"[{job_id}] 🧠 [Workflow] 자유서술 슬롯은 Flash-Lite 전용 해석으로 처리합니다: {prior_target_slots}"
+        )
     if prior_target_slots and _should_prioritize_llm_answer_interpretation(prior_target_slots):
         llm_interpreted = await _interpret_answer_with_llm(
             user_answer=user_answer or "",
@@ -1812,17 +1833,27 @@ def _derive_interview_mode_from_question(current_question: str) -> str:
 
 
 def _should_prioritize_llm_answer_interpretation(target_slots: list[str]) -> bool:
-    llm_primary_slots = {
-        "product_name",
-        "video_type",
-        "core_message",
-        "target_audience",
-        "style_preference",
-        "product_problem",
-        "product_proof",
-        "cta_intent",
-    }
-    return bool(target_slots) and all(slot in llm_primary_slots for slot in target_slots)
+    return _is_llm_only_slot_set(target_slots)
+
+
+def _is_llm_only_slot_set(target_slots: list[str]) -> bool:
+    return bool(target_slots) and all(slot in _LLM_ONLY_SLOT_SET for slot in target_slots)
+
+
+def _build_answer_signals(
+    *,
+    answer: str,
+    target_slots: list[str],
+    current_question: str | None,
+) -> dict[str, Any]:
+    if _is_llm_only_slot_set(target_slots):
+        return {
+            "extracted_slots": {},
+            "slot_preferences": {},
+            "delegated_slots": [],
+        }
+    answer_signals = analyze_answer_signals(answer, target_slots)
+    return _normalize_legacy_phase0_answer(answer_signals, target_slots)
 
 
 def _merge_interpreted_slots(

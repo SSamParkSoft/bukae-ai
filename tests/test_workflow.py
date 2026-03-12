@@ -583,7 +583,10 @@ class WorkflowTest(unittest.TestCase):
             captured_state.update(state)
             return state
 
-        with patch("src.agent.workflow._execute_workflow", new=execute_workflow_stub):
+        with patch(
+            "src.agent.workflow._interpret_answer_with_llm",
+            new=AsyncMock(return_value={"product_name": "무선 청소기"}),
+        ), patch("src.agent.workflow._execute_workflow", new=execute_workflow_stub):
             workflow.asyncio.run(
                 workflow._resume_agent_workflow_async(
                     TEST_JOB_ID,
@@ -617,7 +620,10 @@ class WorkflowTest(unittest.TestCase):
             captured_state.update(state)
             return state
 
-        with patch("src.agent.workflow._execute_workflow", new=execute_workflow_stub):
+        with patch(
+            "src.agent.workflow._interpret_answer_with_llm",
+            new=AsyncMock(return_value={"video_type": "상품홍보"}),
+        ), patch("src.agent.workflow._execute_workflow", new=execute_workflow_stub):
             workflow.asyncio.run(
                 workflow._resume_agent_workflow_async(
                     TEST_JOB_ID,
@@ -662,7 +668,7 @@ class WorkflowTest(unittest.TestCase):
         approval_mock.assert_called_once()
         self.assertIn("얼굴 노출", push_log_mock.call_args.kwargs["message"])
 
-    def test_resume_accepts_single_product_problem_answer_with_fallback(self):
+    def test_resume_accepts_single_product_problem_answer_with_llm_primary(self):
         state_snapshot = {
             "skeletonData": {"total_cuts": 1},
             "productInfo": {"client_request": "상품"},
@@ -680,7 +686,10 @@ class WorkflowTest(unittest.TestCase):
             captured_state.update(state)
             return state
 
-        with patch("src.agent.workflow._execute_workflow", new=execute_workflow_stub):
+        with patch(
+            "src.agent.workflow._interpret_answer_with_llm",
+            new=AsyncMock(return_value={"product_problem": "한 번 돌리고 나면 손이 더 많이 가"}),
+        ), patch("src.agent.workflow._execute_workflow", new=execute_workflow_stub):
             workflow.asyncio.run(
                 workflow._resume_agent_workflow_async(
                     TEST_JOB_ID,
