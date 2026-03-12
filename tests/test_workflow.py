@@ -202,6 +202,28 @@ class WorkflowTest(unittest.TestCase):
             "편집 구조만 참고할게요",
         )
 
+    def test_resolve_resume_target_slots_recovers_phase0_style_preference(self):
+        state = workflow._build_initial_state(TEST_JOB_ID, {}, {})
+        state.update({
+            "current_interview_mode": "phase0_purpose",
+            "video_type": "미분류",
+            "required_slots": ["target_duration_sec", "target_audience", "core_message", "style_preference", "narration_type", "face_plan"],
+            "filled_slots": {},
+        })
+
+        self.assertEqual(workflow._resolve_resume_target_slots(state), ["style_preference"])
+
+    def test_resolve_resume_target_slots_recovers_phase1_face_plan(self):
+        state = workflow._build_initial_state(TEST_JOB_ID, {}, {})
+        state.update({
+            "current_interview_mode": "phase1_batch",
+            "video_type": "미분류",
+            "required_slots": ["target_duration_sec", "target_audience", "core_message", "style_preference", "narration_type", "face_plan"],
+            "filled_slots": {"style_preference": "편집 구조만 참고"},
+        })
+
+        self.assertEqual(workflow._resolve_resume_target_slots(state), ["face_plan"])
+
     def test_execute_workflow_stops_after_interviewer_when_gap_exists(self):
         initial_state = workflow._build_initial_state(TEST_JOB_ID, {"total_cuts": 1}, {"client_request": "상품"})
 
@@ -439,6 +461,69 @@ class WorkflowTest(unittest.TestCase):
         by_slot = {card["slot"]: card for card in captured_state["decision_cards"]}
         self.assertEqual(captured_state["filled_slots"]["product_name"], "무선 청소기")
         self.assertEqual(by_slot["product_name"]["status"], "confirmed")
+
+    def test_resume_recovers_phase0_answer_when_current_target_slots_are_missing(self):
+        state_snapshot = {
+            "skeletonData": {"total_cuts": 1},
+            "productInfo": {},
+            "currentQuestion": "레퍼런스는 공인이나 연설형 문법에 가까워 보여요.",
+            "currentQuestionId": "q-phase0",
+            "currentTargetSlots": [],
+            "currentInterviewMode": "phase0_purpose",
+            "chatHistory": [{"role": "assistant", "content": "레퍼런스는 공인이나 연설형 문법에 가까워 보여요."}],
+            "requiredSlots": ["target_duration_sec", "target_audience", "core_message", "style_preference", "narration_type", "face_plan"],
+            "videoType": "미분류",
+        }
+
+        captured_state = {}
+
+        async def execute_workflow_stub(state):
+            captured_state.update(state)
+            return state
+
+        with patch("src.agent.workflow._execute_workflow", new=execute_workflow_stub):
+            workflow.asyncio.run(
+                workflow._resume_agent_workflow_async(
+                    TEST_JOB_ID,
+                    "편집구조만 참고할거야",
+                    state_snapshot,
+                    None,
+                    None,
+                )
+            )
+
+        self.assertEqual(captured_state["filled_slots"]["style_preference"], "편집구조만 참고할거야")
+
+    def test_resume_recovers_phase1_face_plan_answer_when_current_target_slots_are_missing(self):
+        state_snapshot = {
+            "skeletonData": {"total_cuts": 1},
+            "productInfo": {},
+            "currentQuestion": "얼굴이 나와도 괜찮은지 알려주세요.",
+            "currentQuestionId": "q-face",
+            "currentTargetSlots": [],
+            "currentInterviewMode": "phase1_batch",
+            "chatHistory": [{"role": "assistant", "content": "얼굴이 나와도 괜찮은지 알려주세요."}],
+            "requiredSlots": ["target_duration_sec", "target_audience", "core_message", "style_preference", "narration_type", "face_plan"],
+            "videoType": "미분류",
+            "filledSlots": {"style_preference": "편집 구조만 참고"},
+        }
+
+        with patch("src.agent.workflow._execute_workflow", new=AsyncMock()) as execute_mock, \
+                patch("src.utils.status_logger.status_logger.push_log") as push_log_mock, \
+                patch("src.agent.workflow._publish_human_approval_required") as approval_mock:
+            workflow.asyncio.run(
+                workflow._resume_agent_workflow_async(
+                    TEST_JOB_ID,
+                    "얼굴이 나와도 괜찮아요",
+                    state_snapshot,
+                    None,
+                    None,
+                )
+            )
+
+        execute_mock.assert_not_called()
+        approval_mock.assert_called_once()
+        self.assertIn("얼굴 노출", push_log_mock.call_args.kwargs["message"])
 
     def test_resume_accepts_single_product_problem_answer_with_fallback(self):
         state_snapshot = {

@@ -24,6 +24,7 @@ from src.agent.interview_slots import (
     build_decision_cards,
     build_creative_brief,
     create_trace_entry,
+    determine_question_slots,
     is_brief_confirmation_answer,
     is_confirmation_accept_answer,
     is_confirmation_reject_answer,
@@ -216,7 +217,10 @@ async def _resume_agent_workflow_async(
             resume_from_stage=_next_stage_after_checkpoint(state.get("last_checkpoint_stage")),
         )
         return
-    prior_target_slots = list(state.get("current_target_slots", []))
+    prior_target_slots = _resolve_resume_target_slots(state)
+    if prior_target_slots and not state.get("current_target_slots"):
+        logger.info(f"[{job_id}] 🧩 [Workflow] 누락된 currentTargetSlots를 복원했습니다: {prior_target_slots}")
+        state["current_target_slots"] = prior_target_slots
     answer_signals = analyze_answer_signals(user_answer or "", prior_target_slots)
     answer_signals = _normalize_legacy_phase0_answer(answer_signals, prior_target_slots)
     if prior_target_slots and not answer_signals["extracted_slots"]:
@@ -1393,6 +1397,32 @@ def _build_answer_confirmation_question(target_slots: list[str], answer_signals:
         f"제가 이해한 건 {slot_label(slot)}이(가) '{value}'라는 뜻이에요. "
         "맞으면 '네'라고 답해 주세요. 아니면 바로 수정해 주세요."
     )
+
+
+def _resolve_resume_target_slots(state: AgentState) -> list[str]:
+    current_target_slots = [slot for slot in list(state.get("current_target_slots", []) or []) if slot]
+    if current_target_slots:
+        return current_target_slots
+
+    current_interview_mode = str(state.get("current_interview_mode") or "").strip()
+    slot_collection_modes = {"phase0_purpose", "phase1_product", "phase2_product_detail", "phase1_batch", "phase2_content"}
+    if current_interview_mode in {"claim_safety", "brief_review", "phase3_confirm", "answer_confirm"}:
+        return []
+    if current_interview_mode not in slot_collection_modes:
+        return []
+
+    derived_mode, derived_slots = determine_question_slots(
+        video_type=state.get("video_type", "미분류"),
+        required_slots=list(state.get("required_slots", []) or []),
+        filled_slots=dict(state.get("filled_slots", {}) or {}),
+    )
+    if current_interview_mode and derived_mode != current_interview_mode:
+        logger.info(
+            f"[{state.get('job_id', 'unknown')}] 🧩 [Workflow] resume target slot 재계산 결과가 mode와 달라 복원을 건너뜁니다. "
+            f"current_mode={current_interview_mode}, derived_mode={derived_mode}"
+        )
+        return []
+    return derived_slots
 
 
 def _normalize_legacy_phase0_answer(answer_signals: dict[str, Any], target_slots: list[str]) -> dict[str, Any]:
