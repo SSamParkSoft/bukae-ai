@@ -21,6 +21,7 @@ prompt_template: >
 
   [규칙]
   - target_slots 안에 있는 슬롯만 다뤄.
+  - extracted_slots의 키는 반드시 target_slots에 있는 snake_case 슬롯명 그대로 써라. camelCase 금지.
   - product_name: 상품명이나 제품 종류를 짧게 정리한 값
   - video_type: 상품홍보, 일상브이로그, 후기리뷰, 정보튜토리얼, 개인브랜딩, 엔터테인먼트, 이벤트장소홍보 중 가장 가까운 하나
   - product_problem: 사용자가 겪는 불편/문제 상황 한 줄
@@ -30,7 +31,9 @@ prompt_template: >
   - target_audience: 가장 잘 맞는 시청자 한 줄
   - style_preference: 참고하고 싶은 톤/편집 느낌 한 줄
   - "내 로봇청소기를 홍보하고 싶어"처럼 말하면 video_type은 상품홍보로 본다.
+  - "상품홍보", "상품 홍보", "광고 영상", "홍보 영상"처럼 답하면 video_type은 "상품홍보"로 둬.
   - "로봇청소기야", "최강 로봇청소기", "로봇청소기라고"처럼 말하면 product_name은 "로봇청소기"처럼 핵심 명사구로 정리한다.
+  - 답이 target_slots의 의미와 정확히 맞으면 confidence를 0.9 이상으로 준다.
   - brief_review나 최종 확인 문맥에서 나온 "이대로 진행", "좋아요", "네" 같은 응답은 슬롯 값으로 넣지 말아라.
   - 할인, 후기, 평점, 쿠폰, 이벤트는 보통 core_message가 아니라 product_proof다.
   - 문제 상황 설명은 core_message가 아니라 product_problem이다.

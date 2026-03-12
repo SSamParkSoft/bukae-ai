@@ -1941,17 +1941,64 @@ async def _interpret_answer_with_llm(
             route="fast",
         )
         confidence = float(response.get("confidence", 0.0) or 0.0)
+        raw_extracted = _canonicalize_interpreted_slot_keys(
+            dict(response.get("extracted_slots", {}) or {})
+        )
         extracted = {
-            key: value for key, value in dict(response.get("extracted_slots", {}) or {}).items()
+            key: value for key, value in raw_extracted.items()
             if key in target_slots and str(value).strip()
         }
-        min_confidence = 0.8 if any(slot in {"narration_type", "face_plan"} for slot in target_slots) else 0.7
+        min_confidence = _min_llm_confidence_for_slots(target_slots)
         if confidence < min_confidence:
+            logger.info(
+                "[Workflow] 답변 LLM 해석을 confidence 부족으로 무시합니다: "
+                f"target_slots={target_slots}, confidence={confidence:.2f}, "
+                f"min_confidence={min_confidence:.2f}, extracted={extracted or '-'}"
+            )
             return {}
-        return _sanitize_interpreted_slots(extracted)
+        sanitized = _sanitize_interpreted_slots(extracted)
+        if not sanitized and extracted:
+            logger.info(
+                "[Workflow] 답변 LLM 해석 결과가 정규화 과정에서 비워졌습니다: "
+                f"target_slots={target_slots}, extracted={extracted}"
+            )
+        elif sanitized:
+            logger.info(
+                "[Workflow] 답변 LLM 해석 성공: "
+                f"target_slots={target_slots}, confidence={confidence:.2f}, sanitized={sanitized}"
+            )
+        return sanitized
     except Exception as exc:
         logger.warning(f"[Workflow] 답변 LLM 해석을 건너뜁니다: {exc}")
         return {}
+
+
+def _canonicalize_interpreted_slot_keys(extracted: dict[str, Any]) -> dict[str, Any]:
+    alias_map = {
+        "videoType": "video_type",
+        "productName": "product_name",
+        "productProblem": "product_problem",
+        "productProof": "product_proof",
+        "ctaIntent": "cta_intent",
+        "targetAudience": "target_audience",
+        "targetDurationSec": "target_duration_sec",
+        "stylePreference": "style_preference",
+        "narrationType": "narration_type",
+        "facePlan": "face_plan",
+    }
+    normalized: dict[str, Any] = {}
+    for key, value in dict(extracted or {}).items():
+        normalized[alias_map.get(str(key), str(key))] = value
+    return normalized
+
+
+def _min_llm_confidence_for_slots(target_slots: list[str]) -> float:
+    slot_set = set(target_slots or [])
+    if slot_set.intersection({"narration_type", "face_plan"}):
+        return 0.8
+    if slot_set.intersection({"video_type", "product_name"}):
+        return 0.55
+    return 0.65
 
 
 def _sanitize_interpreted_slots(extracted: dict[str, Any]) -> dict[str, Any]:
