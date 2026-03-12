@@ -54,6 +54,17 @@ _NODE_EXECUTION_CONFIG = {
     "generator": {"route": "quality", "prompt_name": "generator_prompt"},
 }
 
+_ALLOWED_VIDEO_TYPES = {
+    "상품홍보",
+    "개인브랜딩",
+    "일상브이로그",
+    "정보튜토리얼",
+    "후기리뷰",
+    "엔터테인먼트",
+    "이벤트장소홍보",
+    "미분류",
+}
+
 
 def route_after_analysis(state: AgentState) -> Literal["interviewer", "generator"]:
     gaps = state.get("missing_gaps", [])
@@ -207,6 +218,7 @@ async def _resume_agent_workflow_async(
         return
     prior_target_slots = list(state.get("current_target_slots", []))
     answer_signals = analyze_answer_signals(user_answer or "", prior_target_slots)
+    answer_signals = _normalize_legacy_phase0_answer(answer_signals, prior_target_slots)
     if prior_target_slots and not answer_signals["extracted_slots"]:
         llm_interpreted = await _interpret_answer_with_llm(
             user_answer=user_answer or "",
@@ -1381,6 +1393,46 @@ def _build_answer_confirmation_question(target_slots: list[str], answer_signals:
         f"제가 이해한 건 {slot_label(slot)}이(가) '{value}'라는 뜻이에요. "
         "맞으면 '네'라고 답해 주세요. 아니면 바로 수정해 주세요."
     )
+
+
+def _normalize_legacy_phase0_answer(answer_signals: dict[str, Any], target_slots: list[str]) -> dict[str, Any]:
+    if target_slots != ["video_type"]:
+        return answer_signals
+
+    extracted_slots = dict(answer_signals.get("extracted_slots", {}) or {})
+    slot_preferences = dict(answer_signals.get("slot_preferences", {}) or {})
+    legacy_value = str(extracted_slots.get("video_type") or "").strip()
+    if not legacy_value or legacy_value in _ALLOWED_VIDEO_TYPES:
+        return answer_signals
+
+    style_preference = slot_preferences.get("style_preference")
+    if not style_preference:
+        legacy_preference = dict(slot_preferences.get("video_type", {}) or {})
+        if legacy_preference:
+            slot_preferences["style_preference"] = {
+                **legacy_preference,
+                "value": legacy_value,
+            }
+        else:
+            slot_preferences["style_preference"] = {
+                "decision_mode": "user_provided",
+                "confidence": 0.95,
+                "raw_answer": legacy_value,
+                "value": legacy_value,
+            }
+
+    extracted_slots.pop("video_type", None)
+    extracted_slots.setdefault("style_preference", legacy_value)
+    slot_preferences.pop("video_type", None)
+
+    normalized = dict(answer_signals)
+    normalized["extracted_slots"] = extracted_slots
+    normalized["slot_preferences"] = slot_preferences
+    normalized["delegated_slots"] = [
+        slot for slot, meta in slot_preferences.items()
+        if (meta or {}).get("decision_mode") == "agent_suggested"
+    ]
+    return normalized
 
 
 async def _interpret_answer_with_llm(

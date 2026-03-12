@@ -39,6 +39,26 @@ class InterviewSlotsTest(unittest.TestCase):
         self.assertEqual(mode, "phase2_product_detail")
         self.assertEqual(slots, ["product_problem"])
 
+    def test_determine_question_slots_uses_style_preference_for_phase0(self):
+        mode, slots = determine_question_slots(
+            video_type="미분류",
+            required_slots=["target_duration_sec", "target_audience", "style_preference"],
+            filled_slots={},
+        )
+
+        self.assertEqual(mode, "phase0_purpose")
+        self.assertEqual(slots, ["style_preference"])
+
+    def test_determine_question_slots_moves_past_phase0_once_style_preference_exists(self):
+        mode, slots = determine_question_slots(
+            video_type="미분류",
+            required_slots=["target_duration_sec", "target_audience", "style_preference"],
+            filled_slots={"style_preference": "편집 구조만 참고"},
+        )
+
+        self.assertEqual(mode, "phase1_batch")
+        self.assertEqual(slots, ["target_duration_sec"])
+
     def test_build_decision_cards_marks_confirmed_and_suggested_status(self):
         cards = build_decision_cards(
             required_slots=["product_name", "target_audience"],

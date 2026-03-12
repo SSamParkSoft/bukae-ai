@@ -217,8 +217,9 @@ def determine_question_slots(
 ) -> tuple[str, list[str]]:
     unfilled = [slot for slot in required_slots if not _is_slot_filled(filled_slots.get(slot))]
 
-    if video_type == "미분류":
-        return "phase0_purpose", ["video_type"]
+    # Phase 0 asks how aggressively to borrow the reference grammar, not for a strict video type enum.
+    if video_type == "미분류" and not _is_slot_filled(filled_slots.get("style_preference")):
+        return "phase0_purpose", ["style_preference"]
 
     if video_type == "상품홍보":
         product_foundation_group = ["product_name", "core_message", "product_url"]

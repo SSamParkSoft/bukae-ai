@@ -178,6 +178,30 @@ class WorkflowTest(unittest.TestCase):
 
         self.assertEqual(state["analysis_evidence_summary"]["headline"], "요약")
 
+    def test_normalize_legacy_phase0_answer_maps_video_type_text_to_style_preference(self):
+        answer_signals = {
+            "extracted_slots": {"video_type": "편집 구조만 참고할게요"},
+            "slot_preferences": {
+                "video_type": {
+                    "decision_mode": "user_provided",
+                    "confidence": 0.95,
+                    "raw_answer": "편집 구조만 참고할게요",
+                    "value": "편집 구조만 참고할게요",
+                }
+            },
+            "delegated_slots": [],
+        }
+
+        normalized = workflow._normalize_legacy_phase0_answer(answer_signals, ["video_type"])
+
+        self.assertNotIn("video_type", normalized["extracted_slots"])
+        self.assertEqual(normalized["extracted_slots"]["style_preference"], "편집 구조만 참고할게요")
+        self.assertNotIn("video_type", normalized["slot_preferences"])
+        self.assertEqual(
+            normalized["slot_preferences"]["style_preference"]["value"],
+            "편집 구조만 참고할게요",
+        )
+
     def test_execute_workflow_stops_after_interviewer_when_gap_exists(self):
         initial_state = workflow._build_initial_state(TEST_JOB_ID, {"total_cuts": 1}, {"client_request": "상품"})
 
