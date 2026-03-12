@@ -102,6 +102,22 @@ class InterviewSlotsTest(unittest.TestCase):
 
         self.assertEqual(extracted["narration_type"], "AI_TTS")
 
+    def test_parse_answer_into_slots_accepts_plain_duration_number(self):
+        extracted = parse_answer_into_slots(
+            "40",
+            ["target_duration_sec"],
+        )
+
+        self.assertEqual(extracted["target_duration_sec"], 40)
+
+    def test_parse_answer_into_slots_accepts_colloquial_duration_phrase(self):
+        extracted = parse_answer_into_slots(
+            "한 40초정도?",
+            ["target_duration_sec"],
+        )
+
+        self.assertEqual(extracted["target_duration_sec"], 40)
+
     def test_parse_answer_into_slots_ignores_non_answer_passthrough_values(self):
         extracted = parse_answer_into_slots(
             "잘 모르겠어요",
@@ -147,6 +163,14 @@ class InterviewSlotsTest(unittest.TestCase):
     def test_parse_answer_into_slots_reads_affirmative_face_answer_from_context(self):
         extracted = parse_answer_into_slots(
             "응 그럴거야",
+            ["face_plan"],
+        )
+
+        self.assertEqual(extracted["face_plan"], "얼굴 노출")
+
+    def test_parse_answer_into_slots_reads_affirmative_face_answer_from_polite_context(self):
+        extracted = parse_answer_into_slots(
+            "괜찮아요",
             ["face_plan"],
         )
 

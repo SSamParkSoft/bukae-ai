@@ -1630,6 +1630,10 @@ def _resolve_resume_target_slots(state: AgentState) -> list[str]:
     if current_target_slots:
         return current_target_slots
 
+    derived_from_question = _derive_target_slots_from_question(str(state.get("current_question") or ""))
+    if derived_from_question:
+        return derived_from_question
+
     current_interview_mode = str(state.get("current_interview_mode") or "").strip()
     slot_collection_modes = {"phase0_purpose", "phase1_product", "phase2_product_detail", "phase1_batch", "phase2_content"}
     if current_interview_mode in {"claim_safety", "brief_review", "phase3_confirm", "answer_confirm"}:
@@ -1649,6 +1653,26 @@ def _resolve_resume_target_slots(state: AgentState) -> list[str]:
         )
         return []
     return derived_slots
+
+
+def _derive_target_slots_from_question(current_question: str) -> list[str]:
+    normalized = " ".join(str(current_question or "").strip().split())
+    lowered = normalized.lower()
+    if not normalized:
+        return []
+
+    question_slot_rules = (
+        (("어떤 영상을 만들고 싶은지", "상품 홍보, 브이로그, 리뷰", "편집 구조만 참고"), ["style_preference"]),
+        (("핵심 메시지", "한 문장으로 무엇을 말해야", "머리에 남겨야 할 핵심 메시지"), ["core_message"]),
+        (("얼굴이 나와도 괜찮은지", "얼굴 노출 여부", "얼굴 노출 방식"), ["face_plan"]),
+        (("직접 녹음", "ai 보이스", "ai tts", "나레이션 방식"), ["narration_type"]),
+        (("몇 초 길이", "초 단위", "원하는 길이"), ["target_duration_sec"]),
+        (("타겟 시청자", "누가 봐야", "어떤 시청자"), ["target_audience"]),
+    )
+    for fragments, slots in question_slot_rules:
+        if any(fragment in normalized or fragment in lowered for fragment in fragments):
+            return list(slots)
+    return []
 
 
 def _normalize_legacy_phase0_answer(answer_signals: dict[str, Any], target_slots: list[str]) -> dict[str, Any]:
@@ -1704,6 +1728,7 @@ async def _interpret_answer_with_llm(
         "product_proof",
         "cta_intent",
         "target_audience",
+        "target_duration_sec",
         "style_preference",
         "narration_type",
         "face_plan",
@@ -1778,6 +1803,16 @@ def _normalize_interpreted_slot_value(key: str, value: Any) -> Any | None:
         return None
     if key == "cta_intent":
         return text if looks_like_cta_intent(text) else None
+    if key == "target_duration_sec":
+        try:
+            if isinstance(value, (int, float)) or text.isdigit():
+                return max(15, min(60, int(float(value))))
+        except (TypeError, ValueError):
+            return None
+        duration_value = _extract_duration_from_text(text)
+        if duration_value is not None:
+            return duration_value
+        return None
     if key == "narration_type":
         if text == "AI_TTS" or any(
             keyword in normalized_ascii for keyword in ("tts", "ai 보이스", "ai voice", "ai 목소리", "ai목소리", "보이스", "ai tts")
@@ -1801,6 +1836,19 @@ def _normalize_interpreted_slot_value(key: str, value: Any) -> Any | None:
             return "얼굴 노출"
         return None
     return text
+
+
+def _extract_duration_from_text(text: str) -> int | None:
+    normalized = " ".join(str(text or "").strip().split()).lower()
+    explicit_match = re.search(
+        r"(\d{1,3})\s*(?:~|-|에서|내외)?\s*(\d{1,3})?\s*초(?:\s*(?:정도|쯤|내외))?(?:로|로해|로 해|으로)?",
+        normalized,
+    )
+    if explicit_match:
+        first_value = int(explicit_match.group(1))
+        second_value = int(explicit_match.group(2)) if explicit_match.group(2) else first_value
+        return max(15, min(60, int(round((first_value + second_value) / 2))))
+    return None
 
 
 def _finalize_epic4_workflow(job_id: str, final_state: dict):

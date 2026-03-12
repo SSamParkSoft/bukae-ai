@@ -690,7 +690,7 @@ def _is_affirmative_answer(value: str) -> bool:
         return False
     return bool(
         re.search(
-            r"^(응|네|예|맞아|맞아요|그래|그럴게|그럴거야|가능|괜찮아)\b|"
+            r"^(응|네|예|맞아|맞아요|그래|그럴게|그럴거야|가능|가능해|가능해요|괜찮아|괜찮아요)\b|"
             r"\b(나와도|보여줄|보일|출연할|등장할)\b",
             lowered,
         )
@@ -709,11 +709,21 @@ def _is_negative_answer(value: str) -> bool:
 
 
 def _extract_duration_seconds(value: str) -> int | None:
-    duration_match = re.search(r"(\d{1,3})\s*(?:~|-|에서|내외)?\s*(\d{1,3})?\s*초", value)
+    normalized = " ".join(str(value or "").strip().split()).lower()
+    duration_match = re.search(
+        r"(\d{1,3})\s*(?:~|-|에서|내외)?\s*(\d{1,3})?\s*초(?:\s*(?:정도|쯤|내외))?(?:로|로해|로 해|으로)?",
+        normalized,
+    )
+    if not duration_match:
+        duration_match = re.fullmatch(
+            r"(?:한\s*)?(\d{1,3})(?:\s*(?:정도|쯤|내외))?[?？!.,]*",
+            normalized,
+        )
     if not duration_match:
         return None
     first_value = int(duration_match.group(1))
-    second_value = int(duration_match.group(2)) if duration_match.group(2) else first_value
+    second_group = duration_match.group(2) if duration_match.lastindex and duration_match.lastindex >= 2 else None
+    second_value = int(second_group) if second_group else first_value
     return max(15, min(60, int(round((first_value + second_value) / 2))))
 
 

@@ -119,6 +119,15 @@ class WorkflowTest(unittest.TestCase):
         self.assertNotIn("product_problem", sanitized)
         self.assertIn("core_message", sanitized)
 
+    def test_sanitize_interpreted_slots_normalizes_duration_value(self):
+        sanitized = workflow._sanitize_interpreted_slots(
+            {
+                "target_duration_sec": "30초로해",
+            }
+        )
+
+        self.assertEqual(sanitized["target_duration_sec"], 30)
+
     def test_sanitize_interpreted_slots_normalizes_narration_and_face_aliases(self):
         sanitized = workflow._sanitize_interpreted_slots(
             {
@@ -234,6 +243,16 @@ class WorkflowTest(unittest.TestCase):
         })
 
         self.assertEqual(workflow._resolve_resume_target_slots(state), ["face_plan"])
+
+    def test_resolve_resume_target_slots_recovers_from_current_question_when_mode_is_missing(self):
+        state = workflow._build_initial_state(TEST_JOB_ID, {}, {})
+        state.update({
+            "current_question": "원하는 길이를 초 단위로 알려주세요.",
+            "current_interview_mode": None,
+            "current_target_slots": [],
+        })
+
+        self.assertEqual(workflow._resolve_resume_target_slots(state), ["target_duration_sec"])
 
     def test_execute_workflow_stops_after_interviewer_when_gap_exists(self):
         initial_state = workflow._build_initial_state(TEST_JOB_ID, {"total_cuts": 1}, {"client_request": "상품"})
@@ -847,6 +866,36 @@ class WorkflowTest(unittest.TestCase):
 
         extracted = workflow.asyncio.run(run_test())
         self.assertEqual(extracted, {"narration_type": "AI_TTS"})
+
+    def test_interpret_answer_with_llm_supports_duration_slot(self):
+        async def run_test():
+            with patch.object(
+                workflow.llm_client,
+                "generate_json_structured_async",
+                new=AsyncMock(
+                    return_value={
+                        "extracted_slots": {"target_duration_sec": "40"},
+                        "confidence": 0.92,
+                        "rationale": "사용자가 40초를 원한다고 답했습니다.",
+                    }
+                ),
+            ), patch.object(
+                workflow.llm_client,
+                "load_prompt",
+                return_value={
+                    "system_instruction": "interpret",
+                    "prompt_template": "{user_answer}",
+                },
+            ):
+                return await workflow._interpret_answer_with_llm(
+                    user_answer="40",
+                    target_slots=["target_duration_sec"],
+                    current_question="원하는 길이를 초 단위로 알려주세요.",
+                    existing_extracted={},
+                )
+
+        extracted = workflow.asyncio.run(run_test())
+        self.assertEqual(extracted, {"target_duration_sec": 40})
 
     def test_execute_workflow_finalizes_failed_generation(self):
         initial_state = workflow._build_initial_state(TEST_JOB_ID, {"total_cuts": 1}, {"client_request": "상품"})
