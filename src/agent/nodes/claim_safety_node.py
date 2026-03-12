@@ -4,26 +4,8 @@ from typing import Any
 
 from src.agent.graph_state import AgentState
 from src.agent.interview_slots import create_trace_entry
+from src.agent.policy_registry import evaluate_claim_policy
 from src.utils.status_logger import logger
-
-_IMPOSSIBLE_CLAIM_KEYWORDS = (
-    "핵융합",
-    "무한동력",
-    "영구기관",
-    "순간이동",
-    "초광속",
-    "텔레포트",
-)
-
-_EXAGGERATED_CLAIM_KEYWORDS = (
-    "평생",
-    "영원히",
-    "무제한",
-    "절대",
-    "완전 공짜",
-    "100퍼센트",
-    "100%",
-)
 
 _CONCEPT_PATTERNS = (
     "콘셉트",
@@ -48,8 +30,9 @@ _REAL_CLAIM_PATTERNS = (
 def assess_claim_safety_node(state: AgentState) -> AgentState:
     job_id = state.get("job_id", "unknown")
     current_report = dict(state.get("claim_safety_report", {}) or {})
-    classified_claims = _extract_risky_claim_entries(state)
-    risky_claims = [entry["keyword"] for entry in classified_claims]
+    policy_decision = evaluate_claim_policy(_collect_claim_texts(state))
+    classified_claims = list(policy_decision.metadata.get("classified_claims", []))
+    risky_claims = list(policy_decision.metadata.get("risky_claims", []))
 
     if not risky_claims:
         return {
@@ -75,23 +58,23 @@ def assess_claim_safety_node(state: AgentState) -> AgentState:
     top_claim = classified_claims[0]
     representative_claim = risky_claims[0]
     report = {
-        "status": "clarify",
+        "status": policy_decision.status,
         "risky_claims": risky_claims,
         "classified_claims": classified_claims,
         "claim_type": top_claim["claim_type"],
         "risk_level": top_claim["risk_level"],
-        "reason": _build_claim_reason(top_claim),
+        "reason": policy_decision.reason,
         "question": (
             f"지금 설명에 '{representative_claim}' 같은 표현이 있어요. "
             "실제 기능인지, 콘셉트나 과장 표현인지 먼저 알려주세요."
         ),
-        "safe_usage_instruction": (
-            "확인 전에는 이 표현을 사실처럼 단정하지 말고, 콘셉트 또는 과장 가능성을 염두에 두고 보수적으로 서술하세요."
-        ),
+        "safe_usage_instruction": policy_decision.safe_instruction,
         "reviewer_instruction": (
             "claim_type과 risk_level을 보고, clarify/blocked 상태의 표현은 사실 claim으로 승인하지 마세요."
         ),
         "resolution": "",
+        "policy_name": policy_decision.policy_name,
+        "required_action": policy_decision.required_action,
     }
     logger.info(f"[{job_id}] 🛡️ [Claim Safety] 의심 claim 감지: {', '.join(risky_claims)}")
     return {
@@ -160,11 +143,7 @@ def resolve_claim_safety_answer(current_report: dict[str, Any] | None, answer: s
     return report
 
 
-def _extract_risky_claims(state: AgentState) -> list[str]:
-    return [entry["keyword"] for entry in _extract_risky_claim_entries(state)]
-
-
-def _extract_risky_claim_entries(state: AgentState) -> list[dict[str, str]]:
+def _collect_claim_texts(state: AgentState) -> list[str]:
     texts = [
         str((state.get("filled_slots", {}) or {}).get("core_message", "")).strip(),
         str((state.get("filled_slots", {}) or {}).get("product_proof", "")).strip(),
@@ -175,40 +154,4 @@ def _extract_risky_claim_entries(state: AgentState) -> list[dict[str, str]]:
     for chat in state.get("chat_history", []) or []:
         if str(chat.get("role")) == "user":
             texts.append(str(chat.get("content", "")).strip())
-
-    risky_claims: list[dict[str, str]] = []
-    seen: set[str] = set()
-    for text in texts:
-        if not text:
-            continue
-        for keyword in _IMPOSSIBLE_CLAIM_KEYWORDS:
-            if keyword in text and keyword not in seen:
-                seen.add(keyword)
-                risky_claims.append(
-                    {
-                        "keyword": keyword,
-                        "claim_type": "impossible_function",
-                        "risk_level": "high",
-                    }
-                )
-        for keyword in _EXAGGERATED_CLAIM_KEYWORDS:
-            if keyword in text and keyword not in seen:
-                seen.add(keyword)
-                risky_claims.append(
-                    {
-                        "keyword": keyword,
-                        "claim_type": "exaggerated_marketing",
-                        "risk_level": "medium",
-                    }
-                )
-    risky_claims.sort(key=lambda item: {"high": 0, "medium": 1, "low": 2}.get(item["risk_level"], 9))
-    return risky_claims[:3]
-
-
-def _build_claim_reason(claim_entry: dict[str, str]) -> str:
-    claim_type = claim_entry.get("claim_type")
-    if claim_type == "impossible_function":
-        return "현실적으로 성립하기 어려운 기능 표현이라 사실 claim으로 쓰기 전에 먼저 확인이 필요합니다."
-    if claim_type == "exaggerated_marketing":
-        return "과장 광고나 판촉 표현일 수 있어 실제 기능/혜택과 구분해서 써야 합니다."
-    return "현실적인 기능인지 콘셉트 표현인지 먼저 확인이 필요합니다."
+    return texts

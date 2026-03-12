@@ -28,6 +28,7 @@ def handle_analysis_message(
 
     set_runtime_status_context(
         state_version=payload.state_version,
+        command_version=payload.command_version,
         workflow_version=payload.workflow_version,
     )
     try:
@@ -36,6 +37,10 @@ def handle_analysis_message(
             payload.local_video_path,
             payload.product_info_text,
             payload.product_info_url,
+            payload.state_snapshot,
+            payload.state_version,
+            payload.command_version,
+            payload.workflow_version,
         )
     finally:
         clear_runtime_status_context()

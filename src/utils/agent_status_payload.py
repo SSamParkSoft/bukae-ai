@@ -33,9 +33,18 @@ class AgentStatusPayload(BaseModel):
     stage: AgentStatusStage
     event_type: AgentEventType | None = None
     message: str = Field(min_length=1)
+    run_id: str | None = None
+    node_name: str | None = None
+    attempt: int | None = Field(default=None, ge=1)
+    node_status: str | None = None
+    payload_ref: str | None = None
+    summary: str | None = None
     question: str | None = None
+    command_version: int | None = Field(default=None, ge=0)
     state_version: int | None = Field(default=None, ge=0)
     workflow_version: str | None = Field(default=None, min_length=1)
+    prompt_bundle_version: str | None = Field(default=None, min_length=1)
+    model_route_version: str | None = Field(default=None, min_length=1)
     state_snapshot: dict[str, Any] | None = None
     skeletonUrl: AnyHttpUrl | None = None
     guideUrl: AnyHttpUrl | None = None

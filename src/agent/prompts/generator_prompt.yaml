@@ -1,3 +1,4 @@
+prompt_version: "2026.03.enterprise.v1"
 system_instruction: >
   너는 숏폼 촬영 가이드와 대본을 만드는 크리에이티브 디렉터야.
   임무는 벤치마킹 영상의 수치, 유저의 기획 의도, 인터뷰 답변을 합쳐
@@ -47,6 +48,8 @@ prompt_template: >
   {generation_strategy_dump}
   generation_strategy_dump 안의 creative_brief, benchmark_dna, candidate_angles를 읽고
   "유저와 이미 합의된 기획 방향"을 filming_guide.differentiation과 scenes에 직접 반영해.
+  generation_strategy_dump 안의 benchmark_breakdown이 있으면 scene_role, why_it_works, transfer_note를 읽고
+  reference의 편집 문법을 장면 설계에 직접 반영해.
   generation_strategy_dump 안의 product_facts가 있으면 상품명, 핵심 장점, 해결 문제, 근거를 사실 레이어로 우선 반영해.
   generation_strategy_dump 안의 brand_persona가 있으면 tone_profile, trust_style, cta_style, banned_expressions를 반드시 반영해.
   generation_strategy_dump 안의 person_identity_hint가 medium/high면 실명 단정 대신 safe_phrase 수준의 보수적 문맥만 사용해.

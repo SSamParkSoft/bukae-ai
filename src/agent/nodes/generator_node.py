@@ -16,6 +16,8 @@ from src.utils.status_logger import logger, status_logger
 from src.agent.graph_state import AgentState
 from src.agent.interview_slots import create_trace_entry, summarize_filled_slots
 from src.agent.llm_client import llm_client
+from src.agent.policy_registry import evaluate_brand_safety_policy, evaluate_public_figure_policy
+from src.agent.sanitized_context import build_fact_record_context, sanitize_for_llm
 from src.pipeline.analysis_quality import infer_face_presence
 from src.utils.artifact_validation import (
     ArtifactValidationError,
@@ -23,6 +25,7 @@ from src.utils.artifact_validation import (
     build_generation_validation_context,
     validate_generated_outputs,
 )
+from src.utils.settings import settings
 
 class NumpyEncoder(json.JSONEncoder):
     """Numpy 타입 직렬화 지원을 위한 커스텀 인코더"""
@@ -90,10 +93,10 @@ async def generate_guide_node(state: AgentState) -> AgentState:
 - 얼굴 등장 지시: {face_instruction_text}"""
 
     # 2. 프롬프트 데이터 직렬화
-    product_dump = json.dumps(state.get("product_info", {}), ensure_ascii=False, cls=NumpyEncoder)
-    chat_dump = json.dumps(state.get("chat_history", []), ensure_ascii=False, cls=NumpyEncoder)
+    product_dump = json.dumps(build_fact_record_context("product_info", state.get("product_info", {})), ensure_ascii=False, cls=NumpyEncoder)
+    chat_dump = json.dumps(build_fact_record_context("chat_history", state.get("chat_history", [])), ensure_ascii=False, cls=NumpyEncoder)
     skeleton_prompt_payload = _build_generator_prompt_payload(skeleton_data)
-    skeleton_dump_full = json.dumps(skeleton_prompt_payload, ensure_ascii=False, cls=NumpyEncoder)
+    skeleton_dump_full = json.dumps(build_fact_record_context("benchmark_skeleton", skeleton_prompt_payload), ensure_ascii=False, cls=NumpyEncoder)
     filled_slots_dump = summarize_filled_slots(state.get("filled_slots", {}))
     benchmark_evidence_text = json.dumps(
         {
@@ -119,6 +122,7 @@ async def generate_guide_node(state: AgentState) -> AgentState:
         creative_brief=state.get("creative_brief", {}),
         creative_brief_review=state.get("creative_brief_review", {}),
         benchmark_dna=state.get("benchmark_dna", {}),
+        benchmark_breakdown=skeleton_data.get("benchmark_breakdown", {}),
         candidate_angles=state.get("candidate_angles", []),
         product_facts=state.get("product_facts", {}),
         claim_safety_report=state.get("claim_safety_report", {}),
@@ -129,7 +133,7 @@ async def generate_guide_node(state: AgentState) -> AgentState:
         person_identity_hint=state.get("person_identity_hint", {}),
     )
     generation_strategy_dump = json.dumps(
-        generation_strategy_context,
+        sanitize_for_llm(generation_strategy_context),
         ensure_ascii=False,
         cls=NumpyEncoder,
     )
@@ -343,12 +347,17 @@ async def _generate_with_validation_retry(
     last_error: Exception | None = None
     last_review: dict | None = None
     last_outputs: tuple[dict, str] | None = None
+    validation_retry_count = 0
+    reviewer_repair_count = 0
+    max_validation_retries = max(0, settings.generator_corrective_rewrite_max)
+    max_reviewer_repairs = max(0, settings.reviewer_repair_loop_max)
 
-    for attempt in range(2):
+    while True:
         response_data = await llm_client.generate_json_structured_async(
             system_instruction=system_instruction,
             prompt=active_prompt,
             schema=schema,
+            route="quality",
         )
         filming_guide = response_data.get("filming_guide", {})
         script = response_data.get("script_markdown", "")
@@ -359,9 +368,13 @@ async def _generate_with_validation_retry(
             validate_generated_outputs(filming_guide, script, validation_context)
         except ArtifactValidationError as exc:
             last_error = exc
-            if attempt == 1:
+            if validation_retry_count >= max_validation_retries:
                 raise
-            logger.warning(f"[{job_id}] 🎬 [Generator Node] validation 실패로 1회 재시도합니다: {exc}")
+            validation_retry_count += 1
+            logger.warning(
+                f"[{job_id}] 🎬 [Generator Node] validation 실패로 재시도합니다 "
+                f"({validation_retry_count}/{max_validation_retries}): {exc}"
+            )
             active_prompt = prompt + _build_retry_prompt_suffix(str(exc))
             continue
 
@@ -376,14 +389,16 @@ async def _generate_with_validation_retry(
         if review_result and not review_result.get("approved", True):
             corrective_actions = review_result.get("corrective_actions", [])
             verdict = review_result.get("verdict", "최종 품질 기준 미달")
-            if attempt == 1:
+            if reviewer_repair_count >= max_reviewer_repairs:
                 logger.warning(
                     f"[{job_id}] 🎬 [Generator Node] reviewer가 재검수 후에도 보완을 요청했지만 현재 결과를 반환합니다: {verdict}"
                 )
                 return filming_guide, script, review_result
 
+            reviewer_repair_count += 1
             logger.warning(
-                f"[{job_id}] 🎬 [Generator Node] reviewer 보완 요청으로 1회 재시도합니다: {verdict}"
+                f"[{job_id}] 🎬 [Generator Node] reviewer 보완 요청으로 재시도합니다 "
+                f"({reviewer_repair_count}/{max_reviewer_repairs}): {verdict}"
             )
             active_prompt = prompt + _build_retry_prompt_suffix(
                 "\n".join([verdict] + list(corrective_actions))
@@ -458,15 +473,16 @@ async def _review_generated_output(
     try:
         prompt = prompt_template.format(
             video_type=validation_context.get("video_type", "미분류"),
-            generation_strategy_dump=json.dumps(generation_strategy_context, ensure_ascii=False, cls=NumpyEncoder),
-            validation_context_dump=json.dumps(validation_context, ensure_ascii=False, cls=NumpyEncoder),
-            filming_guide_dump=json.dumps(filming_guide, ensure_ascii=False, cls=NumpyEncoder),
-            script_dump=script,
+            generation_strategy_dump=json.dumps(sanitize_for_llm(generation_strategy_context), ensure_ascii=False, cls=NumpyEncoder),
+            validation_context_dump=json.dumps(sanitize_for_llm(validation_context), ensure_ascii=False, cls=NumpyEncoder),
+            filming_guide_dump=json.dumps(sanitize_for_llm(filming_guide), ensure_ascii=False, cls=NumpyEncoder),
+            script_dump=sanitize_for_llm(script),
         )
         review = await llm_client.generate_json_structured_async(
             system_instruction=system_instruction,
             prompt=prompt,
             schema=schema,
+            route="review",
         )
         normalized = _normalize_output_review(
             review=review,
@@ -520,6 +536,8 @@ def _normalize_output_review(
             normalized["verdict"] = "결과물 품질 점수 중 낮은 항목이 있어 보완이 필요합니다."
 
     _apply_claim_safety_guardrail(normalized, generation_strategy_context, filming_guide, script)
+    _apply_public_figure_guardrail(normalized, generation_strategy_context, filming_guide, script)
+    _apply_brand_safety_guardrail(normalized, filming_guide, script)
     _apply_product_fact_guardrail(normalized, generation_strategy_context, filming_guide, script)
     return normalized
 
@@ -622,3 +640,49 @@ def _apply_product_fact_guardrail(
         normalized["risk_flags"] = (normalized["risk_flags"] + ["product_fact_missing"])[:4]
     if not normalized["verdict"]:
         normalized["verdict"] = "상품 사실 반영이 약해 보완이 필요합니다."
+
+
+def _apply_public_figure_guardrail(
+    normalized: dict,
+    generation_strategy_context: dict,
+    filming_guide: dict,
+    script: str,
+) -> None:
+    policy = evaluate_public_figure_policy(generation_strategy_context.get("person_identity_hint", {}))
+    if policy.status == "ok":
+        return
+
+    rendered_text = f"{json.dumps(filming_guide, ensure_ascii=False)}\n{script}"
+    candidate_name = str(policy.metadata.get("candidate_name", "")).strip()
+    if not candidate_name or candidate_name not in rendered_text:
+        return
+
+    normalized["approved"] = False
+    normalized["benchmark_fit_score"] = min(normalized["benchmark_fit_score"], 3)
+    message = f"실존 인물로 오인될 수 있는 표현({candidate_name})이 결과물에 남아 있습니다."
+    if message not in normalized["corrective_actions"]:
+        normalized["corrective_actions"] = (normalized["corrective_actions"] + [message])[:4]
+    if "public_figure_risk" not in normalized["risk_flags"]:
+        normalized["risk_flags"] = (normalized["risk_flags"] + ["public_figure_risk"])[:4]
+    if not normalized["verdict"]:
+        normalized["verdict"] = policy.reason
+
+
+def _apply_brand_safety_guardrail(
+    normalized: dict,
+    filming_guide: dict,
+    script: str,
+) -> None:
+    policy = evaluate_brand_safety_policy([json.dumps(filming_guide, ensure_ascii=False), script])
+    if policy.status == "ok":
+        return
+
+    normalized["approved"] = False
+    normalized["claim_safety_score"] = min(normalized["claim_safety_score"], 2)
+    message = f"브랜드 안전성 저해 표현이 감지됐습니다: {', '.join(policy.metadata.get('matched_keywords', []))}"
+    if message not in normalized["corrective_actions"]:
+        normalized["corrective_actions"] = (normalized["corrective_actions"] + [message])[:4]
+    if "brand_safety_risk" not in normalized["risk_flags"]:
+        normalized["risk_flags"] = (normalized["risk_flags"] + ["brand_safety_risk"])[:4]
+    if not normalized["verdict"]:
+        normalized["verdict"] = policy.reason

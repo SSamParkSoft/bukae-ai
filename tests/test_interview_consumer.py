@@ -4,11 +4,13 @@ from unittest.mock import Mock
 
 from src.worker.interview_consumer import handle_interview_message, process_user_answer
 
+TEST_JOB_ID = "550e8400-e29b-41d4-a716-446655440000"
+
 
 class InterviewConsumerTest(unittest.TestCase):
     def test_handle_interview_message_runs_resume_flow(self):
         process_user_answer_mock = Mock()
-        job_id = "550e8400-e29b-41d4-a716-446655440000"
+        job_id = TEST_JOB_ID
 
         handle_interview_message(
             json.dumps({
@@ -17,7 +19,9 @@ class InterviewConsumerTest(unittest.TestCase):
                 "answer": "테스트 답변",
                 "state_snapshot": {"currentQuestion": "질문"},
                 "state_version": 5,
+                "command_version": 2,
                 "workflow_version": "v2",
+                "trigger_type": "user_answer",
             }).encode("utf-8"),
             process_user_answer_fn=process_user_answer_mock,
         )
@@ -27,7 +31,9 @@ class InterviewConsumerTest(unittest.TestCase):
             "테스트 답변",
             {"currentQuestion": "질문"},
             5,
+            2,
             "v2",
+            "user_answer",
         )
 
     def test_handle_interview_message_rejects_invalid_payload(self):
@@ -49,7 +55,7 @@ class InterviewConsumerTest(unittest.TestCase):
 
         with self.assertRaises(RuntimeError):
             process_user_answer(
-                "job-123",
+                TEST_JOB_ID,
                 "테스트 답변",
                 {"currentQuestion": "질문"},
                 None,

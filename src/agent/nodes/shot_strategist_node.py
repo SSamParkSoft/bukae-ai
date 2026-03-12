@@ -3,6 +3,7 @@ import json
 from src.agent.graph_state import AgentState
 from src.agent.interview_slots import create_trace_entry
 from src.agent.llm_client import llm_client
+from src.agent.sanitized_context import build_fact_record_context, sanitize_for_llm
 from src.utils.status_logger import logger
 
 
@@ -20,15 +21,16 @@ async def build_shot_strategy_node(state: AgentState) -> AgentState:
     system_instruction = prompt_data.get("system_instruction", "")
     prompt = prompt_data.get("prompt_template", "").format(
         video_type=state.get("video_type", "미분류"),
-        creative_brief_dump=json.dumps(creative_brief, ensure_ascii=False),
-        creative_brief_review_dump=json.dumps(creative_brief_review, ensure_ascii=False),
-        benchmark_dna_dump=json.dumps(state.get("benchmark_dna", {}), ensure_ascii=False),
-        candidate_angles_dump=json.dumps(state.get("candidate_angles", []), ensure_ascii=False),
-        analysis_evidence_dump=json.dumps(state.get("analysis_evidence_summary", {}), ensure_ascii=False),
-        claim_safety_dump=json.dumps(state.get("claim_safety_report", {}), ensure_ascii=False),
-        product_facts_dump=json.dumps(state.get("product_facts", {}), ensure_ascii=False),
-        brand_persona_dump=json.dumps(state.get("brand_persona", {}), ensure_ascii=False),
-        person_identity_hint_dump=json.dumps(state.get("person_identity_hint", {}), ensure_ascii=False),
+        creative_brief_dump=json.dumps(build_fact_record_context("creative_brief", creative_brief), ensure_ascii=False),
+        creative_brief_review_dump=json.dumps(sanitize_for_llm(creative_brief_review), ensure_ascii=False),
+        benchmark_dna_dump=json.dumps(build_fact_record_context("benchmark_dna", state.get("benchmark_dna", {})), ensure_ascii=False),
+        benchmark_breakdown_dump=json.dumps(build_fact_record_context("benchmark_breakdown", (state.get("skeleton_data", {}) or {}).get("benchmark_breakdown", {})), ensure_ascii=False),
+        candidate_angles_dump=json.dumps(sanitize_for_llm(state.get("candidate_angles", [])), ensure_ascii=False),
+        analysis_evidence_dump=json.dumps(build_fact_record_context("analysis_evidence", state.get("analysis_evidence_summary", {})), ensure_ascii=False),
+        claim_safety_dump=json.dumps(sanitize_for_llm(state.get("claim_safety_report", {})), ensure_ascii=False),
+        product_facts_dump=json.dumps(build_fact_record_context("product_facts", state.get("product_facts", {})), ensure_ascii=False),
+        brand_persona_dump=json.dumps(sanitize_for_llm(state.get("brand_persona", {})), ensure_ascii=False),
+        person_identity_hint_dump=json.dumps(sanitize_for_llm(state.get("person_identity_hint", {})), ensure_ascii=False),
     )
 
     schema = {
@@ -60,6 +62,7 @@ async def build_shot_strategy_node(state: AgentState) -> AgentState:
             system_instruction=system_instruction,
             prompt=prompt,
             schema=schema,
+            route="quality",
         )
         strategy = _apply_product_fact_defaults(
             strategy,

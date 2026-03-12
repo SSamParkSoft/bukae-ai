@@ -33,12 +33,14 @@ def enqueue_analysis_job(
     analysis_mode: str = "production",
     state_snapshot: dict | None = None,
     state_version: int = 0,
+    command_version: int = 0,
     workflow_version: str = "v1",
 ):
     payload = {
         "message_id": str(uuid.uuid4()),
         "job_id": job_id,
         "state_version": state_version,
+        "command_version": command_version,
         "workflow_version": workflow_version,
         "local_video_path": local_video_path,
         "source_video_url": source_video_url,
@@ -92,6 +94,7 @@ def run_sourcing_job(
     status_logger_obj=status_logger,
     enqueue_analysis_job_fn=enqueue_analysis_job,
     state_version: int = 0,
+    command_version: int = 0,
     workflow_version: str = "v1",
     state_snapshot: dict | None = None,
     analysis_mode: str = "production",
@@ -131,6 +134,7 @@ def run_sourcing_job(
         extra_data={
             "state_snapshot": next_snapshot,
             "state_version": state_version,
+            "command_version": command_version,
             "workflow_version": workflow_version,
         },
     )
@@ -144,6 +148,7 @@ def run_sourcing_job(
         analysis_mode=analysis_mode,
         state_snapshot=next_snapshot,
         state_version=state_version,
+        command_version=command_version,
         workflow_version=workflow_version,
     )
 

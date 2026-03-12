@@ -7,12 +7,17 @@ GPU 서버 로컬 checkpoint를 신뢰할 수 없으므로, Spring이 전달한 
 import os
 import json
 import asyncio
+import time
+from datetime import datetime, timezone
 from typing import Any, Literal
+from uuid import uuid4
 
-from src.utils.status_logger import logger
+from src.utils.status_logger import logger, set_runtime_status_context
 from src.utils.settings import settings
 from src.utils.artifact_validation import validate_final_artifacts, validate_generated_outputs
 from src.utils.storage_paths import build_artifact_storage_key
+from src.utils.runtime_monitoring import start_span
+from src.utils.control_logger import control_logger, control_heartbeat_guard
 from src.pipeline.storage import upload_to_supabase
 from src.agent.interview_slots import (
     analyze_answer_signals,
@@ -36,6 +41,18 @@ from src.agent.nodes.product_collector_node import collect_product_facts_node
 from src.agent.llm_client import llm_client
 
 from src.agent.graph_state import AgentState
+
+_NODE_EXECUTION_CONFIG = {
+    "product_collector": {"route": "fast", "prompt_name": None},
+    "analyzer": {"route": "quality", "prompt_name": "analyzer_prompt"},
+    "delta_planner": {"route": "fast", "prompt_name": None},
+    "claim_safety": {"route": "fast", "prompt_name": None},
+    "identity_hint": {"route": "review", "prompt_name": None},
+    "interviewer": {"route": "fast", "prompt_name": "interviewer_prompt"},
+    "brief_reviewer": {"route": "quality", "prompt_name": "brief_reviewer_prompt"},
+    "shot_strategist": {"route": "quality", "prompt_name": "shot_strategist_prompt"},
+    "generator": {"route": "quality", "prompt_name": "generator_prompt"},
+}
 
 
 def route_after_analysis(state: AgentState) -> Literal["interviewer", "generator"]:
@@ -63,9 +80,19 @@ def start_agent_workflow(
     skeleton_data: dict,
     product_info: dict,
     state_version: int | None = None,
+    command_version: int | None = None,
     workflow_version: str | None = None,
 ):
-    asyncio.run(_start_agent_workflow_async(job_id, skeleton_data, product_info, state_version, workflow_version))
+    asyncio.run(
+        _start_agent_workflow_async(
+            job_id,
+            skeleton_data,
+            product_info,
+            state_version,
+            command_version,
+            workflow_version,
+        )
+    )
 
 
 async def _start_agent_workflow_async(
@@ -73,40 +100,68 @@ async def _start_agent_workflow_async(
     skeleton_data: dict,
     product_info: dict,
     state_version: int | None,
+    command_version: int | None,
     workflow_version: str | None,
 ):
     logger.info(f"[{job_id}] 🌐 [Workflow] Stateless agent workflow 시작")
-    initial_state = _build_initial_state(job_id, skeleton_data, product_info, state_version, workflow_version)
+    initial_state = _build_initial_state(
+        job_id,
+        skeleton_data,
+        product_info,
+        state_version,
+        command_version,
+        workflow_version,
+    )
     await _execute_workflow(initial_state)
 
 
 def resume_agent_workflow(
     job_id: str,
-    user_answer: str,
+    user_answer: str | None,
     state_snapshot: dict | None = None,
     state_version: int | None = None,
+    command_version: int | None = None,
     workflow_version: str | None = None,
+    *,
+    trigger_type: str = "user_answer",
 ):
-    asyncio.run(_resume_agent_workflow_async(job_id, user_answer, state_snapshot, state_version, workflow_version))
+    asyncio.run(
+        _resume_agent_workflow_async(
+            job_id,
+            user_answer,
+            state_snapshot,
+            state_version,
+            command_version,
+            workflow_version,
+            trigger_type=trigger_type,
+        )
+    )
 
 
 async def _resume_agent_workflow_async(
     job_id: str,
-    user_answer: str,
+    user_answer: str | None,
     state_snapshot: dict | None,
-    state_version: int | None,
-    workflow_version: str | None,
+    state_version: int | None = None,
+    command_version: int | None | str = None,
+    workflow_version: str | None = None,
+    *,
+    trigger_type: str = "user_answer",
 ):
+    if isinstance(command_version, str) and workflow_version is None:
+        workflow_version = command_version
+        command_version = None
     logger.info(f"[{job_id}] ⏯️ [Workflow] Spring snapshot 기반 resume 시작")
-    state = _hydrate_state(job_id, state_snapshot, state_version, workflow_version)
+    state = _hydrate_state(job_id, state_snapshot, state_version, command_version, workflow_version)
     chat_history = list(state.get("chat_history", []))
-    chat_history.append({"role": "user", "content": str(user_answer)})
-    state["chat_history"] = chat_history
+    if trigger_type == "user_answer" and user_answer is not None:
+        chat_history.append({"role": "user", "content": str(user_answer)})
+        state["chat_history"] = chat_history
     if state.get("current_interview_mode") == "answer_confirm":
         pending_confirmation = dict(state.get("pending_confirmation", {}) or {})
         pending_slots = dict(pending_confirmation.get("slots", {}) or {})
         pending_preferences = dict(pending_confirmation.get("slot_preferences", {}) or {})
-        if is_confirmation_accept_answer(user_answer):
+        if is_confirmation_accept_answer(user_answer or ""):
             state["filled_slots"] = _merge_dicts(state.get("filled_slots", {}), pending_slots)
             state["slot_preferences"] = _merge_dicts(state.get("slot_preferences", {}), pending_preferences)
             state["trace_log"] = list(state.get("trace_log", [])) + [
@@ -117,13 +172,13 @@ async def _resume_agent_workflow_async(
                     answer=str(user_answer),
                 )
             ]
-        elif is_confirmation_reject_answer(user_answer):
+        elif is_confirmation_reject_answer(user_answer or ""):
             state["trace_log"] = list(state.get("trace_log", [])) + [
                 create_trace_entry(
                     "INTERVIEW_CONFIRM_REJECTED",
                     question_id=state.get("current_question_id"),
                     rejected_slots=list(pending_slots.keys()),
-                    answer=str(user_answer),
+                    answer=str(user_answer or ""),
                 )
             ]
         else:
@@ -134,7 +189,7 @@ async def _resume_agent_workflow_async(
                     "INTERVIEW_CONFIRM_BYPASSED",
                     question_id=state.get("current_question_id"),
                     confirmed_slots=pending_slots,
-                    answer=str(user_answer),
+                    answer=str(user_answer or ""),
                 )
             ]
         state["pending_confirmation"] = {}
@@ -144,11 +199,17 @@ async def _resume_agent_workflow_async(
         state["current_interview_mode"] = None
         await _execute_workflow(state)
         return
+    if trigger_type != "user_answer":
+        await _execute_workflow(
+            state,
+            resume_from_stage=_next_stage_after_checkpoint(state.get("last_checkpoint_stage")),
+        )
+        return
     prior_target_slots = list(state.get("current_target_slots", []))
-    answer_signals = analyze_answer_signals(user_answer, prior_target_slots)
+    answer_signals = analyze_answer_signals(user_answer or "", prior_target_slots)
     if prior_target_slots and not answer_signals["extracted_slots"]:
         llm_interpreted = await _interpret_answer_with_llm(
-            user_answer=user_answer,
+            user_answer=user_answer or "",
             target_slots=prior_target_slots,
             current_question=state.get("current_question"),
             existing_extracted=answer_signals["extracted_slots"],
@@ -188,42 +249,23 @@ async def _resume_agent_workflow_async(
             message=confirmation_prompt,
             extra_data={
                 "question": confirmation_prompt,
-                "state_snapshot": {
-                    "skeletonData": state.get("skeleton_data", {}),
-                    "productInfo": state.get("product_info", {}),
-                    "currentQuestion": confirmation_prompt,
-                    "currentQuestionId": question_id,
-                    "currentTargetSlots": prior_target_slots,
-                    "pendingConfirmation": pending_confirmation,
-                    "chatHistory": chat_history,
-                    "missingGaps": state.get("missing_gaps", []),
-                    "faceAppearsInVideo": state.get("face_appears_in_video"),
-                    "videoType": state.get("video_type"),
-                    "analysisEvidenceSummary": state.get("analysis_evidence_summary"),
-                    "benchmarkDna": state.get("benchmark_dna", {}),
-                    "candidateAngles": state.get("candidate_angles", []),
-                    "creativeBrief": state.get("creative_brief", {}),
-                    "creativeBriefReview": state.get("creative_brief_review", {}),
-                    "productFacts": state.get("product_facts", {}),
-                    "sessionMemory": state.get("session_memory", {}),
-                    "longTermMemory": state.get("long_term_memory", {}),
-                    "brandPersona": state.get("brand_persona", {}),
-                    "planningMode": state.get("planning_mode"),
-                    "claimSafetyReport": state.get("claim_safety_report", {}),
-                    "personIdentityHint": state.get("person_identity_hint", {}),
-                    "shotStrategy": state.get("shot_strategy", {}),
-                    "decisionCards": state.get("decision_cards", []),
-                    "openDecisions": state.get("open_decisions", []),
-                    "requiredSlots": state.get("required_slots", []),
-                    "filledSlots": state.get("filled_slots", {}),
-                    "slotPreferences": state.get("slot_preferences", {}),
-                    "interviewPlan": state.get("interview_plan"),
-                    "briefReviewDone": state.get("brief_review_done", False),
-                    "briefReviewerDone": state.get("brief_reviewer_done", False),
-                    "currentInterviewMode": "answer_confirm",
-                    "traceLog": state.get("trace_log", []),
-                },
+                "summary": "answer confirmation requested",
+                "state_snapshot": _build_state_snapshot(
+                    {
+                        **state,
+                        "current_question": confirmation_prompt,
+                        "current_question_id": question_id,
+                        "current_target_slots": prior_target_slots,
+                        "pending_confirmation": pending_confirmation,
+                        "chat_history": chat_history,
+                        "current_interview_mode": "answer_confirm",
+                    },
+                ),
             },
+        )
+        _publish_human_approval_required(
+            state,
+            reason="answer confirmation requested",
         )
         return
     state["filled_slots"] = _merge_dicts(state.get("filled_slots", {}), extracted_slots)
@@ -245,7 +287,7 @@ async def _resume_agent_workflow_async(
         )
     ]
     if state.get("current_interview_mode") == "claim_safety":
-        resolved_report = resolve_claim_safety_answer(state.get("claim_safety_report"), user_answer)
+        resolved_report = resolve_claim_safety_answer(state.get("claim_safety_report"), user_answer or "")
         state["claim_safety_report"] = resolved_report
         state["trace_log"].append(
             create_trace_entry(
@@ -255,21 +297,23 @@ async def _resume_agent_workflow_async(
                 risky_claims=resolved_report.get("risky_claims", []),
             )
         )
-    if state.get("current_interview_mode") == "brief_review" and is_brief_confirmation_answer(user_answer):
+    if state.get("current_interview_mode") == "brief_review" and is_brief_confirmation_answer(user_answer or ""):
         state["brief_review_done"] = True
     state["current_question"] = None
     state["current_question_id"] = None
     state["current_target_slots"] = []
     state["pending_confirmation"] = {}
     state["current_interview_mode"] = None
-    if not prior_target_slots and is_final_confirmation_answer(user_answer):
+    if not prior_target_slots and is_final_confirmation_answer(user_answer or ""):
         state["is_final_confirm_done"] = True
 
     await _execute_workflow(state)
 
 
-async def _execute_workflow(state: AgentState) -> AgentState:
+async def _execute_workflow(state: AgentState, *, resume_from_stage: str | None = None) -> AgentState:
     job_id = state.get("job_id", "unknown")
+    run_id = _ensure_run_metadata(state).get("run_id")
+    command_version = _ensure_command_version(state)
     (
         analyze_gap_node,
         delta_plan_node,
@@ -281,46 +325,162 @@ async def _execute_workflow(state: AgentState) -> AgentState:
         generate_guide_node,
     ) = _get_node_functions()
 
-    collector_updates = collect_product_facts_node(state)
-    state = _merge_state(state, collector_updates)
-    state = _apply_product_facts_to_state(state)
-    state = _refresh_memory_and_persona(state)
+    with control_heartbeat_guard(
+        job_id=job_id,
+        run_id=run_id,
+        command_version=command_version,
+        payload_supplier=lambda: _build_control_runtime_payload(state),
+    ):
+        _publish_control_event(
+            state,
+            event_type="RUN_STARTED",
+            extra_data=_build_control_runtime_payload(state),
+        )
+        with start_span(
+            "agent.workflow.execute",
+            attributes={
+                "agent.job_id": job_id,
+                "agent.run_id": run_id,
+                "agent.command_version": command_version,
+                "agent.state_version": state.get("state_version"),
+                "agent.workflow_version": state.get("workflow_version"),
+            },
+        ):
+            collector_updates = _execute_node_sync(
+                state,
+                "product_collector",
+                lambda current_state: collect_product_facts_node(current_state),
+                route="fast",
+                prompt_name=None,
+            )
+            state = _merge_state(state, collector_updates)
+            state = _apply_product_facts_to_state(state)
+            state = _refresh_memory_and_persona(state)
+            _publish_checkpoint(state, "product_collector")
 
-    is_resume_turn = bool(state.get("chat_history"))
-    if is_resume_turn:
-        analyzed_updates = delta_plan_node(state)
-    else:
-        analyzed_updates = await analyze_gap_node(state)
-    state = _merge_state(state, analyzed_updates)
-    state["planning_mode"] = "delta" if is_resume_turn else "full"
-    collector_updates = collect_product_facts_node(state)
-    state = _merge_state(state, collector_updates)
-    state = _apply_product_facts_to_state(state)
-    state = _refresh_memory_and_persona(state)
-    claim_updates = assess_claim_safety_node(state)
-    state = _merge_state(state, claim_updates)
-    identity_updates = infer_person_identity_hint_node(state)
-    state = _merge_state(state, identity_updates)
+            is_resume_turn = bool(state.get("chat_history"))
+            if resume_from_stage is None:
+                if is_resume_turn:
+                    analyzed_updates = _execute_node_sync(
+                        state,
+                        "delta_planner",
+                        lambda current_state: delta_plan_node(current_state),
+                        route="fast",
+                        prompt_name=None,
+                    )
+                else:
+                    analyzed_updates = await _execute_node_async(
+                        state,
+                        "analyzer",
+                        lambda current_state: analyze_gap_node(current_state),
+                        route="quality",
+                        prompt_name="analyzer_prompt",
+                    )
+                state = _merge_state(state, analyzed_updates)
+                state["planning_mode"] = "delta" if is_resume_turn else "full"
+                _update_run_metadata(state, planning_mode=state["planning_mode"])
+                _publish_checkpoint(state, "delta_planner" if is_resume_turn else "analyzer")
+                collector_updates = _execute_node_sync(
+                    state,
+                    "product_collector",
+                    lambda current_state: collect_product_facts_node(current_state),
+                    route="fast",
+                    prompt_name=None,
+                )
+                state = _merge_state(state, collector_updates)
+                state = _apply_product_facts_to_state(state)
+                state = _refresh_memory_and_persona(state)
+                _publish_checkpoint(state, "product_collector")
+                claim_updates = _execute_node_sync(
+                    state,
+                    "claim_safety",
+                    lambda current_state: assess_claim_safety_node(current_state),
+                    route="fast",
+                    prompt_name=None,
+                )
+                state = _merge_state(state, claim_updates)
+                _publish_checkpoint(state, "claim_safety")
+                identity_updates = _execute_node_sync(
+                    state,
+                    "identity_hint",
+                    lambda current_state: infer_person_identity_hint_node(current_state),
+                    route="review",
+                    prompt_name=None,
+                )
+                state = _merge_state(state, identity_updates)
+                _publish_checkpoint(state, "identity_hint")
+                state["fact_graph"] = _build_fact_graph(state)
+                state["review_reports"] = _build_review_reports(state)
 
-    next_node = route_after_analysis(state)
-    logger.info(f"[{job_id}] 🔀 [Workflow] 다음 노드 결정: {next_node}")
+                next_node = route_after_analysis(state)
+                logger.info(f"[{job_id}] 🔀 [Workflow] 다음 노드 결정: {next_node}")
 
-    if next_node == "interviewer":
-        interview_updates = await interview_gap_node(state)
-        return _merge_state(state, interview_updates)
+                if next_node == "interviewer":
+                    interview_updates = await _execute_node_async(
+                        state,
+                        "interviewer",
+                        lambda current_state: interview_gap_node(current_state),
+                        route="fast",
+                        prompt_name="interviewer_prompt",
+                    )
+                    merged_state = _merge_state(state, interview_updates)
+                    _publish_checkpoint(merged_state, "interviewer")
+                    _publish_human_approval_required(
+                        merged_state,
+                        reason=str(merged_state.get("current_question") or "human approval required"),
+                    )
+                    return merged_state
+            else:
+                logger.info(f"[{job_id}] ♻️ checkpoint 기반 재개: {resume_from_stage}")
 
-    reviewed_updates = await review_creative_brief_node(state)
-    state = _merge_state(state, reviewed_updates)
-    shot_strategy_updates = await build_shot_strategy_node(state)
-    state = _merge_state(state, shot_strategy_updates)
+            if resume_from_stage in {None, "brief_reviewer"}:
+                reviewed_updates = await _execute_node_async(
+                    state,
+                    "brief_reviewer",
+                    lambda current_state: review_creative_brief_node(current_state),
+                    route="quality",
+                    prompt_name="brief_reviewer_prompt",
+                )
+                state = _merge_state(state, reviewed_updates)
+                state["review_reports"] = _build_review_reports(state)
+                _publish_checkpoint(state, "brief_reviewer")
 
-    generated_updates = await generate_guide_node(state)
-    state = _merge_state(state, generated_updates)
+            if resume_from_stage in {None, "brief_reviewer", "shot_strategist"}:
+                shot_strategy_updates = await _execute_node_async(
+                    state,
+                    "shot_strategist",
+                    lambda current_state: build_shot_strategy_node(current_state),
+                    route="quality",
+                    prompt_name="shot_strategist_prompt",
+                )
+                state = _merge_state(state, shot_strategy_updates)
+                _publish_checkpoint(state, "shot_strategist")
 
-    if state.get("final_filming_guide"):
-        _finalize_epic4_workflow(job_id, state)
+            generated_updates = await _execute_node_async(
+                state,
+                "generator",
+                lambda current_state: generate_guide_node(current_state),
+                route="quality",
+                prompt_name="generator_prompt",
+            )
+            state = _merge_state(state, generated_updates)
+            state["fact_graph"] = _build_fact_graph(state)
+            state["review_reports"] = _build_review_reports(state)
+            _update_run_metadata(
+                state,
+                terminal_status="COMPLETED" if state.get("final_filming_guide") else None,
+            )
+            _publish_checkpoint(state, "generator")
 
-    return state
+            if state.get("final_filming_guide"):
+                _finalize_epic4_workflow(job_id, state)
+
+            _publish_control_event(
+                state,
+                event_type="RUN_RELEASED",
+                extra_data=_build_control_runtime_payload(state),
+            )
+            return state
 
 
 def _build_initial_state(
@@ -328,11 +488,19 @@ def _build_initial_state(
     skeleton_data: dict,
     product_info: dict,
     state_version: int | None = None,
+    command_version: int | None = None,
     workflow_version: str | None = None,
 ) -> AgentState:
+    run_metadata = _initialize_run_metadata(
+        job_id=job_id,
+        state_version=state_version,
+        command_version=command_version,
+        workflow_version=workflow_version,
+    )
     return {
         "job_id": job_id,
         "state_version": state_version,
+        "command_version": command_version,
         "workflow_version": workflow_version,
         "skeleton_data": skeleton_data,
         "product_info": product_info,
@@ -353,11 +521,17 @@ def _build_initial_state(
         "candidate_angles": [],
         "creative_brief": {},
         "creative_brief_review": {},
+        "run_metadata": run_metadata,
+        "fact_graph": {},
+        "node_reports": [],
+        "review_reports": [],
         "product_facts": {},
         "session_memory": {},
         "long_term_memory": _load_long_term_memory(product_info),
         "brand_persona": {},
         "planning_mode": None,
+        "prompt_bundle_version": settings.prompt_bundle_version,
+        "model_route_version": settings.model_route_version,
         "claim_safety_report": {},
         "person_identity_hint": {},
         "shot_strategy": {},
@@ -375,6 +549,7 @@ def _build_initial_state(
         "final_script": None,
         "final_output_review": None,
         "generation_review_score": {},
+        "last_checkpoint_stage": None,
         "has_error": False,
         "error_message": None,
     }
@@ -384,17 +559,26 @@ def _hydrate_state(
     job_id: str,
     state_snapshot: dict | None,
     state_version: int | None = None,
+    command_version: int | None | str = None,
     workflow_version: str | None = None,
 ) -> AgentState:
     if not state_snapshot:
         raise ValueError(f"[{job_id}] resume requires state_snapshot")
+
+    if isinstance(command_version, str) and workflow_version is None:
+        workflow_version = command_version
+        command_version = None
 
     state = _build_initial_state(
         job_id,
         _read_snapshot(state_snapshot, "skeletonData", "skeleton_data", default={}),
         _read_snapshot(state_snapshot, "productInfo", "product_info", default={}),
         state_version if state_version is not None else _read_snapshot(state_snapshot, "stateVersion", "state_version"),
+        command_version if command_version is not None else _read_snapshot(state_snapshot, "commandVersion", "command_version", "activeCommandVersion"),
         workflow_version if workflow_version is not None else _read_snapshot(state_snapshot, "workflowVersion", "workflow_version"),
+    )
+    state["command_version"] = command_version if command_version is not None else _read_snapshot(
+        state_snapshot, "commandVersion", "command_version", "activeCommandVersion"
     )
 
     state["missing_gaps"] = list(_read_snapshot(state_snapshot, "missingGaps", "missing_gaps", default=[]))
@@ -426,6 +610,23 @@ def _hydrate_state(
     state["creative_brief_review"] = dict(
         _read_snapshot(state_snapshot, "creativeBriefReview", "creative_brief_review", default={})
     )
+    state["run_metadata"] = dict(
+        _read_snapshot(
+            state_snapshot,
+            "runMetadata",
+            "run_metadata",
+            default=state.get("run_metadata", {}),
+        )
+    )
+    state["fact_graph"] = dict(
+        _read_snapshot(state_snapshot, "factGraph", "fact_graph", default={})
+    )
+    state["node_reports"] = list(
+        _read_snapshot(state_snapshot, "nodeReports", "node_reports", default=[])
+    )
+    state["review_reports"] = list(
+        _read_snapshot(state_snapshot, "reviewReports", "review_reports", default=[])
+    )
     state["product_facts"] = dict(
         _read_snapshot(state_snapshot, "productFacts", "product_facts", default={})
     )
@@ -444,6 +645,18 @@ def _hydrate_state(
         _read_snapshot(state_snapshot, "brandPersona", "brand_persona", default={})
     )
     state["planning_mode"] = _read_snapshot(state_snapshot, "planningMode", "planning_mode")
+    state["prompt_bundle_version"] = _read_snapshot(
+        state_snapshot,
+        "promptBundleVersion",
+        "prompt_bundle_version",
+        default=settings.prompt_bundle_version,
+    )
+    state["model_route_version"] = _read_snapshot(
+        state_snapshot,
+        "modelRouteVersion",
+        "model_route_version",
+        default=settings.model_route_version,
+    )
     state["claim_safety_report"] = dict(
         _read_snapshot(state_snapshot, "claimSafetyReport", "claim_safety_report", default={})
     )
@@ -468,6 +681,9 @@ def _hydrate_state(
     )
     state["generation_review_score"] = dict(
         _read_snapshot(state_snapshot, "generationReviewScore", "generation_review_score", default={})
+    )
+    state["last_checkpoint_stage"] = _read_snapshot(
+        state_snapshot, "lastCheckpointStage", "last_checkpoint_stage"
     )
     state["required_slots"] = list(_read_snapshot(state_snapshot, "requiredSlots", "required_slots", default=[]))
     state["filled_slots"] = dict(_read_snapshot(state_snapshot, "filledSlots", "filled_slots", default={}))
@@ -504,6 +720,10 @@ def _hydrate_state(
             candidate_angles=state.get("candidate_angles", []),
         )
 
+    state["run_metadata"] = _ensure_run_metadata(state)
+    state["fact_graph"] = dict(state.get("fact_graph", {}) or _build_fact_graph(state))
+    state["review_reports"] = list(state.get("review_reports", []) or _build_review_reports(state))
+
     return state
 
 
@@ -523,6 +743,510 @@ def _merge_dicts(base: dict[str, Any], incoming: dict[str, Any]) -> dict[str, An
     merged = dict(base or {})
     merged.update({k: v for k, v in (incoming or {}).items() if v is not None})
     return merged
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _initialize_run_metadata(
+    *,
+    job_id: str,
+    state_version: int | None,
+    command_version: int | None,
+    workflow_version: str | None,
+) -> dict[str, Any]:
+    now = _utc_now_iso()
+    return {
+        "run_id": str(uuid4()),
+        "job_id": job_id,
+        "state_version": state_version,
+        "command_version": command_version,
+        "workflow_version": workflow_version,
+        "prompt_bundle_version": settings.prompt_bundle_version,
+        "model_route_version": settings.model_route_version,
+        "started_at": now,
+        "updated_at": now,
+        "ended_at": None,
+        "terminal_status": None,
+        "planning_mode": None,
+    }
+
+
+def _ensure_command_version(state: AgentState) -> int:
+    command_version = state.get("command_version")
+    if command_version is None:
+        return 0
+    return int(command_version)
+
+
+def _ensure_run_metadata(state: AgentState) -> dict[str, Any]:
+    existing = dict(state.get("run_metadata", {}) or {})
+    if existing.get("run_id"):
+        existing.setdefault("job_id", state.get("job_id"))
+        existing["state_version"] = state.get("state_version")
+        existing["command_version"] = _ensure_command_version(state)
+        existing["workflow_version"] = state.get("workflow_version")
+        existing.setdefault("prompt_bundle_version", state.get("prompt_bundle_version") or settings.prompt_bundle_version)
+        existing.setdefault("model_route_version", state.get("model_route_version") or settings.model_route_version)
+        existing["updated_at"] = _utc_now_iso()
+        return existing
+    return _initialize_run_metadata(
+        job_id=state.get("job_id", "unknown"),
+        state_version=state.get("state_version"),
+        command_version=state.get("command_version"),
+        workflow_version=state.get("workflow_version"),
+    )
+
+
+def _next_stage_after_checkpoint(last_checkpoint_stage: str | None) -> str | None:
+    if not last_checkpoint_stage:
+        return None
+    return {
+        "brief_reviewer": "shot_strategist",
+        "shot_strategist": "generator",
+        "generator": "generator",
+    }.get(last_checkpoint_stage)
+
+
+def _update_run_metadata(
+    state: AgentState,
+    *,
+    terminal_status: str | None = None,
+    planning_mode: str | None = None,
+) -> None:
+    run_metadata = _ensure_run_metadata(state)
+    if terminal_status:
+        run_metadata["terminal_status"] = terminal_status
+        run_metadata["ended_at"] = _utc_now_iso()
+    if planning_mode:
+        run_metadata["planning_mode"] = planning_mode
+    state["run_metadata"] = run_metadata
+
+
+def _build_fact_graph(state: AgentState) -> dict[str, Any]:
+    product_facts = dict(state.get("product_facts", {}) or {})
+    benchmark_breakdown = dict(((state.get("skeleton_data", {}) or {}).get("benchmark_breakdown", {})) or {})
+    benchmark_overview = dict(benchmark_breakdown.get("overview", {}) or {})
+    benchmark_scenes = list(benchmark_breakdown.get("scenes", []) or [])
+    return {
+        "product": {
+            "product_name": product_facts.get("product_name", ""),
+            "reference_url": product_facts.get("reference_url", ""),
+            "primary_benefits": list(product_facts.get("primary_benefits", []) or []),
+            "proof_points": list(product_facts.get("proof_points", []) or []),
+            "spec_points": list(product_facts.get("spec_points", []) or []),
+            "price_points": list(product_facts.get("price_points", []) or []),
+            "review_signals": list(product_facts.get("review_signals", []) or []),
+            "target_audience_hint": product_facts.get("target_audience_hint", ""),
+            "source_summary": product_facts.get("source_summary", ""),
+        },
+        "benchmark": {
+            "core_summary": benchmark_overview.get("core_summary", ""),
+            "hook_strategy": benchmark_overview.get("hook_strategy", ""),
+            "scene_count": len(benchmark_scenes),
+            "top_roles": [scene.get("scene_role", "") for scene in benchmark_scenes[:5] if scene.get("scene_role")],
+        },
+        "risk": {
+            "claim_safety": dict(state.get("claim_safety_report", {}) or {}),
+            "person_identity_hint": dict(state.get("person_identity_hint", {}) or {}),
+        },
+        "decisions": {
+            "open_count": len([card for card in state.get("decision_cards", []) if card.get("status") != "confirmed"]),
+            "confirmed_count": len([card for card in state.get("decision_cards", []) if card.get("status") == "confirmed"]),
+            "pending_goals": [card.get("goal", "") for card in state.get("decision_cards", []) if card.get("status") != "confirmed"][:5],
+        },
+    }
+
+
+def _build_review_reports(state: AgentState) -> list[dict[str, Any]]:
+    reports: list[dict[str, Any]] = []
+    creative_brief_review = dict(state.get("creative_brief_review", {}) or {})
+    if creative_brief_review:
+        reports.append(
+            {
+                "review_type": "brief",
+                "status": "completed",
+                "summary": creative_brief_review.get("final_angle", ""),
+                "risk_checks": list(creative_brief_review.get("risk_checks", []) or []),
+            }
+        )
+    final_output_review = dict(state.get("final_output_review", {}) or {})
+    if final_output_review:
+        reports.append(
+            {
+                "review_type": "output",
+                "status": "completed",
+                "summary": final_output_review.get("verdict", ""),
+                "approved": bool(final_output_review.get("approved", False)),
+                "scores": dict(state.get("generation_review_score", {}) or {}),
+            }
+        )
+    claim_safety_report = dict(state.get("claim_safety_report", {}) or {})
+    if claim_safety_report:
+        reports.append(
+            {
+                "review_type": "claim_safety",
+                "status": claim_safety_report.get("status", ""),
+                "summary": claim_safety_report.get("reviewer_instruction", ""),
+                "risk_level": claim_safety_report.get("risk_level", ""),
+            }
+        )
+    return reports
+
+
+def _build_state_snapshot(state: AgentState, *, extra_trace_entries: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    trace_log = list(state.get("trace_log", []))
+    if extra_trace_entries:
+        trace_log.extend(extra_trace_entries)
+    return {
+        "skeletonData": state.get("skeleton_data", {}),
+        "productInfo": state.get("product_info", {}),
+        "chatHistory": state.get("chat_history", []),
+        "currentQuestion": state.get("current_question"),
+        "currentQuestionId": state.get("current_question_id"),
+        "currentTargetSlots": state.get("current_target_slots", []),
+        "pendingConfirmation": state.get("pending_confirmation", {}),
+        "missingGaps": state.get("missing_gaps", []),
+        "faceAppearsInVideo": state.get("face_appears_in_video"),
+        "videoType": state.get("video_type"),
+        "videoAnalysisSummary": state.get("video_analysis_summary"),
+        "analysisEvidenceSummary": state.get("analysis_evidence_summary"),
+        "benchmarkDna": state.get("benchmark_dna", {}),
+        "candidateAngles": state.get("candidate_angles", []),
+        "creativeBrief": state.get("creative_brief", {}),
+        "creativeBriefReview": state.get("creative_brief_review", {}),
+        "runMetadata": state.get("run_metadata", {}),
+        "commandVersion": _ensure_command_version(state),
+        "factGraph": state.get("fact_graph", {}),
+        "nodeReports": state.get("node_reports", []),
+        "reviewReports": state.get("review_reports", []),
+        "productFacts": state.get("product_facts", {}),
+        "sessionMemory": state.get("session_memory", {}),
+        "longTermMemory": state.get("long_term_memory", {}),
+        "brandPersona": state.get("brand_persona", {}),
+        "planningMode": state.get("planning_mode"),
+        "promptBundleVersion": state.get("prompt_bundle_version"),
+        "modelRouteVersion": state.get("model_route_version"),
+        "claimSafetyReport": state.get("claim_safety_report", {}),
+        "personIdentityHint": state.get("person_identity_hint", {}),
+        "shotStrategy": state.get("shot_strategy", {}),
+        "decisionCards": state.get("decision_cards", []),
+        "openDecisions": state.get("open_decisions", []),
+        "requiredSlots": state.get("required_slots", []),
+        "filledSlots": state.get("filled_slots", {}),
+        "slotPreferences": state.get("slot_preferences", {}),
+        "interviewPlan": state.get("interview_plan"),
+        "briefReviewDone": state.get("brief_review_done", False),
+        "briefReviewerDone": state.get("brief_reviewer_done", False),
+        "currentInterviewMode": state.get("current_interview_mode"),
+        "traceLog": trace_log,
+        "isFinalConfirmDone": state.get("is_final_confirm_done", False),
+        "finalFilmingGuide": state.get("final_filming_guide"),
+        "finalScript": state.get("final_script"),
+        "finalOutputReview": state.get("final_output_review", {}),
+        "generationReviewScore": state.get("generation_review_score", {}),
+        "lastCheckpointStage": state.get("last_checkpoint_stage"),
+        "hasError": state.get("has_error", False),
+        "errorMessage": state.get("error_message"),
+    }
+
+
+def _build_control_runtime_payload(state: AgentState) -> dict[str, Any]:
+    run_metadata = _ensure_run_metadata(state)
+    return {
+        "run_id": run_metadata.get("run_id"),
+        "state_version": state.get("state_version"),
+        "workflow_version": state.get("workflow_version"),
+        "planning_mode": state.get("planning_mode"),
+        "lease_ttl_seconds": settings.control_lease_ttl_seconds,
+        "last_checkpoint_stage": state.get("last_checkpoint_stage"),
+        "summary": run_metadata.get("terminal_status", "workflow running"),
+    }
+
+
+def _publish_control_event(
+    state: AgentState,
+    *,
+    event_type: str,
+    extra_data: dict[str, Any] | None = None,
+) -> None:
+    run_metadata = _ensure_run_metadata(state)
+    run_id = run_metadata.get("run_id")
+    if not run_id:
+        return
+
+    try:
+        control_logger.push_event(
+            event_type=event_type,
+            job_id=state.get("job_id", "unknown"),
+            run_id=run_id,
+            command_version=_ensure_command_version(state),
+            extra_data=extra_data or {},
+        )
+    except Exception as exc:
+        logger.warning(
+            f"[{state.get('job_id', 'unknown')}] control event 발행을 건너뜁니다. "
+            f"event_type={event_type}, reason={exc}"
+        )
+
+
+def _publish_checkpoint(state: AgentState, stage_name: str) -> None:
+    state["last_checkpoint_stage"] = stage_name
+    run_metadata = _ensure_run_metadata(state)
+    run_metadata["updated_at"] = _utc_now_iso()
+    state["run_metadata"] = run_metadata
+    _publish_control_event(
+        state,
+        event_type="CHECKPOINT",
+        extra_data={
+            "state_version": state.get("state_version"),
+            "workflow_version": state.get("workflow_version"),
+            "planning_mode": state.get("planning_mode"),
+            "lease_ttl_seconds": settings.control_lease_ttl_seconds,
+            "last_checkpoint_stage": stage_name,
+            "payload_ref": "state_snapshot",
+            "summary": f"{stage_name} checkpoint",
+            "state_snapshot": _build_state_snapshot(state),
+        },
+    )
+
+
+def _publish_human_approval_required(
+    state: AgentState,
+    *,
+    approval_type: str | None = None,
+    reason: str | None = None,
+) -> None:
+    current_question = state.get("current_question")
+    if not current_question:
+        return
+
+    _publish_control_event(
+        state,
+        event_type="HUMAN_APPROVAL_REQUIRED",
+        extra_data={
+            "node_name": approval_type or _derive_human_approval_type(state),
+            "state_version": state.get("state_version"),
+            "workflow_version": state.get("workflow_version"),
+            "planning_mode": state.get("planning_mode"),
+            "lease_ttl_seconds": settings.control_lease_ttl_seconds,
+            "last_checkpoint_stage": state.get("last_checkpoint_stage"),
+            "payload_ref": "state_snapshot",
+            "summary": reason or str(current_question),
+            "state_snapshot": _build_state_snapshot(state),
+        },
+    )
+
+
+def _derive_human_approval_type(state: AgentState) -> str:
+    mode = str(state.get("current_interview_mode") or "").strip()
+    target_slots = list(state.get("current_target_slots", []) or [])
+    primary_slot = str(target_slots[0]).strip() if target_slots else ""
+
+    if mode == "claim_safety":
+        return "claim_safety_clarification"
+    if mode == "brief_review":
+        return "brief_review_confirmation"
+    if mode == "phase3_confirm":
+        return "final_confirmation"
+    if mode == "answer_confirm":
+        return f"answer_confirmation.{primary_slot}" if primary_slot else "answer_confirmation"
+    if mode in {"phase0_purpose", "phase1_product", "phase2_product_detail", "phase1_batch", "phase2_content"}:
+        return f"slot_collection.{primary_slot}" if primary_slot else "slot_collection"
+    return mode or "human_approval"
+
+
+def _append_node_report(
+    state: AgentState,
+    *,
+    node_name: str,
+    status: str,
+    route: str,
+    prompt_name: str | None,
+    latency_ms: int,
+    attempt: int = 1,
+    error_code: str | None = None,
+) -> None:
+    prompt_version = llm_client.resolve_prompt_version(prompt_name) if prompt_name else None
+    model_name = llm_client._resolve_model_name(route=route)  # noqa: SLF001 - internal routing helper intentionally reused
+    report = {
+        "run_id": _ensure_run_metadata(state).get("run_id"),
+        "command_version": _ensure_command_version(state),
+        "node_name": node_name,
+        "attempt": attempt,
+        "route": route,
+        "model_name": model_name,
+        "prompt_name": prompt_name,
+        "prompt_version": prompt_version,
+        "latency_ms": latency_ms,
+        "status": status,
+        "error_code": error_code,
+        "timestamp": _utc_now_iso(),
+    }
+    node_reports = list(state.get("node_reports", []) or [])
+    node_reports.append(report)
+    state["node_reports"] = node_reports
+    run_metadata = _ensure_run_metadata(state)
+    run_metadata["updated_at"] = _utc_now_iso()
+    state["run_metadata"] = run_metadata
+    event_type = "NODE_COMPLETED" if status == "completed" else "NODE_FAILED"
+    _publish_control_event(
+        state,
+        event_type=event_type,
+        extra_data={
+            "node_name": node_name,
+            "attempt": attempt,
+            "node_status": status,
+            "model_name": model_name,
+            "prompt_version": prompt_version,
+            "latency_ms": latency_ms,
+            "error_code": error_code,
+            "state_version": state.get("state_version"),
+            "workflow_version": state.get("workflow_version"),
+            "planning_mode": state.get("planning_mode"),
+            "lease_ttl_seconds": settings.control_lease_ttl_seconds,
+            "summary": f"{node_name} {status}",
+        },
+    )
+
+
+async def _execute_node_async(
+    state: AgentState,
+    node_name: str,
+    node_fn,
+    *,
+    route: str,
+    prompt_name: str | None,
+):
+    start = time.perf_counter()
+    model_name = llm_client._resolve_model_name(route=route)  # noqa: SLF001
+    set_runtime_status_context(
+        run_id=_ensure_run_metadata(state).get("run_id"),
+        command_version=_ensure_command_version(state),
+        node_name=node_name,
+        attempt=1,
+        prompt_bundle_version=state.get("prompt_bundle_version"),
+        model_route_version=state.get("model_route_version"),
+    )
+    with start_span(
+        f"agent.node.{node_name}",
+        attributes={
+            "agent.run_id": _ensure_run_metadata(state).get("run_id"),
+            "agent.job_id": state.get("job_id"),
+            "agent.node_name": node_name,
+            "agent.model_route": route,
+            "agent.model_name": model_name,
+            "agent.prompt_name": prompt_name,
+        },
+    ):
+        try:
+            _publish_control_event(
+                state,
+                event_type="NODE_STARTED",
+                extra_data={
+                    "node_name": node_name,
+                    "attempt": 1,
+                    "node_status": "started",
+                    "model_name": model_name,
+                    "prompt_version": llm_client.resolve_prompt_version(prompt_name) if prompt_name else None,
+                    "state_version": state.get("state_version"),
+                    "workflow_version": state.get("workflow_version"),
+                    "planning_mode": state.get("planning_mode"),
+                    "lease_ttl_seconds": settings.control_lease_ttl_seconds,
+                    "summary": f"{node_name} started",
+                },
+            )
+            result = await node_fn(state)
+            _append_node_report(
+                state,
+                node_name=node_name,
+                status="completed",
+                route=route,
+                prompt_name=prompt_name,
+                latency_ms=int((time.perf_counter() - start) * 1000),
+            )
+            return result
+        except Exception as exc:
+            _append_node_report(
+                state,
+                node_name=node_name,
+                status="failed",
+                route=route,
+                prompt_name=prompt_name,
+                latency_ms=int((time.perf_counter() - start) * 1000),
+                error_code=exc.__class__.__name__,
+            )
+            raise
+
+
+def _execute_node_sync(
+    state: AgentState,
+    node_name: str,
+    node_fn,
+    *,
+    route: str,
+    prompt_name: str | None,
+):
+    start = time.perf_counter()
+    model_name = llm_client._resolve_model_name(route=route)  # noqa: SLF001
+    set_runtime_status_context(
+        run_id=_ensure_run_metadata(state).get("run_id"),
+        command_version=_ensure_command_version(state),
+        node_name=node_name,
+        attempt=1,
+        prompt_bundle_version=state.get("prompt_bundle_version"),
+        model_route_version=state.get("model_route_version"),
+    )
+    with start_span(
+        f"agent.node.{node_name}",
+        attributes={
+            "agent.run_id": _ensure_run_metadata(state).get("run_id"),
+            "agent.job_id": state.get("job_id"),
+            "agent.node_name": node_name,
+            "agent.model_route": route,
+            "agent.model_name": model_name,
+            "agent.prompt_name": prompt_name,
+        },
+    ):
+        try:
+            _publish_control_event(
+                state,
+                event_type="NODE_STARTED",
+                extra_data={
+                    "node_name": node_name,
+                    "attempt": 1,
+                    "node_status": "started",
+                    "model_name": model_name,
+                    "prompt_version": llm_client.resolve_prompt_version(prompt_name) if prompt_name else None,
+                    "state_version": state.get("state_version"),
+                    "workflow_version": state.get("workflow_version"),
+                    "planning_mode": state.get("planning_mode"),
+                    "lease_ttl_seconds": settings.control_lease_ttl_seconds,
+                    "summary": f"{node_name} started",
+                },
+            )
+            result = node_fn(state)
+            _append_node_report(
+                state,
+                node_name=node_name,
+                status="completed",
+                route=route,
+                prompt_name=prompt_name,
+                latency_ms=int((time.perf_counter() - start) * 1000),
+            )
+            return result
+        except Exception as exc:
+            _append_node_report(
+                state,
+                node_name=node_name,
+                status="failed",
+                route=route,
+                prompt_name=prompt_name,
+                latency_ms=int((time.perf_counter() - start) * 1000),
+                error_code=exc.__class__.__name__,
+            )
+            raise
 
 
 def _apply_product_facts_to_state(state: AgentState) -> AgentState:
@@ -697,6 +1421,7 @@ async def _interpret_answer_with_llm(
                 existing_extracted_dump=json.dumps(existing_extracted or {}, ensure_ascii=False),
             ),
             schema=schema,
+            route="fast",
         )
         confidence = float(response.get("confidence", 0.0) or 0.0)
         extracted = {
@@ -739,6 +1464,7 @@ def _finalize_epic4_workflow(job_id: str, final_state: dict):
 
     if final_state.get("has_error"):
         error_msg = final_state.get("error_message", "알 수 없는 AI 생성 에러가 발생했습니다.")
+        _update_run_metadata(final_state, terminal_status="FAILED")
         logger.error(f"[{job_id}] ❌ [Workflow] 파이프라인 에러 감지. 작업을 FAILED 처리합니다: {error_msg}")
         _publish_failed_status(job_id, f"❌ AI 생성 중 오류 발생: {error_msg}")
         return
@@ -777,55 +1503,26 @@ def _finalize_epic4_workflow(job_id: str, final_state: dict):
             extra_data={
                 "guideUrl": guide_url,
                 "scriptUrl": script_url,
-                "state_snapshot": {
-                    "skeletonData": final_state.get("skeleton_data", {}),
-                    "productInfo": final_state.get("product_info", {}),
-                    "chatHistory": final_state.get("chat_history", []),
-                    "missingGaps": final_state.get("missing_gaps", []),
-                    "videoType": final_state.get("video_type"),
-                    "videoAnalysisSummary": final_state.get("video_analysis_summary"),
-                    "analysisEvidenceSummary": final_state.get("analysis_evidence_summary"),
-                    "benchmarkDna": final_state.get("benchmark_dna", {}),
-                    "candidateAngles": final_state.get("candidate_angles", []),
-                    "creativeBrief": final_state.get("creative_brief", {}),
-                    "creativeBriefReview": final_state.get("creative_brief_review", {}),
-                    "productFacts": final_state.get("product_facts", {}),
-                    "sessionMemory": final_state.get("session_memory", {}),
-                    "longTermMemory": final_state.get("long_term_memory", {}),
-                    "brandPersona": final_state.get("brand_persona", {}),
-                    "planningMode": final_state.get("planning_mode"),
-                    "claimSafetyReport": final_state.get("claim_safety_report", {}),
-                    "personIdentityHint": final_state.get("person_identity_hint", {}),
-                    "shotStrategy": final_state.get("shot_strategy", {}),
-                    "decisionCards": final_state.get("decision_cards", []),
-                    "openDecisions": final_state.get("open_decisions", []),
-                    "isFinalConfirmDone": final_state.get("is_final_confirm_done", False),
-                    "briefReviewDone": final_state.get("brief_review_done", False),
-                    "briefReviewerDone": final_state.get("brief_reviewer_done", False),
-                    "pendingConfirmation": final_state.get("pending_confirmation", {}),
-                    "requiredSlots": final_state.get("required_slots", []),
-                    "filledSlots": final_state.get("filled_slots", {}),
-                    "slotPreferences": final_state.get("slot_preferences", {}),
-                    "interviewPlan": final_state.get("interview_plan"),
-                    "traceLog": list(final_state.get("trace_log", []))
-                    + [
+                "summary": "workflow completed",
+                "state_snapshot": _build_state_snapshot(
+                    {
+                        **final_state,
+                        "final_filming_guide": filming_guide_json,
+                        "final_script": script_markdown,
+                    },
+                    extra_trace_entries=[
                         create_trace_entry(
                             "FINAL_ARTIFACTS",
                             guide_url=guide_url,
                             script_url=script_url,
                         )
                     ],
-                    "guideUrl": guide_url,
-                    "scriptUrl": script_url,
-                    "finalFilmingGuide": filming_guide_json,
-                    "finalScript": script_markdown,
-                    "finalOutputReview": final_state.get("final_output_review"),
-                    "generationReviewScore": final_state.get("generation_review_score", {}),
-                },
+                ),
             }
         )
         logger.info(f"[{job_id}] ✅ 백엔드 최종 완료 콜백(RabbitMQ) 갱신 발송 성공!")
     except Exception as e:
+        _update_run_metadata(final_state, terminal_status="FAILED")
         logger.error(f"[{job_id}] 최종 결과물 업로드/검증 또는 완료 콜백 발송 실패: {e}")
         _publish_failed_status(job_id, f"❌ 최종 결과물 업로드 또는 검증에 실패했습니다: {e}")
 
@@ -833,7 +1530,7 @@ def _finalize_epic4_workflow(job_id: str, final_state: dict):
 def _publish_failed_status(job_id: str, error_message: str) -> None:
     try:
         from src.utils.status_logger import status_logger
-        status_logger.push_log(job_id, "FAILED", error_message, extra_data={"state_snapshot": {}})
+        status_logger.push_log(job_id, "FAILED", error_message, extra_data={"summary": "workflow failed", "state_snapshot": {}})
     except Exception as publish_error:
         logger.error(f"[{job_id}] FAILED 상태 발행조차 실패했습니다: {publish_error}")
         raise

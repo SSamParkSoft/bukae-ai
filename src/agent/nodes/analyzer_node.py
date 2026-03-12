@@ -11,6 +11,7 @@ import json
 import numpy as np
 from src.utils.status_logger import logger
 from src.agent.graph_state import AgentState
+from src.agent.sanitized_context import build_fact_record_context
 from src.agent.interview_slots import (
     build_decision_cards,
     build_creative_brief,
@@ -72,9 +73,9 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
         f"(person_ratio={person_ratio:.3f}, evidence={face_presence_evidence})"
     )
 
-    skeleton_dump = json.dumps(skeleton_for_llm, ensure_ascii=False, indent=2, cls=NumpyEncoder)
-    product_dump = json.dumps(state.get("product_info", {}), ensure_ascii=False, indent=2, cls=NumpyEncoder)
-    chat_dump = json.dumps(state.get("chat_history", []), ensure_ascii=False, indent=2, cls=NumpyEncoder)
+    skeleton_dump = json.dumps(build_fact_record_context("benchmark_skeleton", skeleton_for_llm), ensure_ascii=False, indent=2, cls=NumpyEncoder)
+    product_dump = json.dumps(build_fact_record_context("product_info", state.get("product_info", {})), ensure_ascii=False, indent=2, cls=NumpyEncoder)
+    chat_dump = json.dumps(build_fact_record_context("chat_history", state.get("chat_history", [])), ensure_ascii=False, indent=2, cls=NumpyEncoder)
     filled_slots = dict(state.get("filled_slots", {}))
     slot_preferences = dict(state.get("slot_preferences", {}))
     
@@ -160,7 +161,8 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
         response_data = await llm_client.generate_json_structured_async(
             system_instruction=system_instruction,
             prompt=prompt,
-            schema=schema
+            schema=schema,
+            route="quality",
         )
         
         gaps = _normalize_missing_gaps(response_data.get("missing_gaps", []))
@@ -256,10 +258,17 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
                         "benchmarkDna": benchmark_dna,
                         "candidateAngles": candidate_angles,
                         "creativeBrief": creative_brief,
+                        "runMetadata": state.get("run_metadata", {}),
+                        "factGraph": state.get("fact_graph", {}),
+                        "nodeReports": state.get("node_reports", []),
+                        "reviewReports": state.get("review_reports", []),
                         "productFacts": state.get("product_facts", {}),
                         "sessionMemory": state.get("session_memory", {}),
                         "longTermMemory": state.get("long_term_memory", {}),
                         "brandPersona": state.get("brand_persona", {}),
+                        "planningMode": state.get("planning_mode"),
+                        "promptBundleVersion": state.get("prompt_bundle_version"),
+                        "modelRouteVersion": state.get("model_route_version"),
                         "decisionCards": decision_cards,
                         "openDecisions": open_decisions,
                         "interviewPlan": interview_strategy,

@@ -3,15 +3,17 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from src.agent import workflow
 
+TEST_JOB_ID = "550e8400-e29b-41d4-a716-446655440000"
+
 
 class WorkflowTest(unittest.TestCase):
     def test_hydrate_state_requires_snapshot(self):
         with self.assertRaises(ValueError):
-            workflow._hydrate_state("job-123", None)
+            workflow._hydrate_state(TEST_JOB_ID, None)
 
     def test_hydrate_state_builds_agent_state_from_snapshot(self):
         state = workflow._hydrate_state(
-            "job-123",
+            TEST_JOB_ID,
             {
                 "skeletonData": {"total_cuts": 12},
                 "productInfo": {"client_request": "상품 설명"},
@@ -23,7 +25,7 @@ class WorkflowTest(unittest.TestCase):
             },
         )
 
-        self.assertEqual(state["job_id"], "job-123")
+        self.assertEqual(state["job_id"], TEST_JOB_ID)
         self.assertIsNone(state["state_version"])
         self.assertEqual(state["skeleton_data"]["total_cuts"], 12)
         self.assertEqual(state["product_info"]["client_request"], "상품 설명")
@@ -46,7 +48,7 @@ class WorkflowTest(unittest.TestCase):
 
     def test_hydrate_state_reads_product_facts(self):
         state = workflow._hydrate_state(
-            "job-123",
+            TEST_JOB_ID,
             {
                 "skeletonData": {},
                 "productInfo": {},
@@ -119,7 +121,7 @@ class WorkflowTest(unittest.TestCase):
 
     def test_load_long_term_memory_from_product_info(self):
         state = workflow._build_initial_state(
-            "job-123",
+            TEST_JOB_ID,
             {},
             {"brandProfile": {"brand_name": "CleanBot", "preferred_tone": "실용적"}},
         )
@@ -129,7 +131,7 @@ class WorkflowTest(unittest.TestCase):
 
     def test_hydrate_state_prefers_explicit_runtime_versions(self):
         state = workflow._hydrate_state(
-            "job-123",
+            TEST_JOB_ID,
             {
                 "skeletonData": {"total_cuts": 12},
                 "productInfo": {"client_request": "상품 설명"},
@@ -144,7 +146,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(state["workflow_version"], "v2")
 
     def test_merge_state_merges_filled_slots_and_trace_log(self):
-        state = workflow._build_initial_state("job-123", {}, {})
+        state = workflow._build_initial_state(TEST_JOB_ID, {}, {})
         merged = workflow._merge_state(
             state,
             {
@@ -166,7 +168,7 @@ class WorkflowTest(unittest.TestCase):
 
     def test_hydrate_state_reads_analysis_evidence_summary(self):
         state = workflow._hydrate_state(
-            "job-123",
+            TEST_JOB_ID,
             {
                 "skeletonData": {},
                 "productInfo": {},
@@ -177,7 +179,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(state["analysis_evidence_summary"]["headline"], "요약")
 
     def test_execute_workflow_stops_after_interviewer_when_gap_exists(self):
-        initial_state = workflow._build_initial_state("job-123", {"total_cuts": 1}, {"client_request": "상품"})
+        initial_state = workflow._build_initial_state(TEST_JOB_ID, {"total_cuts": 1}, {"client_request": "상품"})
 
         with patch(
             "src.agent.workflow._get_node_functions",
@@ -206,7 +208,7 @@ class WorkflowTest(unittest.TestCase):
         generator_mock.assert_not_called()
 
     def test_execute_workflow_runs_generator_when_no_gap_exists(self):
-        initial_state = workflow._build_initial_state("job-123", {"total_cuts": 1}, {"client_request": "상품"})
+        initial_state = workflow._build_initial_state(TEST_JOB_ID, {"total_cuts": 1}, {"client_request": "상품"})
 
         with patch(
             "src.agent.workflow._get_node_functions",
@@ -229,7 +231,7 @@ class WorkflowTest(unittest.TestCase):
         finalize_mock.assert_called_once()
 
     def test_execute_workflow_uses_delta_planner_on_resume_turn(self):
-        state = workflow._build_initial_state("job-123", {"total_cuts": 1}, {"client_request": "상품"})
+        state = workflow._build_initial_state(TEST_JOB_ID, {"total_cuts": 1}, {"client_request": "상품"})
         state["chat_history"] = [{"role": "assistant", "content": "질문"}]
 
         with patch(
@@ -258,6 +260,100 @@ class WorkflowTest(unittest.TestCase):
         generator_mock.assert_not_called()
         self.assertEqual(result["current_question"], "질문")
 
+    def test_execute_workflow_publishes_human_approval_when_interviewer_requests_input(self):
+        initial_state = workflow._build_initial_state(TEST_JOB_ID, {"total_cuts": 1}, {"client_request": "상품"})
+
+        with patch(
+            "src.agent.workflow._get_node_functions",
+            return_value=(
+                AsyncMock(return_value={"missing_gaps": ["타겟 고객"]}),
+                Mock(return_value={"missing_gaps": ["타겟 고객"], "video_type": "상품홍보"}),
+                Mock(return_value={"claim_safety_report": {"status": "ok"}}),
+                Mock(return_value={"person_identity_hint": {"status": "none"}}),
+                AsyncMock(return_value={
+                    "current_question": "질문",
+                    "current_interview_mode": "claim_safety",
+                }),
+                AsyncMock(),
+                AsyncMock(),
+                AsyncMock(),
+            ),
+        ), patch("src.agent.workflow._publish_human_approval_required") as approval_mock:
+            workflow.asyncio.run(workflow._execute_workflow(initial_state))
+
+        approval_mock.assert_called_once()
+        published_state = approval_mock.call_args.args[0]
+        self.assertEqual(published_state["current_question"], "질문")
+        self.assertEqual(approval_mock.call_args.kwargs["reason"], "질문")
+        self.assertNotIn("approval_type", approval_mock.call_args.kwargs)
+
+    def test_resume_confirmation_publishes_human_approval_required(self):
+        state_snapshot = {
+            "skeletonData": {"total_cuts": 1},
+            "productInfo": {"client_request": "상품"},
+            "currentQuestion": "얼굴을 보여줄지 알려주세요",
+            "currentQuestionId": "q-face",
+            "currentTargetSlots": ["face_plan"],
+            "chatHistory": [{"role": "assistant", "content": "얼굴을 보여줄지 알려주세요"}],
+            "requiredSlots": ["face_plan"],
+            "openDecisions": [{"slot": "face_plan", "reason": "얼굴 노출 방식이 필요합니다.", "priority": 10}],
+        }
+
+        with patch("src.agent.workflow._execute_workflow", new=AsyncMock()) as execute_mock, \
+                patch("src.utils.status_logger.status_logger.push_log"), \
+                patch("src.agent.workflow._publish_human_approval_required") as approval_mock:
+            workflow.asyncio.run(
+                workflow._resume_agent_workflow_async(
+                    TEST_JOB_ID,
+                    "응 그럴거야",
+                    state_snapshot,
+                    None,
+                    None,
+                )
+            )
+
+        execute_mock.assert_not_called()
+        approval_mock.assert_called_once()
+        self.assertEqual(approval_mock.call_args.kwargs["reason"], "answer confirmation requested")
+        self.assertNotIn("approval_type", approval_mock.call_args.kwargs)
+
+    def test_derive_human_approval_type_maps_interview_modes(self):
+        self.assertEqual(
+            workflow._derive_human_approval_type({
+                "current_interview_mode": "claim_safety",
+                "current_target_slots": [],
+            }),
+            "claim_safety_clarification",
+        )
+        self.assertEqual(
+            workflow._derive_human_approval_type({
+                "current_interview_mode": "brief_review",
+                "current_target_slots": [],
+            }),
+            "brief_review_confirmation",
+        )
+        self.assertEqual(
+            workflow._derive_human_approval_type({
+                "current_interview_mode": "phase3_confirm",
+                "current_target_slots": [],
+            }),
+            "final_confirmation",
+        )
+        self.assertEqual(
+            workflow._derive_human_approval_type({
+                "current_interview_mode": "phase1_product",
+                "current_target_slots": ["product_name"],
+            }),
+            "slot_collection.product_name",
+        )
+        self.assertEqual(
+            workflow._derive_human_approval_type({
+                "current_interview_mode": "answer_confirm",
+                "current_target_slots": ["face_plan"],
+            }),
+            "answer_confirmation.face_plan",
+        )
+
     def test_resume_marks_final_confirm_done_when_user_says_no_more_input(self):
         state_snapshot = {
             "skeletonData": {"total_cuts": 1},
@@ -277,7 +373,7 @@ class WorkflowTest(unittest.TestCase):
         with patch("src.agent.workflow._execute_workflow", new=execute_workflow_stub):
             workflow.asyncio.run(
                 workflow._resume_agent_workflow_async(
-                    "job-123",
+                    TEST_JOB_ID,
                     "없어요. 이대로 충분해요",
                     state_snapshot,
                     4,
@@ -308,7 +404,7 @@ class WorkflowTest(unittest.TestCase):
         with patch("src.agent.workflow._execute_workflow", new=execute_workflow_stub):
             workflow.asyncio.run(
                 workflow._resume_agent_workflow_async(
-                    "job-123",
+                    TEST_JOB_ID,
                     "무선 청소기",
                     state_snapshot,
                     None,
@@ -341,7 +437,7 @@ class WorkflowTest(unittest.TestCase):
         with patch("src.agent.workflow._execute_workflow", new=execute_workflow_stub):
             workflow.asyncio.run(
                 workflow._resume_agent_workflow_async(
-                    "job-123",
+                    TEST_JOB_ID,
                     "한 번 돌리고 나면 손이 더 많이 가",
                     state_snapshot,
                     None,
@@ -366,7 +462,7 @@ class WorkflowTest(unittest.TestCase):
         with patch("src.agent.workflow._execute_workflow", new=AsyncMock()) as execute_mock, patch("src.utils.status_logger.status_logger.push_log"):
             workflow.asyncio.run(
                 workflow._resume_agent_workflow_async(
-                    "job-123",
+                    TEST_JOB_ID,
                     "응 그럴거야",
                     state_snapshot,
                     None,
@@ -408,7 +504,7 @@ class WorkflowTest(unittest.TestCase):
         with patch("src.agent.workflow._execute_workflow", new=execute_workflow_stub):
             workflow.asyncio.run(
                 workflow._resume_agent_workflow_async(
-                    "job-123",
+                    TEST_JOB_ID,
                     "네",
                     state_snapshot,
                     None,
@@ -439,7 +535,7 @@ class WorkflowTest(unittest.TestCase):
         with patch("src.agent.workflow._execute_workflow", new=execute_workflow_stub):
             workflow.asyncio.run(
                 workflow._resume_agent_workflow_async(
-                    "job-123",
+                    TEST_JOB_ID,
                     "얼굴 나올거고 tts사용하고 한 30초로 할거고 타겟 시청자는 너가 선별해줘",
                     state_snapshot,
                     4,
@@ -474,7 +570,7 @@ class WorkflowTest(unittest.TestCase):
         with patch("src.agent.workflow._execute_workflow", new=execute_workflow_stub):
             workflow.asyncio.run(
                 workflow._resume_agent_workflow_async(
-                    "job-123",
+                    TEST_JOB_ID,
                     "좋아요, 이대로 진행해줘",
                     state_snapshot,
                     4,
@@ -509,7 +605,7 @@ class WorkflowTest(unittest.TestCase):
         with patch("src.agent.workflow._execute_workflow", new=execute_workflow_stub):
             workflow.asyncio.run(
                 workflow._resume_agent_workflow_async(
-                    "job-123",
+                    TEST_JOB_ID,
                     "콘셉트로 넣은 표현이야",
                     state_snapshot,
                     4,

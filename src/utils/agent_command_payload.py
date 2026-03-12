@@ -14,6 +14,7 @@ class AgentSourceCommandPayload(BaseModel):
     job_id: str
     user_id: str
     state_version: int = Field(ge=0)
+    command_version: int = Field(default=0, ge=0)
     workflow_version: str = Field(default=DEFAULT_WORKFLOW_VERSION, min_length=1)
     video_url: str = Field(min_length=1)
     product_info_url: str | None = None
@@ -40,15 +41,26 @@ class AgentInterviewCommandPayload(BaseModel):
     message_id: str = Field(min_length=1)
     job_id: str
     state_version: int = Field(ge=0)
+    command_version: int = Field(default=0, ge=0)
     workflow_version: str = Field(default=DEFAULT_WORKFLOW_VERSION, min_length=1)
-    answer: str = Field(min_length=1)
+    trigger_type: str = Field(default="user_answer", min_length=1)
+    answer: str | None = None
     state_snapshot: dict[str, Any]
 
-    @field_validator("message_id", "answer")
+    @field_validator("message_id")
     @classmethod
     def validate_not_blank(cls, value: str) -> str:
         if not value.strip():
             raise ValueError("value must not be blank")
+        return value
+
+    @field_validator("answer")
+    @classmethod
+    def validate_answer(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        if not value.strip():
+            raise ValueError("answer must not be blank")
         return value
 
     @field_validator("job_id")
@@ -63,6 +75,7 @@ class AgentAnalysisCommandPayload(BaseModel):
     message_id: str = Field(min_length=1)
     job_id: str
     state_version: int = Field(ge=0)
+    command_version: int = Field(default=0, ge=0)
     workflow_version: str = Field(default=DEFAULT_WORKFLOW_VERSION, min_length=1)
     local_video_path: str = Field(min_length=1)
     source_video_url: str = Field(min_length=1)

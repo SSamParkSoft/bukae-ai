@@ -29,12 +29,11 @@ TERMINAL_STAGES = {"COMPLETED", "FAILED"}
 _runtime_status_context: ContextVar[dict] = ContextVar("agent_runtime_status_context", default={})
 
 
-def set_runtime_status_context(*, state_version: int | None = None, workflow_version: str | None = None):
-    context = {}
-    if state_version is not None:
-        context["state_version"] = state_version
-    if workflow_version:
-        context["workflow_version"] = workflow_version
+def set_runtime_status_context(**context_fields):
+    context = dict(_runtime_status_context.get())
+    for key, value in context_fields.items():
+        if value is not None:
+            context[key] = value
     _runtime_status_context.set(context)
 
 

@@ -82,6 +82,7 @@ def analyze_text_layout(video_path: str, sample_fps: float = 1.0) -> Dict[str, A
     # 영역별 나타난 문자 바운딩 박스 개수 누적
     top_hit, mid_hit, bottom_hit = 0, 0, 0
     detected_texts: List[str] = []
+    text_events: List[Dict[str, Any]] = []
     seen_texts = set()
 
     try:
@@ -96,6 +97,8 @@ def analyze_text_layout(video_path: str, sample_fps: float = 1.0) -> Dict[str, A
                 # detail=1 -> 바운딩 박스(bbox), 텍스트(text), 확신도(confidence) 튜플 리스트 반환
                 results = reader.readtext(frame, detail=1)
                 
+                timestamp_sec = round(frame_count / fps, 3)
+
                 for res in results:
                     bbox, text, conf = res
                     # bbox: [[왼상x, 왼상y], [우상x, 우상y], [우하x, 우하y], [왼하x, 왼하y]]
@@ -116,10 +119,20 @@ def analyze_text_layout(video_path: str, sample_fps: float = 1.0) -> Dict[str, A
                     # 3분할 판정 및 히트 카운트
                     if center_y < one_third_y:
                         top_hit += 1
+                        zone = "top"
                     elif center_y < two_thirds_y:
                         mid_hit += 1
+                        zone = "mid"
                     else:
                         bottom_hit += 1
+                        zone = "bottom"
+
+                    if normalized_text:
+                        text_events.append({
+                            "time_sec": timestamp_sec,
+                            "text": normalized_text,
+                            "zone": zone,
+                        })
                         
             frame_count += 1
             
@@ -141,6 +154,7 @@ def analyze_text_layout(video_path: str, sample_fps: float = 1.0) -> Dict[str, A
             "total_detected_texts": 0,
             "detected_texts": [],
             "unique_detected_text_count": 0,
+            "text_events": [],
         }
         
     top_ratio = round(top_hit / total_hits, 4)
@@ -158,4 +172,5 @@ def analyze_text_layout(video_path: str, sample_fps: float = 1.0) -> Dict[str, A
         "total_detected_texts": total_hits,
         "detected_texts": detected_texts[:30],
         "unique_detected_text_count": len(detected_texts),
+        "text_events": text_events[:120],
     }

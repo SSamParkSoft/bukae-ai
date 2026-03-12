@@ -19,16 +19,24 @@ class Settings(BaseSettings):
     rabbitmq_agent_status_queue: str = "agent.status.queue"
     rabbitmq_agent_status_routing_key: str = "agent.status.update"
     rabbitmq_agent_interview_queue: str = "agent.interview.queue"
+    rabbitmq_agent_control_queue: str = "agent.control.queue"
+    rabbitmq_agent_control_routing_key: str = "agent.control.update"
 
     # Supabase (Storage)
     supabase_url: str = ""
     supabase_key: str = ""
     supabase_bucket_name: str = "bukae-agent-sources"
+    redis_url: str = ""
 
     # System
     log_level: str = "INFO"
     temp_dir: str = "temp"
     api_server_base_url: str = "http://localhost:8080"
+    prompt_bundle_version: str = "2026.03.enterprise.v1"
+    model_route_version: str = "2026.03.enterprise.v1"
+    workflow_lock_ttl_seconds: int = 900
+    control_heartbeat_interval_seconds: int = 15
+    control_lease_ttl_seconds: int = 60
     analysis_parallel_enabled: bool = True
     analysis_actor_pool_enabled: bool = True
     analysis_actor_warmup_enabled: bool = True
@@ -45,8 +53,21 @@ class Settings(BaseSettings):
     tiktok_cookies_file: str = ""
 
     # Gemini API
+    vertex_ai_enabled: bool = False
+    google_cloud_project: str = ""
+    google_cloud_location: str = "global"
     gemini_api_key: str = ""
     gemini_model_name: str = "gemini-3.1-flash-lite-preview"
+    gemini_fast_model_name: str = "gemini-3.1-flash-lite-preview"
+    gemini_quality_model_name: str = "gemini-2.5-flash"
+    gemini_review_model_name: str = "gemini-2.5-pro"
+    model_armor_enabled: bool = False
+    generator_corrective_rewrite_max: int = 1
+    reviewer_repair_loop_max: int = 2
+
+    # Observability
+    otel_service_name: str = "bukae-ai-agent"
+    otel_exporter_otlp_endpoint: str = ""
 
     # Analysis quality tuning
     scene_detection_threshold: float = 27.0

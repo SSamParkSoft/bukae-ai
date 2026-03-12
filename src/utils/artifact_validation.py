@@ -36,6 +36,7 @@ def build_generation_strategy_context(
     creative_brief: dict | None = None,
     creative_brief_review: dict | None = None,
     benchmark_dna: dict | None = None,
+    benchmark_breakdown: dict | None = None,
     candidate_angles: list[str] | None = None,
     product_facts: dict | None = None,
     claim_safety_report: dict | None = None,
@@ -51,6 +52,7 @@ def build_generation_strategy_context(
     creative_brief = creative_brief or {}
     creative_brief_review = creative_brief_review or {}
     benchmark_dna = benchmark_dna or {}
+    benchmark_breakdown = benchmark_breakdown or {}
     candidate_angles = candidate_angles or []
     product_facts = product_facts or {}
     claim_safety_report = claim_safety_report or {}
@@ -86,6 +88,11 @@ def build_generation_strategy_context(
         "creative_brief": creative_brief,
         "creative_brief_review": creative_brief_review,
         "benchmark_dna": benchmark_dna,
+        "benchmark_breakdown": benchmark_breakdown,
+        "benchmark_scene_focus": {
+            "overview": benchmark_breakdown.get("overview", {}),
+            "scenes": (benchmark_breakdown.get("scenes", []) or [])[:5],
+        },
         "candidate_angles": candidate_angles,
         "product_facts": product_facts,
         "product_fact_focus": {

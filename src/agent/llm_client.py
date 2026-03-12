@@ -1,23 +1,19 @@
 """
 Epic 4: Gemini API LLM Wrapper
 ==============================
-Google Gemini API 래퍼 클래스입니다.
-
-[설계 의도]
-- `google-genai` 최신 공식 SDK 활용 반영 (AsyncClient 지원)
-- 프롬프트 템플릿 로딩, JSON Structured Output 강제 기능 통합
-- 초기 PoC 한정으로 로컬 LLM을 대체하여 안정적인 추론 컨텍스트 제공
+운영 환경에서는 노드 역할별 모델 라우팅과 Vertex AI 모드를 지원합니다.
 """
 import os
 import json
 import yaml
 import asyncio
-from typing import Dict, Any, Optional
+from typing import Any, Dict, Optional, Literal
 
 # 최신 google-genai (>=1.0) SDK
 from google import genai
 from google.genai import types
 
+from src.agent.model_armor import protect_prompt
 from src.utils.settings import settings
 from src.utils.status_logger import logger
 
@@ -35,6 +31,12 @@ class GeminiClient:
         self._prompt_cache = {}
 
     def _create_client(self):
+        if settings.vertex_ai_enabled:
+            return genai.Client(
+                vertexai=True,
+                project=settings.google_cloud_project,
+                location=settings.google_cloud_location,
+            )
         return genai.Client(api_key=self.api_key)
 
     def _close_client(self, client) -> None:
@@ -43,11 +45,27 @@ class GeminiClient:
         except Exception as close_error:
             logger.warning(f"[GeminiClient] client 종료 중 경고: {close_error}")
 
-    def _generate_content_sync(self, *, contents, config):
+    def _resolve_model_name(
+        self,
+        *,
+        route: Literal["fast", "quality", "review"] | None = None,
+        model_name: str | None = None,
+    ) -> str:
+        if model_name:
+            return model_name
+        if route == "fast":
+            return settings.gemini_fast_model_name
+        if route == "review":
+            return settings.gemini_review_model_name
+        if route == "quality":
+            return settings.gemini_quality_model_name
+        return self.model_name
+
+    def _generate_content_sync(self, *, contents, config, model_name: str):
         client = self._create_client()
         try:
             return client.models.generate_content(
-                model=self.model_name,
+                model=model_name,
                 contents=contents,
                 config=config,
             )
@@ -68,19 +86,46 @@ class GeminiClient:
         
         try:
             with open(yaml_path, "r", encoding="utf-8") as f:
-                prompt_data = yaml.safe_load(f)
+                prompt_data = yaml.safe_load(f) or {}
+                prompt_data.setdefault("prompt_version", f"{settings.prompt_bundle_version}:{prompt_name}")
+                prompt_data.setdefault("system_instruction", "")
+                prompt_data.setdefault("prompt_template", "")
                 self._prompt_cache[prompt_name] = prompt_data
                 return prompt_data
         except FileNotFoundError:
             logger.error(f"[GeminiClient] 프롬프트 파일을 찾을 수 없습니다: {yaml_path}")
-            return {"system_instruction": "", "prompt_template": ""}
+            return {
+                "system_instruction": "",
+                "prompt_template": "",
+                "prompt_version": f"{settings.prompt_bundle_version}:{prompt_name}",
+            }
         except Exception as e:
             logger.error(f"[GeminiClient] 프롬프트 파싱 중 오류 발생: {e}")
-            return {"system_instruction": "", "prompt_template": ""}
+            return {
+                "system_instruction": "",
+                "prompt_template": "",
+                "prompt_version": f"{settings.prompt_bundle_version}:{prompt_name}",
+            }
 
-    async def generate_text_async(self, system_instruction: str, prompt: str) -> str:
+    def resolve_prompt_version(self, prompt_name: str) -> str:
+        return str(self.load_prompt(prompt_name).get("prompt_version") or f"{settings.prompt_bundle_version}:{prompt_name}")
+
+    async def generate_text_async(
+        self,
+        system_instruction: str,
+        prompt: str,
+        *,
+        route: Literal["fast", "quality", "review"] | None = None,
+        model_name: str | None = None,
+    ) -> str:
         """가장 기본적인 텍스트(Markdown) 기반의 응답 생성 (비동기)"""
-        logger.info(f"[GeminiClient] {self.model_name} 추론 시작 (일반 텍스트 모드 Async)")
+        resolved_model_name = self._resolve_model_name(route=route, model_name=model_name)
+        logger.info(f"[GeminiClient] {resolved_model_name} 추론 시작 (일반 텍스트 모드 Async)")
+        system_instruction, prompt = protect_prompt(
+            system_instruction=system_instruction,
+            prompt=prompt,
+            metadata={"route": route or "default", "model_name": resolved_model_name},
+        )
         
         config = types.GenerateContentConfig(
             system_instruction=system_instruction,
@@ -91,17 +136,32 @@ class GeminiClient:
             self._generate_content_sync,
             contents=prompt,
             config=config,
+            model_name=resolved_model_name,
         )
         return response.text
 
-    async def generate_json_structured_async(self, system_instruction: str, prompt: str, schema: Dict[str, Any]) -> Dict[str, Any]:
+    async def generate_json_structured_async(
+        self,
+        system_instruction: str,
+        prompt: str,
+        schema: Dict[str, Any],
+        *,
+        route: Literal["fast", "quality", "review"] | None = None,
+        model_name: str | None = None,
+    ) -> Dict[str, Any]:
         """
         API 자체 레벨에서 반환 포맷을 강제하는 JSON Structured Output 기능. (비동기)
         응답 파싱 과정에서의 예외(JSONDecodeError)를 원천봉쇄합니다.
         
         :param schema: pydantic 모델을 활용할 수도 있으나, 여기서는 순수 Json Schema 명세 기반(오버헤드 감소)
         """
-        logger.info(f"[GeminiClient] {self.model_name} 추론 시작 (Structured JSON 모드 Async)")
+        resolved_model_name = self._resolve_model_name(route=route, model_name=model_name)
+        logger.info(f"[GeminiClient] {resolved_model_name} 추론 시작 (Structured JSON 모드 Async)")
+        system_instruction, prompt = protect_prompt(
+            system_instruction=system_instruction,
+            prompt=prompt,
+            metadata={"route": route or "default", "model_name": resolved_model_name},
+        )
         
         config = types.GenerateContentConfig(
             system_instruction=system_instruction,
@@ -116,6 +176,7 @@ class GeminiClient:
                 self._generate_content_sync,
                 contents=prompt,
                 config=config,
+                model_name=resolved_model_name,
             )
             # JSON 텍스트 파싱하여 dict 반환
             return json.loads(response.text)
@@ -132,6 +193,9 @@ class GeminiClient:
         frame_bytes_list: list,
         transcript_preview: str,
         clip_context: str = "",
+        *,
+        route: Literal["fast", "quality", "review"] | None = "quality",
+        model_name: str | None = None,
     ) -> dict:
         """
         영상 대표 프레임(이미지 bytes 리스트)과 STT 대사를 멀티모달로 전달하여
@@ -142,8 +206,9 @@ class GeminiClient:
         :param clip_context: CLIP 분류 결과 텍스트 (컨텍스트 보강용, 없어도 무관)
         :return: 영상 심층 분석 결과 딕셔너리
         """
+        resolved_model_name = self._resolve_model_name(route=route, model_name=model_name)
         logger.info(
-            f"[GeminiClient] {self.model_name} Vision 멀티모달 분석 시작 "
+            f"[GeminiClient] {resolved_model_name} Vision 멀티모달 분석 시작 "
             f"(프레임 수: {len(frame_bytes_list)}장)"
         )
 
@@ -252,6 +317,7 @@ class GeminiClient:
                 self._generate_content_sync,
                 contents=contents,
                 config=config,
+                model_name=resolved_model_name,
             )
             result = json.loads(response.text)
             logger.info(
@@ -267,7 +333,13 @@ class GeminiClient:
             logger.error(f"[GeminiClient] Vision API 오류: {e}")
             raise e
 
-    async def generate_grounded_content_async(self, prompt: str) -> str:
+    async def generate_grounded_content_async(
+        self,
+        prompt: str,
+        *,
+        route: Literal["fast", "quality", "review"] | None = "quality",
+        model_name: str | None = None,
+    ) -> str:
         """
         Google Search Grounding이 활성화된 텍스트 생성 메서드.
         실시간 Google 검색 결과를 참조하여 트렌드 정보를 포함한 응답을 생성합니다.
@@ -275,7 +347,8 @@ class GeminiClient:
         :param prompt: 검색 기반으로 답변을 구성할 프롬프트
         :return: Grounding 검색 결과가 반영된 마크다운 텍스트
         """
-        logger.info(f"[GeminiClient] {self.model_name} Google Grounding 검색 시작...")
+        resolved_model_name = self._resolve_model_name(route=route, model_name=model_name)
+        logger.info(f"[GeminiClient] {resolved_model_name} Google Grounding 검색 시작...")
 
         config = types.GenerateContentConfig(
             tools=[types.Tool(google_search=types.GoogleSearch())],
@@ -287,6 +360,7 @@ class GeminiClient:
                 self._generate_content_sync,
                 contents=prompt,
                 config=config,
+                model_name=resolved_model_name,
             )
             result_text = response.text
             logger.info(

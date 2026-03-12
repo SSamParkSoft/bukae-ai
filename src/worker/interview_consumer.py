@@ -22,10 +22,12 @@ from src.utils.status_logger import (
 
 def process_user_answer(
     job_id: str,
-    user_answer: str,
+    user_answer: str | None,
     state_snapshot: dict | None = None,
     state_version: int | None = None,
+    command_version: int | None = None,
     workflow_version: str | None = None,
+    trigger_type: str = "user_answer",
     *,
     status_logger_obj=status_logger,
     resume_agent_workflow_fn=None,
@@ -38,14 +40,32 @@ def process_user_answer(
     이 모듈은 LangGraph의 `workflow.py`가 완성된 이후 구현됩니다.
     여기서는 해당 진입 함수(`resume_graph`)를 import 하여 호출하는 껍데기만 마련해둡니다.
     """
-    logger.info(f"[{job_id}] 📨 [InterviewConsumer] 유저 답변 수신: {user_answer}")
-    set_runtime_status_context(state_version=state_version, workflow_version=workflow_version)
+    if trigger_type == "user_answer":
+        logger.info(f"[{job_id}] 📨 [InterviewConsumer] 유저 답변 수신: {user_answer}")
+    else:
+        logger.info(f"[{job_id}] 📨 [InterviewConsumer] {trigger_type} 트리거 수신")
+    set_runtime_status_context(
+        state_version=state_version,
+        command_version=command_version,
+        workflow_version=workflow_version,
+    )
     try:
-        status_logger_obj.push_log(job_id, "ANALYZING", "✅ 유저 답변이 성공적으로 AI 엔진에 전달되었습니다. 워크플로를 재개합니다...")
+        if trigger_type == "user_answer":
+            status_logger_obj.push_log(job_id, "ANALYZING", "✅ 유저 답변이 성공적으로 AI 엔진에 전달되었습니다. 워크플로를 재개합니다...")
+        else:
+            status_logger_obj.push_log(job_id, "ANALYZING", "♻️ 마지막 체크포인트부터 워크플로를 복구합니다...")
         if resume_agent_workflow_fn is None:
             from src.agent.workflow import resume_agent_workflow as resume_agent_workflow_fn
 
-        resume_agent_workflow_fn(job_id, user_answer, state_snapshot, state_version, workflow_version)
+        resume_agent_workflow_fn(
+            job_id,
+            user_answer,
+            state_snapshot,
+            state_version,
+            command_version,
+            workflow_version,
+            trigger_type=trigger_type,
+        )
     except Exception as e:
         logger.error(f"[{job_id}] ❌ 랭그래프 Resume 중 치명적 오류: {e}")
         logger.error(traceback.format_exc())
@@ -63,7 +83,9 @@ def handle_interview_message(body: bytes, *, process_user_answer_fn=process_user
         payload.answer,
         dict(payload.state_snapshot),
         payload.state_version,
+        payload.command_version,
         payload.workflow_version,
+        payload.trigger_type,
     )
 
 def start_interview_consumer():

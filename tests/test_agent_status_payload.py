@@ -134,6 +134,29 @@ class AgentStatusPayloadTest(unittest.TestCase):
                 extra_data={"event_type": AgentEventType.STATE_UPDATED.value},
             )
 
+    def test_allows_structured_runtime_fields(self):
+        payload = build_status_payload(
+            job_id=str(uuid4()),
+            stage=AgentStatusStage.ANALYZING.value,
+            message="분석중",
+            extra_data={
+                "run_id": "run-123",
+                "node_name": "analyzer",
+                "attempt": 1,
+                "node_status": "completed",
+                "payload_ref": "s3://bucket/ref.json",
+                "summary": "analysis completed",
+                "prompt_bundle_version": "2026.03.enterprise.v1",
+                "model_route_version": "2026.03.enterprise.v1",
+                "state_snapshot": {"currentStage": "ANALYZING"},
+            },
+        )
+
+        self.assertEqual(payload["run_id"], "run-123")
+        self.assertEqual(payload["node_name"], "analyzer")
+        self.assertEqual(payload["summary"], "analysis completed")
+        self.assertEqual(payload["prompt_bundle_version"], "2026.03.enterprise.v1")
+
 
 if __name__ == "__main__":
     unittest.main()

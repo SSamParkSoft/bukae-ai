@@ -17,6 +17,7 @@ class AgentState(TypedDict):
     """
     job_id: str
     state_version: Optional[int]
+    command_version: Optional[int]
     workflow_version: Optional[str]
     
     # 1. 입력 컨텍스트 (Input Context)
@@ -43,11 +44,17 @@ class AgentState(TypedDict):
     candidate_angles: List[str]
     creative_brief: Optional[Dict[str, Any]]
     creative_brief_review: Optional[Dict[str, Any]]
+    run_metadata: Optional[Dict[str, Any]]
+    fact_graph: Optional[Dict[str, Any]]
+    node_reports: List[Dict[str, Any]]
+    review_reports: List[Dict[str, Any]]
     product_facts: Optional[Dict[str, Any]]
     session_memory: Optional[Dict[str, Any]]
     long_term_memory: Optional[Dict[str, Any]]
     brand_persona: Optional[Dict[str, Any]]
     planning_mode: Optional[str]
+    prompt_bundle_version: Optional[str]
+    model_route_version: Optional[str]
     claim_safety_report: Optional[Dict[str, Any]]
     person_identity_hint: Optional[Dict[str, Any]]
     shot_strategy: Optional[Dict[str, Any]]
@@ -67,6 +74,7 @@ class AgentState(TypedDict):
     final_script: Optional[str]
     final_output_review: Optional[Dict[str, Any]]
     generation_review_score: Optional[Dict[str, Any]]
+    last_checkpoint_stage: Optional[str]
     
     # 5. 에러 상태 (System Fault Tolerance)
     has_error: Optional[bool]

@@ -4,6 +4,7 @@ from typing import Any
 from src.agent.graph_state import AgentState
 from src.agent.interview_slots import create_trace_entry, summarize_creative_brief, summarize_filled_slots
 from src.agent.llm_client import llm_client
+from src.agent.sanitized_context import build_fact_record_context, sanitize_for_llm
 from src.utils.status_logger import logger
 
 
@@ -27,18 +28,18 @@ async def review_creative_brief_node(state: AgentState) -> AgentState:
     prompt = prompt_data.get("prompt_template", "").format(
         video_type=state.get("video_type", "미분류"),
         creative_brief_summary=summarize_creative_brief(creative_brief),
-        creative_brief_dump=json.dumps(creative_brief, ensure_ascii=False),
-        candidate_angles_dump=json.dumps(candidate_angles, ensure_ascii=False),
-        benchmark_dna_dump=json.dumps(benchmark_dna, ensure_ascii=False),
-        analysis_evidence_dump=json.dumps(analysis_evidence_summary, ensure_ascii=False),
+        creative_brief_dump=json.dumps(build_fact_record_context("creative_brief", creative_brief), ensure_ascii=False),
+        candidate_angles_dump=json.dumps(sanitize_for_llm(candidate_angles), ensure_ascii=False),
+        benchmark_dna_dump=json.dumps(build_fact_record_context("benchmark_dna", benchmark_dna), ensure_ascii=False),
+        analysis_evidence_dump=json.dumps(build_fact_record_context("analysis_evidence", analysis_evidence_summary), ensure_ascii=False),
         filled_slots_summary=summarize_filled_slots(state.get("filled_slots", {})),
-        decision_cards_dump=json.dumps(decision_cards, ensure_ascii=False),
-        product_facts_dump=json.dumps(product_facts, ensure_ascii=False),
-        brand_persona_dump=json.dumps(state.get("brand_persona", {}), ensure_ascii=False),
-        person_identity_hint_dump=json.dumps(state.get("person_identity_hint", {}), ensure_ascii=False),
-        session_memory_dump=json.dumps(state.get("session_memory", {}), ensure_ascii=False),
-        long_term_memory_dump=json.dumps(state.get("long_term_memory", {}), ensure_ascii=False),
-        product_info_dump=json.dumps(state.get("product_info", {}), ensure_ascii=False),
+        decision_cards_dump=json.dumps(sanitize_for_llm(decision_cards), ensure_ascii=False),
+        product_facts_dump=json.dumps(build_fact_record_context("product_facts", product_facts), ensure_ascii=False),
+        brand_persona_dump=json.dumps(sanitize_for_llm(state.get("brand_persona", {})), ensure_ascii=False),
+        person_identity_hint_dump=json.dumps(sanitize_for_llm(state.get("person_identity_hint", {})), ensure_ascii=False),
+        session_memory_dump=json.dumps(sanitize_for_llm(state.get("session_memory", {})), ensure_ascii=False),
+        long_term_memory_dump=json.dumps(sanitize_for_llm(state.get("long_term_memory", {})), ensure_ascii=False),
+        product_info_dump=json.dumps(build_fact_record_context("product_info", state.get("product_info", {})), ensure_ascii=False),
     )
 
     schema = {
@@ -78,6 +79,7 @@ async def review_creative_brief_node(state: AgentState) -> AgentState:
             system_instruction=system_instruction,
             prompt=prompt,
             schema=schema,
+            route="quality",
         )
         logger.info(f"[{job_id}] 🧠 [Brief Reviewer] final_angle={review.get('final_angle', '')}")
         return {

@@ -8,9 +8,25 @@ from src.agent.nodes.generator_node import (
     _build_generator_prompt_payload,
     _generate_with_validation_retry,
 )
+from src.utils.artifact_validation import build_generation_strategy_context
 
 
 class GeneratorNodeTest(unittest.TestCase):
+    def test_build_generation_strategy_context_includes_benchmark_breakdown(self):
+        context = build_generation_strategy_context(
+            video_type="상품홍보",
+            benchmark_profile={"benchmark_cluster": "promo"},
+            analysis_evidence_summary={"headline": "fast cuts"},
+            filled_slots={"core_message": "자동 먼지 비움"},
+            benchmark_breakdown={
+                "overview": {"core_summary": "요약"},
+                "scenes": [{"scene_role": "hook", "why_it_works": "질문형 훅"}],
+            },
+        )
+
+        self.assertIn("benchmark_breakdown", context)
+        self.assertEqual(context["benchmark_scene_focus"]["scenes"][0]["scene_role"], "hook")
+
     def test_build_generator_prompt_payload_compacts_skeleton(self):
         payload = _build_generator_prompt_payload(
             {
