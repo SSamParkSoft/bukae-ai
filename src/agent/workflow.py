@@ -264,6 +264,11 @@ async def _resume_agent_workflow_async(
                         llm_interpreted,
                         prefer_interpreted=True,
                     )
+                    corrected_answer_signals["slot_preferences"] = _merge_llm_slot_preferences(
+                        corrected_answer_signals.get("slot_preferences", {}),
+                        llm_interpreted,
+                        raw_answer=normalized_answer,
+                    )
             elif not corrected_answer_signals["extracted_slots"]:
                 llm_interpreted = await _interpret_answer_with_llm(
                     user_answer=normalized_answer,
@@ -276,6 +281,11 @@ async def _resume_agent_workflow_async(
                         corrected_answer_signals.get("extracted_slots", {}),
                         llm_interpreted,
                         prefer_interpreted=False,
+                    )
+                    corrected_answer_signals["slot_preferences"] = _merge_llm_slot_preferences(
+                        corrected_answer_signals.get("slot_preferences", {}),
+                        llm_interpreted,
+                        raw_answer=normalized_answer,
                     )
         if is_confirmation_accept_answer(normalized_answer):
             state["filled_slots"] = _merge_dicts(state.get("filled_slots", {}), pending_slots)
@@ -412,6 +422,11 @@ async def _resume_agent_workflow_async(
                 llm_interpreted,
                 prefer_interpreted=True,
             )
+            answer_signals["slot_preferences"] = _merge_llm_slot_preferences(
+                answer_signals.get("slot_preferences", {}),
+                llm_interpreted,
+                raw_answer=user_answer or "",
+            )
     elif prior_target_slots and not answer_signals["extracted_slots"]:
         llm_interpreted = await _interpret_answer_with_llm(
             user_answer=user_answer or "",
@@ -424,6 +439,11 @@ async def _resume_agent_workflow_async(
                 answer_signals.get("extracted_slots", {}),
                 llm_interpreted,
                 prefer_interpreted=False,
+            )
+            answer_signals["slot_preferences"] = _merge_llm_slot_preferences(
+                answer_signals.get("slot_preferences", {}),
+                llm_interpreted,
+                raw_answer=user_answer or "",
             )
     extracted_slots = answer_signals["extracted_slots"]
     confirmation_prompt = _build_answer_confirmation_question(prior_target_slots, answer_signals)
@@ -1793,6 +1813,7 @@ def _derive_interview_mode_from_question(current_question: str) -> str:
 
 def _should_prioritize_llm_answer_interpretation(target_slots: list[str]) -> bool:
     llm_primary_slots = {
+        "product_name",
         "video_type",
         "core_message",
         "target_audience",
@@ -1819,6 +1840,24 @@ def _merge_interpreted_slots(
     return merged
 
 
+def _merge_llm_slot_preferences(
+    slot_preferences: dict[str, Any],
+    interpreted_slots: dict[str, Any],
+    *,
+    raw_answer: str,
+) -> dict[str, Any]:
+    merged = dict(slot_preferences or {})
+    for key, value in dict(interpreted_slots or {}).items():
+        if key not in merged and value is not None and str(value).strip():
+            merged[key] = {
+                "decision_mode": "user_provided",
+                "confidence": 0.88,
+                "raw_answer": str(raw_answer or "").strip(),
+                "value": value,
+            }
+    return merged
+
+
 def _sync_state_from_extracted_slots(state: AgentState, extracted_slots: dict[str, Any]) -> None:
     video_type = str((extracted_slots or {}).get("video_type") or "").strip()
     if video_type in _ALLOWED_VIDEO_TYPES:
@@ -1833,6 +1872,7 @@ async def _interpret_answer_with_llm(
     existing_extracted: dict[str, Any],
 ) -> dict[str, Any]:
     supported_slots = {
+        "product_name",
         "video_type",
         "core_message",
         "product_problem",
@@ -1910,6 +1950,14 @@ def _normalize_interpreted_slot_value(key: str, value: Any) -> Any | None:
         ):
             return None
         return text
+    if key == "product_name":
+        cleaned = re.sub(r"(?:라고|이라도|이라고|라서|인데|입니다|이에요|예요|이야|야)\b.*$", "", text).strip(" ,.!?~")
+        cleaned = re.sub(r"^(?:내|저희|우리)\s+", "", cleaned).strip()
+        if not cleaned or is_brief_confirmation_answer(cleaned) or is_final_confirmation_answer(cleaned):
+            return None
+        if len(cleaned) <= 1:
+            return None
+        return cleaned
     if key == "video_type":
         if text in _ALLOWED_VIDEO_TYPES:
             return text

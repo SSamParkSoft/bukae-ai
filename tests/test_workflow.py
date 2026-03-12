@@ -1023,6 +1023,43 @@ class WorkflowTest(unittest.TestCase):
 
         self.assertEqual(sanitized["video_type"], "상품홍보")
 
+    def test_resume_uses_llm_primary_for_product_name_slot(self):
+        state_snapshot = {
+            "skeletonData": {"total_cuts": 1},
+            "productInfo": {"client_request": "상품"},
+            "currentQuestion": "상품 이름이나 제품 종류를 알려주세요.",
+            "currentQuestionId": "q-product-name",
+            "currentTargetSlots": ["product_name"],
+            "currentInterviewMode": "phase1_product",
+            "chatHistory": [{"role": "assistant", "content": "상품 이름이나 제품 종류를 알려주세요."}],
+            "videoType": "상품홍보",
+            "requiredSlots": ["product_name", "core_message", "target_duration_sec", "target_audience"],
+        }
+
+        captured_state = {}
+
+        async def execute_workflow_stub(state):
+            captured_state.update(state)
+            return state
+
+        with patch("src.agent.workflow._interpret_answer_with_llm", new=AsyncMock(return_value={"product_name": "로봇청소기"})), \
+                patch("src.agent.workflow._execute_workflow", new=execute_workflow_stub):
+            workflow.asyncio.run(
+                workflow._resume_agent_workflow_async(
+                    TEST_JOB_ID,
+                    "로봇청소기라고 제발 이놈아",
+                    state_snapshot,
+                    None,
+                    None,
+                )
+            )
+
+        self.assertEqual(captured_state["filled_slots"]["product_name"], "로봇청소기")
+        self.assertEqual(
+            captured_state["slot_preferences"]["product_name"]["decision_mode"],
+            "user_provided",
+        )
+
     def test_resume_resolves_claim_safety_answer_as_concept(self):
         state_snapshot = {
             "skeletonData": {"total_cuts": 1},
