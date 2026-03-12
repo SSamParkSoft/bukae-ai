@@ -1902,6 +1902,12 @@ async def _interpret_answer_with_llm(
     current_question: str | None,
     existing_extracted: dict[str, Any],
 ) -> dict[str, Any]:
+    if target_slots == ["video_type"]:
+        return await _classify_video_type_with_llm(
+            user_answer=user_answer,
+            current_question=current_question,
+        )
+
     supported_slots = {
         "product_name",
         "video_type",
@@ -1970,6 +1976,76 @@ async def _interpret_answer_with_llm(
         return sanitized
     except Exception as exc:
         logger.warning(f"[Workflow] 답변 LLM 해석을 건너뜁니다: {exc}")
+        return {}
+
+
+async def _classify_video_type_with_llm(
+    *,
+    user_answer: str,
+    current_question: str | None,
+) -> dict[str, Any]:
+    schema = {
+        "type": "object",
+        "properties": {
+            "video_type": {
+                "type": "string",
+                "enum": [
+                    "상품홍보",
+                    "개인브랜딩",
+                    "일상브이로그",
+                    "정보튜토리얼",
+                    "후기리뷰",
+                    "엔터테인먼트",
+                    "이벤트장소홍보",
+                    "미분류",
+                ],
+            },
+            "confidence": {"type": "number"},
+            "rationale": {"type": "string"},
+        },
+        "required": ["video_type", "confidence", "rationale"],
+    }
+    prompt = (
+        "너는 숏폼 제작 인터뷰의 첫 질문 답변을 분류하는 분류기다.\n"
+        "유저가 만들고 싶은 영상 유형을 아래 라벨 중 하나로 반드시 고른다.\n"
+        "가능한 라벨: 상품홍보, 개인브랜딩, 일상브이로그, 정보튜토리얼, 후기리뷰, 엔터테인먼트, 이벤트장소홍보, 미분류\n"
+        "규칙:\n"
+        "- '상품 홍보', '홍보 영상', '광고', '내 상품', '제품 소개', '팔고 싶어'는 상품홍보\n"
+        "- '브이로그', '일상', '하루', '데일리'는 일상브이로그\n"
+        "- '리뷰', '후기', '써봤는데'는 후기리뷰\n"
+        "- '정보', '방법', '가이드', '설명', '튜토리얼'은 정보튜토리얼\n"
+        "- '브랜딩', '자기소개', '회사 소개', '포트폴리오'는 개인브랜딩\n"
+        "- '웃긴', '예능', '밈', '재미'는 엔터테인먼트\n"
+        "- '행사', '매장', '공간', '장소', '오픈'은 이벤트장소홍보\n"
+        "- 정말 불가능할 때만 미분류를 고른다.\n"
+        "- confidence는 참고용이며 낮아도 가장 가까운 라벨은 반드시 고른다.\n\n"
+        f"직전 질문:\n{str(current_question or '')}\n\n"
+        f"유저 답변:\n{str(user_answer or '')}\n"
+    )
+    try:
+        response = await llm_client.generate_json_structured_async(
+            system_instruction="짧은 한국어 답변을 영상 유형 라벨 하나로 분류한다.",
+            prompt=prompt,
+            schema=schema,
+            route="fast",
+        )
+        video_type = _normalize_interpreted_slot_value("video_type", response.get("video_type"))
+        confidence = float(response.get("confidence", 0.0) or 0.0)
+        if video_type and video_type != "미분류":
+            logger.info(
+                "[Workflow] video_type 분류 성공: "
+                f"confidence={confidence:.2f}, video_type={video_type}, "
+                f"rationale={str(response.get('rationale') or '').strip()}"
+            )
+            return {"video_type": video_type}
+        logger.info(
+            "[Workflow] video_type 분류를 유지하지 않습니다: "
+            f"confidence={confidence:.2f}, raw_video_type={response.get('video_type')}, "
+            f"rationale={str(response.get('rationale') or '').strip()}"
+        )
+        return {}
+    except Exception as exc:
+        logger.warning(f"[Workflow] video_type 전용 LLM 분류를 건너뜁니다: {exc}")
         return {}
 
 

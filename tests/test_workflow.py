@@ -1032,6 +1032,50 @@ class WorkflowTest(unittest.TestCase):
 
         self.assertEqual(sanitized["video_type"], "상품홍보")
 
+    def test_interpret_answer_with_llm_uses_video_type_classifier(self):
+        with patch(
+            "src.agent.workflow.llm_client.generate_json_structured_async",
+            new=AsyncMock(
+                return_value={
+                    "video_type": "상품홍보",
+                    "confidence": 0.22,
+                    "rationale": "홍보 의도가 명확합니다.",
+                }
+            ),
+        ):
+            interpreted = workflow.asyncio.run(
+                workflow._interpret_answer_with_llm(
+                    user_answer="내 상품을 홍보할거야",
+                    target_slots=["video_type"],
+                    current_question="어떤 유형의 영상을 만들고 싶은지 먼저 알려주세요.",
+                    existing_extracted={},
+                )
+            )
+
+        self.assertEqual(interpreted, {"video_type": "상품홍보"})
+
+    def test_interpret_answer_with_llm_returns_empty_for_ambiguous_video_type(self):
+        with patch(
+            "src.agent.workflow.llm_client.generate_json_structured_async",
+            new=AsyncMock(
+                return_value={
+                    "video_type": "미분류",
+                    "confidence": 0.41,
+                    "rationale": "답변만으로는 목적이 불명확합니다.",
+                }
+            ),
+        ):
+            interpreted = workflow.asyncio.run(
+                workflow._interpret_answer_with_llm(
+                    user_answer="뭔가 멋지게",
+                    target_slots=["video_type"],
+                    current_question="어떤 유형의 영상을 만들고 싶은지 먼저 알려주세요.",
+                    existing_extracted={},
+                )
+            )
+
+        self.assertEqual(interpreted, {})
+
     def test_resume_uses_llm_primary_for_product_name_slot(self):
         state_snapshot = {
             "skeletonData": {"total_cuts": 1},
