@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     # RabbitMQ
     amqp_url: str = "amqp://guest:guest@localhost:5672//"
     rabbitmq_exchange_name: str = "studio.exchange"
+    rabbitmq_dlx_exchange_name: str = "studio.dlx"
     rabbitmq_agent_source_queue: str = "agent.source.queue"
     rabbitmq_agent_analysis_queue: str = "agent.analysis.queue"
     rabbitmq_agent_analysis_routing_key: str = "agent.analysis.start"

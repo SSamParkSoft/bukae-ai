@@ -53,14 +53,39 @@ class AgentControlLogger:
             parameters = pika.URLParameters(settings.amqp_url)
             self._connection = pika.BlockingConnection(parameters)
             self._channel = self._connection.channel()
+            control_dlq_name = f"{settings.rabbitmq_agent_control_queue}.dlq"
+            self._channel.exchange_declare(
+                exchange=settings.rabbitmq_exchange_name,
+                exchange_type="topic",
+                durable=True,
+            )
+            self._channel.exchange_declare(
+                exchange=settings.rabbitmq_dlx_exchange_name,
+                exchange_type="topic",
+                durable=True,
+            )
+            self._channel.queue_declare(
+                queue=control_dlq_name,
+                durable=True,
+            )
             self._channel.queue_declare(
                 queue=settings.rabbitmq_agent_control_queue,
                 durable=True,
                 arguments={
                     "x-queue-mode": "lazy",
-                    "x-dead-letter-exchange": "studio.dlx",
-                    "x-dead-letter-routing-key": f"{settings.rabbitmq_agent_control_queue}.dlq",
+                    "x-dead-letter-exchange": settings.rabbitmq_dlx_exchange_name,
+                    "x-dead-letter-routing-key": control_dlq_name,
                 },
+            )
+            self._channel.queue_bind(
+                queue=settings.rabbitmq_agent_control_queue,
+                exchange=settings.rabbitmq_exchange_name,
+                routing_key=settings.rabbitmq_agent_control_routing_key,
+            )
+            self._channel.queue_bind(
+                queue=control_dlq_name,
+                exchange=settings.rabbitmq_dlx_exchange_name,
+                routing_key=control_dlq_name,
             )
             self._next_retry_at = 0.0
             self._last_connection_error = None
