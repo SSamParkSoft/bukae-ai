@@ -94,6 +94,14 @@ class InterviewSlotsTest(unittest.TestCase):
         self.assertEqual(extracted["target_duration_sec"], 30)
         self.assertEqual(extracted["narration_type"], "AI_TTS")
 
+    def test_parse_answer_into_slots_accepts_ai_voice_alias_for_narration(self):
+        extracted = parse_answer_into_slots(
+            "AI_voice로 갈게요",
+            ["narration_type"],
+        )
+
+        self.assertEqual(extracted["narration_type"], "AI_TTS")
+
     def test_parse_answer_into_slots_ignores_non_answer_passthrough_values(self):
         extracted = parse_answer_into_slots(
             "잘 모르겠어요",

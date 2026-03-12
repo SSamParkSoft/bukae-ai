@@ -300,8 +300,8 @@ def parse_answer_into_slots(answer: str, target_slots: list[str]) -> dict[str, A
 
     if "narration_type" in target_slots:
         narration_source = _extract_slot_focus_text("narration_type", slot_segments, normalized_answer)
-        narration_lowered = narration_source.lower()
-        if any(keyword in narration_lowered for keyword in ["tts", "ai 보이스", "ai voice", "ai목소리", "보이스"]):
+        narration_lowered = _normalize_narration_text(narration_source)
+        if any(keyword in narration_lowered for keyword in ["tts", "ai 보이스", "ai voice", "ai 목소리", "ai목소리", "보이스"]):
             extracted["narration_type"] = "AI_TTS"
         elif any(keyword in narration_source for keyword in ["직접", "녹음", "제 목소리", "내 목소리", "제가 말", "직접 말"]):
             extracted["narration_type"] = "직접녹음"
@@ -783,7 +783,8 @@ def _extract_slot_focus_text(slot: str, slot_segments: dict[str, str], normalize
         return normalized_answer
 
     if slot == "narration_type":
-        if any(keyword in lowered for keyword in ["tts", "ai 보이스", "ai voice", "ai목소리", "보이스"]):
+        narration_lowered = _normalize_narration_text(normalized_answer)
+        if any(keyword in narration_lowered for keyword in ["tts", "ai 보이스", "ai voice", "ai 목소리", "ai목소리", "보이스"]):
             return "tts"
         if any(keyword in normalized_answer for keyword in ["직접", "녹음", "제 목소리", "내 목소리", "제가 말", "직접 말"]):
             return "직접"
@@ -811,6 +812,10 @@ def _extract_slot_focus_text(slot: str, slot_segments: dict[str, str], normalize
         return (match.group(1) or "").strip()
 
     return normalized_answer
+
+
+def _normalize_narration_text(text: str) -> str:
+    return str(text or "").lower().replace("_", " ").replace("-", " ")
 
 
 def _extract_product_foundation_values(

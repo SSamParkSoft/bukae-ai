@@ -119,6 +119,17 @@ class WorkflowTest(unittest.TestCase):
         self.assertNotIn("product_problem", sanitized)
         self.assertIn("core_message", sanitized)
 
+    def test_sanitize_interpreted_slots_normalizes_narration_and_face_aliases(self):
+        sanitized = workflow._sanitize_interpreted_slots(
+            {
+                "narration_type": "AI_voice",
+                "face_plan": "나와도 돼",
+            }
+        )
+
+        self.assertEqual(sanitized["narration_type"], "AI_TTS")
+        self.assertEqual(sanitized["face_plan"], "얼굴 노출")
+
     def test_load_long_term_memory_from_product_info(self):
         state = workflow._build_initial_state(
             TEST_JOB_ID,
@@ -698,6 +709,80 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(captured_state["filled_slots"]["face_plan"], "얼굴 노출")
         self.assertEqual(captured_state["pending_confirmation"], {})
 
+    def test_resume_confirmation_recovers_missing_pending_slots_from_question(self):
+        state_snapshot = {
+            "skeletonData": {"total_cuts": 1},
+            "productInfo": {"client_request": "상품"},
+            "currentQuestion": "제가 이해한 건 나레이션 방식이(가) 'AI_TTS'라는 뜻이에요. 맞으면 '네'라고 답해 주세요. 아니면 바로 수정해 주세요.",
+            "currentQuestionId": "confirm-q-narration",
+            "currentTargetSlots": ["narration_type"],
+            "currentInterviewMode": "answer_confirm",
+            "pendingConfirmation": {},
+            "chatHistory": [{"role": "assistant", "content": "제가 이해한 건 나레이션 방식이(가) 'AI_TTS'라는 뜻이에요."}],
+            "requiredSlots": ["narration_type"],
+            "openDecisions": [{"slot": "narration_type", "reason": "나레이션 결정이 필요합니다.", "priority": 10}],
+        }
+
+        captured_state = {}
+
+        async def execute_workflow_stub(state):
+            captured_state.update(state)
+            return state
+
+        with patch("src.agent.workflow._execute_workflow", new=execute_workflow_stub):
+            workflow.asyncio.run(
+                workflow._resume_agent_workflow_async(
+                    TEST_JOB_ID,
+                    "네",
+                    state_snapshot,
+                    None,
+                    None,
+                )
+            )
+
+        self.assertEqual(captured_state["filled_slots"]["narration_type"], "AI_TTS")
+        self.assertEqual(captured_state["pending_confirmation"], {})
+
+    def test_resume_confirmation_accepts_corrected_answer_without_reusing_stale_pending_slots(self):
+        state_snapshot = {
+            "skeletonData": {"total_cuts": 1},
+            "productInfo": {"client_request": "상품"},
+            "currentQuestion": "제가 이해한 건 나레이션 방식이(가) 'AI_TTS'라는 뜻이에요. 맞으면 '네'라고 답해 주세요. 아니면 바로 수정해 주세요.",
+            "currentQuestionId": "confirm-q-narration",
+            "currentTargetSlots": ["narration_type"],
+            "currentInterviewMode": "answer_confirm",
+            "pendingConfirmation": {
+                "slots": {"narration_type": "AI_TTS"},
+                "slot_preferences": {
+                    "narration_type": {
+                        "decision_mode": "user_provided",
+                        "raw_answer": "ai 보이스",
+                        "value": "AI_TTS",
+                    }
+                },
+            },
+            "chatHistory": [{"role": "assistant", "content": "제가 이해한 건 나레이션 방식이(가) 'AI_TTS'라는 뜻이에요."}],
+            "requiredSlots": ["narration_type"],
+            "openDecisions": [{"slot": "narration_type", "reason": "나레이션 결정이 필요합니다.", "priority": 10}],
+        }
+
+        with patch("src.agent.workflow._execute_workflow", new=AsyncMock()) as execute_mock, \
+                patch("src.utils.status_logger.status_logger.push_log") as push_log_mock, \
+                patch("src.agent.workflow._publish_human_approval_required") as approval_mock:
+            workflow.asyncio.run(
+                workflow._resume_agent_workflow_async(
+                    TEST_JOB_ID,
+                    "직접 녹음",
+                    state_snapshot,
+                    None,
+                    None,
+                )
+            )
+
+        execute_mock.assert_not_called()
+        approval_mock.assert_called_once()
+        self.assertIn("직접녹음", push_log_mock.call_args.kwargs["message"])
+
     def test_resume_uses_preserved_target_slots_to_fill_structured_slots(self):
         state_snapshot = {
             "skeletonData": {"total_cuts": 1},
@@ -732,6 +817,36 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(captured_state["filled_slots"]["target_duration_sec"], 30)
         self.assertEqual(captured_state["current_target_slots"], [])
         self.assertIsNone(captured_state["current_question"])
+
+    def test_interpret_answer_with_llm_supports_narration_type(self):
+        async def run_test():
+            with patch.object(
+                workflow.llm_client,
+                "generate_json_structured_async",
+                new=AsyncMock(
+                    return_value={
+                        "extracted_slots": {"narration_type": "AI_voice"},
+                        "confidence": 0.92,
+                        "rationale": "사용자가 AI voice를 명시했습니다.",
+                    }
+                ),
+            ), patch.object(
+                workflow.llm_client,
+                "load_prompt",
+                return_value={
+                    "system_instruction": "interpret",
+                    "prompt_template": "{user_answer}",
+                },
+            ):
+                return await workflow._interpret_answer_with_llm(
+                    user_answer="AI_voice로 갈게",
+                    target_slots=["narration_type"],
+                    current_question="직접 녹음할지, AI 보이스로 갈지 알려주세요.",
+                    existing_extracted={},
+                )
+
+        extracted = workflow.asyncio.run(run_test())
+        self.assertEqual(extracted, {"narration_type": "AI_TTS"})
 
     def test_execute_workflow_finalizes_failed_generation(self):
         initial_state = workflow._build_initial_state(TEST_JOB_ID, {"total_cuts": 1}, {"client_request": "상품"})

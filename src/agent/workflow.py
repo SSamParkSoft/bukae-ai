@@ -7,6 +7,7 @@ GPU 서버 로컬 checkpoint를 신뢰할 수 없으므로, Spring이 전달한 
 import os
 import json
 import asyncio
+import re
 import time
 from datetime import datetime, timezone
 from typing import Any, Literal
@@ -66,6 +67,46 @@ _ALLOWED_VIDEO_TYPES = {
     "엔터테인먼트",
     "이벤트장소홍보",
     "미분류",
+}
+
+_ANSWER_CONFIRMATION_PATTERN = re.compile(
+    r"제가 이해한 건\s+(.+?)이\(가\)\s+'([^']+)'\s*라는 뜻이에요\.",
+)
+_ANSWER_CONFIRMATION_SLOTS = (
+    "product_name",
+    "product_url",
+    "core_message",
+    "product_problem",
+    "product_proof",
+    "target_duration_sec",
+    "target_audience",
+    "narration_type",
+    "face_plan",
+    "style_preference",
+    "cta_intent",
+    "video_type",
+)
+_BARE_CONFIRMATION_REPLIES = {
+    "네",
+    "예",
+    "응",
+    "ㅇㅇ",
+    "넵",
+    "맞아",
+    "맞아요",
+    "좋아",
+    "좋아요",
+    "오케이",
+    "okay",
+    "ok",
+    "yes",
+    "y",
+    "아니",
+    "아니요",
+    "아뇨",
+    "노",
+    "no",
+    "n",
 }
 
 
@@ -182,11 +223,42 @@ async def _resume_agent_workflow_async(
     if trigger_type == "user_answer" and user_answer is not None:
         chat_history.append({"role": "user", "content": str(user_answer)})
         state["chat_history"] = chat_history
-    if state.get("current_interview_mode") == "answer_confirm":
-        pending_confirmation = dict(state.get("pending_confirmation", {}) or {})
+    recovered_confirmation = _resolve_answer_confirmation_context(state)
+    if recovered_confirmation:
+        pending_confirmation = recovered_confirmation
         pending_slots = dict(pending_confirmation.get("slots", {}) or {})
         pending_preferences = dict(pending_confirmation.get("slot_preferences", {}) or {})
-        if is_confirmation_accept_answer(user_answer or ""):
+        confirmation_target_slots = [
+            slot for slot in list(state.get("current_target_slots", []) or []) if slot
+        ] or list(pending_slots.keys())
+        normalized_answer = " ".join(str(user_answer or "").strip().split())
+        corrected_answer_signals = None
+        if (
+            confirmation_target_slots
+            and normalized_answer
+            and (
+                not is_confirmation_accept_answer(normalized_answer)
+                and (normalized_answer.lower() not in _BARE_CONFIRMATION_REPLIES)
+            )
+        ):
+            corrected_answer_signals = analyze_answer_signals(normalized_answer, confirmation_target_slots)
+            corrected_answer_signals = _normalize_legacy_phase0_answer(
+                corrected_answer_signals,
+                confirmation_target_slots,
+            )
+            if not corrected_answer_signals["extracted_slots"]:
+                llm_interpreted = await _interpret_answer_with_llm(
+                    user_answer=normalized_answer,
+                    target_slots=confirmation_target_slots,
+                    current_question=state.get("current_question"),
+                    existing_extracted=corrected_answer_signals["extracted_slots"],
+                )
+                if llm_interpreted:
+                    corrected_answer_signals["extracted_slots"] = _merge_dicts(
+                        corrected_answer_signals.get("extracted_slots", {}),
+                        llm_interpreted,
+                    )
+        if is_confirmation_accept_answer(normalized_answer):
             state["filled_slots"] = _merge_dicts(state.get("filled_slots", {}), pending_slots)
             state["slot_preferences"] = _merge_dicts(state.get("slot_preferences", {}), pending_preferences)
             state["trace_log"] = list(state.get("trace_log", [])) + [
@@ -194,27 +266,94 @@ async def _resume_agent_workflow_async(
                     "INTERVIEW_CONFIRM_ACCEPTED",
                     question_id=state.get("current_question_id"),
                     confirmed_slots=pending_slots,
-                    answer=str(user_answer),
+                    answer=str(normalized_answer),
                 )
             ]
-        elif is_confirmation_reject_answer(user_answer or ""):
+        elif corrected_answer_signals and corrected_answer_signals.get("extracted_slots"):
+            corrected_confirmation_prompt = _build_answer_confirmation_question(
+                confirmation_target_slots,
+                corrected_answer_signals,
+            )
+            if corrected_confirmation_prompt:
+                corrected_pending_confirmation = {
+                    "slots": dict(corrected_answer_signals.get("extracted_slots", {}) or {}),
+                    "slot_preferences": dict(corrected_answer_signals.get("slot_preferences", {}) or {}),
+                }
+                question_id = f"confirm-{state.get('current_question_id') or 'followup'}"
+                state["pending_confirmation"] = corrected_pending_confirmation
+                state["current_question"] = corrected_confirmation_prompt
+                state["current_question_id"] = question_id
+                state["current_target_slots"] = confirmation_target_slots
+                state["current_interview_mode"] = "answer_confirm"
+                chat_history.append({"role": "assistant", "content": corrected_confirmation_prompt})
+                state["chat_history"] = chat_history
+                state["trace_log"] = list(state.get("trace_log", [])) + [
+                    create_trace_entry(
+                        "INTERVIEW_CONFIRM_REQUESTED",
+                        question_id=question_id,
+                        target_slots=confirmation_target_slots,
+                        answer=str(normalized_answer),
+                        extracted_slots=corrected_pending_confirmation["slots"],
+                    )
+                ]
+                from src.utils.status_logger import status_logger
+                status_logger.push_log(
+                    job_id=job_id,
+                    stage="INTERVIEW_PENDING",
+                    message=corrected_confirmation_prompt,
+                    extra_data={
+                        "question": corrected_confirmation_prompt,
+                        "summary": "answer confirmation requested",
+                        "state_snapshot": _build_state_snapshot(
+                            {
+                                **state,
+                                "current_question": corrected_confirmation_prompt,
+                                "current_question_id": question_id,
+                                "current_target_slots": confirmation_target_slots,
+                                "pending_confirmation": corrected_pending_confirmation,
+                                "chat_history": chat_history,
+                                "current_interview_mode": "answer_confirm",
+                            },
+                        ),
+                    },
+                )
+                _publish_human_approval_required(
+                    state,
+                    reason="answer confirmation requested",
+                )
+                return
+            state["filled_slots"] = _merge_dicts(
+                state.get("filled_slots", {}),
+                corrected_answer_signals.get("extracted_slots", {}),
+            )
+            state["slot_preferences"] = _merge_dicts(
+                state.get("slot_preferences", {}),
+                corrected_answer_signals.get("slot_preferences", {}),
+            )
+            state["trace_log"] = list(state.get("trace_log", [])) + [
+                create_trace_entry(
+                    "INTERVIEW_CONFIRM_CORRECTED",
+                    question_id=state.get("current_question_id"),
+                    corrected_slots=dict(corrected_answer_signals.get("extracted_slots", {}) or {}),
+                    answer=str(normalized_answer),
+                )
+            ]
+        elif is_confirmation_reject_answer(normalized_answer):
             state["trace_log"] = list(state.get("trace_log", [])) + [
                 create_trace_entry(
                     "INTERVIEW_CONFIRM_REJECTED",
                     question_id=state.get("current_question_id"),
                     rejected_slots=list(pending_slots.keys()),
-                    answer=str(user_answer or ""),
+                    answer=str(normalized_answer),
                 )
             ]
         else:
-            state["filled_slots"] = _merge_dicts(state.get("filled_slots", {}), pending_slots)
-            state["slot_preferences"] = _merge_dicts(state.get("slot_preferences", {}), pending_preferences)
             state["trace_log"] = list(state.get("trace_log", [])) + [
                 create_trace_entry(
-                    "INTERVIEW_CONFIRM_BYPASSED",
+                    "INTERVIEW_CONFIRM_UNRESOLVED",
                     question_id=state.get("current_question_id"),
-                    confirmed_slots=pending_slots,
-                    answer=str(user_answer or ""),
+                    pending_slots=pending_slots,
+                    answer=str(normalized_answer),
                 )
             ]
         state["pending_confirmation"] = {}
@@ -1425,6 +1564,67 @@ def _build_answer_confirmation_question(target_slots: list[str], answer_signals:
     )
 
 
+def _resolve_answer_confirmation_context(state: AgentState) -> dict[str, Any]:
+    current_question = str(state.get("current_question") or "").strip()
+    pending_confirmation = dict(state.get("pending_confirmation", {}) or {})
+    pending_slots = dict(pending_confirmation.get("slots", {}) or {})
+    if pending_slots:
+        return pending_confirmation
+
+    recovered_confirmation = _recover_pending_confirmation_from_question(
+        current_question=current_question,
+        target_slots=[slot for slot in list(state.get("current_target_slots", []) or []) if slot],
+    )
+    if not recovered_confirmation:
+        return {}
+
+    logger.info(
+        f"[{state.get('job_id', 'unknown')}] 🧩 [Workflow] 누락된 pendingConfirmation을 현재 질문에서 복원했습니다: "
+        f"{list(recovered_confirmation.get('slots', {}).keys())}"
+    )
+    return recovered_confirmation
+
+
+def _recover_pending_confirmation_from_question(
+    *,
+    current_question: str,
+    target_slots: list[str],
+) -> dict[str, Any]:
+    match = _ANSWER_CONFIRMATION_PATTERN.search(str(current_question or "").strip())
+    if not match:
+        return {}
+
+    slot_label_text = str(match.group(1) or "").strip()
+    raw_value = str(match.group(2) or "").strip()
+    if not raw_value:
+        return {}
+
+    slot = target_slots[0] if len(target_slots) == 1 else None
+    if slot is None:
+        for candidate in _ANSWER_CONFIRMATION_SLOTS:
+            if slot_label(candidate) == slot_label_text:
+                slot = candidate
+                break
+    if not slot:
+        return {}
+
+    normalized_value = _normalize_interpreted_slot_value(slot, raw_value)
+    if normalized_value is None:
+        return {}
+
+    return {
+        "slots": {slot: normalized_value},
+        "slot_preferences": {
+            slot: {
+                "decision_mode": "user_provided",
+                "confidence": 0.95,
+                "raw_answer": raw_value,
+                "value": normalized_value,
+            }
+        },
+    }
+
+
 def _resolve_resume_target_slots(state: AgentState) -> list[str]:
     current_target_slots = [slot for slot in list(state.get("current_target_slots", []) or []) if slot]
     if current_target_slots:
@@ -1505,6 +1705,8 @@ async def _interpret_answer_with_llm(
         "cta_intent",
         "target_audience",
         "style_preference",
+        "narration_type",
+        "face_plan",
     }
     if not target_slots or any(slot not in supported_slots for slot in target_slots):
         return {}
@@ -1536,7 +1738,8 @@ async def _interpret_answer_with_llm(
             key: value for key, value in dict(response.get("extracted_slots", {}) or {}).items()
             if key in target_slots and str(value).strip()
         }
-        if confidence < 0.7:
+        min_confidence = 0.8 if any(slot in {"narration_type", "face_plan"} for slot in target_slots) else 0.7
+        if confidence < min_confidence:
             return {}
         return _sanitize_interpreted_slots(extracted)
     except Exception as exc:
@@ -1547,24 +1750,57 @@ async def _interpret_answer_with_llm(
 def _sanitize_interpreted_slots(extracted: dict[str, Any]) -> dict[str, Any]:
     sanitized: dict[str, Any] = {}
     for key, value in (extracted or {}).items():
-        text = str(value or "").strip()
-        if not text:
-            continue
-        lowered = text.lower()
-        if key == "core_message":
-            if looks_like_promotional_proof(text) or looks_like_problem_statement(text) or looks_like_cta_intent(text):
-                continue
-        elif key == "product_problem":
-            if not looks_like_problem_statement(text):
-                continue
-        elif key == "product_proof":
-            if not (looks_like_promotional_proof(text) or any(char.isdigit() for char in text) or any(token in lowered for token in ("기능", "인증", "정품", "보증", "후기", "리뷰", "평점", "kc"))):
-                continue
-        elif key == "cta_intent":
-            if not looks_like_cta_intent(text):
-                continue
-        sanitized[key] = text
+        normalized_value = _normalize_interpreted_slot_value(key, value)
+        if normalized_value is not None:
+            sanitized[key] = normalized_value
     return sanitized
+
+
+def _normalize_interpreted_slot_value(key: str, value: Any) -> Any | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+
+    lowered = text.lower()
+    normalized_ascii = lowered.replace("_", " ").replace("-", " ")
+
+    if key == "core_message":
+        if looks_like_promotional_proof(text) or looks_like_problem_statement(text) or looks_like_cta_intent(text):
+            return None
+        return text
+    if key == "product_problem":
+        return text if looks_like_problem_statement(text) else None
+    if key == "product_proof":
+        if looks_like_promotional_proof(text) or any(char.isdigit() for char in text) or any(
+            token in lowered for token in ("기능", "인증", "정품", "보증", "후기", "리뷰", "평점", "kc")
+        ):
+            return text
+        return None
+    if key == "cta_intent":
+        return text if looks_like_cta_intent(text) else None
+    if key == "narration_type":
+        if text == "AI_TTS" or any(
+            keyword in normalized_ascii for keyword in ("tts", "ai 보이스", "ai voice", "ai 목소리", "ai목소리", "보이스", "ai tts")
+        ):
+            return "AI_TTS"
+        if text == "직접녹음" or any(
+            keyword in text for keyword in ("직접", "녹음", "제 목소리", "내 목소리", "제가 말", "직접 말", "self")
+        ):
+            return "직접녹음"
+        return None
+    if key == "face_plan":
+        if text in {"얼굴 노출", "얼굴 미노출"}:
+            return text
+        if any(keyword in normalized_ascii for keyword in ("no", "hide face")) or any(
+            keyword in text for keyword in ("안 보여", "안보여", "안 나와", "안나와", "미노출", "노출 안", "안 비출")
+        ):
+            return "얼굴 미노출"
+        if any(keyword in normalized_ascii for keyword in ("yes", "show face")) or any(
+            keyword in text for keyword in ("보여", "출연", "등장", "나와", "나올", "보일")
+        ):
+            return "얼굴 노출"
+        return None
+    return text
 
 
 def _finalize_epic4_workflow(job_id: str, final_state: dict):
