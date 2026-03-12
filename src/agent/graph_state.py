@@ -68,6 +68,10 @@ class AgentState(TypedDict):
     brief_reviewer_done: Optional[bool]
     current_interview_mode: Optional[str]
     trace_log: List[Dict[str, Any]]
+    current_stage: Optional[str]
+    job_status: Optional[str]
+    guide_url: Optional[str]
+    script_url: Optional[str]
     
     # 4. 최종 결과물 (Output Artifacts)
     final_filming_guide: Optional[Dict[str, Any]]

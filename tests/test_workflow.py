@@ -380,6 +380,28 @@ class WorkflowTest(unittest.TestCase):
 
         execute_mock.assert_not_called()
 
+    def test_resume_skips_terminal_snapshot_when_urls_exist(self):
+        state_snapshot = {
+            "skeletonData": {"total_cuts": 1},
+            "productInfo": {},
+            "jobStatus": "COMPLETED",
+            "guideUrl": "https://cdn.example.com/guide.json",
+            "scriptUrl": "https://cdn.example.com/script.md",
+        }
+
+        with patch("src.agent.workflow._execute_workflow", new=AsyncMock()) as execute_mock:
+            workflow.asyncio.run(
+                workflow._resume_agent_workflow_async(
+                    TEST_JOB_ID,
+                    "중복 답변",
+                    state_snapshot,
+                    None,
+                    None,
+                )
+            )
+
+        execute_mock.assert_not_called()
+
     def test_execute_workflow_uses_delta_planner_on_resume_turn(self):
         state = workflow._build_initial_state(TEST_JOB_ID, {"total_cuts": 1}, {"client_request": "상품"})
         state["chat_history"] = [{"role": "assistant", "content": "질문"}]

@@ -42,6 +42,7 @@ from src.agent.nodes.claim_safety_node import resolve_claim_safety_answer
 from src.agent.nodes.brand_persona_node import infer_brand_persona_node
 from src.agent.nodes.product_collector_node import collect_product_facts_node
 from src.agent.llm_client import llm_client
+from src.agent.runtime_registry import mark_job_terminal
 
 from src.agent.graph_state import AgentState
 
@@ -217,6 +218,7 @@ async def _resume_agent_workflow_async(
     logger.info(f"[{job_id}] ⏯️ [Workflow] Spring snapshot 기반 resume 시작")
     state = _hydrate_state(job_id, state_snapshot, state_version, command_version, workflow_version)
     if _is_terminal_state(state):
+        mark_job_terminal(job_id, str(state.get("job_status") or _ensure_run_metadata(state).get("terminal_status") or "TERMINAL"))
         logger.info(f"[{job_id}] ⏹️ [Workflow] 이미 종료된 스냅샷입니다. 중복 resume 요청을 무시합니다.")
         return
     chat_history = list(state.get("chat_history", []))
@@ -856,6 +858,10 @@ def _hydrate_state(
     state["last_checkpoint_stage"] = _read_snapshot(
         state_snapshot, "lastCheckpointStage", "last_checkpoint_stage"
     )
+    state["current_stage"] = _read_snapshot(state_snapshot, "currentStage", "current_stage")
+    state["job_status"] = _read_snapshot(state_snapshot, "jobStatus", "job_status")
+    state["guide_url"] = _read_snapshot(state_snapshot, "guideUrl", "guide_url")
+    state["script_url"] = _read_snapshot(state_snapshot, "scriptUrl", "script_url")
     state["required_slots"] = list(_read_snapshot(state_snapshot, "requiredSlots", "required_slots", default=[]))
     state["filled_slots"] = dict(_read_snapshot(state_snapshot, "filledSlots", "filled_slots", default={}))
     state = _apply_product_facts_to_state(state)
@@ -915,7 +921,15 @@ def _is_terminal_state(state: AgentState) -> bool:
     terminal_status = str(run_metadata.get("terminal_status", "")).strip().upper()
     if terminal_status in {"COMPLETED", "FAILED"}:
         return True
+    job_status = str(state.get("job_status", "") or "").strip().upper()
+    if job_status in {"COMPLETED", "FAILED"}:
+        return True
+    current_stage = str(state.get("current_stage", "") or "").strip().upper()
+    if current_stage in {"COMPLETED", "FAILED"}:
+        return True
     if state.get("has_error"):
+        return True
+    if state.get("guide_url") and state.get("script_url"):
         return True
     return bool(state.get("final_filming_guide") and state.get("final_script"))
 
@@ -1857,6 +1871,7 @@ def _finalize_epic4_workflow(job_id: str, final_state: dict):
     if final_state.get("has_error"):
         error_msg = final_state.get("error_message", "알 수 없는 AI 생성 에러가 발생했습니다.")
         _update_run_metadata(final_state, terminal_status="FAILED")
+        mark_job_terminal(job_id, "FAILED")
         logger.error(f"[{job_id}] ❌ [Workflow] 파이프라인 에러 감지. 작업을 FAILED 처리합니다: {error_msg}")
         _publish_failed_status(job_id, f"❌ AI 생성 중 오류 발생: {error_msg}")
         return
@@ -1886,6 +1901,7 @@ def _finalize_epic4_workflow(job_id: str, final_state: dict):
         )
 
         validate_final_artifacts(guide_path, guide_url, script_path, script_url)
+        mark_job_terminal(job_id, "COMPLETED")
 
         from src.utils.status_logger import status_logger
         status_logger.push_log(
@@ -1915,6 +1931,7 @@ def _finalize_epic4_workflow(job_id: str, final_state: dict):
         logger.info(f"[{job_id}] ✅ 백엔드 최종 완료 콜백(RabbitMQ) 갱신 발송 성공!")
     except Exception as e:
         _update_run_metadata(final_state, terminal_status="FAILED")
+        mark_job_terminal(job_id, "FAILED")
         logger.error(f"[{job_id}] 최종 결과물 업로드/검증 또는 완료 콜백 발송 실패: {e}")
         _publish_failed_status(job_id, f"❌ 최종 결과물 업로드 또는 검증에 실패했습니다: {e}")
 
@@ -1922,6 +1939,7 @@ def _finalize_epic4_workflow(job_id: str, final_state: dict):
 def _publish_failed_status(job_id: str, error_message: str) -> None:
     try:
         from src.utils.status_logger import status_logger
+        mark_job_terminal(job_id, "FAILED")
         status_logger.push_log(job_id, "FAILED", error_message, extra_data={"summary": "workflow failed", "state_snapshot": {}})
     except Exception as publish_error:
         logger.error(f"[{job_id}] FAILED 상태 발행조차 실패했습니다: {publish_error}")

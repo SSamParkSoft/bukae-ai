@@ -2,7 +2,9 @@ import json
 import unittest
 from unittest.mock import Mock
 
+from src.agent.runtime_registry import clear_runtime_registry, mark_job_terminal
 from src.worker.interview_consumer import (
+    _clear_message_cursor_cache,
     _safe_basic_nack,
     handle_interview_message,
     process_user_answer,
@@ -12,6 +14,10 @@ TEST_JOB_ID = "550e8400-e29b-41d4-a716-446655440000"
 
 
 class InterviewConsumerTest(unittest.TestCase):
+    def setUp(self):
+        clear_runtime_registry()
+        _clear_message_cursor_cache()
+
     def test_handle_interview_message_runs_resume_flow(self):
         process_user_answer_mock = Mock()
         job_id = TEST_JOB_ID
@@ -91,6 +97,72 @@ class InterviewConsumerTest(unittest.TestCase):
 
         status_logger_mock.push_log.assert_not_called()
         resume_agent_workflow_mock.assert_not_called()
+
+    def test_process_user_answer_skips_terminal_job_from_runtime_registry(self):
+        status_logger_mock = Mock()
+        resume_agent_workflow_mock = Mock()
+        mark_job_terminal(TEST_JOB_ID, "COMPLETED")
+
+        process_user_answer(
+            TEST_JOB_ID,
+            "중복 답변",
+            {"currentQuestion": "질문"},
+            6,
+            6,
+            status_logger_obj=status_logger_mock,
+            resume_agent_workflow_fn=resume_agent_workflow_mock,
+        )
+
+        status_logger_mock.push_log.assert_not_called()
+        resume_agent_workflow_mock.assert_not_called()
+
+    def test_process_user_answer_skips_terminal_snapshot_when_urls_exist(self):
+        status_logger_mock = Mock()
+        resume_agent_workflow_mock = Mock()
+
+        process_user_answer(
+            TEST_JOB_ID,
+            "중복 답변",
+            {
+                "jobStatus": "COMPLETED",
+                "guideUrl": "https://cdn.example.com/guide.json",
+                "scriptUrl": "https://cdn.example.com/script.md",
+            },
+            8,
+            8,
+            status_logger_obj=status_logger_mock,
+            resume_agent_workflow_fn=resume_agent_workflow_mock,
+        )
+
+        status_logger_mock.push_log.assert_not_called()
+        resume_agent_workflow_mock.assert_not_called()
+
+    def test_process_user_answer_skips_immediate_recovery_after_user_answer(self):
+        status_logger_mock = Mock()
+        resume_agent_workflow_mock = Mock()
+
+        process_user_answer(
+            TEST_JOB_ID,
+            "첫 답변",
+            {"currentQuestion": "질문"},
+            10,
+            10,
+            status_logger_obj=status_logger_mock,
+            resume_agent_workflow_fn=resume_agent_workflow_mock,
+        )
+
+        process_user_answer(
+            TEST_JOB_ID,
+            None,
+            {"currentQuestion": "질문"},
+            10,
+            10,
+            trigger_type="recovery",
+            status_logger_obj=status_logger_mock,
+            resume_agent_workflow_fn=resume_agent_workflow_mock,
+        )
+
+        self.assertEqual(resume_agent_workflow_mock.call_count, 1)
 
     def test_safe_basic_nack_skips_when_channel_is_closed(self):
         channel = Mock()

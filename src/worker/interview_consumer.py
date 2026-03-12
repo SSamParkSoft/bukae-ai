@@ -11,6 +11,7 @@ import traceback
 
 import pika
 
+from src.agent.runtime_registry import get_job_terminal_status
 from src.utils.agent_command_payload import AgentInterviewCommandPayload
 from src.utils.settings import settings
 from src.utils.status_logger import (
@@ -20,6 +21,18 @@ from src.utils.status_logger import (
     set_runtime_status_context,
 )
 
+_RECOVERY_SUPPRESSION_WINDOW_SECONDS = 30.0
+_LATEST_MESSAGE_CURSOR: dict[str, dict[str, object]] = {}
+
+
+def _read_snapshot_value(snapshot: dict | None, *keys: str):
+    payload = dict(snapshot or {})
+    for key in keys:
+        value = payload.get(key)
+        if value is not None:
+            return value
+    return None
+
 
 def _snapshot_is_terminal(state_snapshot: dict | None) -> bool:
     snapshot = dict(state_snapshot or {})
@@ -27,12 +40,86 @@ def _snapshot_is_terminal(state_snapshot: dict | None) -> bool:
     terminal_status = str(run_metadata.get("terminal_status", "")).strip().upper()
     if terminal_status in {"COMPLETED", "FAILED"}:
         return True
+    job_status = str(_read_snapshot_value(snapshot, "jobStatus", "job_status") or "").strip().upper()
+    if job_status in {"COMPLETED", "FAILED"}:
+        return True
+    current_stage = str(_read_snapshot_value(snapshot, "currentStage", "current_stage") or "").strip().upper()
+    if current_stage in {"COMPLETED", "FAILED"}:
+        return True
     if snapshot.get("hasError") or snapshot.get("has_error"):
+        return True
+    if _read_snapshot_value(snapshot, "guideUrl", "guide_url") and _read_snapshot_value(snapshot, "scriptUrl", "script_url"):
         return True
     return bool(
         (snapshot.get("finalFilmingGuide") or snapshot.get("final_filming_guide"))
         and (snapshot.get("finalScript") or snapshot.get("final_script"))
     )
+
+
+def _remember_message_cursor(
+    job_id: str,
+    trigger_type: str,
+    state_version: int | None,
+    command_version: int | None,
+) -> None:
+    _LATEST_MESSAGE_CURSOR[job_id] = {
+        "trigger_type": trigger_type,
+        "state_version": int(state_version or 0),
+        "command_version": int(command_version or 0),
+        "seen_at": time.time(),
+    }
+
+
+def _clear_message_cursor_cache() -> None:
+    _LATEST_MESSAGE_CURSOR.clear()
+
+
+def _should_skip_message(
+    job_id: str,
+    trigger_type: str,
+    state_snapshot: dict | None,
+    state_version: int | None,
+    command_version: int | None,
+) -> bool:
+    terminal_status = get_job_terminal_status(job_id)
+    if terminal_status:
+        logger.info(f"[{job_id}] 📴 [InterviewConsumer] 이미 {terminal_status}로 종료된 job이라 중복 메시지를 무시합니다.")
+        return True
+    if _snapshot_is_terminal(state_snapshot):
+        logger.info(f"[{job_id}] 📴 [InterviewConsumer] 이미 종료된 스냅샷이라 중복 메시지를 무시합니다.")
+        return True
+
+    latest = _LATEST_MESSAGE_CURSOR.get(job_id)
+    if not latest:
+        return False
+
+    incoming_command_version = int(command_version or 0)
+    incoming_state_version = int(state_version or 0)
+    latest_command_version = int(latest.get("command_version") or 0)
+    latest_state_version = int(latest.get("state_version") or 0)
+    latest_trigger_type = str(latest.get("trigger_type") or "")
+    seen_at = float(latest.get("seen_at") or 0.0)
+
+    if incoming_command_version < latest_command_version:
+        logger.info(
+            f"[{job_id}] 📴 [InterviewConsumer] 더 최신 command_version={latest_command_version}를 이미 처리해 "
+            f"stale 메시지(command_version={incoming_command_version})를 무시합니다."
+        )
+        return True
+    if incoming_command_version == latest_command_version and incoming_state_version < latest_state_version:
+        logger.info(
+            f"[{job_id}] 📴 [InterviewConsumer] 더 최신 state_version={latest_state_version}를 이미 처리해 "
+            f"stale 메시지(state_version={incoming_state_version})를 무시합니다."
+        )
+        return True
+    if (
+        trigger_type == "recovery"
+        and latest_trigger_type == "user_answer"
+        and (time.time() - seen_at) < _RECOVERY_SUPPRESSION_WINDOW_SECONDS
+    ):
+        logger.info(f"[{job_id}] 📴 [InterviewConsumer] 직전 유저 답변 처리 직후 도착한 recovery 메시지를 무시합니다.")
+        return True
+    return False
 
 
 def _safe_basic_nack(ch, delivery_tag) -> None:
@@ -65,8 +152,7 @@ def process_user_answer(
         logger.info(f"[{job_id}] 📨 [InterviewConsumer] 유저 답변 수신: {user_answer}")
     else:
         logger.info(f"[{job_id}] 📨 [InterviewConsumer] {trigger_type} 트리거 수신")
-    if _snapshot_is_terminal(state_snapshot):
-        logger.info(f"[{job_id}] 📴 [InterviewConsumer] 이미 종료된 스냅샷이라 중복 메시지를 무시합니다.")
+    if _should_skip_message(job_id, trigger_type, state_snapshot, state_version, command_version):
         return
     set_runtime_status_context(
         state_version=state_version,
@@ -90,6 +176,7 @@ def process_user_answer(
             workflow_version,
             trigger_type=trigger_type,
         )
+        _remember_message_cursor(job_id, trigger_type, state_version, command_version)
     except Exception as e:
         logger.error(f"[{job_id}] ❌ 랭그래프 Resume 중 치명적 오류: {e}")
         logger.error(traceback.format_exc())

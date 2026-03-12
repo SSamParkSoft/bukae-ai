@@ -12,6 +12,17 @@ from src.utils.settings import settings
 from src.utils.status_logger import logger
 from src.utils.storage_paths import build_artifact_storage_key, build_source_video_storage_key
 
+
+def _is_duplicate_resource_error(error: Exception) -> bool:
+    text = str(error)
+    normalized = text.lower()
+    return (
+        "duplicate" in normalized
+        or "already exists" in normalized
+        or "statuscode': 409" in normalized
+        or '"statuscode": 409' in normalized
+    )
+
 def get_supabase_client() -> Client:
     """Supabase 클라이언트 객체를 초기화하여 반환합니다."""
     url: str = settings.supabase_url
@@ -64,5 +75,9 @@ def upload_to_supabase(local_file_path: str, storage_path: str) -> str:
         return public_url
 
     except Exception as e:
+        if _is_duplicate_resource_error(e):
+            public_url = supabase.storage.from_(bucket_name).get_public_url(storage_path)
+            logger.warning(f"Supabase Storage 중복 업로드 감지. 기존 리소스를 재사용합니다: {public_url}")
+            return public_url
         logger.error(f"Supabase Storage 업로드 실패: {e}")
         raise e
