@@ -177,7 +177,7 @@ class InterviewerNodeTest(unittest.TestCase):
         self.assertEqual(mode, "claim_safety")
         self.assertEqual(slots, [])
 
-    def test_determine_dialogue_step_uses_style_preference_for_phase0(self):
+    def test_determine_dialogue_step_uses_video_type_for_phase0(self):
         mode, slots = _determine_dialogue_step(
             video_type="미분류",
             required_slots=["target_duration_sec", "target_audience", "style_preference"],
@@ -190,11 +190,11 @@ class InterviewerNodeTest(unittest.TestCase):
         )
 
         self.assertEqual(mode, "phase0_purpose")
-        self.assertEqual(slots, ["style_preference"])
+        self.assertEqual(slots, ["video_type"])
 
-    def test_determine_dialogue_step_moves_past_phase0_when_style_preference_is_filled(self):
+    def test_determine_dialogue_step_moves_past_phase0_when_video_type_is_known(self):
         mode, slots = _determine_dialogue_step(
-            video_type="미분류",
+            video_type="상품홍보",
             required_slots=["target_duration_sec", "target_audience", "core_message", "style_preference"],
             filled_slots={"style_preference": "편집 구조만 참고"},
             decision_cards=[],
@@ -204,7 +204,7 @@ class InterviewerNodeTest(unittest.TestCase):
             claim_safety_report={},
         )
 
-        self.assertEqual(mode, "phase1_batch")
+        self.assertEqual(mode, "phase1_product")
         self.assertEqual(slots, ["core_message"])
 
     def test_build_brief_review_question_includes_summary_and_confirmation(self):

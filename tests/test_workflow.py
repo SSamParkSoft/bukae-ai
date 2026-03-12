@@ -222,7 +222,7 @@ class WorkflowTest(unittest.TestCase):
             "편집 구조만 참고할게요",
         )
 
-    def test_resolve_resume_target_slots_recovers_phase0_style_preference(self):
+    def test_resolve_resume_target_slots_recovers_phase0_video_type(self):
         state = workflow._build_initial_state(TEST_JOB_ID, {}, {})
         state.update({
             "current_interview_mode": "phase0_purpose",
@@ -231,13 +231,13 @@ class WorkflowTest(unittest.TestCase):
             "filled_slots": {},
         })
 
-        self.assertEqual(workflow._resolve_resume_target_slots(state), ["style_preference"])
+        self.assertEqual(workflow._resolve_resume_target_slots(state), ["video_type"])
 
     def test_resolve_resume_target_slots_recovers_phase1_face_plan(self):
         state = workflow._build_initial_state(TEST_JOB_ID, {}, {})
         state.update({
             "current_interview_mode": "phase1_batch",
-            "video_type": "미분류",
+            "video_type": "상품홍보",
             "required_slots": ["target_duration_sec", "target_audience", "core_message", "style_preference", "narration_type", "face_plan"],
             "filled_slots": {"style_preference": "편집 구조만 참고", "core_message": "핵심 메시지"},
         })
@@ -253,6 +253,16 @@ class WorkflowTest(unittest.TestCase):
         })
 
         self.assertEqual(workflow._resolve_resume_target_slots(state), ["target_duration_sec"])
+
+    def test_resolve_resume_target_slots_does_not_parse_brief_review_question_when_mode_is_missing(self):
+        state = workflow._build_initial_state(TEST_JOB_ID, {}, {})
+        state.update({
+            "current_question": "지금까지 들은 내용을 바탕으로 이렇게 이해했어요.\n- 타겟 시청자: 40-50대 주부\n맞으면 '이대로 진행'이라고 답해 주세요.",
+            "current_interview_mode": None,
+            "current_target_slots": [],
+        })
+
+        self.assertEqual(workflow._resolve_resume_target_slots(state), [])
 
     def test_execute_workflow_stops_after_interviewer_when_gap_exists(self):
         initial_state = workflow._build_initial_state(TEST_JOB_ID, {"total_cuts": 1}, {"client_request": "상품"})
@@ -592,11 +602,11 @@ class WorkflowTest(unittest.TestCase):
         state_snapshot = {
             "skeletonData": {"total_cuts": 1},
             "productInfo": {},
-            "currentQuestion": "레퍼런스는 공인이나 연설형 문법에 가까워 보여요.",
+            "currentQuestion": "어떤 유형의 영상을 만들고 싶은지 먼저 알려주세요. 상품 홍보, 브이로그, 리뷰처럼 한 줄로 말해주면 돼요.",
             "currentQuestionId": "q-phase0",
             "currentTargetSlots": [],
             "currentInterviewMode": "phase0_purpose",
-            "chatHistory": [{"role": "assistant", "content": "레퍼런스는 공인이나 연설형 문법에 가까워 보여요."}],
+            "chatHistory": [{"role": "assistant", "content": "어떤 유형의 영상을 만들고 싶은지 먼저 알려주세요. 상품 홍보, 브이로그, 리뷰처럼 한 줄로 말해주면 돼요."}],
             "requiredSlots": ["target_duration_sec", "target_audience", "core_message", "style_preference", "narration_type", "face_plan"],
             "videoType": "미분류",
         }
@@ -611,14 +621,15 @@ class WorkflowTest(unittest.TestCase):
             workflow.asyncio.run(
                 workflow._resume_agent_workflow_async(
                     TEST_JOB_ID,
-                    "편집구조만 참고할거야",
+                    "내 로봇청소기를 홍보하고싶어",
                     state_snapshot,
                     None,
                     None,
                 )
             )
 
-        self.assertEqual(captured_state["filled_slots"]["style_preference"], "편집구조만 참고할거야")
+        self.assertEqual(captured_state["filled_slots"]["video_type"], "상품홍보")
+        self.assertEqual(captured_state["video_type"], "상품홍보")
 
     def test_resume_recovers_phase1_face_plan_answer_when_current_target_slots_are_missing(self):
         state_snapshot = {
@@ -630,7 +641,7 @@ class WorkflowTest(unittest.TestCase):
             "currentInterviewMode": "phase1_batch",
             "chatHistory": [{"role": "assistant", "content": "얼굴이 나와도 괜찮은지 알려주세요."}],
             "requiredSlots": ["target_duration_sec", "target_audience", "core_message", "style_preference", "narration_type", "face_plan"],
-            "videoType": "미분류",
+            "videoType": "상품홍보",
             "filledSlots": {"style_preference": "편집 구조만 참고", "core_message": "핵심 메시지"},
         }
 
@@ -976,6 +987,41 @@ class WorkflowTest(unittest.TestCase):
 
         self.assertTrue(captured_state["brief_review_done"])
         self.assertIsNone(captured_state["current_interview_mode"])
+
+    def test_resume_marks_brief_review_done_when_mode_is_missing_but_question_is_summary(self):
+        state_snapshot = {
+            "skeletonData": {"total_cuts": 1},
+            "productInfo": {"client_request": "청소기 홍보"},
+            "currentQuestion": "지금까지 들은 내용을 바탕으로 이렇게 이해했어요.\n- 영상 유형: 상품홍보\n맞으면 '이대로 진행'이라고 답해 주세요.",
+            "currentQuestionId": "q-brief",
+            "creativeBrief": {"video_type": "상품홍보", "core_message": "핵심"},
+            "chatHistory": [{"role": "assistant", "content": "브리프 확인"}],
+        }
+
+        captured_state = {}
+
+        async def execute_workflow_stub(state):
+            captured_state.update(state)
+            return state
+
+        with patch("src.agent.workflow._execute_workflow", new=execute_workflow_stub):
+            workflow.asyncio.run(
+                workflow._resume_agent_workflow_async(
+                    TEST_JOB_ID,
+                    "이대로 진행ㅎ",
+                    state_snapshot,
+                    4,
+                    "v2",
+                )
+            )
+
+        self.assertTrue(captured_state["brief_review_done"])
+        self.assertNotEqual(captured_state.get("filled_slots", {}).get("target_audience"), "이대로 진행ㅎ")
+
+    def test_sanitize_interpreted_slots_normalizes_video_type(self):
+        sanitized = workflow._sanitize_interpreted_slots({"video_type": "로봇청소기 홍보 영상"})
+
+        self.assertEqual(sanitized["video_type"], "상품홍보")
 
     def test_resume_resolves_claim_safety_answer_as_concept(self):
         state_snapshot = {

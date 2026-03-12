@@ -40,7 +40,7 @@ class InterviewSlotsTest(unittest.TestCase):
         self.assertEqual(mode, "phase2_product_detail")
         self.assertEqual(slots, ["product_problem"])
 
-    def test_determine_question_slots_uses_style_preference_for_phase0(self):
+    def test_determine_question_slots_uses_video_type_for_phase0(self):
         mode, slots = determine_question_slots(
             video_type="미분류",
             required_slots=["target_duration_sec", "target_audience", "style_preference"],
@@ -48,16 +48,16 @@ class InterviewSlotsTest(unittest.TestCase):
         )
 
         self.assertEqual(mode, "phase0_purpose")
-        self.assertEqual(slots, ["style_preference"])
+        self.assertEqual(slots, ["video_type"])
 
-    def test_determine_question_slots_moves_past_phase0_once_style_preference_exists(self):
+    def test_determine_question_slots_moves_past_phase0_once_video_type_is_known(self):
         mode, slots = determine_question_slots(
-            video_type="미분류",
+            video_type="상품홍보",
             required_slots=["target_duration_sec", "target_audience", "core_message", "style_preference"],
             filled_slots={"style_preference": "편집 구조만 참고"},
         )
 
-        self.assertEqual(mode, "phase1_batch")
+        self.assertEqual(mode, "phase1_product")
         self.assertEqual(slots, ["core_message"])
 
     def test_count_substantive_interview_turns_ignores_confirmation_events(self):
@@ -194,6 +194,22 @@ class InterviewSlotsTest(unittest.TestCase):
         self.assertEqual(extracted["product_name"], "태양열 자동 충전 청소기")
         self.assertIn("72시간 동안 배터리가 자동 충전돼", extracted["core_message"])
         self.assertNotIn("style_preference", extracted)
+
+    def test_parse_answer_into_slots_normalizes_video_type_for_phase0(self):
+        extracted = parse_answer_into_slots(
+            "내 로봇청소기를 홍보하고싶어",
+            ["video_type"],
+        )
+
+        self.assertEqual(extracted["video_type"], "상품홍보")
+
+    def test_parse_answer_into_slots_rejects_control_phrase_as_target_audience(self):
+        extracted = parse_answer_into_slots(
+            "이대로 진행ㅎ",
+            ["target_audience"],
+        )
+
+        self.assertEqual(extracted, {})
 
     def test_parse_answer_into_slots_does_not_treat_discount_as_core_message(self):
         extracted = parse_answer_into_slots(

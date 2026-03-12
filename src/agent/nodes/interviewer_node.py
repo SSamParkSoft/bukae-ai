@@ -286,8 +286,8 @@ def _determine_dialogue_step(
     prioritized_slots = [card.get("slot") for card in pending_cards if card.get("slot")]
     if not prioritized_slots:
         prioritized_slots = [decision.get("slot") for decision in open_decisions if decision.get("slot")]
-    if video_type == "미분류" and not filled_slots.get("style_preference"):
-        return "phase0_purpose", ["style_preference"]
+    if video_type == "미분류":
+        return "phase0_purpose", ["video_type"]
 
     if _should_request_brief_review(
         video_type=video_type,
@@ -480,7 +480,7 @@ def _build_phase1_batch_question(
     elif is_first_turn and video_type == "엔터테인먼트":
         intro = "콘텐츠 방향은 확인했어요."
     else:
-        intro = "이제 촬영 설정을 맞출게요."
+        intro = "좋아요. 이제 촬영 설정을 맞출게요."
 
     question_map = {
         "core_message": f"{{intro}} 이번 영상이 결국 한 문장으로 무엇을 말해야 하는지 먼저 잡을게요. {why_needed} 시청자 머리에 남겨야 할 핵심 메시지를 한 줄로 알려주세요.",
@@ -532,9 +532,10 @@ def _build_phase0_purpose_question(*, benchmark_dna: dict | None = None, person_
     if benchmark_dna.get("reference_risk_level") == "high" or person_identity_hint.get("status") in {"medium", "high"}:
         return (
             "레퍼런스는 공인이나 연설형 문법에 가까워 보여요. "
-            "이번 영상도 그 방향으로 갈지, 아니면 편집 구조만 참고할지 먼저 알려주세요."
+            "이번엔 어떤 유형의 영상을 만들 건지 먼저 알려주세요. "
+            "상품 홍보, 리뷰, 브이로그처럼 말해 주고, 레퍼런스는 구조만 참고할지 같은 결로 갈지도 함께 적어 주세요."
         )
-    return "어떤 영상을 만들고 싶은지 먼저 알려주세요. 상품 홍보, 브이로그, 리뷰처럼 한 줄로 말해주면 돼요."
+    return "어떤 유형의 영상을 만들고 싶은지 먼저 알려주세요. 상품 홍보, 브이로그, 리뷰처럼 한 줄로 말해주면 돼요."
 
 
 def _build_phase2_content_question(*, video_type: str, target_slots: str, filled_slots_summary: str, decision_cards: list[dict]) -> str:

@@ -21,12 +21,15 @@ prompt_template: >
 
   [규칙]
   - target_slots 안에 있는 슬롯만 다뤄.
+  - video_type: 상품홍보, 일상브이로그, 후기리뷰, 정보튜토리얼, 개인브랜딩, 엔터테인먼트, 이벤트장소홍보 중 가장 가까운 하나
   - product_problem: 사용자가 겪는 불편/문제 상황 한 줄
   - product_proof: 숫자, 기능, 후기, 인증, 가격 같은 믿을 근거 한 줄
   - core_message: 가장 세게 밀고 싶은 핵심 장점 한 줄
   - cta_intent: 영상 끝에서 유도할 행동 한 줄
   - target_audience: 가장 잘 맞는 시청자 한 줄
   - style_preference: 참고하고 싶은 톤/편집 느낌 한 줄
+  - "내 로봇청소기를 홍보하고 싶어"처럼 말하면 video_type은 상품홍보로 본다.
+  - brief_review나 최종 확인 문맥에서 나온 "이대로 진행", "좋아요", "네" 같은 응답은 슬롯 값으로 넣지 말아라.
   - 할인, 후기, 평점, 쿠폰, 이벤트는 보통 core_message가 아니라 product_proof다.
   - 문제 상황 설명은 core_message가 아니라 product_problem이다.
   - 구매, 클릭, 문의, 저장 같은 행동은 cta_intent다.

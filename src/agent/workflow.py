@@ -221,6 +221,9 @@ async def _resume_agent_workflow_async(
         mark_job_terminal(job_id, str(state.get("job_status") or _ensure_run_metadata(state).get("terminal_status") or "TERMINAL"))
         logger.info(f"[{job_id}] ⏹️ [Workflow] 이미 종료된 스냅샷입니다. 중복 resume 요청을 무시합니다.")
         return
+    derived_interview_mode = _derive_interview_mode_from_question(str(state.get("current_question") or ""))
+    if not state.get("current_interview_mode") and derived_interview_mode:
+        state["current_interview_mode"] = derived_interview_mode
     chat_history = list(state.get("chat_history", []))
     if trigger_type == "user_answer" and user_answer is not None:
         chat_history.append({"role": "user", "content": str(user_answer)})
@@ -248,7 +251,7 @@ async def _resume_agent_workflow_async(
                 corrected_answer_signals,
                 confirmation_target_slots,
             )
-            if not corrected_answer_signals["extracted_slots"]:
+            if _should_prioritize_llm_answer_interpretation(confirmation_target_slots):
                 llm_interpreted = await _interpret_answer_with_llm(
                     user_answer=normalized_answer,
                     target_slots=confirmation_target_slots,
@@ -256,13 +259,28 @@ async def _resume_agent_workflow_async(
                     existing_extracted=corrected_answer_signals["extracted_slots"],
                 )
                 if llm_interpreted:
-                    corrected_answer_signals["extracted_slots"] = _merge_dicts(
+                    corrected_answer_signals["extracted_slots"] = _merge_interpreted_slots(
                         corrected_answer_signals.get("extracted_slots", {}),
                         llm_interpreted,
+                        prefer_interpreted=True,
+                    )
+            elif not corrected_answer_signals["extracted_slots"]:
+                llm_interpreted = await _interpret_answer_with_llm(
+                    user_answer=normalized_answer,
+                    target_slots=confirmation_target_slots,
+                    current_question=state.get("current_question"),
+                    existing_extracted=corrected_answer_signals["extracted_slots"],
+                )
+                if llm_interpreted:
+                    corrected_answer_signals["extracted_slots"] = _merge_interpreted_slots(
+                        corrected_answer_signals.get("extracted_slots", {}),
+                        llm_interpreted,
+                        prefer_interpreted=False,
                     )
         if is_confirmation_accept_answer(normalized_answer):
             state["filled_slots"] = _merge_dicts(state.get("filled_slots", {}), pending_slots)
             state["slot_preferences"] = _merge_dicts(state.get("slot_preferences", {}), pending_preferences)
+            _sync_state_from_extracted_slots(state, pending_slots)
             state["trace_log"] = list(state.get("trace_log", [])) + [
                 create_trace_entry(
                     "INTERVIEW_CONFIRM_ACCEPTED",
@@ -332,6 +350,10 @@ async def _resume_agent_workflow_async(
                 state.get("slot_preferences", {}),
                 corrected_answer_signals.get("slot_preferences", {}),
             )
+            _sync_state_from_extracted_slots(
+                state,
+                dict(corrected_answer_signals.get("extracted_slots", {}) or {}),
+            )
             state["trace_log"] = list(state.get("trace_log", [])) + [
                 create_trace_entry(
                     "INTERVIEW_CONFIRM_CORRECTED",
@@ -377,7 +399,7 @@ async def _resume_agent_workflow_async(
         state["current_target_slots"] = prior_target_slots
     answer_signals = analyze_answer_signals(user_answer or "", prior_target_slots)
     answer_signals = _normalize_legacy_phase0_answer(answer_signals, prior_target_slots)
-    if prior_target_slots and not answer_signals["extracted_slots"]:
+    if prior_target_slots and _should_prioritize_llm_answer_interpretation(prior_target_slots):
         llm_interpreted = await _interpret_answer_with_llm(
             user_answer=user_answer or "",
             target_slots=prior_target_slots,
@@ -385,9 +407,23 @@ async def _resume_agent_workflow_async(
             existing_extracted=answer_signals["extracted_slots"],
         )
         if llm_interpreted:
-            answer_signals["extracted_slots"] = _merge_dicts(
+            answer_signals["extracted_slots"] = _merge_interpreted_slots(
                 answer_signals.get("extracted_slots", {}),
                 llm_interpreted,
+                prefer_interpreted=True,
+            )
+    elif prior_target_slots and not answer_signals["extracted_slots"]:
+        llm_interpreted = await _interpret_answer_with_llm(
+            user_answer=user_answer or "",
+            target_slots=prior_target_slots,
+            current_question=state.get("current_question"),
+            existing_extracted=answer_signals["extracted_slots"],
+        )
+        if llm_interpreted:
+            answer_signals["extracted_slots"] = _merge_interpreted_slots(
+                answer_signals.get("extracted_slots", {}),
+                llm_interpreted,
+                prefer_interpreted=False,
             )
     extracted_slots = answer_signals["extracted_slots"]
     confirmation_prompt = _build_answer_confirmation_question(prior_target_slots, answer_signals)
@@ -440,6 +476,7 @@ async def _resume_agent_workflow_async(
         return
     state["filled_slots"] = _merge_dicts(state.get("filled_slots", {}), extracted_slots)
     state["slot_preferences"] = _merge_dicts(state.get("slot_preferences", {}), answer_signals["slot_preferences"])
+    _sync_state_from_extracted_slots(state, extracted_slots)
     state["decision_cards"] = build_decision_cards(
         required_slots=state.get("required_slots", []),
         filled_slots=state.get("filled_slots", {}),
@@ -456,7 +493,8 @@ async def _resume_agent_workflow_async(
             answer_signals=answer_signals,
         )
     ]
-    if state.get("current_interview_mode") == "claim_safety":
+    effective_interview_mode = str(state.get("current_interview_mode") or derived_interview_mode or "").strip()
+    if effective_interview_mode == "claim_safety":
         resolved_report = resolve_claim_safety_answer(state.get("claim_safety_report"), user_answer or "")
         state["claim_safety_report"] = resolved_report
         state["trace_log"].append(
@@ -467,14 +505,14 @@ async def _resume_agent_workflow_async(
                 risky_claims=resolved_report.get("risky_claims", []),
             )
         )
-    if state.get("current_interview_mode") == "brief_review" and is_brief_confirmation_answer(user_answer or ""):
+    if effective_interview_mode == "brief_review" and is_brief_confirmation_answer(user_answer or ""):
         state["brief_review_done"] = True
     state["current_question"] = None
     state["current_question_id"] = None
     state["current_target_slots"] = []
     state["pending_confirmation"] = {}
     state["current_interview_mode"] = None
-    if not prior_target_slots and is_final_confirmation_answer(user_answer or ""):
+    if effective_interview_mode == "phase3_confirm" and is_final_confirmation_answer(user_answer or ""):
         state["is_final_confirm_done"] = True
 
     await _execute_workflow(state)
@@ -1644,11 +1682,12 @@ def _resolve_resume_target_slots(state: AgentState) -> list[str]:
     if current_target_slots:
         return current_target_slots
 
-    derived_from_question = _derive_target_slots_from_question(str(state.get("current_question") or ""))
+    current_question = str(state.get("current_question") or "")
+    current_interview_mode = _derive_interview_mode_from_question(current_question) or str(state.get("current_interview_mode") or "").strip()
+    derived_from_question = _derive_target_slots_from_question(current_question)
     if derived_from_question:
         return derived_from_question
 
-    current_interview_mode = str(state.get("current_interview_mode") or "").strip()
     slot_collection_modes = {"phase0_purpose", "phase1_product", "phase2_product_detail", "phase1_batch", "phase2_content"}
     if current_interview_mode in {"claim_safety", "brief_review", "phase3_confirm", "answer_confirm"}:
         return []
@@ -1674,9 +1713,11 @@ def _derive_target_slots_from_question(current_question: str) -> list[str]:
     lowered = normalized.lower()
     if not normalized:
         return []
+    if _derive_interview_mode_from_question(normalized) in {"brief_review", "phase3_confirm", "answer_confirm", "claim_safety"}:
+        return []
 
     question_slot_rules = (
-        (("어떤 영상을 만들고 싶은지", "상품 홍보, 브이로그, 리뷰", "편집 구조만 참고"), ["style_preference"]),
+        (("어떤 유형의 영상을 만들고 싶은지", "상품 홍보, 브이로그, 리뷰", "이번엔 어떤 유형의 영상을 만들 건지"), ["video_type"]),
         (("핵심 메시지", "한 문장으로 무엇을 말해야", "머리에 남겨야 할 핵심 메시지"), ["core_message"]),
         (("얼굴이 나와도 괜찮은지", "얼굴 노출 여부", "얼굴 노출 방식"), ["face_plan"]),
         (("직접 녹음", "ai 보이스", "ai tts", "나레이션 방식"), ["narration_type"]),
@@ -1729,6 +1770,61 @@ def _normalize_legacy_phase0_answer(answer_signals: dict[str, Any], target_slots
     return normalized
 
 
+def _derive_interview_mode_from_question(current_question: str) -> str:
+    normalized = " ".join(str(current_question or "").strip().split())
+    lowered = normalized.lower()
+    if not normalized:
+        return ""
+    if _ANSWER_CONFIRMATION_PATTERN.search(normalized):
+        return "answer_confirm"
+    if "실제 기능인지" in normalized and "콘셉트인지" in normalized:
+        return "claim_safety"
+    if "맞으면 '이대로 진행'" in normalized or "맞으면 '이대로 진행'이라고 답해 주세요" in normalized:
+        return "brief_review"
+    if (
+        ("꼭 넣고 싶은 내용" in normalized and ("없으면 '없어요'" in normalized or "충분해요" in normalized))
+        or "추가로 더 강조할 내용이 있나요" in normalized
+    ):
+        return "phase3_confirm"
+    if any(fragment in normalized or fragment in lowered for fragment in ("어떤 유형의 영상을 만들고 싶은지", "상품 홍보, 브이로그, 리뷰")):
+        return "phase0_purpose"
+    return ""
+
+
+def _should_prioritize_llm_answer_interpretation(target_slots: list[str]) -> bool:
+    llm_primary_slots = {
+        "video_type",
+        "core_message",
+        "target_audience",
+        "style_preference",
+        "product_problem",
+        "product_proof",
+        "cta_intent",
+    }
+    return bool(target_slots) and all(slot in llm_primary_slots for slot in target_slots)
+
+
+def _merge_interpreted_slots(
+    parsed_slots: dict[str, Any],
+    interpreted_slots: dict[str, Any],
+    *,
+    prefer_interpreted: bool,
+) -> dict[str, Any]:
+    if not prefer_interpreted:
+        return _merge_dicts(parsed_slots, interpreted_slots)
+    merged = dict(parsed_slots or {})
+    for key, value in dict(interpreted_slots or {}).items():
+        if value is not None and str(value).strip():
+            merged[key] = value
+    return merged
+
+
+def _sync_state_from_extracted_slots(state: AgentState, extracted_slots: dict[str, Any]) -> None:
+    video_type = str((extracted_slots or {}).get("video_type") or "").strip()
+    if video_type in _ALLOWED_VIDEO_TYPES:
+        state["video_type"] = video_type
+
+
 async def _interpret_answer_with_llm(
     *,
     user_answer: str,
@@ -1737,6 +1833,7 @@ async def _interpret_answer_with_llm(
     existing_extracted: dict[str, Any],
 ) -> dict[str, Any]:
     supported_slots = {
+        "video_type",
         "core_message",
         "product_problem",
         "product_proof",
@@ -1804,9 +1901,33 @@ def _normalize_interpreted_slot_value(key: str, value: Any) -> Any | None:
     normalized_ascii = lowered.replace("_", " ").replace("-", " ")
 
     if key == "core_message":
-        if looks_like_promotional_proof(text) or looks_like_problem_statement(text) or looks_like_cta_intent(text):
+        if (
+            looks_like_promotional_proof(text)
+            or looks_like_problem_statement(text)
+            or looks_like_cta_intent(text)
+            or is_brief_confirmation_answer(text)
+            or is_final_confirmation_answer(text)
+        ):
             return None
         return text
+    if key == "video_type":
+        if text in _ALLOWED_VIDEO_TYPES:
+            return text
+        if any(keyword in lowered for keyword in ("홍보", "광고", "프로모션", "판매")):
+            return "상품홍보"
+        if any(keyword in lowered for keyword in ("브이로그", "vlog")):
+            return "일상브이로그"
+        if any(keyword in lowered for keyword in ("리뷰", "후기")):
+            return "후기리뷰"
+        if any(keyword in lowered for keyword in ("튜토리얼", "정보", "가이드", "방법", "설명")):
+            return "정보튜토리얼"
+        if any(keyword in lowered for keyword in ("브랜딩", "자기소개", "포트폴리오")):
+            return "개인브랜딩"
+        if any(keyword in lowered for keyword in ("예능", "재미", "밈", "웃긴", "엔터")):
+            return "엔터테인먼트"
+        if any(keyword in lowered for keyword in ("행사", "이벤트", "장소", "매장")):
+            return "이벤트장소홍보"
+        return None
     if key == "product_problem":
         return text if looks_like_problem_statement(text) else None
     if key == "product_proof":
@@ -1849,6 +1970,14 @@ def _normalize_interpreted_slot_value(key: str, value: Any) -> Any | None:
         ):
             return "얼굴 노출"
         return None
+    if key == "target_audience":
+        if is_brief_confirmation_answer(text) or is_final_confirmation_answer(text):
+            return None
+        if re.fullmatch(r"\d+[가-힣]+", text) and "대" not in text and "세" not in text:
+            return None
+        return text
+    if key == "style_preference":
+        return None if is_brief_confirmation_answer(text) else text
     return text
 
 

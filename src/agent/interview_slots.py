@@ -228,9 +228,8 @@ def determine_question_slots(
 ) -> tuple[str, list[str]]:
     unfilled = [slot for slot in required_slots if not _is_slot_filled(filled_slots.get(slot))]
 
-    # Phase 0 asks how aggressively to borrow the reference grammar, not for a strict video type enum.
-    if video_type == "미분류" and not _is_slot_filled(filled_slots.get("style_preference")):
-        return "phase0_purpose", ["style_preference"]
+    if video_type == "미분류":
+        return "phase0_purpose", ["video_type"]
 
     if video_type == "상품홍보":
         product_foundation_group = ["product_name", "core_message", "product_url"]
@@ -364,12 +363,21 @@ def parse_answer_into_slots(answer: str, target_slots: list[str]) -> dict[str, A
         ):
             if slot == "target_audience":
                 slot_value = _clean_target_audience_text(slot_value)
+                if not _is_valid_target_audience_text(slot_value):
+                    continue
             elif slot == "core_message" and looks_like_promotional_proof(slot_value):
                 continue
             elif slot == "core_message" and looks_like_problem_statement(slot_value):
                 continue
             elif slot == "core_message" and looks_like_cta_intent(slot_value):
                 continue
+            elif slot == "core_message" and _looks_like_control_confirmation(slot_value):
+                continue
+            elif slot == "style_preference" and _looks_like_control_confirmation(slot_value):
+                continue
+            elif slot == "video_type":
+                normalized_video_type = _normalize_video_type_text(slot_value)
+                slot_value = normalized_video_type or slot_value
             elif slot in {"core_message", "product_problem", "product_proof"}:
                 slot_value = _strip_trailing_delegation(slot_value)
             extracted[slot] = slot_value
@@ -505,14 +513,14 @@ def build_creative_brief(
 
     return {
         "video_type": video_type,
-        "target_audience": _clean_target_audience_text(str(filled_slots.get("target_audience", ""))),
+        "target_audience": _sanitize_summary_slot_value("target_audience", filled_slots.get("target_audience")),
         "target_duration_sec": filled_slots.get("target_duration_sec"),
         "narration_type": filled_slots.get("narration_type", ""),
         "face_plan": filled_slots.get("face_plan", ""),
-        "core_message": filled_slots.get("core_message", ""),
-        "product_problem": filled_slots.get("product_problem", ""),
-        "product_proof": filled_slots.get("product_proof", ""),
-        "style_preference": filled_slots.get("style_preference", ""),
+        "core_message": _sanitize_summary_slot_value("core_message", filled_slots.get("core_message")),
+        "product_problem": _sanitize_summary_slot_value("product_problem", filled_slots.get("product_problem")),
+        "product_proof": _sanitize_summary_slot_value("product_proof", filled_slots.get("product_proof")),
+        "style_preference": _sanitize_summary_slot_value("style_preference", filled_slots.get("style_preference")),
         "cta_intent": filled_slots.get("cta_intent", ""),
         "product_name": filled_slots.get("product_name") or inferred_product_name,
         "product_url": filled_slots.get("product_url") or inferred_reference_url,
@@ -544,9 +552,7 @@ def summarize_creative_brief(creative_brief: dict[str, Any] | None) -> str:
     ]
 
     for key, label in ordered_keys:
-        value = creative_brief.get(key)
-        if key == "target_audience":
-            value = _clean_target_audience_text(str(value)) if value is not None else value
+        value = _sanitize_summary_slot_value(key, creative_brief.get(key))
         if _is_slot_filled(value):
             lines.append(f"- {label}: {value}")
 
@@ -733,6 +739,60 @@ def _clean_target_audience_text(value: str) -> str:
     cleaned = re.sub(r"(?:이고요?|인데요?|인데|이고)\s*$", "", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,.?")
     return cleaned
+
+
+def _is_valid_target_audience_text(value: str) -> bool:
+    cleaned = _clean_target_audience_text(str(value or ""))
+    if not cleaned:
+        return False
+    if _looks_like_control_confirmation(cleaned):
+        return False
+    if re.fullmatch(r"\d+[가-힣]+", cleaned) and "대" not in cleaned and "세" not in cleaned:
+        return False
+    return True
+
+
+def _looks_like_control_confirmation(value: str) -> bool:
+    text = str(value or "").strip()
+    if not text:
+        return False
+    return is_brief_confirmation_answer(text) or is_final_confirmation_answer(text)
+
+
+def _normalize_video_type_text(value: str) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if text in _SLOT_LABEL_MAP:
+        return ""
+    lowered = text.lower()
+    if "상품홍보" in text or any(keyword in lowered for keyword in ("홍보", "광고", "프로모션", "판매")):
+        return "상품홍보"
+    if any(keyword in lowered for keyword in ("브이로그", "vlog")):
+        return "일상브이로그"
+    if any(keyword in lowered for keyword in ("리뷰", "후기")):
+        return "후기리뷰"
+    if any(keyword in lowered for keyword in ("튜토리얼", "정보", "가이드", "방법", "설명")):
+        return "정보튜토리얼"
+    if any(keyword in lowered for keyword in ("브랜딩", "자기소개", "포트폴리오")):
+        return "개인브랜딩"
+    if any(keyword in lowered for keyword in ("예능", "재미", "밈", "웃긴", "엔터")):
+        return "엔터테인먼트"
+    if any(keyword in lowered for keyword in ("행사", "이벤트", "장소", "매장")):
+        return "이벤트장소홍보"
+    return ""
+
+
+def _sanitize_summary_slot_value(slot: str, value: Any) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if slot == "target_audience":
+        cleaned = _clean_target_audience_text(text)
+        return cleaned if _is_valid_target_audience_text(cleaned) else ""
+    if slot in {"core_message", "style_preference", "product_problem", "product_proof"}:
+        return "" if _looks_like_control_confirmation(text) else text
+    return text
 
 
 def _strip_trailing_delegation(value: str) -> str:
