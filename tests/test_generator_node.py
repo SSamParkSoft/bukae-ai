@@ -3,10 +3,12 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from src.agent.nodes.generator_node import (
+    GenerationReviewRejectedError,
     _apply_claim_safety_guardrail,
     _apply_product_fact_guardrail,
     _build_generator_prompt_payload,
     _generate_with_validation_retry,
+    generate_guide_node,
 )
 from src.utils.artifact_validation import build_generation_strategy_context
 
@@ -189,6 +191,90 @@ class GeneratorNodeTest(unittest.TestCase):
         self.assertTrue(review["approved"])
         self.assertEqual(llm_mock.await_count, 2)
         self.assertEqual(reviewer_mock.await_count, 2)
+
+    def test_generate_with_validation_retry_raises_when_reviewer_keeps_rejecting(self):
+        llm_mock = AsyncMock(
+            return_value={
+                "filming_guide": {
+                    "meta": {"target_duration_sec": 30},
+                    "production_specs": {
+                        "target_cps": 4.0,
+                        "target_silence_ratio": 0.2,
+                        "recommended_cut_count": 1,
+                    },
+                    "camera_guide": {"face_instruction": "얼굴 노출 가능"},
+                    "differentiation": {"cta": "지금 구매", "core_message": "먼지 비움이 쉬움"},
+                    "scenes": [{"scene_number": 1, "duration_sec": 30, "subject": "제품 클로즈업", "camera_action": "고정", "director_note": "연출"}],
+                },
+                "script_markdown": "| 타임라인 |\n| :--- |\n| 00:00~00:30 | 장면 | 대사 | 지시 |",
+            }
+        )
+
+        reviewer_mock = AsyncMock(
+            return_value={
+                "approved": False,
+                "verdict": "촬영 불가",
+                "corrective_actions": ["핵심 정보 보강"],
+                "risk_flags": ["placeholder"],
+            }
+        )
+
+        with patch("src.agent.nodes.generator_node.llm_client.generate_json_structured_async", new=llm_mock), patch(
+            "src.agent.nodes.generator_node._review_generated_output",
+            new=reviewer_mock,
+        ), patch("src.agent.nodes.generator_node.settings.reviewer_repair_loop_max", 0):
+            with self.assertRaises(GenerationReviewRejectedError) as context:
+                asyncio.run(
+                    _generate_with_validation_retry(
+                        system_instruction="system",
+                        prompt="prompt",
+                        schema={},
+                        validation_context={
+                            "total_cuts": 1,
+                            "cps": 4.0,
+                            "silence_ratio": 0.2,
+                            "face_appears_in_video": True,
+                            "video_type": "상품홍보",
+                        },
+                        generation_strategy_context={"video_type": "상품홍보"},
+                        job_id="job-123",
+                    )
+                )
+
+        self.assertEqual(str(context.exception), "촬영 불가")
+        self.assertFalse(context.exception.review_result["approved"])
+
+    def test_generate_guide_node_returns_failed_state_when_reviewer_keeps_rejecting(self):
+        state = {
+            "job_id": "job-123",
+            "skeleton_data": {
+                "vision_metrics": {"person_ratio": 0.2},
+                "audio_metrics": {"cps_speed": 4.0, "silence_ratio": 0.2},
+                "total_cuts": 1,
+            },
+            "face_appears_in_video": True,
+            "video_type": "상품홍보",
+            "filled_slots": {"core_message": "핵심"},
+        }
+
+        with patch(
+            "src.agent.nodes.generator_node._generate_with_validation_retry",
+            new=AsyncMock(
+                side_effect=GenerationReviewRejectedError(
+                    "촬영 불가",
+                    review_result={"approved": False, "verdict": "촬영 불가"},
+                )
+            ),
+        ), patch(
+            "src.agent.nodes.generator_node.llm_client.load_prompt",
+            return_value={"system_instruction": "system", "prompt_template": "{benchmark_stats_text}"},
+        ), patch("src.agent.nodes.generator_node.status_logger.push_log"):
+            result = asyncio.run(generate_guide_node(state))
+
+        self.assertTrue(result["has_error"])
+        self.assertEqual(result["error_message"], "촬영 불가")
+        self.assertIsNone(result["final_filming_guide"])
+        self.assertFalse(result["final_output_review"]["approved"])
 
     def test_claim_safety_guardrail_rejects_leaked_risky_claim(self):
         normalized = {

@@ -23,6 +23,7 @@ from src.agent.interview_slots import (
     analyze_answer_signals,
     build_decision_cards,
     build_creative_brief,
+    count_substantive_interview_turns,
     create_trace_entry,
     determine_question_slots,
     is_brief_confirmation_answer,
@@ -71,18 +72,26 @@ _ALLOWED_VIDEO_TYPES = {
 def route_after_analysis(state: AgentState) -> Literal["interviewer", "generator"]:
     gaps = state.get("missing_gaps", [])
     open_decisions = normalize_open_decisions(state.get("open_decisions", []))
-    chat_history = state.get("chat_history", [])
+    substantive_turns = count_substantive_interview_turns(state.get("trace_log", []))
     is_final_confirm_done = state.get("is_final_confirm_done", False)
     brief_review_done = state.get("brief_review_done", False)
     claim_safety_report = dict(state.get("claim_safety_report", {}) or {})
 
-    if claim_safety_report.get("status") == "clarify" and len(chat_history) < _MAX_INTERVIEW_TURNS and not is_final_confirm_done:
+    if (
+        claim_safety_report.get("status") == "clarify"
+        and substantive_turns < _MAX_INTERVIEW_TURNS
+        and not is_final_confirm_done
+    ):
         return "interviewer"
 
-    if (open_decisions or (not brief_review_done and state.get("creative_brief"))) and len(chat_history) < _MAX_INTERVIEW_TURNS and not is_final_confirm_done:
+    if (
+        (open_decisions or (not brief_review_done and state.get("creative_brief")))
+        and substantive_turns < _MAX_INTERVIEW_TURNS
+        and not is_final_confirm_done
+    ):
         return "interviewer"
 
-    if gaps and len(chat_history) < _MAX_INTERVIEW_TURNS and not is_final_confirm_done:
+    if gaps and substantive_turns < _MAX_INTERVIEW_TURNS and not is_final_confirm_done:
         return "interviewer"
 
     return "generator"
@@ -166,6 +175,9 @@ async def _resume_agent_workflow_async(
         command_version = None
     logger.info(f"[{job_id}] ⏯️ [Workflow] Spring snapshot 기반 resume 시작")
     state = _hydrate_state(job_id, state_snapshot, state_version, command_version, workflow_version)
+    if _is_terminal_state(state):
+        logger.info(f"[{job_id}] ⏹️ [Workflow] 이미 종료된 스냅샷입니다. 중복 resume 요청을 무시합니다.")
+        return
     chat_history = list(state.get("chat_history", []))
     if trigger_type == "user_answer" and user_answer is not None:
         chat_history.append({"role": "user", "content": str(user_answer)})
@@ -488,11 +500,11 @@ async def _execute_workflow(state: AgentState, *, resume_from_stage: str | None 
             state["review_reports"] = _build_review_reports(state)
             _update_run_metadata(
                 state,
-                terminal_status="COMPLETED" if state.get("final_filming_guide") else None,
+                terminal_status="FAILED" if state.get("has_error") else "COMPLETED" if state.get("final_filming_guide") else None,
             )
             _publish_checkpoint(state, "generator")
 
-            if state.get("final_filming_guide"):
+            if state.get("final_filming_guide") or state.get("has_error"):
                 _finalize_epic4_workflow(job_id, state)
 
             _publish_control_event(
@@ -757,6 +769,16 @@ def _merge_state(state: AgentState, updates: dict[str, Any]) -> AgentState:
         else:
             merged[key] = value
     return merged  # type: ignore[return-value]
+
+
+def _is_terminal_state(state: AgentState) -> bool:
+    run_metadata = dict(state.get("run_metadata", {}) or {})
+    terminal_status = str(run_metadata.get("terminal_status", "")).strip().upper()
+    if terminal_status in {"COMPLETED", "FAILED"}:
+        return True
+    if state.get("has_error"):
+        return True
+    return bool(state.get("final_filming_guide") and state.get("final_script"))
 
 
 def _merge_dicts(base: dict[str, Any], incoming: dict[str, Any]) -> dict[str, Any]:

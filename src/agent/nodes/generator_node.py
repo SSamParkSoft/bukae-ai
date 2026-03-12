@@ -27,6 +27,12 @@ from src.utils.artifact_validation import (
 )
 from src.utils.settings import settings
 
+
+class GenerationReviewRejectedError(Exception):
+    def __init__(self, message: str, *, review_result: dict | None = None):
+        super().__init__(message)
+        self.review_result = review_result or {}
+
 class NumpyEncoder(json.JSONEncoder):
     """Numpy 타입 직렬화 지원을 위한 커스텀 인코더"""
     def default(self, obj):
@@ -299,13 +305,31 @@ async def generate_guide_node(state: AgentState) -> AgentState:
             ],
         }
 
+    except GenerationReviewRejectedError as e:
+        logger.error(f"[{job_id}] 🎬 [Generator Node] reviewer 최종 불합격: {e}")
+        return {
+            "has_error": True,
+            "error_message": str(e),
+            "final_output_review": dict(e.review_result or {}),
+            "generation_review_score": _extract_generation_review_score(e.review_result or {}),
+            "final_filming_guide": None,
+            "final_script": None,
+            "trace_log": [
+                create_trace_entry(
+                    "GENERATOR_REJECTED",
+                    review_approved=False,
+                    review_verdict=str(e),
+                )
+            ],
+        }
+
     except Exception as e:
         logger.error(f"[{job_id}] 🎬 [Generator Node] 생성 오류 발생: {e}")
         return {
             "has_error": True,
             "error_message": f"Gemini API 텍스트 분석 중 치명적 오류 발생: {str(e)}",
-            "final_filming_guide": {"error": "Failed to generate guide"},
-            "final_script": "생성 중 오류가 발생했습니다."
+            "final_filming_guide": None,
+            "final_script": None,
         }
 
 
@@ -390,10 +414,7 @@ async def _generate_with_validation_retry(
             corrective_actions = review_result.get("corrective_actions", [])
             verdict = review_result.get("verdict", "최종 품질 기준 미달")
             if reviewer_repair_count >= max_reviewer_repairs:
-                logger.warning(
-                    f"[{job_id}] 🎬 [Generator Node] reviewer가 재검수 후에도 보완을 요청했지만 현재 결과를 반환합니다: {verdict}"
-                )
-                return filming_guide, script, review_result
+                raise GenerationReviewRejectedError(verdict, review_result=review_result)
 
             reviewer_repair_count += 1
             logger.warning(

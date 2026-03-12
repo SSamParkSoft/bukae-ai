@@ -219,7 +219,7 @@ class WorkflowTest(unittest.TestCase):
             "current_interview_mode": "phase1_batch",
             "video_type": "미분류",
             "required_slots": ["target_duration_sec", "target_audience", "core_message", "style_preference", "narration_type", "face_plan"],
-            "filled_slots": {"style_preference": "편집 구조만 참고"},
+            "filled_slots": {"style_preference": "편집 구조만 참고", "core_message": "핵심 메시지"},
         })
 
         self.assertEqual(workflow._resolve_resume_target_slots(state), ["face_plan"])
@@ -299,15 +299,56 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(result["final_script"], "script")
         finalize_mock.assert_called_once()
 
-    def test_route_after_analysis_stops_interview_after_max_turns(self):
+    def test_route_after_analysis_stops_interview_after_max_substantive_turns(self):
         state = workflow._build_initial_state(TEST_JOB_ID, {}, {})
         state.update({
-            "chat_history": [{"role": "assistant", "content": f"turn-{index}"} for index in range(10)],
+            "trace_log": [
+                {"event_type": "INTERVIEW_QUESTION", "interview_mode": "phase1_batch", "question_id": f"q-{index}"}
+                for index in range(10)
+            ],
             "open_decisions": [{"slot": "narration_type", "reason": "나레이션 결정", "priority": 10}],
             "creative_brief": {"video_type": "미분류"},
         })
 
         self.assertEqual(workflow.route_after_analysis(state), "generator")
+
+    def test_route_after_analysis_ignores_confirmation_turns_for_limit(self):
+        state = workflow._build_initial_state(TEST_JOB_ID, {}, {})
+        state.update({
+            "trace_log": [
+                {"event_type": "INTERVIEW_QUESTION", "interview_mode": "phase1_batch", "question_id": f"q-{index}"}
+                for index in range(9)
+            ] + [
+                {"event_type": "INTERVIEW_CONFIRM_REQUESTED", "interview_mode": "answer_confirm", "question_id": "confirm-1"},
+                {"event_type": "INTERVIEW_CONFIRM_ACCEPTED", "interview_mode": "answer_confirm", "question_id": "confirm-1"},
+            ],
+            "open_decisions": [{"slot": "narration_type", "reason": "나레이션 결정", "priority": 10}],
+            "creative_brief": {"video_type": "미분류"},
+        })
+
+        self.assertEqual(workflow.route_after_analysis(state), "interviewer")
+
+    def test_resume_skips_terminal_snapshot(self):
+        state_snapshot = {
+            "skeletonData": {"total_cuts": 1},
+            "productInfo": {},
+            "runMetadata": {"run_id": "run-1", "terminal_status": "COMPLETED"},
+            "finalFilmingGuide": {"ok": True},
+            "finalScript": "done",
+        }
+
+        with patch("src.agent.workflow._execute_workflow", new=AsyncMock()) as execute_mock:
+            workflow.asyncio.run(
+                workflow._resume_agent_workflow_async(
+                    TEST_JOB_ID,
+                    "중복 답변",
+                    state_snapshot,
+                    None,
+                    None,
+                )
+            )
+
+        execute_mock.assert_not_called()
 
     def test_execute_workflow_uses_delta_planner_on_resume_turn(self):
         state = workflow._build_initial_state(TEST_JOB_ID, {"total_cuts": 1}, {"client_request": "상품"})
@@ -538,7 +579,7 @@ class WorkflowTest(unittest.TestCase):
             "chatHistory": [{"role": "assistant", "content": "얼굴이 나와도 괜찮은지 알려주세요."}],
             "requiredSlots": ["target_duration_sec", "target_audience", "core_message", "style_preference", "narration_type", "face_plan"],
             "videoType": "미분류",
-            "filledSlots": {"style_preference": "편집 구조만 참고"},
+            "filledSlots": {"style_preference": "편집 구조만 참고", "core_message": "핵심 메시지"},
         }
 
         with patch("src.agent.workflow._execute_workflow", new=AsyncMock()) as execute_mock, \
@@ -691,6 +732,33 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(captured_state["filled_slots"]["target_duration_sec"], 30)
         self.assertEqual(captured_state["current_target_slots"], [])
         self.assertIsNone(captured_state["current_question"])
+
+    def test_execute_workflow_finalizes_failed_generation(self):
+        initial_state = workflow._build_initial_state(TEST_JOB_ID, {"total_cuts": 1}, {"client_request": "상품"})
+
+        with patch(
+            "src.agent.workflow._get_node_functions",
+            return_value=(
+                AsyncMock(return_value={"missing_gaps": []}),
+                Mock(return_value={"missing_gaps": [], "video_type": "상품홍보"}),
+                Mock(return_value={"claim_safety_report": {"status": "ok"}}),
+                Mock(return_value={"person_identity_hint": {"status": "none"}}),
+                AsyncMock(),
+                AsyncMock(return_value={"creative_brief_review": {"final_angle": "각도"}}),
+                AsyncMock(return_value={"shot_strategy": {"opening_hook": "훅"}}),
+                AsyncMock(
+                    return_value={
+                        "has_error": True,
+                        "error_message": "review rejected",
+                        "final_output_review": {"approved": False, "verdict": "촬영 불가"},
+                    }
+                ),
+            ),
+        ), patch("src.agent.workflow._finalize_epic4_workflow", new=Mock()) as finalize_mock:
+            result = workflow.asyncio.run(workflow._execute_workflow(initial_state))
+
+        self.assertTrue(result["has_error"])
+        finalize_mock.assert_called_once()
 
     def test_resume_marks_brief_review_done_when_user_accepts_summary(self):
         state_snapshot = {

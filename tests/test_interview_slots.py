@@ -5,6 +5,7 @@ from src.agent.interview_slots import (
     build_decision_cards,
     build_interview_strategy_context,
     build_creative_brief,
+    count_substantive_interview_turns,
     determine_question_slots,
     is_brief_confirmation_answer,
     is_confirmation_accept_answer,
@@ -52,12 +53,24 @@ class InterviewSlotsTest(unittest.TestCase):
     def test_determine_question_slots_moves_past_phase0_once_style_preference_exists(self):
         mode, slots = determine_question_slots(
             video_type="미분류",
-            required_slots=["target_duration_sec", "target_audience", "style_preference"],
+            required_slots=["target_duration_sec", "target_audience", "core_message", "style_preference"],
             filled_slots={"style_preference": "편집 구조만 참고"},
         )
 
         self.assertEqual(mode, "phase1_batch")
-        self.assertEqual(slots, ["target_duration_sec"])
+        self.assertEqual(slots, ["core_message"])
+
+    def test_count_substantive_interview_turns_ignores_confirmation_events(self):
+        count = count_substantive_interview_turns(
+            [
+                {"event_type": "INTERVIEW_QUESTION", "interview_mode": "phase0_purpose"},
+                {"event_type": "INTERVIEW_CONFIRM_REQUESTED", "interview_mode": "answer_confirm"},
+                {"event_type": "INTERVIEW_QUESTION", "interview_mode": "phase1_batch"},
+                {"event_type": "INTERVIEW_CONFIRM_ACCEPTED", "interview_mode": "answer_confirm"},
+            ]
+        )
+
+        self.assertEqual(count, 2)
 
     def test_build_decision_cards_marks_confirmed_and_suggested_status(self):
         cards = build_decision_cards(

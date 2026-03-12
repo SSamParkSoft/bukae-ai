@@ -17,6 +17,7 @@ STT 대사 텍스트(transcript_preview)와 OCR로 읽은 화면 텍스트를 �
 - 키워드는 대소문자 무관 검색 (lower() 처리).
 - 신뢰도(confidence)는 매칭된 키워드 수에 비례해 계산합니다.
 """
+import re
 from typing import List, Dict, Any, Tuple, Optional
 
 from src.utils.status_logger import logger
@@ -137,12 +138,11 @@ def classify_content_category(
         transcript_matches: List[str] = []
         ocr_matches: List[str] = []
         for keyword in keywords:
-            keyword_lower = keyword.lower()
-            if keyword_lower in combined_text:
+            if _keyword_matches(keyword, combined_text):
                 matched.append(keyword)
-            if keyword_lower in transcript_text:
+            if _keyword_matches(keyword, transcript_text):
                 transcript_matches.append(keyword)
-            if keyword_lower in ocr_text:
+            if _keyword_matches(keyword, ocr_text):
                 ocr_matches.append(keyword)
 
         # 매칭 점수: 고유 키워드 매칭 수 기준
@@ -201,6 +201,21 @@ def classify_content_category(
             if keywords
         ],
         "clip_category": normalized_clip_category,
+        "raw_clip_category": clip_category,
         "clip_confidence": clip_confidence,
         "clip_boost": round(best_clip_boost, 4),
     }
+
+
+def _keyword_matches(keyword: str, text: str) -> bool:
+    keyword_lower = keyword.lower().strip()
+    if not keyword_lower or not text:
+        return False
+    if _is_short_ascii_keyword(keyword_lower):
+        pattern = rf"(?<![a-z0-9]){re.escape(keyword_lower)}(?![a-z0-9])"
+        return re.search(pattern, text) is not None
+    return keyword_lower in text
+
+
+def _is_short_ascii_keyword(keyword: str) -> bool:
+    return len(keyword) <= 2 and keyword.isascii() and keyword.isalpha()

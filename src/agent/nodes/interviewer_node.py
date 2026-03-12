@@ -18,6 +18,7 @@ from src.utils.status_logger import logger, status_logger
 from src.agent.graph_state import AgentState
 from src.agent.interview_slots import (
     build_interview_strategy_context,
+    count_substantive_interview_turns,
     create_trace_entry,
     determine_question_slots,
     normalize_decision_cards,
@@ -40,6 +41,7 @@ async def interview_gap_node(state: AgentState) -> AgentState:
     job_id = state.get("job_id", "unknown")
     gaps = state.get("missing_gaps", [])
     chat_history = state.get("chat_history", [])
+    trace_log = list(state.get("trace_log", []))
     is_final_confirm_done = state.get("is_final_confirm_done", False)
     video_type = state.get("video_type", "미분류")
     is_batch_done = state.get("is_batch_done", False)
@@ -63,7 +65,18 @@ async def interview_gap_node(state: AgentState) -> AgentState:
     # ---------------------------------------------------------------
     # 종료/스킵 조건
     # ---------------------------------------------------------------
-    if (not gaps and not needs_claim_clarification) or len(chat_history) >= 10 or is_final_confirm_done:
+    substantive_turns = count_substantive_interview_turns(trace_log)
+    should_request_brief_review = _should_request_brief_review(
+        video_type=video_type,
+        required_slots=required_slots,
+        filled_slots=filled_slots,
+        creative_brief=creative_brief,
+        brief_review_done=brief_review_done,
+        decision_cards=decision_cards,
+        open_decisions=open_decisions,
+    )
+    has_pending_questions = bool(gaps or open_decisions or needs_claim_clarification or should_request_brief_review)
+    if not has_pending_questions or substantive_turns >= 10 or is_final_confirm_done:
         logger.info(f"[{job_id}] 💬 [Interviewer Node] 인터뷰 종료 조건 충족. 질문 생략.")
         return {"current_question": None}
 
@@ -470,6 +483,7 @@ def _build_phase1_batch_question(
         intro = "이제 촬영 설정을 맞출게요."
 
     question_map = {
+        "core_message": f"{{intro}} 이번 영상이 결국 한 문장으로 무엇을 말해야 하는지 먼저 잡을게요. {why_needed} 시청자 머리에 남겨야 할 핵심 메시지를 한 줄로 알려주세요.",
         "face_plan": f"{{intro}} 얼굴 노출 여부부터 정할게요. {why_needed} 얼굴이 나와도 괜찮은지 알려주세요.",
         "narration_type": f"{{intro}} 전달 방식부터 정할게요. {why_needed} 직접 녹음할지, AI 보이스로 갈지 알려주세요.",
         "target_duration_sec": f"{{intro}} 영상 길이부터 정할게요. {why_needed} 원하는 길이를 초 단위로 알려주세요.",

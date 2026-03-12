@@ -52,6 +52,17 @@ class AnalysisQualityHelpersTest(unittest.TestCase):
         self.assertIn("clip", result["signal_sources"])
         self.assertGreater(result["clip_boost"], 0.0)
 
+    def test_content_classifier_does_not_treat_short_ascii_substring_as_sports_signal(self):
+        result = classify_content_category(
+            transcript_preview="전직 대통령 연설 하이라이트와 supporters 반응",
+            ocr_texts=["다시 출마할까요?"],
+            clip_category="콘서트·공연",
+            clip_confidence=0.7,
+        )
+
+        self.assertNotEqual(result["content_category"], "스포츠·운동")
+        self.assertNotIn("pt", result["detected_keywords"])
+
     def test_build_hook_signal_metrics_reflects_fast_hook_and_speech(self):
         metrics = build_hook_signal_metrics(
             cuts=[

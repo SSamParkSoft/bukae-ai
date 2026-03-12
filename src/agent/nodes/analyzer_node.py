@@ -507,7 +507,9 @@ def _infer_slots_from_context(
         elif slot == "cta_intent":
             inferred[slot] = _infer_cta(video_type)
         elif slot == "core_message":
-            inferred[slot] = _infer_core_message(video_type, product_info)
+            core_message = _infer_core_message(video_type, product_info)
+            if core_message:
+                inferred[slot] = core_message
 
     return inferred
 
@@ -541,7 +543,11 @@ def _infer_cta(video_type: str) -> str:
 
 
 def _infer_core_message(video_type: str, product_info: dict) -> str:
-    product_hint = extract_product_name_from_info(product_info) or _clean_product_hint(product_info.get("client_request")) or "이 상품"
+    product_hint = extract_product_name_from_info(product_info) or _clean_product_hint(product_info.get("client_request"))
+    if not product_hint and video_type == "미분류":
+        return ""
+    if not product_hint:
+        return ""
     if video_type == "상품홍보":
         return f"{product_hint}가 해결해 주는 가장 큰 변화 한 가지를 강하게 전달"
     if video_type == "정보튜토리얼":
@@ -556,29 +562,59 @@ def _build_candidate_angles(
     filled_slots: dict,
     product_info: dict,
 ) -> list[str]:
-    product_name = _clean_product_hint(filled_slots.get("product_name")) or extract_product_name_from_info(product_info) or "이 상품"
+    product_name = _clean_product_hint(filled_slots.get("product_name")) or extract_product_name_from_info(product_info)
     target_audience = _normalize_target_audience_hint(filled_slots.get("target_audience")) or "핵심 타겟 시청자"
     hook_model = benchmark_dna.get("hook_model") or "문제 제기형 훅"
-    product_problem = _clean_product_hint(filled_slots.get("product_problem")) or "가장 불편한 순간"
+    product_problem = _clean_product_hint(filled_slots.get("product_problem"))
     product_proof = _clean_product_hint(filled_slots.get("product_proof"))
+    core_message = _clean_product_hint(filled_slots.get("core_message"))
 
-    angles = [
-        f"{hook_model}을 앞세워 {target_audience}이 겪는 '{product_problem}'를 먼저 꺼낸 뒤 {product_name} 해결책으로 수렴",
-        f"벤치마크의 템포를 유지하되 {product_name}의 차별 포인트를 3컷 안에 압축 노출",
-    ]
+    angles: list[str] = []
+    if product_name and product_problem:
+        angles.append(
+            f"{hook_model}을 앞세워 {target_audience}이 겪는 '{product_problem}'를 먼저 꺼낸 뒤 {product_name} 해결책으로 수렴"
+        )
+    elif core_message:
+        angles.append(
+            f"{hook_model}을 앞세워 {target_audience}이 바로 멈춰 보게 만들고 '{core_message}' 메시지를 짧게 각인"
+        )
+    else:
+        angles.append(
+            f"{hook_model}을 앞세워 {target_audience}이 바로 멈춰 보게 만들고, 전하려는 메시지를 한 문장으로 압축"
+        )
+
+    if product_name:
+        angles.append(f"벤치마크의 템포를 유지하되 {product_name}의 차별 포인트를 3컷 안에 압축 노출")
+    elif core_message:
+        angles.append(f"벤치마크의 템포를 유지하되 '{core_message}' 메시지를 3컷 안에 압축 노출")
+    else:
+        angles.append("벤치마크의 템포를 유지하되 창작자 고유 메시지를 3컷 안에 압축 노출")
     proof_style = benchmark_dna.get("proof_style", "")
     cta_style = benchmark_dna.get("cta_style", "")
     if proof_style:
-        angles.append(f"{proof_style} 방식으로 근거를 보여 주되 {product_name}의 핵심 장점을 한 컷에 바로 연결")
+        if product_name:
+            angles.append(f"{proof_style} 방식으로 근거를 보여 주되 {product_name}의 핵심 장점을 한 컷에 바로 연결")
+        elif core_message:
+            angles.append(f"{proof_style} 방식으로 근거를 보여 주되 '{core_message}' 메시지를 한 컷에 바로 연결")
 
     if video_type == "상품홍보":
-        angles.append(f"{product_name} 사용 전/후 체감 변화를 짧은 비교 구조로 설계")
+        if product_name:
+            angles.append(f"{product_name} 사용 전/후 체감 변화를 짧은 비교 구조로 설계")
         if product_proof:
-            angles.append(f"{product_proof} 근거를 빠른 자막과 클로즈업 컷으로 먼저 각인")
+            subject = product_name or "핵심 장점"
+            angles.append(f"{product_proof} 근거를 빠른 자막과 클로즈업 컷으로 먼저 각인해 {subject} 신뢰도를 끌어올림")
     elif video_type == "정보튜토리얼":
-        angles.append(f"{product_name} 관련 핵심 팁을 '몰랐죠?' 유형의 정보형 훅으로 전개")
+        if product_name:
+            angles.append(f"{product_name} 관련 핵심 팁을 '몰랐죠?' 유형의 정보형 훅으로 전개")
+        elif core_message:
+            angles.append(f"'{core_message}'를 '몰랐죠?' 유형의 정보형 훅으로 전개")
     else:
-        angles.append(f"{product_name}의 매력을 벤치마크 리듬에 맞춘 인물/제품 교차 컷으로 전달")
+        if product_name:
+            angles.append(f"{product_name}의 매력을 벤치마크 리듬에 맞춘 인물/제품 교차 컷으로 전달")
+        elif core_message:
+            angles.append(f"'{core_message}' 메시지를 벤치마크 리듬에 맞춘 인물/텍스트 교차 컷으로 전달")
+        else:
+            angles.append("벤치마크 리듬에 맞춘 인물/텍스트 교차 컷으로 메시지를 전달")
 
     if cta_style:
         angles.append(f"{cta_style} 흐름을 참고하되 유저 콘텐츠에 맞는 CTA로 순화")
@@ -607,16 +643,16 @@ def _build_open_decisions(
     }
     priority_map = {
         "product_name": 10,
-        "product_url": 15,
-        "target_audience": 20,
-        "core_message": 25,
+        "style_preference": 15,
+        "core_message": 20,
+        "product_url": 25,
         "product_problem": 30,
         "product_proof": 35,
-        "target_duration_sec": 40,
-        "style_preference": 45,
-        "cta_intent": 50,
-        "face_plan": 55,
-        "narration_type": 60,
+        "face_plan": 40,
+        "narration_type": 45,
+        "target_duration_sec": 50,
+        "target_audience": 55,
+        "cta_intent": 60,
     }
 
     decisions: list[dict] = []

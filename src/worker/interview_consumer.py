@@ -20,6 +20,27 @@ from src.utils.status_logger import (
     set_runtime_status_context,
 )
 
+
+def _snapshot_is_terminal(state_snapshot: dict | None) -> bool:
+    snapshot = dict(state_snapshot or {})
+    run_metadata = dict(snapshot.get("runMetadata") or snapshot.get("run_metadata") or {})
+    terminal_status = str(run_metadata.get("terminal_status", "")).strip().upper()
+    if terminal_status in {"COMPLETED", "FAILED"}:
+        return True
+    if snapshot.get("hasError") or snapshot.get("has_error"):
+        return True
+    return bool(
+        (snapshot.get("finalFilmingGuide") or snapshot.get("final_filming_guide"))
+        and (snapshot.get("finalScript") or snapshot.get("final_script"))
+    )
+
+
+def _safe_basic_nack(ch, delivery_tag) -> None:
+    if getattr(ch, "is_open", False):
+        ch.basic_nack(delivery_tag=delivery_tag, requeue=False)
+        return
+    logger.warning("[InterviewConsumer] 채널이 이미 닫혀 있어 nack를 생략합니다.")
+
 def process_user_answer(
     job_id: str,
     user_answer: str | None,
@@ -44,6 +65,9 @@ def process_user_answer(
         logger.info(f"[{job_id}] 📨 [InterviewConsumer] 유저 답변 수신: {user_answer}")
     else:
         logger.info(f"[{job_id}] 📨 [InterviewConsumer] {trigger_type} 트리거 수신")
+    if _snapshot_is_terminal(state_snapshot):
+        logger.info(f"[{job_id}] 📴 [InterviewConsumer] 이미 종료된 스냅샷이라 중복 메시지를 무시합니다.")
+        return
     set_runtime_status_context(
         state_version=state_version,
         command_version=command_version,
@@ -114,7 +138,7 @@ def start_interview_consumer():
                     ch.basic_ack(delivery_tag=method.delivery_tag)
                 except Exception as e:
                     logger.error(f"[InterviewConsumer] 메시지 처리 실패: {str(e)}")
-                    ch.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
+                    _safe_basic_nack(ch, method.delivery_tag)
 
             channel.basic_qos(prefetch_count=1)
             channel.basic_consume(queue=queue_name, on_message_callback=callback)

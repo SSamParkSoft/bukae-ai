@@ -25,6 +25,18 @@ class InterviewerNodeTest(unittest.TestCase):
         self.assertIn("얼굴 노출 여부부터 정할게요", question)
         self.assertNotIn("나레이션 방식", question)
 
+    def test_build_phase1_batch_question_supports_core_message_first(self):
+        question = _build_phase1_batch_question(
+            video_type="미분류",
+            has_product_info=False,
+            is_first_turn=False,
+            target_slots=["core_message"],
+            decision_cards=[],
+        )
+
+        self.assertIn("무엇을 말해야 하는지", question)
+        self.assertIn("핵심 메시지", question)
+
     def test_build_phase1_batch_question_uses_product_aware_opening_for_first_turn(self):
         question = _build_phase1_batch_question(
             video_type="상품홍보",
@@ -183,17 +195,17 @@ class InterviewerNodeTest(unittest.TestCase):
     def test_determine_dialogue_step_moves_past_phase0_when_style_preference_is_filled(self):
         mode, slots = _determine_dialogue_step(
             video_type="미분류",
-            required_slots=["target_duration_sec", "target_audience", "style_preference"],
+            required_slots=["target_duration_sec", "target_audience", "core_message", "style_preference"],
             filled_slots={"style_preference": "편집 구조만 참고"},
             decision_cards=[],
-            open_decisions=[{"slot": "target_duration_sec"}],
+            open_decisions=[{"slot": "core_message"}],
             creative_brief={},
             brief_review_done=False,
             claim_safety_report={},
         )
 
         self.assertEqual(mode, "phase1_batch")
-        self.assertEqual(slots, ["target_duration_sec"])
+        self.assertEqual(slots, ["core_message"])
 
     def test_build_brief_review_question_includes_summary_and_confirmation(self):
         question = _build_brief_review_question(

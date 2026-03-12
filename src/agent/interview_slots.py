@@ -95,6 +95,17 @@ _DEFAULT_SLOT_CONFIDENCE = {
     "unknown": 0.0,
 }
 
+_SUBSTANTIVE_INTERVIEW_MODES = {
+    "phase0_purpose",
+    "phase1_product",
+    "phase2_product_detail",
+    "phase1_batch",
+    "phase2_content",
+    "claim_safety",
+    "brief_review",
+    "phase3_confirm",
+}
+
 
 def default_required_slots(
     *,
@@ -234,7 +245,7 @@ def determine_question_slots(
         if product_detail_slots and bool(filled_slots.get("product_name") or filled_slots.get("core_message")):
             return "phase2_product_detail", product_detail_slots[:1]
 
-    phase1_group = ["face_plan", "narration_type", "target_duration_sec", "target_audience"]
+    phase1_group = ["core_message", "face_plan", "narration_type", "target_duration_sec", "target_audience"]
     phase2_group = ["style_preference", "cta_intent"]
 
     phase1_slots = [slot for slot in phase1_group if slot in unfilled]
@@ -246,6 +257,16 @@ def determine_question_slots(
         return "phase2_content", phase2_slots[:1]
 
     return "phase3_confirm", []
+
+
+def count_substantive_interview_turns(trace_log: list[dict[str, Any]] | None) -> int:
+    count = 0
+    for entry in trace_log or []:
+        if (entry or {}).get("event_type") != "INTERVIEW_QUESTION":
+            continue
+        if str((entry or {}).get("interview_mode", "")).strip() in _SUBSTANTIVE_INTERVIEW_MODES:
+            count += 1
+    return count
 
 
 def summarize_filled_slots(filled_slots: dict[str, Any]) -> str:
