@@ -66,6 +66,8 @@ class AgentState(TypedDict):
     interview_plan: Optional[str]
     brief_review_done: Optional[bool]
     brief_reviewer_done: Optional[bool]
+    brief_review_feedback: Optional[str]
+    final_confirm_note: Optional[str]
     current_interview_mode: Optional[str]
     trace_log: List[Dict[str, Any]]
     current_stage: Optional[str]

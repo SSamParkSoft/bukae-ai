@@ -186,6 +186,72 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(merged["filled_slots"]["target_duration_sec"], 30)
         self.assertEqual(len(merged["trace_log"]), 2)
 
+    def test_record_interview_state_transition_appends_trace_entry(self):
+        state = workflow._build_initial_state(TEST_JOB_ID, {}, {})
+
+        workflow._record_interview_state_transition(
+            state,
+            from_mode="brief_review",
+            to_mode="generator",
+            reason="brief review approved",
+        )
+
+        self.assertEqual(state["trace_log"][-1]["event_type"], "INTERVIEW_STATE_TRANSITION")
+        self.assertEqual(state["trace_log"][-1]["from_mode"], "brief_review")
+        self.assertEqual(state["trace_log"][-1]["to_mode"], "generator")
+        self.assertEqual(state["trace_log"][-1]["reason"], "brief review approved")
+
+    def test_record_answer_received_and_interpreted_append_trace_entries(self):
+        state = workflow._build_initial_state(TEST_JOB_ID, {}, {})
+        state["current_question_id"] = "q-1"
+
+        workflow._record_answer_received(
+            state,
+            mode="phase1_product",
+            raw_answer="무선 청소기",
+        )
+        workflow._record_answer_interpreted(
+            state,
+            mode="phase1_product",
+            target_slots=["product_name"],
+            provider="hybrid",
+            extracted_slots={"product_name": "무선 청소기"},
+            accepted=True,
+            reason="slot extraction complete",
+        )
+
+        self.assertEqual(state["trace_log"][-2]["event_type"], "INTERVIEW_ANSWER_RECEIVED")
+        self.assertEqual(state["trace_log"][-2]["raw"], "무선 청소기")
+        self.assertEqual(state["trace_log"][-2]["interview_mode"], "phase1_product")
+        self.assertEqual(state["trace_log"][-1]["event_type"], "INTERVIEW_ANSWER_INTERPRETED")
+        self.assertEqual(state["trace_log"][-1]["outcome"], "accepted")
+        self.assertEqual(state["trace_log"][-1]["reason"], "slot extraction complete")
+        self.assertEqual(state["trace_log"][-1]["extracted_slots"]["product_name"], "무선 청소기")
+
+    def test_record_interview_mode_event_appends_normalized_trace_entry(self):
+        state = workflow._build_initial_state(TEST_JOB_ID, {}, {})
+        state["current_question_id"] = "confirm-1"
+
+        workflow._record_interview_mode_event(
+            state,
+            event_type="INTERVIEW_CONFIRM_ACCEPTED",
+            mode="answer_confirm",
+            outcome="accepted",
+            reason="confirmation accepted",
+            answer="네",
+            target_slots=["face_plan"],
+            confirmed_slots={"face_plan": "얼굴 노출"},
+        )
+
+        self.assertEqual(state["trace_log"][-1]["event_type"], "INTERVIEW_CONFIRM_ACCEPTED")
+        self.assertEqual(state["trace_log"][-1]["question_id"], "confirm-1")
+        self.assertEqual(state["trace_log"][-1]["interview_mode"], "answer_confirm")
+        self.assertEqual(state["trace_log"][-1]["outcome"], "accepted")
+        self.assertEqual(state["trace_log"][-1]["reason"], "confirmation accepted")
+        self.assertEqual(state["trace_log"][-1]["target_slots"], ["face_plan"])
+        self.assertEqual(state["trace_log"][-1]["text_hash"], workflow._trace_text_hash("네"))
+        self.assertEqual(state["trace_log"][-1]["confirmed_slots"]["face_plan"], "얼굴 노출")
+
     def test_hydrate_state_reads_analysis_evidence_summary(self):
         state = workflow._hydrate_state(
             TEST_JOB_ID,
@@ -601,6 +667,49 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(captured_state["filled_slots"]["product_name"], "무선 청소기")
         self.assertEqual(by_slot["product_name"]["status"], "confirmed")
 
+    def test_resume_records_received_and_interpreted_trace_events(self):
+        state_snapshot = {
+            "skeletonData": {"total_cuts": 1},
+            "productInfo": {"client_request": "상품"},
+            "currentQuestion": "상품 이름을 알려주세요",
+            "currentQuestionId": "q-product",
+            "currentTargetSlots": ["product_name"],
+            "currentInterviewMode": "phase1_product",
+            "chatHistory": [{"role": "assistant", "content": "상품 이름을 알려주세요"}],
+            "requiredSlots": ["product_name"],
+        }
+
+        captured_state = {}
+
+        async def execute_workflow_stub(state):
+            captured_state.update(state)
+            return state
+
+        with patch(
+            "src.agent.workflow._interpret_answer_with_llm",
+            new=AsyncMock(return_value={"product_name": "무선 청소기"}),
+        ), patch("src.agent.workflow._execute_workflow", new=execute_workflow_stub):
+            workflow.asyncio.run(
+                workflow._resume_agent_workflow_async(
+                    TEST_JOB_ID,
+                    "무선 청소기",
+                    state_snapshot,
+                    None,
+                    None,
+                )
+            )
+
+        received = [entry for entry in captured_state["trace_log"] if entry["event_type"] == "INTERVIEW_ANSWER_RECEIVED"]
+        interpreted = [entry for entry in captured_state["trace_log"] if entry["event_type"] == "INTERVIEW_ANSWER_INTERPRETED"]
+        self.assertEqual(len(received), 1)
+        self.assertEqual(received[0]["raw"], "무선 청소기")
+        self.assertEqual(received[0]["interview_mode"], "phase1_product")
+        self.assertEqual(len(interpreted), 1)
+        self.assertEqual(interpreted[0]["provider"], "hybrid")
+        self.assertEqual(interpreted[0]["outcome"], "accepted")
+        self.assertEqual(interpreted[0]["reason"], "slot extraction complete")
+        self.assertEqual(interpreted[0]["extracted_slots"]["product_name"], "무선 청소기")
+
     def test_resume_recovers_phase0_answer_when_current_target_slots_are_missing(self):
         state_snapshot = {
             "skeletonData": {"total_cuts": 1},
@@ -769,6 +878,16 @@ class WorkflowTest(unittest.TestCase):
 
         self.assertEqual(captured_state["filled_slots"]["face_plan"], "얼굴 노출")
         self.assertEqual(captured_state["pending_confirmation"], {})
+        confirm_accepted = [
+            entry for entry in captured_state["trace_log"]
+            if entry["event_type"] == "INTERVIEW_CONFIRM_ACCEPTED"
+        ]
+        self.assertEqual(len(confirm_accepted), 1)
+        self.assertEqual(confirm_accepted[0]["interview_mode"], "answer_confirm")
+        self.assertEqual(confirm_accepted[0]["outcome"], "accepted")
+        self.assertEqual(confirm_accepted[0]["reason"], "confirmation accepted")
+        self.assertEqual(confirm_accepted[0]["target_slots"], ["face_plan"])
+        self.assertEqual(confirm_accepted[0]["text_hash"], workflow._trace_text_hash("네"))
 
     def test_resume_confirmation_recovers_missing_pending_slots_from_question(self):
         state_snapshot = {
@@ -1027,6 +1146,91 @@ class WorkflowTest(unittest.TestCase):
         self.assertTrue(captured_state["brief_review_done"])
         self.assertNotEqual(captured_state.get("filled_slots", {}).get("target_audience"), "이대로 진행ㅎ")
 
+    def test_resume_records_brief_review_feedback_without_slot_pollution(self):
+        state_snapshot = {
+            "skeletonData": {"total_cuts": 1},
+            "productInfo": {"client_request": "청소기 홍보"},
+            "currentQuestion": "지금까지 들은 내용을 바탕으로 이렇게 이해했어요.\n- 영상 유형: 상품홍보\n맞으면 '이대로 진행'이라고 답해 주세요.",
+            "currentQuestionId": "q-brief-feedback",
+            "currentInterviewMode": "brief_review",
+            "creativeBrief": {"video_type": "상품홍보", "core_message": "핵심"},
+            "filledSlots": {"target_audience": "40-50대 주부"},
+            "chatHistory": [{"role": "assistant", "content": "브리프 확인"}],
+        }
+
+        captured_state = {}
+
+        async def execute_workflow_stub(state):
+            captured_state.update(state)
+            return state
+
+        with patch("src.agent.workflow._execute_workflow", new=execute_workflow_stub):
+            workflow.asyncio.run(
+                workflow._resume_agent_workflow_async(
+                    TEST_JOB_ID,
+                    "타겟은 30대 맞벌이 부부로 바꿔줘",
+                    state_snapshot,
+                    4,
+                    "v2",
+                )
+            )
+
+        self.assertFalse(captured_state["brief_review_done"])
+        self.assertEqual(captured_state["brief_review_feedback"], "타겟은 30대 맞벌이 부부로 바꿔줘")
+        self.assertIsNone(captured_state["current_interview_mode"])
+        self.assertEqual(captured_state.get("filled_slots", {}).get("target_audience"), "40-50대 주부")
+        feedback_events = [
+            entry for entry in captured_state["trace_log"]
+            if entry["event_type"] == "BRIEF_REVIEW_FEEDBACK"
+        ]
+        self.assertEqual(len(feedback_events), 1)
+        self.assertEqual(feedback_events[0]["interview_mode"], "brief_review")
+        self.assertEqual(feedback_events[0]["outcome"], "reopened")
+        self.assertEqual(feedback_events[0]["reason"], "brief review reopened")
+        self.assertEqual(feedback_events[0]["text_hash"], workflow._trace_text_hash("타겟은 30대 맞벌이 부부로 바꿔줘"))
+
+    def test_resume_records_final_confirm_note_without_slot_pollution(self):
+        state_snapshot = {
+            "skeletonData": {"total_cuts": 1},
+            "productInfo": {"client_request": "청소기 홍보"},
+            "currentQuestion": "거의 다 왔어요. 꼭 넣고 싶은 내용이 있으면 말해 주세요. 없으면 '없어요'나 '충분해요'라고 답해 주세요.",
+            "currentQuestionId": "q-final-confirm",
+            "currentInterviewMode": "phase3_confirm",
+            "filledSlots": {"core_message": "청소를 자동으로 해보자"},
+            "chatHistory": [{"role": "assistant", "content": "최종 확인"}],
+        }
+
+        captured_state = {}
+
+        async def execute_workflow_stub(state):
+            captured_state.update(state)
+            return state
+
+        with patch("src.agent.workflow._execute_workflow", new=execute_workflow_stub):
+            workflow.asyncio.run(
+                workflow._resume_agent_workflow_async(
+                    TEST_JOB_ID,
+                    "가성비 강조를 한 번 더 넣어줘",
+                    state_snapshot,
+                    4,
+                    "v2",
+                )
+            )
+
+        self.assertTrue(captured_state["is_final_confirm_done"])
+        self.assertEqual(captured_state["final_confirm_note"], "가성비 강조를 한 번 더 넣어줘")
+        self.assertIsNone(captured_state["current_interview_mode"])
+        self.assertEqual(captured_state.get("filled_slots", {}).get("core_message"), "청소를 자동으로 해보자")
+        final_confirm_events = [
+            entry for entry in captured_state["trace_log"]
+            if entry["event_type"] == "FINAL_CONFIRM_NOTE_CAPTURED"
+        ]
+        self.assertEqual(len(final_confirm_events), 1)
+        self.assertEqual(final_confirm_events[0]["interview_mode"], "phase3_confirm")
+        self.assertEqual(final_confirm_events[0]["outcome"], "captured")
+        self.assertEqual(final_confirm_events[0]["reason"], "final confirm note captured")
+        self.assertEqual(final_confirm_events[0]["text_hash"], workflow._trace_text_hash("가성비 강조를 한 번 더 넣어줘"))
+
     def test_sanitize_interpreted_slots_normalizes_video_type(self):
         sanitized = workflow._sanitize_interpreted_slots({"video_type": "로봇청소기 홍보 영상"})
 
@@ -1070,6 +1274,50 @@ class WorkflowTest(unittest.TestCase):
                     user_answer="뭔가 멋지게",
                     target_slots=["video_type"],
                     current_question="어떤 유형의 영상을 만들고 싶은지 먼저 알려주세요.",
+                    existing_extracted={},
+                )
+            )
+
+        self.assertEqual(interpreted, {})
+
+    def test_interpret_answer_with_llm_uses_product_name_extractor(self):
+        with patch(
+            "src.agent.workflow.llm_client.generate_json_structured_async",
+            new=AsyncMock(
+                return_value={
+                    "product_name": "최강 로봇청소기",
+                    "confidence": 0.18,
+                    "rationale": "따옴표 안 이름이 명확합니다.",
+                }
+            ),
+        ):
+            interpreted = workflow.asyncio.run(
+                workflow._interpret_answer_with_llm(
+                    user_answer='내가 만든 제품인데 이름이 "최강 로봇청소기"야',
+                    target_slots=["product_name"],
+                    current_question="상품 이름이나 제품 종류를 알려주세요.",
+                    existing_extracted={},
+                )
+            )
+
+        self.assertEqual(interpreted, {"product_name": "최강 로봇청소기"})
+
+    def test_interpret_answer_with_llm_returns_empty_for_missing_product_name(self):
+        with patch(
+            "src.agent.workflow.llm_client.generate_json_structured_async",
+            new=AsyncMock(
+                return_value={
+                    "product_name": "",
+                    "confidence": 0.44,
+                    "rationale": "답변에 상품명이 없습니다.",
+                }
+            ),
+        ):
+            interpreted = workflow.asyncio.run(
+                workflow._interpret_answer_with_llm(
+                    user_answer="몰라",
+                    target_slots=["product_name"],
+                    current_question="상품 이름이나 제품 종류를 알려주세요.",
                     existing_extracted={},
                 )
             )
@@ -1147,6 +1395,15 @@ class WorkflowTest(unittest.TestCase):
 
         self.assertEqual(captured_state["claim_safety_report"]["status"], "resolved")
         self.assertEqual(captured_state["claim_safety_report"]["resolution"], "concept_only")
+        claim_events = [
+            entry for entry in captured_state["trace_log"]
+            if entry["event_type"] == "CLAIM_SAFETY_RESOLVED"
+        ]
+        self.assertEqual(len(claim_events), 1)
+        self.assertEqual(claim_events[0]["interview_mode"], "claim_safety")
+        self.assertEqual(claim_events[0]["outcome"], "resolved")
+        self.assertEqual(claim_events[0]["reason"], "concept_only")
+        self.assertEqual(claim_events[0]["text_hash"], workflow._trace_text_hash("콘셉트로 넣은 표현이야"))
 
 
 if __name__ == "__main__":

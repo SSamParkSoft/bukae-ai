@@ -12,10 +12,12 @@ Analyzer가 찾아낸 기획의 빈틈(Missing Gaps)을 바탕으로, 유저에�
 - Phase 2 (배치2): 레퍼런스 스타일 취향 질문
 - Phase 3 (최종확인): 추가 내용 여부 마지막 확인
 """
+import hashlib
 from uuid import uuid4
 
 from src.utils.status_logger import logger, status_logger
 from src.agent.graph_state import AgentState
+from src.agent.interview_engine import is_slot_collection_mode
 from src.agent.interview_slots import (
     build_interview_strategy_context,
     count_substantive_interview_turns,
@@ -131,7 +133,7 @@ async def interview_gap_node(state: AgentState) -> AgentState:
     elif interview_mode == "phase2_content":
         question_text = _build_phase2_content_question(
             video_type=video_type,
-            target_slots=", ".join(target_slots),
+            target_slots=target_slots,
             filled_slots_summary=summarize_filled_slots(filled_slots),
             decision_cards=decision_cards,
         )
@@ -161,9 +163,15 @@ async def interview_gap_node(state: AgentState) -> AgentState:
             interview_mode=interview_mode,
             target_slots=target_slots,
             question=question_text,
+            text_hash=_trace_text_hash(question_text),
             strategy_hint=interview_strategy_context.get("strategy_hint"),
         )
     ]
+    interview_turn_index = count_substantive_interview_turns(list(state.get("trace_log", []))) + 1
+    logger.info(
+        f"[{job_id}] 🗂️ [Interview] question_issued mode={interview_mode} "
+        f"slots={target_slots} turn={interview_turn_index} question_id={question_id}"
+    )
 
     # SSE Push
     status_logger.push_log(
@@ -178,6 +186,7 @@ async def interview_gap_node(state: AgentState) -> AgentState:
                 "currentQuestion": question_text,
                 "currentQuestionId": question_id,
                 "currentTargetSlots": target_slots,
+                "targetSlots": target_slots,
                 "chatHistory": new_chat_history,
                 "missingGaps": gaps,
                 "faceAppearsInVideo": face_appears_in_video,
@@ -206,12 +215,16 @@ async def interview_gap_node(state: AgentState) -> AgentState:
                 "isContentBatchDone": interview_mode == "phase2_content" or state.get("is_content_batch_done", False),
                 "isFinalConfirmDone": is_final_confirm_done,
                 "briefReviewDone": interview_mode == "brief_review" or brief_review_done,
+                "approvedBrief": interview_mode == "brief_review" or brief_review_done,
                 "requiredSlots": required_slots,
                 "filledSlots": filled_slots,
                 "slotPreferences": slot_preferences,
                 "interviewPlan": state.get("interview_plan"),
                 "interviewStrategyContext": interview_strategy_context,
                 "currentInterviewMode": interview_mode,
+                "conversationMode": interview_mode,
+                "questionType": interview_mode,
+                "interviewTurnIndex": interview_turn_index,
                 "traceLog": list(state.get("trace_log", [])) + trace_entries,
             },
         },
@@ -257,7 +270,7 @@ async def interview_gap_node(state: AgentState) -> AgentState:
             "is_content_batch_done": True,
             "trace_log": trace_entries,
         }
-    else:
+    elif is_slot_collection_mode(interview_mode):
         return {
             "current_question": question_text,
             "current_question_id": question_id,
@@ -266,6 +279,21 @@ async def interview_gap_node(state: AgentState) -> AgentState:
             "chat_history": new_chat_history,
             "trace_log": trace_entries,
         }
+    return {
+        "current_question": question_text,
+        "current_question_id": question_id,
+        "current_target_slots": [],
+        "current_interview_mode": interview_mode,
+        "chat_history": new_chat_history,
+        "trace_log": trace_entries,
+    }
+
+
+def _trace_text_hash(text: str | None) -> str:
+    normalized = " ".join(str(text or "").strip().split())
+    if not normalized:
+        return ""
+    return hashlib.sha1(normalized.encode("utf-8")).hexdigest()[:12]
 
 
 def _determine_dialogue_step(
@@ -300,6 +328,15 @@ def _determine_dialogue_step(
     ):
         return "brief_review", []
 
+    priority_mode, priority_slots = _select_mode_from_prioritized_slots(
+        video_type=video_type,
+        prioritized_slots=prioritized_slots,
+        required_slots=required_slots,
+        filled_slots=filled_slots,
+    )
+    if priority_mode and priority_slots:
+        return priority_mode, priority_slots
+
     mode, slots = determine_question_slots(
         video_type=video_type,
         required_slots=required_slots,
@@ -309,6 +346,40 @@ def _determine_dialogue_step(
         slot_set = set(slots)
         slots = [slot for slot in prioritized_slots if slot in slot_set] or slots
     return mode, slots
+
+
+def _select_mode_from_prioritized_slots(
+    *,
+    video_type: str,
+    prioritized_slots: list[str],
+    required_slots: list[str],
+    filled_slots: dict,
+) -> tuple[str, list[str]]:
+    unfilled_required = {slot for slot in required_slots if not filled_slots.get(slot)}
+    if not prioritized_slots or not unfilled_required:
+        return "", []
+
+    product_foundation_group = {"product_name", "core_message", "product_url"}
+    product_detail_group = {"product_problem", "product_proof", "cta_intent"}
+    phase1_group = {"core_message", "face_plan", "narration_type", "target_duration_sec", "target_audience"}
+    phase2_group = {"style_preference", "cta_intent"}
+
+    foundation_missing = bool(unfilled_required.intersection(product_foundation_group))
+    foundation_ready = bool(filled_slots.get("product_name") or filled_slots.get("core_message"))
+
+    for slot in prioritized_slots:
+        if slot not in unfilled_required:
+            continue
+        if video_type == "상품홍보" and slot in product_foundation_group and foundation_missing:
+            return "phase1_product", [slot]
+        if video_type == "상품홍보" and slot in product_detail_group and foundation_ready:
+            return "phase2_product_detail", [slot]
+        if slot in phase1_group:
+            return "phase1_batch", [slot]
+        if slot in phase2_group:
+            return "phase2_content", [slot]
+
+    return "", []
 
 
 def _should_request_brief_review(
@@ -476,24 +547,48 @@ def _build_phase1_batch_question(
     why_needed = _decision_why_needed(decision_card, target_slot)
 
     if is_first_turn and has_product_info:
-        intro = "상품 정보는 확인했어요."
+        intro = "좋아요. 상품 정보는 확인했어요."
     elif is_first_turn and video_type == "엔터테인먼트":
-        intro = "콘텐츠 방향은 확인했어요."
+        intro = "좋아요. 콘텐츠 방향은 확인했어요."
     else:
         intro = "좋아요. 이제 촬영 설정을 맞출게요."
 
     question_map = {
-        "core_message": f"{{intro}} 이번 영상이 결국 한 문장으로 무엇을 말해야 하는지 먼저 잡을게요. {why_needed} 시청자 머리에 남겨야 할 핵심 메시지를 한 줄로 알려주세요.",
-        "face_plan": f"{{intro}} 얼굴 노출 여부부터 정할게요. {why_needed} 얼굴이 나와도 괜찮은지 알려주세요.",
-        "narration_type": f"{{intro}} 전달 방식부터 정할게요. {why_needed} 직접 녹음할지, AI 보이스로 갈지 알려주세요.",
-        "target_duration_sec": f"{{intro}} 영상 길이부터 정할게요. {why_needed} 원하는 길이를 초 단위로 알려주세요.",
-        "target_audience": f"{{intro}} 누구에게 보여줄지 먼저 정할게요. {why_needed} 가장 잘 맞는 시청자를 알려주세요.",
+        "core_message": _compose_ack_reason_question(
+            intro,
+            f"이번 영상이 결국 한 문장으로 무엇을 말해야 하는지 먼저 잡을게요. {why_needed}",
+            "시청자 머리에 남겨야 할 핵심 메시지를 한 줄로 알려주세요.",
+        ),
+        "face_plan": _compose_ack_reason_question(
+            intro,
+            f"얼굴 노출 여부부터 정할게요. 얼굴 노출 여부를 알아야 시연 위주로 갈지, 직접 등장하는 구도로 갈지 정할 수 있어요. {why_needed}",
+            "얼굴이 나와도 괜찮은지 알려주세요.",
+        ),
+        "narration_type": _compose_ack_reason_question(
+            intro,
+            f"전달 방식을 먼저 정해야 목소리 톤과 편집 리듬을 맞출 수 있어요. {why_needed}",
+            "직접 녹음할지, AI 보이스로 갈지 알려주세요.",
+        ),
+        "target_duration_sec": _compose_ack_reason_question(
+            intro,
+            f"영상 길이부터 정할게요. 영상 길이를 알아야 씬 수와 대사 밀도를 정확히 맞출 수 있어요. {why_needed}",
+            "원하는 길이를 초 단위로 알려주세요.",
+        ),
+        "target_audience": _compose_ack_reason_question(
+            intro,
+            f"누구에게 꽂히는 영상인지 정해야 훅과 소구점을 더 날카롭게 잡을 수 있어요. {why_needed}",
+            "가장 잘 맞는 시청자를 알려주세요.",
+        ),
     }
     question = question_map.get(
         target_slot,
-        f"{intro} 지금 필요한 정보 하나만 짧게 알려주세요.",
+        _compose_ack_reason_question(
+            intro,
+            "지금 필요한 정보 하나만 더 정리하면 다음 단계로 넘어갈 수 있어요.",
+            "그 정보 하나만 짧게 알려주세요.",
+        ),
     )
-    return question.format(intro=intro)
+    return question
 
 
 def _build_phase1_product_question(target_slots: list[str], decision_cards: list[dict]) -> str:
@@ -501,13 +596,29 @@ def _build_phase1_product_question(target_slots: list[str], decision_cards: list
     decision_card = _find_decision_card(decision_cards, target_slot)
     why_needed = _decision_why_needed(decision_card, target_slot)
     question_map = {
-        "product_name": f"상품홍보로 갈게요. 먼저 어떤 상품인지 정확히 알아야 해요. {why_needed} 상품 이름이나 제품 종류를 알려주세요.",
-        "core_message": f"상품은 확인했어요. 이제 한 줄 메시지를 잡을게요. {why_needed} 이 상품을 한마디로 기억하게 만들 포인트를 알려주세요.",
-        "product_url": f"참고할 링크가 있으면 기획을 더 정확히 맞출 수 있어요. {why_needed} 링크가 있으면 보내주시고, 없으면 '없어요'라고 답해 주세요.",
+        "product_name": _compose_ack_reason_question(
+            "좋아요. 상품홍보 영상으로 갈게요.",
+            f"그럼 어떤 제품인지부터 알아야 해요. 훅과 시연 장면을 정확히 맞추려면 제품 정체를 먼저 알아야 해요. {why_needed}",
+            "상품 이름이나 제품 종류를 알려주세요.",
+        ),
+        "core_message": _compose_ack_reason_question(
+            "좋아요. 상품은 확인했어요.",
+            f"이제 한 줄 메시지를 잡을게요. 레퍼런스 문법을 실제 제품에 맞추려면 핵심 메시지를 먼저 정해야 해요. {why_needed}",
+            "이 상품을 한마디로 기억하게 만들 포인트를 알려주세요.",
+        ),
+        "product_url": _compose_ack_reason_question(
+            "좋아요.",
+            f"참고할 링크가 있으면 기획을 더 정확히 맞출 수 있어요. {why_needed}",
+            "링크가 있으면 보내주시고, 없으면 '없어요'라고 답해 주세요.",
+        ),
     }
     return question_map.get(
         target_slot,
-        "상품홍보로 방향은 잡혔어요. 지금 필요한 상품 정보 하나만 짧게 알려주세요.",
+        _compose_ack_reason_question(
+            "상품홍보로 방향은 잡혔어요.",
+            "지금 필요한 상품 정보 하나만 더 확인하면 다음 단계로 넘어갈 수 있어요.",
+            "그 정보 하나만 짧게 알려주세요.",
+        ),
     )
 
 
@@ -516,13 +627,29 @@ def _build_phase2_product_detail_question(target_slots: list[str], decision_card
     decision_card = _find_decision_card(decision_cards, target_slot)
     why_needed = _decision_why_needed(decision_card, target_slot)
     question_map = {
-        "product_problem": f"이 상품이 해결하는 불편부터 분명히 할게요. {why_needed} 사람들이 가장 답답해하는 순간을 한 가지로 말해 주세요.",
-        "product_proof": f"이제 왜 믿어야 하는지만 정할게요. {why_needed} 숫자, 기능, 후기, 인증, 가격 중 바로 믿게 되는 근거 하나를 알려주세요.",
-        "cta_intent": f"마지막 행동도 정할게요. {why_needed} 영상 끝에서 구매, 문의, 클릭, 저장 중 어떤 반응을 만들고 싶은지 말해 주세요. 어렵다면 '추천해줘'라고 답해 주세요.",
+        "product_problem": _compose_ack_reason_question(
+            "좋아요.",
+            f"이 상품이 해결하는 불편부터 분명히 할게요. 문제 제기형 훅을 살리려면 어떤 불편을 건드릴지 먼저 알아야 해요. {why_needed}",
+            "사람들이 가장 답답해하는 순간을 한 가지로 말해 주세요.",
+        ),
+        "product_proof": _compose_ack_reason_question(
+            "좋아요.",
+            f"이제 왜 믿어야 하는지만 정하면 기획이 훨씬 단단해져요. {why_needed}",
+            "숫자, 기능, 후기, 인증, 가격 중 바로 믿게 되는 근거 하나를 알려주세요.",
+        ),
+        "cta_intent": _compose_ack_reason_question(
+            "좋아요.",
+            f"마지막 행동도 정할게요. 영상 끝의 힘을 만들려면 어떤 반응을 유도할지 먼저 정해야 해요. {why_needed}",
+            "영상 끝에서 구매, 문의, 클릭, 저장 중 어떤 반응을 만들고 싶은지 말해 주세요. 어렵다면 '추천해줘'라고 답해 주세요.",
+        ),
     }
     return question_map.get(
         target_slot,
-        "지금은 상품 이해에 필요한 정보 하나가 부족해요. 그 정보 하나만 짧게 알려주세요.",
+        _compose_ack_reason_question(
+            "좋아요.",
+            "지금은 상품 이해에 필요한 정보 하나가 부족해요.",
+            "그 정보 하나만 짧게 알려주세요.",
+        ),
     )
 
 
@@ -530,29 +657,71 @@ def _build_phase0_purpose_question(*, benchmark_dna: dict | None = None, person_
     benchmark_dna = benchmark_dna or {}
     person_identity_hint = person_identity_hint or {}
     if benchmark_dna.get("reference_risk_level") == "high" or person_identity_hint.get("status") in {"medium", "high"}:
-        return (
-            "레퍼런스는 공인이나 연설형 문법에 가까워 보여요. "
-            "이번엔 어떤 유형의 영상을 만들 건지 먼저 알려주세요. "
-            "상품 홍보, 리뷰, 브이로그처럼 말해 주고, 레퍼런스는 구조만 참고할지 같은 결로 갈지도 함께 적어 주세요."
+        return _compose_ack_reason_question(
+            "좋아요.",
+            "먼저 만들고 싶은 영상 종류부터 정해야 레퍼런스를 어디까지 가져갈지 안전하게 판단할 수 있어요. 레퍼런스는 공인이나 연설형 문법에 가까워 보여요.",
+            "상품 홍보, 리뷰, 브이로그처럼 말해 주고, 레퍼런스는 구조만 참고할지 같은 결로 갈지도 함께 적어 주세요.",
         )
-    return "어떤 유형의 영상을 만들고 싶은지 먼저 알려주세요. 상품 홍보, 브이로그, 리뷰처럼 한 줄로 말해주면 돼요."
+    return _compose_ack_reason_question(
+        "좋아요.",
+        "먼저 만들고 싶은 영상 종류를 알아야 다음 질문을 정확히 고를 수 있어요.",
+        "상품 홍보, 브이로그, 리뷰처럼 한 줄로 말해주면 돼요.",
+    )
 
 
-def _build_phase2_content_question(*, video_type: str, target_slots: str, filled_slots_summary: str, decision_cards: list[dict]) -> str:
-    target_slot = target_slots.split(", ")[0] if target_slots else ""
+def _build_phase2_content_question(
+    *,
+    video_type: str,
+    target_slots: list[str],
+    filled_slots_summary: str,
+    decision_cards: list[dict],
+) -> str:
+    target_slot = target_slots[0] if target_slots else ""
     decision_card = _find_decision_card(decision_cards, target_slot)
     why_needed = _decision_why_needed(decision_card, target_slot)
+    requested_labels = _join_labels([slot_label(slot) for slot in target_slots if slot])
     if video_type == "상품홍보":
-        return (
-            "레퍼런스에서 어떤 느낌을 가져갈지도 정할게요. "
-            f"{why_needed} 참고 영상에서 꼭 살리고 싶은 톤이나 편집 느낌이 있다면 알려주세요. "
-            "없으면 '추천해줘'라고 답해 주세요."
+        return _compose_ack_reason_question(
+            "좋아요.",
+            f"이제 레퍼런스에서 어떤 느낌을 가져갈지도 정할게요. {why_needed}",
+            "참고 영상에서 꼭 살리고 싶은 톤이나 편집 느낌이 있다면 알려주세요. 없으면 '추천해줘'라고 답해 주세요.",
         )
-    return (
-        "이제 영상 스타일을 맞출게요. "
-        f"현재 정리된 정보는 아래와 같아요.\n{filled_slots_summary}\n"
-        f"{why_needed} 여기서 아직 비어 있는 {target_slots} 방향 하나만 짧게 알려주세요."
+
+    inline_summary = _summarize_filled_slots_inline(filled_slots_summary)
+    summary_clause = f"현재까지 정리된 내용은 {inline_summary}이고, " if inline_summary else ""
+    reason = (
+        f"{summary_clause}이제 {requested_labels} 방향만 정하면 기획을 닫을 수 있어요."
+        if requested_labels != "핵심"
+        else f"{summary_clause}이제 남은 방향 하나만 정하면 기획을 닫을 수 있어요."
     )
+    return _compose_ack_reason_question(
+        "좋아요. 이제 영상 스타일을 맞출게요.",
+        f"{reason} {why_needed}",
+        f"{requested_labels} 방향 중에서 이번에 가져가고 싶은 포인트를 짧게 알려주세요.",
+    )
+
+
+def _compose_ack_reason_question(ack: str, reason: str, question: str) -> str:
+    ack_text = ack.strip()
+    reason_text = reason.strip()
+    question_text = question.strip()
+
+    if ack_text and not ack_text.endswith((".", "!", "?")):
+        ack_text = f"{ack_text}."
+    if reason_text and not reason_text.endswith((".", "!", "?")):
+        reason_text = f"{reason_text}."
+
+    parts = [part for part in [ack_text, reason_text, question_text] if part]
+    return " ".join(parts)
+
+
+def _summarize_filled_slots_inline(filled_slots_summary: str) -> str:
+    normalized_lines = []
+    for raw_line in str(filled_slots_summary or "").splitlines():
+        normalized = raw_line.strip().lstrip("-").strip()
+        if normalized:
+            normalized_lines.append(normalized)
+    return "; ".join(normalized_lines[:3])
 
 
 def _find_decision_card(decision_cards: list[dict], slot: str) -> dict:

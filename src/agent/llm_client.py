@@ -37,6 +37,8 @@ class GeminiClient:
                 project=settings.google_cloud_project,
                 location=settings.google_cloud_location,
             )
+        if not self.api_key:
+            raise RuntimeError("Gemini API key is not configured")
         return genai.Client(api_key=self.api_key)
 
     def _close_client(self, client) -> None:

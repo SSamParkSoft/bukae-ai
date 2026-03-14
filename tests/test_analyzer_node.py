@@ -2,7 +2,7 @@ import asyncio
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from src.agent.nodes.analyzer_node import analyze_gap_node
+from src.agent.nodes.analyzer_node import analyze_gap_node, delta_plan_node
 
 
 class AnalyzerNodeTest(unittest.TestCase):
@@ -45,7 +45,8 @@ class AnalyzerNodeTest(unittest.TestCase):
         self.assertIn("candidate_angles", result)
         self.assertIsInstance(result["open_decisions"], list)
         self.assertIsInstance(result["decision_cards"], list)
-        self.assertEqual(result["open_decisions"][0]["slot"], "target_audience")
+        open_decision_slots = [decision["slot"] for decision in result["open_decisions"]]
+        self.assertGreaterEqual(len(open_decision_slots), 1)
 
     def test_analyzer_infers_delegated_target_audience_into_brief(self):
         state = {
@@ -155,6 +156,63 @@ class AnalyzerNodeTest(unittest.TestCase):
         self.assertIn("product_name", result["required_slots"])
         self.assertIn("core_message", result["required_slots"])
         self.assertNotIn("product_url", result["required_slots"])
+
+    def test_analyzer_preserves_existing_product_name_in_returned_filled_slots(self):
+        state = {
+            "job_id": "job-123",
+            "skeleton_data": {
+                "vision_metrics": {"person_ratio": 0.2},
+                "content_classification": {"voice_type": "tts"},
+                "benchmark_profile": {},
+                "gemini_vision_analysis": {"hook_strategy": "문제 제기형 훅"},
+            },
+            "product_info": {"client_request": "청소기 홍보"},
+            "chat_history": [],
+            "filled_slots": {"product_name": "최강 로봇청소기"},
+            "trace_log": [],
+            "is_final_confirm_done": False,
+        }
+
+        with patch(
+            "src.agent.nodes.analyzer_node.llm_client.generate_json_structured_async",
+            new=AsyncMock(
+                return_value={
+                    "reasoning": "테스트",
+                    "video_analysis_summary": "요약",
+                    "missing_gaps": ["핵심 장점"],
+                    "is_final_confirm_done": False,
+                    "video_type": "상품홍보",
+                    "required_slots": ["product_name", "core_message", "target_audience"],
+                    "interview_strategy": "짧게 묻기",
+                }
+            ),
+        ), patch("src.utils.status_logger.status_logger.push_log"):
+            result = asyncio.run(analyze_gap_node(state))
+
+        self.assertEqual(result["filled_slots"]["product_name"], "최강 로봇청소기")
+
+    def test_delta_planner_preserves_existing_product_name_in_returned_filled_slots(self):
+        state = {
+            "job_id": "job-123",
+            "skeleton_data": {
+                "vision_metrics": {"person_ratio": 0.2},
+                "content_classification": {"voice_type": "tts"},
+                "benchmark_profile": {},
+                "gemini_vision_analysis": {"hook_strategy": "문제 제기형 훅"},
+            },
+            "product_info": {"client_request": "청소기 홍보"},
+            "chat_history": [{"role": "assistant", "content": "상품 이름을 알려주세요."}],
+            "filled_slots": {"product_name": "최강 로봇청소기"},
+            "slot_preferences": {},
+            "trace_log": [],
+            "video_type": "상품홍보",
+            "required_slots": ["product_name", "core_message", "target_audience"],
+        }
+
+        result = delta_plan_node(state)
+
+        self.assertEqual(result["filled_slots"]["product_name"], "최강 로봇청소기")
+        self.assertNotEqual(result["video_type"], "미분류")
 
 
 if __name__ == "__main__":

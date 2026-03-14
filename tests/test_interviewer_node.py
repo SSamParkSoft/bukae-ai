@@ -1,4 +1,7 @@
+import asyncio
+import hashlib
 import unittest
+from unittest.mock import patch
 
 from src.agent.nodes.interviewer_node import (
     _PHASE3_CONFIRM_QUESTION,
@@ -7,8 +10,10 @@ from src.agent.nodes.interviewer_node import (
     _build_phase0_purpose_question,
     _build_phase1_batch_question,
     _build_phase1_product_question,
+    _build_phase2_content_question,
     _build_phase2_product_detail_question,
     _determine_dialogue_step,
+    interview_gap_node,
 )
 
 
@@ -46,7 +51,7 @@ class InterviewerNodeTest(unittest.TestCase):
             decision_cards=[],
         )
 
-        self.assertTrue(question.startswith("상품 정보는 확인했어요."))
+        self.assertTrue(question.startswith("좋아요. 상품 정보는 확인했어요."))
         self.assertIn("영상 길이부터 정할게요", question)
 
     def test_phase3_confirm_question_is_exact_fixed_text(self):
@@ -59,7 +64,8 @@ class InterviewerNodeTest(unittest.TestCase):
     def test_build_phase1_product_question_requests_product_foundation(self):
         question = _build_phase1_product_question(["product_name", "core_message"], [])
 
-        self.assertIn("어떤 상품인지 정확히 알아야 해요", question)
+        self.assertTrue(question.startswith("좋아요. 상품홍보 영상으로 갈게요."))
+        self.assertIn("어떤 제품인지부터 알아야 해요", question)
         self.assertIn("상품 이름이나 제품 종류", question)
 
     def test_build_phase1_product_question_only_mentions_requested_slots(self):
@@ -79,6 +85,32 @@ class InterviewerNodeTest(unittest.TestCase):
 
         self.assertNotIn("한 번에 알려주세요", question)
         self.assertIn("마지막 행동도 정할게요", question)
+
+    def test_build_phase2_content_question_uses_ack_reason_question_pattern_for_product(self):
+        question = _build_phase2_content_question(
+            video_type="상품홍보",
+            target_slots=["style_preference"],
+            filled_slots_summary="- product_name: 로봇청소기",
+            decision_cards=[],
+        )
+
+        self.assertTrue(question.startswith("좋아요."))
+        self.assertIn("어떤 느낌을 가져갈지도 정할게요", question)
+        self.assertTrue(question.endswith("없으면 '추천해줘'라고 답해 주세요."))
+
+    def test_build_phase2_content_question_uses_inline_summary_for_non_product(self):
+        question = _build_phase2_content_question(
+            video_type="정보튜토리얼",
+            target_slots=["style_preference", "target_audience"],
+            filled_slots_summary="- core_message: 핵심 정리\n- target_duration_sec: 30",
+            decision_cards=[],
+        )
+
+        self.assertTrue(question.startswith("좋아요. 이제 영상 스타일을 맞출게요."))
+        self.assertIn("현재까지 정리된 내용은 core_message: 핵심 정리; target_duration_sec: 30", question)
+        self.assertIn("스타일 방향과 타겟 시청자 방향만 정하면", question)
+        self.assertNotIn("\n", question)
+        self.assertTrue(question.endswith("포인트를 짧게 알려주세요."))
 
     def test_question_builders_use_decision_card_reason(self):
         question = _build_phase1_product_question(
@@ -101,7 +133,21 @@ class InterviewerNodeTest(unittest.TestCase):
             person_identity_hint={"status": "medium"},
         )
 
+        self.assertTrue(question.startswith("좋아요."))
         self.assertIn("공인이나 연설형 문법", question)
+
+    def test_build_phase1_batch_question_uses_ack_reason_question_pattern(self):
+        question = _build_phase1_batch_question(
+            video_type="상품홍보",
+            has_product_info=False,
+            is_first_turn=False,
+            target_slots=["target_audience"],
+            decision_cards=[],
+        )
+
+        self.assertIn("좋아요. 이제 촬영 설정을 맞출게요.", question)
+        self.assertIn("누구에게 꽂히는 영상인지", question)
+        self.assertTrue(question.endswith("가장 잘 맞는 시청자를 알려주세요."))
 
     def test_determine_dialogue_step_prefers_brief_review_when_brief_ready(self):
         mode, slots = _determine_dialogue_step(
@@ -161,6 +207,57 @@ class InterviewerNodeTest(unittest.TestCase):
 
         self.assertEqual(mode, "phase2_product_detail")
         self.assertEqual(slots, ["product_problem"])
+
+    def test_determine_dialogue_step_lets_priority_promote_product_detail_across_phases(self):
+        mode, slots = _determine_dialogue_step(
+            video_type="상품홍보",
+            required_slots=[
+                "product_name",
+                "core_message",
+                "product_problem",
+                "target_duration_sec",
+                "target_audience",
+                "style_preference",
+            ],
+            filled_slots={
+                "product_name": "최강 로봇청소기",
+                "core_message": "청소를 자동으로 맡기자",
+                "target_duration_sec": 30,
+            },
+            decision_cards=[
+                {"slot": "product_problem", "status": "open", "goal": "해결하는 문제를 확정한다."},
+                {"slot": "target_audience", "status": "open", "goal": "타겟 시청자를 확정한다."},
+            ],
+            open_decisions=[
+                {"slot": "product_problem"},
+                {"slot": "target_audience"},
+                {"slot": "style_preference"},
+            ],
+            creative_brief={"video_type": "상품홍보", "core_message": "청소를 자동으로 맡기자"},
+            brief_review_done=False,
+            claim_safety_report={},
+        )
+
+        self.assertEqual(mode, "phase2_product_detail")
+        self.assertEqual(slots, ["product_problem"])
+
+    def test_determine_dialogue_step_lets_priority_promote_phase1_batch_slot(self):
+        mode, slots = _determine_dialogue_step(
+            video_type="정보튜토리얼",
+            required_slots=["target_duration_sec", "target_audience", "style_preference"],
+            filled_slots={},
+            decision_cards=[
+                {"slot": "target_audience", "status": "open", "goal": "타겟 시청자를 확정한다."},
+                {"slot": "style_preference", "status": "open", "goal": "스타일 방향을 확정한다."},
+            ],
+            open_decisions=[{"slot": "target_audience"}, {"slot": "style_preference"}],
+            creative_brief={"video_type": "정보튜토리얼"},
+            brief_review_done=False,
+            claim_safety_report={},
+        )
+
+        self.assertEqual(mode, "phase1_batch")
+        self.assertEqual(slots, ["target_audience"])
 
     def test_determine_dialogue_step_prioritizes_claim_safety(self):
         mode, slots = _determine_dialogue_step(
@@ -229,6 +326,58 @@ class InterviewerNodeTest(unittest.TestCase):
         self.assertIn("CTA 한 줄만 더 확인", question)
         self.assertIn("이대로 진행", question)
         self.assertNotIn("cta_intent", question)
+
+    def test_interview_gap_node_records_question_text_hash(self):
+        state = {
+            "job_id": "job-1",
+            "missing_gaps": ["상품 정보"],
+            "chat_history": [],
+            "trace_log": [],
+            "is_final_confirm_done": False,
+            "video_type": "상품홍보",
+            "is_batch_done": False,
+            "is_content_batch_done": False,
+            "face_appears_in_video": False,
+            "required_slots": ["product_name"],
+            "filled_slots": {},
+            "skeleton_data": {
+                "benchmark_profile": {},
+                "content_classification": {},
+            },
+            "creative_brief": {},
+            "benchmark_dna": {},
+            "candidate_angles": [],
+            "decision_cards": [],
+            "open_decisions": [{"slot": "product_name"}],
+            "slot_preferences": {},
+            "brief_review_done": False,
+            "claim_safety_report": {},
+            "product_info": {},
+            "analysis_evidence_summary": {},
+            "fact_graph": {},
+            "node_reports": [],
+            "review_reports": [],
+            "product_facts": {},
+            "session_memory": {},
+            "long_term_memory": {},
+            "brand_persona": {},
+            "planning_mode": "delta",
+            "prompt_bundle_version": "test",
+            "model_route_version": "test",
+            "interview_plan": None,
+            "person_identity_hint": {},
+            "run_metadata": {},
+        }
+
+        with patch("src.agent.nodes.interviewer_node.status_logger.push_log"):
+            result = asyncio.run(interview_gap_node(state))
+
+        trace_entry = result["trace_log"][0]
+        expected_hash = hashlib.sha1(
+            " ".join(result["current_question"].strip().split()).encode("utf-8")
+        ).hexdigest()[:12]
+        self.assertEqual(trace_entry["event_type"], "INTERVIEW_QUESTION")
+        self.assertEqual(trace_entry["text_hash"], expected_hash)
 
 
 if __name__ == "__main__":
