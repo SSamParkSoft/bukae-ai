@@ -87,6 +87,22 @@ class AgentStatusLogger:
             parameters = pika.URLParameters(settings.amqp_url)
             self._connection = pika.BlockingConnection(parameters)
             self._channel = self._connection.channel()
+            status_dlq_name = f"{settings.rabbitmq_agent_status_queue}.dlq"
+
+            self._channel.exchange_declare(
+                exchange=settings.rabbitmq_exchange_name,
+                exchange_type="topic",
+                durable=True,
+            )
+            self._channel.exchange_declare(
+                exchange=settings.rabbitmq_dlx_exchange_name,
+                exchange_type="topic",
+                durable=True,
+            )
+            self._channel.queue_declare(
+                queue=status_dlq_name,
+                durable=True,
+            )
             
             # 큐 선언 (만약 Spring Boot가 먼저 뜨지 않아도 에러 안나도록)
             self._channel.queue_declare(
@@ -94,9 +110,19 @@ class AgentStatusLogger:
                 durable=True,
                 arguments={
                     "x-queue-mode": "lazy",
-                    "x-dead-letter-exchange": "studio.dlx",
-                    "x-dead-letter-routing-key": f"{settings.rabbitmq_agent_status_queue}.dlq"
+                    "x-dead-letter-exchange": settings.rabbitmq_dlx_exchange_name,
+                    "x-dead-letter-routing-key": status_dlq_name,
                 }
+            )
+            self._channel.queue_bind(
+                queue=settings.rabbitmq_agent_status_queue,
+                exchange=settings.rabbitmq_exchange_name,
+                routing_key=settings.rabbitmq_agent_status_routing_key,
+            )
+            self._channel.queue_bind(
+                queue=status_dlq_name,
+                exchange=settings.rabbitmq_dlx_exchange_name,
+                routing_key=status_dlq_name,
             )
             return self._channel
         except Exception as e:

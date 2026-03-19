@@ -49,6 +49,7 @@ from src.agent.nodes.claim_safety_node import resolve_claim_safety_answer
 from src.agent.nodes.brand_persona_node import infer_brand_persona_node
 from src.agent.nodes.product_collector_node import collect_product_facts_node
 from src.agent.llm_client import llm_client
+from src.agent.planning_schema import build_planning_state_payload
 from src.agent.runtime_registry import mark_job_terminal
 
 from src.agent.graph_state import AgentState
@@ -868,6 +869,14 @@ def _build_initial_state(
         "candidate_angles": [],
         "creative_brief": {},
         "creative_brief_review": {},
+        "planning_input_payload": {},
+        "planning_output_payload": {},
+        "planning_status": None,
+        "clarifying_questions": [],
+        "updated_adaptation_rules": {},
+        "updated_risk_report": {},
+        "planning_summary": None,
+        "ready_for_approval": False,
         "run_metadata": run_metadata,
         "fact_graph": {},
         "node_reports": [],
@@ -958,6 +967,54 @@ def _hydrate_state(
     state["creative_brief"] = dict(_read_snapshot(state_snapshot, "creativeBrief", "creative_brief", default={}))
     state["creative_brief_review"] = dict(
         _read_snapshot(state_snapshot, "creativeBriefReview", "creative_brief_review", default={})
+    )
+    state["planning_input_payload"] = dict(
+        _read_snapshot(state_snapshot, "planningInput", "planning_input_payload", default={})
+    )
+    state["planning_output_payload"] = dict(
+        _read_snapshot(state_snapshot, "planningOutput", "planning_output_payload", default={})
+    )
+    state["planning_status"] = _read_snapshot(
+        state_snapshot,
+        "planningStatus",
+        "planning_status",
+        default=state["planning_output_payload"].get("planning_status"),
+    )
+    state["clarifying_questions"] = list(
+        _read_snapshot(
+            state_snapshot,
+            "clarifyingQuestions",
+            "clarifying_questions",
+            default=state["planning_output_payload"].get("clarifying_questions", []),
+        )
+    )
+    state["updated_adaptation_rules"] = dict(
+        _read_snapshot(
+            state_snapshot,
+            "updatedAdaptationRules",
+            "updated_adaptation_rules",
+            default=state["planning_output_payload"].get("updated_adaptation_rules", {}),
+        )
+    )
+    state["updated_risk_report"] = dict(
+        _read_snapshot(
+            state_snapshot,
+            "updatedRiskReport",
+            "updated_risk_report",
+            default=state["planning_output_payload"].get("updated_risk_report", {}),
+        )
+    )
+    state["planning_summary"] = _read_snapshot(
+        state_snapshot,
+        "planningSummary",
+        "planning_summary",
+        default=state["planning_output_payload"].get("planning_summary"),
+    )
+    state["ready_for_approval"] = _read_snapshot(
+        state_snapshot,
+        "readyForApproval",
+        "ready_for_approval",
+        default=state["planning_output_payload"].get("ready_for_approval", False),
     )
     state["run_metadata"] = dict(
         _read_snapshot(
@@ -1078,6 +1135,11 @@ def _hydrate_state(
             product_info=state.get("product_info", {}),
             candidate_angles=state.get("candidate_angles", []),
         )
+    generated_planning_payload = build_planning_state_payload(state)
+    for key, value in generated_planning_payload.items():
+        existing = state.get(key)
+        if existing in ({}, [], None, ""):
+            state[key] = value
 
     state["run_metadata"] = _ensure_run_metadata(state)
     state["fact_graph"] = dict(state.get("fact_graph", {}) or _build_fact_graph(state))
@@ -1297,6 +1359,14 @@ def _build_state_snapshot(state: AgentState, *, extra_trace_entries: list[dict[s
         "candidateAngles": state.get("candidate_angles", []),
         "creativeBrief": state.get("creative_brief", {}),
         "creativeBriefReview": state.get("creative_brief_review", {}),
+        "planningInput": state.get("planning_input_payload", {}),
+        "planningOutput": state.get("planning_output_payload", {}),
+        "planningStatus": state.get("planning_status"),
+        "clarifyingQuestions": state.get("clarifying_questions", []),
+        "updatedAdaptationRules": state.get("updated_adaptation_rules", {}),
+        "updatedRiskReport": state.get("updated_risk_report", {}),
+        "planningSummary": state.get("planning_summary"),
+        "readyForApproval": state.get("ready_for_approval", False),
         "runMetadata": state.get("run_metadata", {}),
         "commandVersion": _ensure_command_version(state),
         "factGraph": state.get("fact_graph", {}),

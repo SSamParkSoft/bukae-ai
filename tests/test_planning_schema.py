@@ -1,0 +1,101 @@
+import unittest
+
+from src.agent.planning_schema import build_planning_state_payload
+
+
+class PlanningSchemaTest(unittest.TestCase):
+    def test_build_planning_state_payload_generates_contract_payloads(self):
+        payloads = build_planning_state_payload(
+            {
+                "job_id": "550e8400-e29b-41d4-a716-446655440000",
+                "video_type": "상품홍보",
+                "current_stage": "PLANNING_IN_PROGRESS",
+                "product_info": {
+                    "client_request": "무선 청소기 홍보",
+                    "timezone": "Asia/Seoul",
+                },
+                "product_facts": {
+                    "product_name": "에어슬림 무선 청소기",
+                    "summary": "가볍게 꺼내 바로 쓰는 무선 청소기",
+                    "problem_statement": "무거운 청소기를 자주 꺼내기 귀찮다",
+                    "primary_benefits": ["가볍다", "보관이 쉽다"],
+                    "proof_points": ["초경량 설계"],
+                    "target_audience_hint": "20~30대 1인가구",
+                    "cta_goal": "상세페이지 클릭 유도",
+                    "reference_url": "https://example.com/item/1",
+                },
+                "filled_slots": {
+                    "target_audience": "20~30대 1인가구",
+                    "target_duration_sec": 25,
+                    "core_message": "가볍게 꺼내 바로 쓰는 청소 경험",
+                    "cta_intent": "상세페이지 클릭 유도",
+                    "style_preference": "생활 밀착형",
+                    "product_problem": "무거운 청소기를 자주 꺼내기 귀찮다",
+                },
+                "required_slots": ["target_audience", "core_message", "cta_intent"],
+                "benchmark_dna": {
+                    "hook_model": "problem_first",
+                    "edit_rhythm": "fast",
+                    "subtitle_style": "keyword_punch",
+                    "subtitle_density": "high",
+                    "voice_style": "voiceover",
+                    "story_arc": ["hook", "problem", "demo", "cta"],
+                    "reference_risk_level": "low",
+                },
+                "candidate_angles": [
+                    "첫 2초 안에 문제를 던지고 바로 제품을 보여주는 전개",
+                    "전/후 비교 구조로 제품 체감 변화를 압축",
+                ],
+                "creative_brief": {
+                    "target_audience": "20~30대 1인가구",
+                    "core_message": "가볍게 꺼내 바로 쓰는 청소 경험",
+                    "cta_intent": "상세페이지 클릭 유도",
+                    "style_preference": "생활 밀착형",
+                    "product_problem": "무거운 청소기를 자주 꺼내기 귀찮다",
+                    "target_duration_sec": 25,
+                },
+                "creative_brief_review": {
+                    "final_angle": "문제 제기 후 빠른 제품 노출형",
+                    "tone_direction": "생활 밀착형, 빠른 템포",
+                    "core_promise": "가볍게 꺼내 바로 쓰는 청소 경험",
+                    "audience_frame": "20~30대 1인가구",
+                    "proposed_summary": "빠른 템포를 유지하되 문제 제기형 훅 이후 제품을 바로 노출하는 방향이 적합합니다.",
+                },
+                "decision_cards": [
+                    {
+                        "decision_id": "decision:hook_style",
+                        "slot": "cta_intent",
+                        "goal": "CTA 방향을 확정한다.",
+                        "why_needed": "마지막 행동 유도가 있어야 전환이 선명해집니다.",
+                        "status": "suggested",
+                    }
+                ],
+                "open_decisions": [
+                    {
+                        "slot": "cta_intent",
+                        "question": "CTA를 좀 더 직접적으로 갈지 결정해 주세요.",
+                        "reason": "행동 유도 강도를 정해야 합니다.",
+                        "priority": 10,
+                    }
+                ],
+                "current_question": "CTA를 좀 더 직접적으로 갈지 결정해 주세요.",
+                "current_target_slots": ["cta_intent"],
+                "chat_history": [{"role": "user", "content": "CTA를 더 직접적으로 바꿔줘"}],
+                "claim_safety_report": {"status": "ok", "risk_level": "low", "risky_claims": []},
+                "person_identity_hint": {},
+            }
+        )
+
+        planning_input = payloads["planning_input_payload"]
+        planning_output = payloads["planning_output_payload"]
+
+        self.assertEqual(planning_input["project_context"]["category"], "PRODUCT_PROMOTION")
+        self.assertEqual(planning_input["product_fact_sheet"]["product_name"], "에어슬림 무선 청소기")
+        self.assertEqual(planning_output["planning_status"], "WAITING_FOR_USER")
+        self.assertEqual(planning_output["candidate_angles"][0]["recommended"], True)
+        self.assertEqual(planning_output["clarifying_questions"][0]["question_id"], "q_cta_intent")
+        self.assertFalse(planning_output["ready_for_approval"])
+
+
+if __name__ == "__main__":
+    unittest.main()

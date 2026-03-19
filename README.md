@@ -1,99 +1,73 @@
 # BUKAE AI
 
-`bukae-ai`는 벤치마크 숏폼을 분석하고, 필요한 경우 사용자 인터뷰를 거쳐 촬영 가이드와 스크립트를 생성하는 GPU 워커입니다.
+`bukae-ai`는 현재 두 개의 서로 다른 실행 경계를 함께 포함한다.
 
-## 역할
+1. `project`
+   - Spring API + Temporal 기반 MVP 제작 플로우의 Python worker
+   - benchmark / planning / generation activity 실행 담당
 
-- 벤치마크 영상 다운로드와 정규화
-- 비전, 오디오, OCR 기반 skeleton 분석
-- 상품 정보 수집과 사실 추출
-- 인터뷰 기반 creative brief 보강
-- claim safety, person identity hint, brand persona 반영
-- 최종 `guide.json`, `script.md` 생성 후 상태 이벤트 발행
+2. `studio`
+   - RabbitMQ 기반 레거시 source / analysis / agent runtime
+   - 현재 운영 중인 별도 bounded context
 
-## 런타임 흐름
+중요:
 
-### 1. Source worker
+- `project`와 `studio`를 같은 문맥으로 섞어 이해하면 안 된다.
+- `bukae-backend/worker`의 Celery 기반 `studio` 파이프라인은 현재 건드리면 안 되는 운영 경로다.
 
-- RabbitMQ `agent.source.queue` 소비
-- 벤치마크 영상 다운로드
-- 스토리지 업로드
-- 분석 워크플로 시작
+## 현재 문서 우선순위
 
-엔트리포인트:
+현재 루트 문서는 아래 순서로 보면 된다.
+
+1. [PLATFORM_REDESIGN_ARCHITECTURE.md](/Users/sehyeon/bukae/bukae-ai/PLATFORM_REDESIGN_ARCHITECTURE.md)
+2. [TEMPORAL_WORKFLOW_SPEC.md](/Users/sehyeon/bukae/bukae-ai/TEMPORAL_WORKFLOW_SPEC.md)
+3. [PROJECT_DATABASE_SCHEMA_SPEC.md](/Users/sehyeon/bukae/bukae-ai/PROJECT_DATABASE_SCHEMA_SPEC.md)
+4. [PLANNING_AGENT_SCHEMA_SPEC.md](/Users/sehyeon/bukae/bukae-ai/PLANNING_AGENT_SCHEMA_SPEC.md)
+5. [AGENT_TEST_PAGE_REDESIGN_SPEC.md](/Users/sehyeon/bukae/bukae-ai/AGENT_TEST_PAGE_REDESIGN_SPEC.md)
+6. [TEMPORAL_PYTHON_WORKER_IMPLEMENTATION_PLAN.md](/Users/sehyeon/bukae/bukae-ai/TEMPORAL_PYTHON_WORKER_IMPLEMENTATION_PLAN.md)
+7. [DEVELOPMENT_WORKING_RULES.md](/Users/sehyeon/bukae/bukae-ai/DEVELOPMENT_WORKING_RULES.md)
+
+## 디렉터리 요약
+
+- `src/platform`
+  - `Project` Temporal workflow / activity / runtime logic
+- `src/pipeline`
+  - benchmark 다운로드 / 분석 파이프라인
+- `src/agent`
+  - planning schema와 레거시 agent 자산
+- `src/worker`
+  - `studio` 레거시 RabbitMQ worker entrypoint
+- `src/utils`
+  - settings, validation, logging
+- `scripts`
+  - worker 실행 스크립트
+- `tests`
+  - Python 회귀 테스트
+
+## 현재 기준 실행 경계
+
+### `project` 경로
+
+- Spring API가 Temporal workflow를 시작하고 signal을 보낸다.
+- `bukae-ai`는 `ProjectWorkflow`와 AI activity를 실행한다.
+- Spring persistence worker가 context fetch / persistence를 수행한다.
+
+주요 엔트리포인트:
+
+- `src/platform/temporal_worker.py`
+- `src/platform/workflows/project_workflow.py`
+- `src/platform/runtime_logic.py`
+
+### `studio` 경로
+
+- RabbitMQ 기반 source / analysis / agent runtime
+- 현재 운영 중이지만 `project` MVP 문서 정리 범위에는 포함하지 않는다.
+
+주요 엔트리포인트:
 
 - `src/worker/main.py`
 - `src/pipeline/sourcing_task.py`
-
-### 2. Analysis pipeline
-
-- scene / object / OCR / STT / VAD / Gemini vision 조합
-- skeleton payload 구성
-- 중간 상태를 RabbitMQ status event로 전송
-
-핵심 파일:
-
-- `src/pipeline/analysis_orchestrator.py`
-- `src/pipeline/analysis_vision_task.py`
-- `src/pipeline/analysis_audio_ocr_task.py`
-
-### 3. Agent workflow
-
-- Spring snapshot 기반 stateless resume
-- 부족한 정보가 있으면 인터뷰 질문 생성
-- product facts, safety, review를 통과하면 가이드/스크립트 생성
-
-핵심 파일:
-
 - `src/agent/workflow.py`
-- `src/agent/nodes/`
-- `src/agent/prompts/`
-
-### 4. Interview resume worker
-
-- 사용자 답변 수신
-- state snapshot을 hydrate해서 다음 노드부터 재개
-
-엔트리포인트:
-
-- `src/worker/interview_consumer.py`
-
-## 디렉터리 구조
-
-- `src/engine`
-  - vision / audio / nlp 분석 엔진
-- `src/pipeline`
-  - 다운로드, 분석 orchestration, 저장소 연동
-- `src/agent`
-  - 인터뷰 정책, 생성 노드, 프롬프트, eval
-- `src/worker`
-  - RabbitMQ consumer entrypoint
-- `src/utils`
-  - settings, status payload, runtime lock, logging
-- `scripts`
-  - 워커 실행 스크립트
-- `tests`
-  - 회귀 테스트
-
-## 요구 환경
-
-- Python 3.11 권장
-- CUDA 12.4 계열 GPU 환경 권장
-- RabbitMQ
-- Supabase Storage
-- Gemini API 또는 Vertex AI 설정
-
-주요 의존성:
-
-- Ray
-- Pika
-- PyTorch
-- vLLM
-- Ultralytics
-- OpenCV / PySceneDetect
-- EasyOCR
-- faster-whisper
-- google-genai
 
 ## 설치
 
@@ -107,7 +81,15 @@ pip install -r requirements.txt
 
 ## 실행
 
+### Temporal worker
+
+```bash
+./scripts/run_temporal_worker.sh
+```
+
 ### Source worker
+
+`studio` 레거시 경로:
 
 ```bash
 ./scripts/run_source_worker.sh
@@ -115,14 +97,10 @@ pip install -r requirements.txt
 
 ### Analysis worker
 
+`studio` 레거시 경로:
+
 ```bash
 ./scripts/run_analysis_worker.sh
-```
-
-### Interview worker
-
-```bash
-./scripts/run_interview_worker.sh
 ```
 
 ## 테스트
@@ -133,33 +111,37 @@ pip install -r requirements.txt
 ./venv/bin/python -m unittest discover -s tests
 ```
 
-필요 시 개별 테스트:
+개별 테스트 예시:
 
 ```bash
+./venv/bin/python -m unittest tests.test_planning_schema
 ./venv/bin/python -m unittest tests.test_workflow
 ```
 
-## 필수 환경 변수
+## 주요 환경 변수
 
+- `TEMPORAL_ENABLED`
+- `TEMPORAL_TARGET_HOST`
+- `TEMPORAL_NAMESPACE`
+- `TEMPORAL_PROJECT_TASK_QUEUE`
+- `TEMPORAL_PROJECT_PERSISTENCE_TASK_QUEUE`
 - `AMQP_URL`
 - `SUPABASE_URL`
 - `SUPABASE_KEY`
 - `SUPABASE_BUCKET_NAME`
-- `API_SERVER_BASE_URL`
-- `GEMINI_API_KEY` 또는 Vertex AI 관련 설정
+- `GEMINI_API_KEY`
 
-자주 쓰는 선택 변수:
+선택:
 
 - `INSTAGRAM_COOKIES_FILE`
 - `TIKTOK_COOKIES_FILE`
 - `AI_GPU_IDS`
 - `AI_EXPERIMENT_GPU_IDS`
-- `ANALYSIS_WORKER_MODE`
 
-실제 필드 정의는 `src/utils/settings.py`를 기준으로 봅니다.
+실제 필드 기준은 `src/utils/settings.py`를 본다.
 
 ## 운영 메모
 
-- 이 저장소는 결과를 직접 사용자에게 서빙하지 않습니다. 상태 이벤트와 artifact URL을 API 서버에 넘깁니다.
-- 인터뷰 재개는 로컬 checkpoint보다 Spring snapshot을 우선합니다.
-- Instagram/TikTok 다운로드 제한이 걸리면 `INSTAGRAM_COOKIES_GUIDE.md`를 참고합니다.
+- `project` 기능에는 더 이상 legacy RabbitMQ snapshot/runtime을 새 기능 기준으로 붙이지 않는다.
+- `studio` 경로는 현재 운영 경계이므로 별도 명시적 요청 없이 제거하거나 구조 변경하지 않는다.
+- Instagram / TikTok 다운로드 제한이 걸리면 [INSTAGRAM_COOKIES_GUIDE.md](/Users/sehyeon/bukae/bukae-ai/INSTAGRAM_COOKIES_GUIDE.md)를 참고한다.

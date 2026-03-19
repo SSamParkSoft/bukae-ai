@@ -21,7 +21,12 @@ from src.agent.interview_slots import (
     normalize_required_slots,
 )
 from src.agent.llm_client import llm_client
-from src.pipeline.analysis_quality import infer_face_presence, summarize_analysis_evidence
+from src.agent.planning_schema import build_planning_state_payload
+from src.pipeline.analysis_quality import (
+    build_benchmark_dna_from_analysis,
+    infer_face_presence,
+    summarize_analysis_evidence,
+)
 
 _ALLOWED_VIDEO_TYPES = {
     "상품홍보",
@@ -170,7 +175,15 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
         is_final_confirm_done = bool(state.get("is_final_confirm_done")) or response_data.get("is_final_confirm_done", False)
         video_type = _normalize_video_type(response_data.get("video_type", "미분류"))
         voice_type = skeleton_data_raw.get("content_classification", {}).get("voice_type")
-        benchmark_dna = _build_benchmark_dna(skeleton_data_raw, face_appears_in_video)
+        benchmark_dna = dict(
+            skeleton_data_raw.get("benchmark_dna", {})
+            or build_benchmark_dna_from_analysis(
+                benchmark_profile=benchmark_profile,
+                content_classification=skeleton_data_raw.get("content_classification", {}),
+                gemini_vision_analysis=skeleton_data_raw.get("gemini_vision_analysis", {}),
+                face_appears_in_video=face_appears_in_video,
+            )
+        )
         inferred_slots = _infer_slots_from_context(
             video_type=video_type,
             filled_slots=filled_slots,
@@ -227,6 +240,22 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
         interview_strategy = response_data.get("interview_strategy", "").strip()
         # 벤치마킹 영상 분석 요약 (Gemini가 생성, 없으면 빈 문자열로 처리)
         video_analysis_summary = response_data.get("video_analysis_summary", "")
+        planning_updates = build_planning_state_payload(
+            {
+                **state,
+                "video_type": video_type,
+                "analysis_evidence_summary": analysis_evidence_summary,
+                "required_slots": required_slots,
+                "filled_slots": merged_filled_slots,
+                "benchmark_dna": benchmark_dna,
+                "candidate_angles": candidate_angles,
+                "creative_brief": creative_brief,
+                "decision_cards": decision_cards,
+                "open_decisions": open_decisions,
+                "interview_plan": interview_strategy,
+                "missing_gaps": gaps,
+            }
+        )
 
         logger.info(f"[{job_id}] 🤖 [Analyzer Node] 분석 추론(CoT): {reasoning}")
         logger.info(f"[{job_id}] 🤖 [Analyzer Node] 발견된 기획 Gap: {len(gaps)}건, video_type: {video_type}, 최종 확인 완료: {is_final_confirm_done}")
@@ -272,6 +301,14 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
                         "decisionCards": decision_cards,
                         "openDecisions": open_decisions,
                         "interviewPlan": interview_strategy,
+                        "planningInput": planning_updates["planning_input_payload"],
+                        "planningOutput": planning_updates["planning_output_payload"],
+                        "planningStatus": planning_updates["planning_status"],
+                        "clarifyingQuestions": planning_updates["clarifying_questions"],
+                        "updatedAdaptationRules": planning_updates["updated_adaptation_rules"],
+                        "updatedRiskReport": planning_updates["updated_risk_report"],
+                        "planningSummary": planning_updates["planning_summary"],
+                        "readyForApproval": planning_updates["ready_for_approval"],
                         "briefReviewDone": state.get("brief_review_done", False),
                         "traceLog": list(state.get("trace_log", []))
                         + [
@@ -304,6 +341,7 @@ async def analyze_gap_node(state: AgentState) -> AgentState:
             "decision_cards": decision_cards,
             "open_decisions": open_decisions,
             "interview_plan": interview_strategy,
+            **planning_updates,
             "trace_log": [
                 create_trace_entry(
                     "ANALYZER_RESULT",
@@ -349,7 +387,16 @@ def delta_plan_node(state: AgentState) -> AgentState:
     raw_video_type = filled_slots.get("video_type") or state.get("video_type", "미분류")
     video_type = _normalize_video_type(str(raw_video_type))
     voice_type = skeleton_data_raw.get("content_classification", {}).get("voice_type")
-    benchmark_dna = dict(state.get("benchmark_dna", {}) or _build_benchmark_dna(skeleton_data_raw, face_appears_in_video))
+    benchmark_dna = dict(
+        state.get("benchmark_dna", {})
+        or skeleton_data_raw.get("benchmark_dna", {})
+        or build_benchmark_dna_from_analysis(
+            benchmark_profile=skeleton_data_raw.get("benchmark_profile", {}),
+            content_classification=skeleton_data_raw.get("content_classification", {}),
+            gemini_vision_analysis=skeleton_data_raw.get("gemini_vision_analysis", {}),
+            face_appears_in_video=face_appears_in_video,
+        )
+    )
     analysis_evidence_summary = state.get("analysis_evidence_summary") or summarize_analysis_evidence(skeleton_data_raw)
     inferred_slots = _infer_slots_from_context(
         video_type=video_type,
@@ -404,6 +451,22 @@ def delta_plan_node(state: AgentState) -> AgentState:
     gaps = _normalize_missing_gaps(
         [decision.get("question") or decision.get("reason") or decision.get("slot", "") for decision in open_decisions]
     )
+    planning_updates = build_planning_state_payload(
+        {
+            **state,
+            "missing_gaps": gaps,
+            "face_appears_in_video": face_appears_in_video,
+            "video_type": video_type,
+            "analysis_evidence_summary": analysis_evidence_summary,
+            "required_slots": required_slots,
+            "filled_slots": merged_filled_slots,
+            "benchmark_dna": benchmark_dna,
+            "candidate_angles": candidate_angles,
+            "creative_brief": creative_brief,
+            "decision_cards": decision_cards,
+            "open_decisions": open_decisions,
+        }
+    )
 
     logger.info(
         f"[{job_id}] 🧭 [Delta Planner] video_type={video_type}, open_decisions={len(open_decisions)}, required_slots={len(required_slots)}"
@@ -420,6 +483,7 @@ def delta_plan_node(state: AgentState) -> AgentState:
         "creative_brief": creative_brief,
         "decision_cards": decision_cards,
         "open_decisions": open_decisions,
+        **planning_updates,
         "trace_log": [
             create_trace_entry(
                 "DELTA_PLANNER_RESULT",

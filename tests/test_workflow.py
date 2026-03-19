@@ -72,6 +72,117 @@ class WorkflowTest(unittest.TestCase):
         self.assertTrue(state["generation_review_score"]["approved"])
         self.assertEqual(state["filled_slots"]["product_name"], "무선 청소기")
 
+    def test_hydrate_state_reads_planning_payloads(self):
+        state = workflow._hydrate_state(
+            TEST_JOB_ID,
+            {
+                "skeletonData": {},
+                "productInfo": {"client_request": "청소기 홍보"},
+                "planningInput": {
+                    "project_context": {
+                        "project_id": TEST_JOB_ID,
+                        "category": "PRODUCT_PROMOTION",
+                        "planning_mode": "initial",
+                    },
+                    "benchmark_profile": {
+                        "video_type": "PRODUCT_PROMOTION",
+                        "hook_summary": "문제 제기형 훅",
+                        "edit_pace": "fast",
+                    },
+                    "benchmark_dna": {
+                        "hook_pattern": {"type": "problem_first", "strength": 0.7, "time_window_sec": [0.0, 2.5]},
+                        "edit_rhythm": {"pace": "fast", "avg_cut_sec": 1.8, "tempo_curve": "front_loaded"},
+                        "persuasion_pattern": {"structure": ["hook", "problem", "cta"]},
+                    },
+                    "reference_selection": {"selected_dimensions": ["structure"]},
+                    "intake_context": {
+                        "category": "PRODUCT_PROMOTION",
+                        "required_fields_completed": False,
+                        "missing_fields": ["cta_intent"],
+                    },
+                    "product_fact_sheet": {
+                        "product_name": "무선 청소기",
+                        "core_problem": "무거워서 꺼내기 귀찮다",
+                        "core_benefits": ["가볍다"],
+                        "target_customer": "1인가구",
+                        "cta_goal": "상세페이지 클릭 유도",
+                    },
+                    "project_brief_draft": {
+                        "objective": "PRODUCT_PROMOTION",
+                        "target_audience": "1인가구",
+                        "core_message": "가볍게 꺼내 쓴다",
+                    },
+                    "adaptation_rules": {"keep_rules": ["빠른 템포"], "change_rules": ["문구 재작성"]},
+                    "risk_report": {
+                        "risk_items": [
+                            {
+                                "type": "copy_risk",
+                                "severity": "low",
+                                "description": "문구는 새로 써야 함",
+                            }
+                        ]
+                    },
+                    "planning_context": {"planning_status": "WAITING_FOR_USER", "messages": []},
+                },
+                "planningOutput": {
+                    "planning_status": "WAITING_FOR_USER",
+                    "candidate_angles": [
+                        {
+                            "angle_id": "angle_1",
+                            "title": "문제 제기형",
+                            "summary": "문제 제기 후 제품 노출",
+                            "why_it_fits": ["빠른 템포와 맞음"],
+                            "tradeoffs": ["감성 톤이 줄 수 있음"],
+                            "recommended": True,
+                        }
+                    ],
+                    "decision_cards": [],
+                    "clarifying_questions": [
+                        {
+                            "question_id": "q_cta_intent",
+                            "title": "CTA 방향",
+                            "question": "CTA를 더 직접적으로 할까요?",
+                            "question_type": "short_text",
+                            "options": [],
+                            "required": True,
+                        }
+                    ],
+                    "updated_brief_draft": {
+                        "objective": "PRODUCT_PROMOTION",
+                        "target_audience": "1인가구",
+                        "core_message": "가볍게 꺼내 쓴다",
+                        "hook_direction": "문제 제기형",
+                        "cta_direction": "상세페이지 클릭 유도",
+                    },
+                    "updated_adaptation_rules": {
+                        "keep_rules": ["빠른 템포"],
+                        "change_rules": ["문구 재작성"],
+                        "copy_guardrails": ["자막 직접 재사용 금지"],
+                    },
+                    "updated_risk_report": {
+                        "copy_risk_level": "low",
+                        "claim_risk_level": "low",
+                        "risk_items": [
+                            {
+                                "type": "copy_risk",
+                                "severity": "low",
+                                "description": "문구는 새로 써야 함",
+                            }
+                        ],
+                        "safe_borrowing_rules": ["자막은 새로 작성"],
+                    },
+                    "planning_summary": "문제 제기형 훅을 유지하되 CTA는 조금 더 직접적으로 정리하면 됩니다.",
+                    "ready_for_approval": False,
+                },
+            },
+        )
+
+        self.assertEqual(state["planning_input_payload"]["project_context"]["category"], "PRODUCT_PROMOTION")
+        self.assertEqual(state["planning_status"], "WAITING_FOR_USER")
+        self.assertEqual(state["clarifying_questions"][0]["question_id"], "q_cta_intent")
+        self.assertEqual(state["updated_adaptation_rules"]["keep_rules"], ["빠른 템포"])
+        self.assertFalse(state["ready_for_approval"])
+
     def test_apply_product_facts_to_state_maps_slots(self):
         state = workflow._apply_product_facts_to_state(
             {

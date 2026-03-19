@@ -93,16 +93,43 @@ def start_analysis_worker():
 
             if settings.analysis_worker_mode == "experiment":
                 queue_name = settings.rabbitmq_agent_analysis_experiment_queue
+                routing_key = settings.rabbitmq_agent_analysis_experiment_routing_key
             else:
                 queue_name = settings.rabbitmq_agent_analysis_queue
+                routing_key = settings.rabbitmq_agent_analysis_routing_key
+            analysis_dlq_name = f"{queue_name}.dlq"
+            channel.exchange_declare(
+                exchange=settings.rabbitmq_exchange_name,
+                exchange_type="topic",
+                durable=True,
+            )
+            channel.exchange_declare(
+                exchange=settings.rabbitmq_dlx_exchange_name,
+                exchange_type="topic",
+                durable=True,
+            )
+            channel.queue_declare(
+                queue=analysis_dlq_name,
+                durable=True,
+            )
             channel.queue_declare(
                 queue=queue_name,
                 durable=True,
                 arguments={
                     "x-queue-mode": "lazy",
-                    "x-dead-letter-exchange": "studio.dlx",
-                    "x-dead-letter-routing-key": f"{queue_name}.dlq",
+                    "x-dead-letter-exchange": settings.rabbitmq_dlx_exchange_name,
+                    "x-dead-letter-routing-key": analysis_dlq_name,
                 },
+            )
+            channel.queue_bind(
+                queue=queue_name,
+                exchange=settings.rabbitmq_exchange_name,
+                routing_key=routing_key,
+            )
+            channel.queue_bind(
+                queue=analysis_dlq_name,
+                exchange=settings.rabbitmq_dlx_exchange_name,
+                routing_key=analysis_dlq_name,
             )
 
             channel.basic_qos(prefetch_count=1)

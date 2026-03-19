@@ -43,6 +43,9 @@ class AnalyzerNodeTest(unittest.TestCase):
         self.assertIn("benchmark_dna", result)
         self.assertIn("creative_brief", result)
         self.assertIn("candidate_angles", result)
+        self.assertIn("planning_input_payload", result)
+        self.assertIn("planning_output_payload", result)
+        self.assertEqual(result["planning_status"], "WAITING_FOR_USER")
         self.assertIsInstance(result["open_decisions"], list)
         self.assertIsInstance(result["decision_cards"], list)
         open_decision_slots = [decision["slot"] for decision in result["open_decisions"]]

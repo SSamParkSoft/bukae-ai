@@ -53,6 +53,7 @@ google-genai>=0.4.0
 langgraph>=0.2.70
 langchain-core>=0.3.36
 langgraph-checkpoint-sqlite>=2.0.0
+temporalio>=1.8.0
 
 # ==========================================
 # --- Vision-Language Models (Epic 3 고도화) ---

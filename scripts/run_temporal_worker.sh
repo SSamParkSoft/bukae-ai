@@ -17,5 +17,5 @@ eval "$(conda shell.bash hook)"
 TARGET_ENV="${CONDA_ENV_NAME:-${CONDA_DEFAULT_ENV:-bukae-ai}}"
 conda activate "$TARGET_ENV"
 
-echo "[interview-worker] env=$TARGET_ENV"
-exec python -m src.worker.interview_consumer
+echo "[temporal-worker] env=$TARGET_ENV"
+exec python -m src.platform.temporal_worker

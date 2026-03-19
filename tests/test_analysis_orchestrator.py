@@ -132,7 +132,11 @@ class AnalysisOrchestratorTest(unittest.TestCase):
         args = start_agent_workflow_mock.call_args.args
         self.assertEqual(args[0], "550e8400-e29b-41d4-a716-446655440000")
         self.assertIn("benchmark_breakdown", args[1])
+        self.assertIn("benchmark_analysis", args[1])
+        self.assertIn("risk_report", args[1])
         self.assertIn("scenes", args[1]["benchmark_breakdown"])
+        self.assertEqual(args[1]["benchmark_analysis"]["status"], "COMPLETED")
+        self.assertIn("video_type_guess", args[1]["benchmark_analysis"])
         self.assertEqual(args[3], 7)
         self.assertEqual(args[4], 11)
         self.assertEqual(args[5], "v3")

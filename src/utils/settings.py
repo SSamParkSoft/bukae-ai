@@ -14,12 +14,11 @@ class Settings(BaseSettings):
     rabbitmq_dlx_exchange_name: str = "studio.dlx"
     rabbitmq_agent_source_queue: str = "agent.source.queue"
     rabbitmq_agent_analysis_queue: str = "agent.analysis.queue"
-    rabbitmq_agent_analysis_routing_key: str = "agent.analysis.start"
+    rabbitmq_agent_analysis_routing_key: str = "agent.analysis.create"
     rabbitmq_agent_analysis_experiment_queue: str = "agent.analysis.experiment.queue"
     rabbitmq_agent_analysis_experiment_routing_key: str = "agent.analysis.experiment.start"
     rabbitmq_agent_status_queue: str = "agent.status.queue"
     rabbitmq_agent_status_routing_key: str = "agent.status.update"
-    rabbitmq_agent_interview_queue: str = "agent.interview.queue"
     rabbitmq_agent_control_queue: str = "agent.control.queue"
     rabbitmq_agent_control_routing_key: str = "agent.control.update"
 
@@ -32,9 +31,15 @@ class Settings(BaseSettings):
     # System
     log_level: str = "INFO"
     temp_dir: str = "temp"
-    api_server_base_url: str = "http://localhost:8080"
     prompt_bundle_version: str = "2026.03.enterprise.v1"
     model_route_version: str = "2026.03.enterprise.v1"
+    temporal_enabled: bool = False
+    temporal_target_host: str = "127.0.0.1:7233"
+    temporal_namespace: str = "default"
+    temporal_project_task_queue: str = "project-lifecycle"
+    temporal_project_persistence_task_queue: str = "project-persistence"
+    temporal_activity_start_to_close_seconds: int = 30
+    temporal_persistence_activity_start_to_close_seconds: int = 15
     workflow_lock_ttl_seconds: int = 900
     control_heartbeat_interval_seconds: int = 15
     control_lease_ttl_seconds: int = 60

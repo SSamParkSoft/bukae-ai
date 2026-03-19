@@ -26,8 +26,11 @@ from src.utils.status_logger import logger, status_logger, get_runtime_status_co
 from src.pipeline.analysis_execution import run_analysis_tasks
 from src.pipeline.analysis_lane_pool import get_analysis_lane_pool
 from src.pipeline.analysis_quality import (
+    build_benchmark_analysis_response,
+    build_benchmark_dna_from_analysis,
     build_benchmark_profile,
     build_hook_signal_metrics,
+    build_risk_report,
     build_scene_pacing_metrics,
     build_sequence_pattern_metrics,
     build_text_rhythm_metrics,
@@ -507,6 +510,17 @@ def orchestrate_analysis(
             text_rhythm_metrics,
             voice_style_metrics,
             {"face_appears_in_video": face_appears_in_video, "evidence": face_presence_evidence},
+            gemini_vision_result,
+        )
+        benchmark_dna = build_benchmark_dna_from_analysis(
+            benchmark_profile=benchmark_profile,
+            content_classification=content_classification,
+            gemini_vision_analysis=gemini_vision_result,
+            face_appears_in_video=face_appears_in_video,
+        )
+        risk_report = build_risk_report(
+            benchmark_dna=benchmark_dna,
+            gemini_vision_analysis=gemini_vision_result,
         )
         logger.info(
             f"[{job_id}] 🏷️ 콘텐츠 카테고리 자동 분류: {content_classification['content_category']} "
@@ -521,6 +535,7 @@ def orchestrate_analysis(
             benchmark_profile=benchmark_profile,
             voice_style_metrics=voice_style_metrics,
         )
+        breakdown_storage_key = build_artifact_storage_key(job_id, "skeleton.json")
 
         skeleton_payload = {
             "job_id": job_id,
@@ -563,6 +578,8 @@ def orchestrate_analysis(
             "text_rhythm_metrics": text_rhythm_metrics,
             "voice_style_metrics": voice_style_metrics,
             "benchmark_profile": benchmark_profile,
+            "benchmark_dna": benchmark_dna,
+            "risk_report": risk_report,
             # 콘텐츠 자동 분류 블록 (STT 키워드 기반 + CLIP 보강)
             "content_classification": {
                 "content_category": content_classification.get("content_category", "미분류"),
@@ -596,8 +613,19 @@ def orchestrate_analysis(
             # [신규] Google Search Grounding 트렌드 인사이트
             "grounding_insight": grounding_insight,
             "benchmark_breakdown": benchmark_breakdown,
+            "benchmark_analysis": {},
             "analyzed_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         }
+        analysis_raw_payload = dict(skeleton_payload)
+        analysis_raw_payload.pop("benchmark_analysis", None)
+        skeleton_payload["benchmark_analysis"] = build_benchmark_analysis_response(
+            job_id=job_id,
+            benchmark_profile=benchmark_profile,
+            benchmark_dna=benchmark_dna,
+            risk_report=risk_report,
+            analysis_raw_payload=analysis_raw_payload,
+            breakdown_storage_key=breakdown_storage_key,
+        )
         
         # Numpy 타입들이 포함된 skeleton_payload를 순수 파이썬 dict로 세척 (Sanitization for SQLiteSaver)
         json_dumps_str = json.dumps(skeleton_payload, ensure_ascii=False, cls=NumpyEncoder)
@@ -615,7 +643,7 @@ def orchestrate_analysis(
             logger.info(f"[{job_id}] 📦 Supabase {settings.supabase_bucket_name} Storage로 분석 지표 업로드...")
             skeleton_public_url = upload_to_supabase(
                 json_local_path,
-                build_artifact_storage_key(job_id, "skeleton.json"),
+                breakdown_storage_key,
             )
             
         # 원본 비디오 파일 클린업 (선택: 용량 관리를 위해 분석이 끝난 소스 영상 파기)
@@ -641,11 +669,13 @@ def orchestrate_analysis(
                 "skeletonUrl": skeleton_public_url,
                 "state_snapshot": {
                     "skeletonData": safe_skeleton_payload,
+                    "benchmarkAnalysis": safe_skeleton_payload.get("benchmark_analysis", {}),
                     "productInfo": actual_product_info,
                     "chatHistory": [],
                     "missingGaps": [],
                     "skeletonUrl": skeleton_public_url,
-                    "videoType": safe_skeleton_payload.get("video_type"),
+                    "videoType": safe_skeleton_payload.get("benchmark_analysis", {}).get("video_type_guess"),
+                    "riskReport": safe_skeleton_payload.get("risk_report", {}),
                     "totalCuts": skeleton_payload["total_cuts"],
                 },
             }

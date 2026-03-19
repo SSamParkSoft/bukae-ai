@@ -4,6 +4,7 @@ from typing import Any
 from src.agent.graph_state import AgentState
 from src.agent.interview_slots import create_trace_entry, summarize_creative_brief, summarize_filled_slots
 from src.agent.llm_client import llm_client
+from src.agent.planning_schema import build_planning_state_payload
 from src.agent.sanitized_context import build_fact_record_context, sanitize_for_llm
 from src.utils.status_logger import logger
 
@@ -81,10 +82,17 @@ async def review_creative_brief_node(state: AgentState) -> AgentState:
             schema=schema,
             route="quality",
         )
+        planning_updates = build_planning_state_payload(
+            {
+                **state,
+                "creative_brief_review": review,
+            }
+        )
         logger.info(f"[{job_id}] 🧠 [Brief Reviewer] final_angle={review.get('final_angle', '')}")
         return {
             "creative_brief_review": review,
             "brief_reviewer_done": True,
+            **planning_updates,
             "trace_log": [
                 create_trace_entry(
                     "BRIEF_REVIEWER_RESULT",
