@@ -4,3 +4,7 @@ def build_source_video_storage_key(job_id: str) -> str:
 
 def build_artifact_storage_key(job_id: str, filename: str) -> str:
     return f"artifacts/{job_id}/{filename}"
+
+
+def build_artifact_manifest_storage_key(job_id: str) -> str:
+    return build_artifact_storage_key(job_id, "artifact_manifest.json")

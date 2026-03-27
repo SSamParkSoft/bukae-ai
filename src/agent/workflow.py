@@ -16,8 +16,10 @@ from uuid import uuid4
 
 from src.utils.status_logger import logger, set_runtime_status_context
 from src.utils.settings import settings
+from src.utils.artifact_manifest import build_generation_artifact_manifest
 from src.utils.artifact_validation import validate_final_artifacts, validate_generated_outputs
 from src.utils.storage_paths import build_artifact_storage_key
+from src.utils.storage_paths import build_artifact_manifest_storage_key
 from src.utils.runtime_monitoring import start_span
 from src.utils.control_logger import control_logger, control_heartbeat_guard
 from src.pipeline.storage import upload_to_supabase
@@ -2608,8 +2610,10 @@ def _finalize_epic4_workflow(job_id: str, final_state: dict):
     try:
         validate_generated_outputs(filming_guide_json, script_markdown)
 
+        os.makedirs(settings.temp_dir, exist_ok=True)
         guide_path = os.path.join(settings.temp_dir, f"{job_id}_guide.json")
         script_path = os.path.join(settings.temp_dir, f"{job_id}_script.md")
+        manifest_path = os.path.join(settings.temp_dir, f"{job_id}_artifact_manifest.json")
 
         with open(guide_path, "w", encoding="utf-8") as f:
             json.dump(filming_guide_json, f, ensure_ascii=False, indent=2)
@@ -2617,16 +2621,37 @@ def _finalize_epic4_workflow(job_id: str, final_state: dict):
         with open(script_path, "w", encoding="utf-8") as f:
             f.write(script_markdown)
 
+        guide_storage_key = build_artifact_storage_key(job_id, "guide.json")
+        script_storage_key = build_artifact_storage_key(job_id, "script.md")
+
         guide_url = upload_to_supabase(
             guide_path,
-            build_artifact_storage_key(job_id, "guide.json"),
+            guide_storage_key,
         )
         script_url = upload_to_supabase(
             script_path,
-            build_artifact_storage_key(job_id, "script.md"),
+            script_storage_key,
         )
 
-        validate_final_artifacts(guide_path, guide_url, script_path, script_url)
+        artifact_manifest = build_generation_artifact_manifest(
+            job_id=job_id,
+            guide_content=filming_guide_json,
+            guide_storage_path=guide_storage_key,
+            guide_url=guide_url,
+            script_markdown=script_markdown,
+            script_storage_path=script_storage_key,
+            script_url=script_url,
+        )
+
+        with open(manifest_path, "w", encoding="utf-8") as f:
+            json.dump(artifact_manifest, f, ensure_ascii=False, indent=2)
+
+        manifest_url = upload_to_supabase(
+            manifest_path,
+            build_artifact_manifest_storage_key(job_id),
+        )
+
+        validate_final_artifacts(guide_path, guide_url, script_path, script_url, manifest_path, manifest_url)
         mark_job_terminal(job_id, "COMPLETED")
 
         from src.utils.status_logger import status_logger
@@ -2637,18 +2662,22 @@ def _finalize_epic4_workflow(job_id: str, final_state: dict):
             extra_data={
                 "guideUrl": guide_url,
                 "scriptUrl": script_url,
+                "artifactManifestUrl": manifest_url,
+                "artifactManifest": artifact_manifest,
                 "summary": "workflow completed",
                 "state_snapshot": _build_state_snapshot(
                     {
                         **final_state,
                         "final_filming_guide": filming_guide_json,
                         "final_script": script_markdown,
+                        "artifactManifestUrl": manifest_url,
                     },
                     extra_trace_entries=[
                         create_trace_entry(
                             "FINAL_ARTIFACTS",
                             guide_url=guide_url,
                             script_url=script_url,
+                            artifact_manifest_url=manifest_url,
                         )
                     ],
                 ),

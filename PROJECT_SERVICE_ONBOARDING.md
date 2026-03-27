@@ -20,11 +20,6 @@ BUKAE `Project`는 레퍼런스 숏폼 benchmark를 분석해 바이럴 구조�
 - Spring API + Temporal + Python worker 기반 새 플로우
 - benchmark / planning / generation 기능 고도화 대상
 
-### `studio`
-
-- RabbitMQ 기반 레거시 source / analysis / agent runtime
-- 현재 운영 중인 별도 bounded context
-
 현재 문서와 작업의 기준 범위는 항상 `project`다.
 
 ## 4. 현재 제품 프로세스
@@ -161,7 +156,7 @@ BUKAE `Project`는 레퍼런스 숏폼 benchmark를 분석해 바이럴 구조�
 
 ## 10. 지금 당장 기억할 것
 
-1. `project`가 주 대상이고 `studio`는 별도 경계다.
+1. `project`가 주 대상이다.
 2. 최종 산출물은 `guide + script`다.
 3. planner 품질이 generation 품질의 대부분을 결정한다.
 4. 로컬 QA는 fixture benchmark 중심으로 돈다.

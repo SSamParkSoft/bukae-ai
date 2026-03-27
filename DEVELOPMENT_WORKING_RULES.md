@@ -20,13 +20,6 @@
 - generation
 - Temporal 기반 `project` workflow
 
-제외:
-
-- `studio` API
-- `bukae-backend/worker` Celery 기반 `studio` 파이프라인
-- `test-studio.html`
-- `agent-test.html` 개편 작업
-
 중요:
 
 - `agent-test`는 나중에 붙일 예정인 QA surface다.
@@ -35,20 +28,18 @@
 ## 3. 우선순위 원칙
 
 1. `reference selection -> planning -> guide/script generation` 품질을 가장 먼저 끌어올린다.
-2. `project`와 `studio`를 절대 섞지 않는다.
-3. 설계 문서보다 현재 코드 사실을 우선한다.
-4. 문서는 미래형 설명보다 “지금 구현된 것 / 남은 것”을 더 명확히 적는다.
-5. 새 기능은 legacy RabbitMQ / Celery 경로 위에 얹지 않는다.
+2. 설계 문서보다 현재 코드 사실을 우선한다.
+3. 문서는 미래형 설명보다 “지금 구현된 것 / 남은 것”을 더 명확히 적는다.
+4. 새 기능은 기존 project 경로 위에 일관되게 얹는다.
 
 ## 4. 구현 전 확인 규칙
 
 작업 전에는 아래를 먼저 확인한다.
 
-1. 변경 대상이 `project`인지 `studio`인지
-2. API / DB / workflow / planner contract 중 무엇이 바뀌는지
-3. projection과 response payload가 함께 갱신되어야 하는지
-4. GPU가 필요한 작업인지, `fixture://...`로 대체 가능한지
-5. benchmark URL, brief 승인 상태, artifact metadata처럼 canonical ownership이 어디인지
+1. API / DB / workflow / planner contract 중 무엇이 바뀌는지
+2. projection과 response payload가 함께 갱신되어야 하는지
+3. GPU가 필요한 작업인지, `fixture://...`로 대체 가능한지
+4. benchmark URL, brief 승인 상태, artifact metadata처럼 canonical ownership이 어디인지
 
 ## 5. 코드 변경 규칙
 

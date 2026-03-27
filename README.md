@@ -1,18 +1,9 @@
 # BUKAE AI
 
-`bukae-ai`는 현재 두 개의 실행 경계를 함께 포함한다.
+`bukae-ai`는 현재 `project` 제작 플로우의 실행 경계를 중심으로 구성되어 있다.
 
-1. `project`
-   - Spring API + Temporal + Python worker 기반의 새 제작 플로우
-   - benchmark / planning / brief / generation 품질 고도화 대상
-2. `studio`
-   - RabbitMQ 기반 레거시 source / analysis / agent runtime
-   - 현재 운영 중인 별도 bounded context
-
-중요:
-
-- 지금 이 저장소에서 문서와 기능 고도화의 기준 범위는 `project`다.
-- `studio` 경로는 명시적 요청 없이는 구조 변경 대상이 아니다.
+- Spring API + Temporal + Python worker 기반의 새 제작 플로우
+- benchmark / planning / brief / generation 품질 고도화 대상
 
 ## 현재 상태 요약
 
@@ -77,7 +68,7 @@
 - `src/pipeline`
   - benchmark 다운로드 / 분석 파이프라인
 - `src/worker`
-  - `studio` 레거시 worker entrypoint
+  - worker entrypoint
 - `tests`
   - Python 회귀 테스트
 

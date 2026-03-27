@@ -1,7 +1,10 @@
 import unittest
+import tempfile
+from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 from src.agent import workflow
+from src.utils.storage_paths import build_artifact_manifest_storage_key, build_artifact_storage_key
 
 TEST_JOB_ID = "550e8400-e29b-41d4-a716-446655440000"
 
@@ -1240,6 +1243,56 @@ class WorkflowTest(unittest.TestCase):
 
         self.assertTrue(result["has_error"])
         finalize_mock.assert_called_once()
+
+    def test_finalize_epic4_workflow_publishes_artifact_manifest(self):
+        final_state = {
+            "final_filming_guide": {
+                "meta": {"target_duration_sec": 20},
+                "production_specs": {
+                    "target_cps": 5.0,
+                    "target_silence_ratio": 0.2,
+                    "recommended_cut_count": 1,
+                },
+                "camera_guide": {"face_instruction": "절대 얼굴 등장 금지"},
+                "differentiation": {"cta": "지금 구매", "core_message": "핵심"},
+                "scenes": [
+                    {
+                        "scene_number": 1,
+                        "duration_sec": 20,
+                        "subject": "제품 클로즈업",
+                        "camera_action": "고정",
+                        "director_note": "제품을 보여준다",
+                    }
+                ],
+            },
+            "final_script": "| 타임라인 |\n| :--- |\n| 00:00~00:20 | 제품 클로즈업 |",
+        }
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            upload_calls: list[tuple[str, str]] = []
+
+            def fake_upload(local_file_path: str, storage_path: str) -> str:
+                upload_calls.append((Path(local_file_path).name, storage_path))
+                return f"https://cdn.example.com/{Path(storage_path).name}"
+
+            with (
+                patch.object(workflow.settings, "temp_dir", temp_dir),
+                patch("src.agent.workflow.validate_generated_outputs"),
+                patch("src.agent.workflow.validate_final_artifacts") as validate_mock,
+                patch("src.agent.workflow.upload_to_supabase", side_effect=fake_upload),
+                patch("src.agent.workflow.mark_job_terminal"),
+                patch("src.agent.workflow._update_run_metadata"),
+                patch("src.agent.workflow._publish_failed_status"),
+                patch("src.utils.status_logger.status_logger.push_log"),
+                patch("src.agent.workflow.create_trace_entry", return_value={"event_type": "FINAL_ARTIFACTS"}),
+            ):
+                workflow._finalize_epic4_workflow(TEST_JOB_ID, final_state)
+
+        self.assertEqual(len(upload_calls), 3)
+        self.assertEqual(upload_calls[0][1], build_artifact_storage_key(TEST_JOB_ID, "guide.json"))
+        self.assertEqual(upload_calls[1][1], build_artifact_storage_key(TEST_JOB_ID, "script.md"))
+        self.assertEqual(upload_calls[2][1], build_artifact_manifest_storage_key(TEST_JOB_ID))
+        self.assertEqual(validate_mock.call_args.args[4], f"{temp_dir}/{TEST_JOB_ID}_artifact_manifest.json")
 
     def test_resume_marks_brief_review_done_when_user_accepts_summary(self):
         state_snapshot = {

@@ -225,6 +225,10 @@ def validate_final_artifacts(
     guide_url: str,
     script_path: str,
     script_url: str,
+    manifest_path: str | None = None,
+    manifest_url: str | None = None,
 ) -> None:
     validate_uploaded_artifact(guide_path, guide_url, "guide")
     validate_uploaded_artifact(script_path, script_url, "script")
+    if manifest_path is not None and manifest_url is not None:
+        validate_uploaded_artifact(manifest_path, manifest_url, "artifact manifest")

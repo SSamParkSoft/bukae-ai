@@ -9,7 +9,12 @@ from src.utils.artifact_validation import (
     validate_final_artifacts,
     validate_generated_outputs,
 )
-from src.utils.storage_paths import build_artifact_storage_key, build_source_video_storage_key
+from src.utils.artifact_manifest import build_generation_artifact_manifest
+from src.utils.storage_paths import (
+    build_artifact_manifest_storage_key,
+    build_artifact_storage_key,
+    build_source_video_storage_key,
+)
 
 
 class ArtifactValidationTest(unittest.TestCase):
@@ -173,6 +178,7 @@ class ArtifactValidationTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             guide_path = os.path.join(temp_dir, "guide.json")
             script_path = os.path.join(temp_dir, "script.md")
+            manifest_path = os.path.join(temp_dir, "artifact_manifest.json")
 
             with open(guide_path, "w", encoding="utf-8") as guide_file:
                 guide_file.write("{\"scenes\":[]}")
@@ -180,11 +186,16 @@ class ArtifactValidationTest(unittest.TestCase):
             with open(script_path, "w", encoding="utf-8") as script_file:
                 script_file.write("# hello")
 
+            with open(manifest_path, "w", encoding="utf-8") as manifest_file:
+                manifest_file.write("{\"artifact_group\":\"generation\"}")
+
             validate_final_artifacts(
                 guide_path,
                 "https://cdn.example.com/guide.json",
                 script_path,
                 "https://cdn.example.com/script.md",
+                manifest_path,
+                "https://cdn.example.com/artifact_manifest.json",
             )
 
     def test_validate_final_artifacts_rejects_empty_file(self):
@@ -234,6 +245,31 @@ class ArtifactValidationTest(unittest.TestCase):
             build_artifact_storage_key("job-123", "guide.json"),
             "artifacts/job-123/guide.json",
         )
+        self.assertEqual(
+            build_artifact_manifest_storage_key("job-123"),
+            "artifacts/job-123/artifact_manifest.json",
+        )
+
+    def test_build_generation_artifact_manifest_includes_content_metadata(self):
+        manifest = build_generation_artifact_manifest(
+            job_id="job-123",
+            guide_content={"scenes": [{"scene_number": 1, "subject": "제품"}]},
+            guide_storage_path=build_artifact_storage_key("job-123", "guide.json"),
+            guide_url="https://cdn.example.com/guide.json",
+            script_markdown="| 타임라인 |\n| :--- |\n| 00:00~00:05 | 소개 |",
+            script_storage_path=build_artifact_storage_key("job-123", "script.md"),
+            script_url="https://cdn.example.com/script.md",
+        )
+
+        self.assertEqual(manifest["artifact_group"], "generation")
+        self.assertEqual(manifest["job_id"], "job-123")
+        self.assertEqual(manifest["summary"]["artifact_count"], 2)
+        self.assertEqual(manifest["artifacts"][0]["artifact_name"], "guide")
+        self.assertEqual(manifest["artifacts"][0]["content_type"], "application/json")
+        self.assertEqual(manifest["artifacts"][1]["artifact_name"], "script")
+        self.assertEqual(manifest["artifacts"][1]["content_type"], "text/markdown")
+        self.assertTrue(manifest["artifacts"][0]["content_checksum"])
+        self.assertTrue(manifest["artifacts"][1]["content_checksum"])
 
 
 if __name__ == "__main__":

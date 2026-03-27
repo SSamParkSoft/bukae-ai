@@ -11,8 +11,8 @@
 
 현재 단계에서 아키텍처의 핵심은 두 가지다.
 
-1. `project`와 `studio`를 섞지 않는다.
-2. planner와 generation의 품질 개선이 가능한 구조를 유지한다.
+1. planner와 generation의 품질 개선이 가능한 구조를 유지한다.
+2. workflow / projection / artifact 경계를 일관되게 유지한다.
 
 ## 3. 확정된 실행 경계
 
@@ -158,9 +158,7 @@ planning revision은 최신 generation artifact에서 아래를 다시 읽는다
 
 ## 8. 지금 기준으로 하지 않을 것
 
-1. `studio` Celery 파이프라인 구조 변경
-2. `project`와 `studio` 통합
-3. `agent-test`를 현재 기능 완료의 선행 게이트로 두는 것
+1. `agent-test`를 현재 기능 완료의 선행 게이트로 두는 것
 
 ## 9. 한 문장 결론
 
