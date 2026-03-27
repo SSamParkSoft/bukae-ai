@@ -19,6 +19,7 @@ from src.utils.status_logger import logger, status_logger
 from src.agent.graph_state import AgentState
 from src.agent.interview_engine import is_slot_collection_mode
 from src.agent.interview_slots import (
+    build_question_bundle,
     build_interview_strategy_context,
     count_substantive_interview_turns,
     create_trace_entry,
@@ -122,6 +123,8 @@ async def interview_gap_node(state: AgentState) -> AgentState:
             is_first_turn=is_first_turn,
             target_slots=target_slots,
             decision_cards=decision_cards,
+            filled_slots=filled_slots,
+            product_facts=state.get("product_facts", {}),
         )
 
     elif interview_mode == "phase1_product":
@@ -136,6 +139,8 @@ async def interview_gap_node(state: AgentState) -> AgentState:
             target_slots=target_slots,
             filled_slots_summary=summarize_filled_slots(filled_slots),
             decision_cards=decision_cards,
+            filled_slots=filled_slots,
+            product_facts=state.get("product_facts", {}),
         )
 
     elif interview_mode == "brief_review":
@@ -343,8 +348,9 @@ def _determine_dialogue_step(
         filled_slots=filled_slots,
     )
     if prioritized_slots:
-        slot_set = set(slots)
-        slots = [slot for slot in prioritized_slots if slot in slot_set] or slots
+        prioritized_bundle = [slot for slot in prioritized_slots if slot in slots]
+        if prioritized_bundle:
+            slots = prioritized_bundle + [slot for slot in slots if slot not in prioritized_bundle]
     return mode, slots
 
 
@@ -356,6 +362,7 @@ def _select_mode_from_prioritized_slots(
     filled_slots: dict,
 ) -> tuple[str, list[str]]:
     unfilled_required = {slot for slot in required_slots if not filled_slots.get(slot)}
+    unfilled_required.update(slot for slot in prioritized_slots if slot)
     if not prioritized_slots or not unfilled_required:
         return "", []
 
@@ -375,9 +382,19 @@ def _select_mode_from_prioritized_slots(
         if video_type == "상품홍보" and slot in product_detail_group and foundation_ready:
             return "phase2_product_detail", [slot]
         if slot in phase1_group:
-            return "phase1_batch", [slot]
+            return "phase1_batch", build_question_bundle(
+                mode="phase1_batch",
+                required_slots=required_slots,
+                filled_slots=filled_slots,
+                anchor_slot=slot,
+            )
         if slot in phase2_group:
-            return "phase2_content", [slot]
+            return "phase2_content", build_question_bundle(
+                mode="phase2_content",
+                required_slots=required_slots,
+                filled_slots=filled_slots,
+                anchor_slot=slot,
+            )
 
     return "", []
 
@@ -437,9 +454,15 @@ def _build_brief_review_question(
     proposed_summary = str(creative_brief_review.get("proposed_summary", "")).strip()
     pending_summary = str(creative_brief_review.get("pending_summary", "")).strip()
     product_fact_summary = _summarize_product_facts_for_review(product_facts)
+    intro = _build_brief_review_intro(creative_brief=creative_brief, product_facts=product_facts)
+    strategy_lines = _build_brief_review_strategy_lines(
+        creative_brief_review=creative_brief_review,
+        candidate_angles=candidate_angles,
+    )
+    risk_line = _build_brief_review_risk_line(creative_brief_review)
 
     if confirmed_summary or proposed_summary:
-        lines = ["지금까지 들은 내용을 이렇게 정리했어요."]
+        lines = [intro, "", "지금까지 들은 내용을 이렇게 정리했어요."]
         if product_fact_summary:
             lines.append(product_fact_summary)
             lines.append("")
@@ -447,9 +470,9 @@ def _build_brief_review_question(
         if proposed_summary:
             lines.append("")
             lines.append(f"제가 추천하는 방향은 {proposed_summary}")
-        elif candidate_angles:
+        if strategy_lines:
             lines.append("")
-            lines.append(f"제가 추천하는 방향은 {candidate_angles[0]}")
+            lines.extend(strategy_lines)
         if pending_summary:
             lines.append("")
             lines.append(f"아직 확인이 필요한 건 {pending_summary}")
@@ -461,20 +484,26 @@ def _build_brief_review_question(
             pending_labels = ", ".join(slot_label(decision["slot"]) for decision in open_decisions[:2])
             lines.append("")
             lines.append(f"아직 확인이 필요한 건 {pending_labels} 정도예요.")
+        if risk_line:
+            lines.append("")
+            lines.append(risk_line)
         lines.append("")
-        lines.append("맞으면 '이대로 진행'이라고 답해 주세요. 바꾸고 싶은 점이 있으면 바로 말해 주세요.")
+        lines.append("맞으면 '이대로 진행'이라고 답해 주세요. 그러면 바로 다음 제작 단계로 넘어갈게요.")
+        lines.append("바꾸고 싶은 점이 있으면 편하게 바로 말해 주세요.")
         return "\n".join(lines)
 
     lines = [
+        intro,
+        "",
         "지금까지 들은 내용을 바탕으로 이렇게 이해했어요.",
     ]
     if product_fact_summary:
         lines.append(product_fact_summary)
         lines.append("")
     lines.append(summarize_creative_brief(creative_brief))
-    if candidate_angles:
-        lines.append("추천 기획 각도")
-        lines.extend(f"- {angle}" for angle in candidate_angles[:2])
+    if strategy_lines:
+        lines.append("")
+        lines.extend(strategy_lines)
     if pending_cards:
         lines.append(
             f"아직 확정이 필요한 항목은 {', '.join(card['goal'].replace('을(를) 확정한다.', '').replace('을 확정한다.', '').replace('를 확정한다.', '') for card in pending_cards[:2])} 정도예요."
@@ -483,7 +512,10 @@ def _build_brief_review_question(
         lines.append(
             f"아직 확정이 필요한 항목은 {', '.join(slot_label(decision['slot']) for decision in open_decisions[:2])} 정도예요."
         )
-    lines.append("맞으면 '이대로 진행'이라고 답해 주세요. 바꾸고 싶은 점이 있으면 바로 말해 주세요.")
+    if risk_line:
+        lines.append(risk_line)
+    lines.append("맞으면 '이대로 진행'이라고 답해 주세요. 그러면 바로 다음 제작 단계로 넘어갈게요.")
+    lines.append("바꾸고 싶은 점이 있으면 편하게 바로 말해 주세요.")
     return "\n".join(lines)
 
 
@@ -523,6 +555,68 @@ def _summarize_product_facts_for_review(product_facts: dict) -> str:
     return "\n".join(lines)
 
 
+def _build_brief_review_intro(*, creative_brief: dict, product_facts: dict) -> str:
+    product_name = _shorten_context_value(
+        str(
+            creative_brief.get("product_name")
+            or product_facts.get("product_name")
+            or ""
+        ).strip(),
+        limit=24,
+    )
+    if product_name:
+        return f"좋아요. {product_name} 기준으로 지금까지 받은 내용을 제작 브리프로 묶어봤어요."
+    return "좋아요. 지금까지 받은 내용을 제작 브리프로 묶어봤어요."
+
+
+def _build_brief_review_strategy_lines(
+    *,
+    creative_brief_review: dict,
+    candidate_angles: list[str],
+) -> list[str]:
+    lines: list[str] = []
+    final_angle = _shorten_context_value(str(creative_brief_review.get("final_angle", "")).strip(), limit=40)
+    hook_line = _shorten_context_value(str(creative_brief_review.get("hook_line", "")).strip(), limit=44)
+    proposed_summary = _shorten_context_value(str(creative_brief_review.get("proposed_summary", "")).strip(), limit=44)
+    must_keep_signals = [
+        _shorten_context_value(str(item).strip(), limit=20)
+        for item in creative_brief_review.get("must_keep_signals", []) or []
+        if str(item).strip()
+    ]
+
+    if final_angle:
+        lines.append(f"지금은 '{final_angle}' 쪽으로 가는 게 가장 설득력 있어 보여요.")
+    elif proposed_summary:
+        lines.append(f"지금은 '{proposed_summary}' 쪽으로 가는 게 가장 설득력 있어 보여요.")
+    elif candidate_angles:
+        best_angle = _shorten_context_value(_normalize_candidate_angle(candidate_angles[0]), limit=40)
+        if best_angle:
+            lines.append(f"지금은 '{best_angle}' 쪽으로 가는 게 가장 설득력 있어 보여요.")
+
+    if hook_line:
+        lines.append(f"첫 훅은 '{hook_line}'처럼 여는 그림을 생각하고 있어요.")
+    if must_keep_signals:
+        lines.append(f"이번 버전에서 꼭 살릴 신호는 {_join_labels(must_keep_signals[:3])}예요.")
+    return lines
+
+
+def _build_brief_review_risk_line(creative_brief_review: dict) -> str:
+    risk_checks = [
+        _shorten_context_value(str(item).strip(), limit=28)
+        for item in creative_brief_review.get("risk_checks", []) or []
+        if str(item).strip()
+    ]
+    if not risk_checks:
+        return ""
+    return f"제작 전에 특히 조심할 점은 {_join_labels(risk_checks[:2])}예요."
+
+
+def _normalize_candidate_angle(angle: str | dict) -> str:
+    if isinstance(angle, dict):
+        return str(angle.get("summary") or angle.get("label") or angle.get("angle") or "").strip()
+    return str(angle or "").strip()
+
+
 def _summarize_benchmark_dna(benchmark_dna: dict) -> str:
     if not benchmark_dna:
         return "아직 정리된 benchmark DNA가 없습니다."
@@ -541,7 +635,35 @@ def _build_phase1_batch_question(
     is_first_turn: bool,
     target_slots: list[str],
     decision_cards: list[dict],
+    filled_slots: dict | None = None,
+    product_facts: dict | None = None,
 ) -> str:
+    filled_slots = filled_slots or {}
+    product_facts = product_facts or {}
+    if len(target_slots) > 1:
+        intro = _build_phase1_batch_intro(
+            video_type=video_type,
+            has_product_info=has_product_info,
+            is_first_turn=is_first_turn,
+            filled_slots=filled_slots,
+            product_facts=product_facts,
+        )
+        context_lead = _build_phase1_batch_context_lead(
+            target_slots=target_slots,
+            filled_slots=filled_slots,
+            product_facts=product_facts,
+        )
+        feedback_lead = _build_decision_feedback_lead(target_slots, decision_cards)
+        guide_core = (
+            "지금은 아래 항목만 정하면 다음 기획으로 바로 넘어갈 수 있어요."
+            if len(target_slots) > 2
+            else "지금은 아래 두 가지만 정하면 다음 기획으로 넘어갈 수 있어요."
+        )
+        guide_parts = [part for part in [context_lead, feedback_lead, guide_core] if part]
+        guide = " ".join(guide_parts).strip()
+        items = [_build_phase1_batch_slot_prompt(slot) for slot in target_slots if _build_phase1_batch_slot_prompt(slot)]
+        return _compose_numbered_question_block(intro, guide, items)
+
     target_slot = target_slots[0] if target_slots else "target_audience"
     decision_card = _find_decision_card(decision_cards, target_slot)
     why_needed = _decision_why_needed(decision_card, target_slot)
@@ -675,7 +797,44 @@ def _build_phase2_content_question(
     target_slots: list[str],
     filled_slots_summary: str,
     decision_cards: list[dict],
+    filled_slots: dict | None = None,
+    product_facts: dict | None = None,
 ) -> str:
+    filled_slots = filled_slots or {}
+    product_facts = product_facts or {}
+    if len(target_slots) > 1:
+        inline_summary = _summarize_filled_slots_inline(filled_slots_summary)
+        if video_type == "상품홍보":
+            intro = _build_phase2_content_intro(
+                video_type=video_type,
+                filled_slots=filled_slots,
+                product_facts=product_facts,
+            )
+            context_lead = _build_phase2_content_context_lead(
+                filled_slots=filled_slots,
+                product_facts=product_facts,
+            )
+            guide_core = "아래 항목만 정하면 레퍼런스 차용 강도와 마무리 톤을 확정할 수 있어요."
+            guide = f"{context_lead} {guide_core}".strip() if context_lead else guide_core
+        else:
+            intro = _build_phase2_content_intro(
+                video_type=video_type,
+                filled_slots=filled_slots,
+                product_facts=product_facts,
+            )
+            context_lead = _build_phase2_content_context_lead(
+                filled_slots=filled_slots,
+                product_facts=product_facts,
+            )
+            if context_lead:
+                guide = f"{context_lead} 아래 항목만 정하면 기획을 닫을 수 있어요."
+            elif inline_summary:
+                guide = f"현재까지 정리된 내용은 {inline_summary}예요. 아래 항목만 정하면 기획을 닫을 수 있어요."
+            else:
+                guide = "아래 항목만 정하면 기획을 닫을 수 있어요."
+        items = [_build_phase2_content_slot_prompt(slot) for slot in target_slots if _build_phase2_content_slot_prompt(slot)]
+        return _compose_numbered_question_block(intro, guide, items)
+
     target_slot = target_slots[0] if target_slots else ""
     decision_card = _find_decision_card(decision_cards, target_slot)
     why_needed = _decision_why_needed(decision_card, target_slot)
@@ -713,6 +872,146 @@ def _compose_ack_reason_question(ack: str, reason: str, question: str) -> str:
 
     parts = [part for part in [ack_text, reason_text, question_text] if part]
     return " ".join(parts)
+
+
+def _compose_numbered_question_block(intro: str, guide: str, items: list[str]) -> str:
+    lines = [line for line in [intro.strip(), guide.strip()] if line]
+    for index, item in enumerate(items, start=1):
+        lines.append(f"{_to_circled_number(index)} {item.strip()}")
+    return "\n".join(lines)
+
+
+def _build_phase1_batch_slot_prompt(slot: str) -> str:
+    prompt_map = {
+        "core_message": "이번 영상이 결국 한 문장으로 무엇을 말해야 하는지 알려주세요.",
+        "target_audience": "가장 잘 맞는 시청자를 알려주세요.",
+        "target_duration_sec": "원하는 길이를 초 단위로 알려주세요.",
+        "narration_type": "직접 녹음할지, AI 보이스로 갈지 알려주세요.",
+        "face_plan": "얼굴이 나와도 괜찮은지 알려주세요.",
+    }
+    return prompt_map.get(slot, f"{slot_label(slot)}을 짧게 알려주세요.")
+
+
+def _build_phase2_content_slot_prompt(slot: str) -> str:
+    prompt_map = {
+        "style_preference": "참고 영상에서 살리고 싶은 점이나 다르게 가고 싶은 점을 알려주세요. 없으면 '추천해줘'라고 답해 주세요.",
+        "cta_intent": "영상 끝에서 만들고 싶은 반응을 알려주세요. 없으면 '추천해줘'라고 답해 주세요.",
+        "core_message": "이번 영상에서 가장 세게 남길 메시지를 한 줄로 알려주세요.",
+        "target_audience": "이번 영상이 가장 잘 맞아야 하는 시청자를 알려주세요.",
+    }
+    return prompt_map.get(slot, f"{slot_label(slot)} 방향을 짧게 알려주세요.")
+
+
+def _build_phase1_batch_intro(
+    *,
+    video_type: str,
+    has_product_info: bool,
+    is_first_turn: bool,
+    filled_slots: dict,
+    product_facts: dict,
+) -> str:
+    product_name = _resolve_known_product_name(filled_slots, product_facts)
+    if product_name:
+        return f"좋아요. {product_name} 기준으로 촬영 설정을 맞출게요."
+    if is_first_turn and has_product_info:
+        return "좋아요. 상품 정보는 확인했어요."
+    if is_first_turn and video_type == "엔터테인먼트":
+        return "좋아요. 콘텐츠 방향은 확인했어요."
+    return "좋아요. 이제 촬영 설정을 맞출게요."
+
+
+def _build_phase1_batch_context_lead(
+    *,
+    target_slots: list[str],
+    filled_slots: dict,
+    product_facts: dict,
+) -> str:
+    context_clauses = _build_context_clauses(
+        filled_slots=filled_slots,
+        product_facts=product_facts,
+        excluded_slots=set(target_slots),
+        include_product_name=False,
+    )
+    return _compose_context_lead(context_clauses[:2])
+
+
+def _build_phase2_content_intro(
+    *,
+    video_type: str,
+    filled_slots: dict,
+    product_facts: dict,
+) -> str:
+    product_name = _resolve_known_product_name(filled_slots, product_facts)
+    if video_type == "상품홍보" and product_name:
+        return f"좋아요. {product_name} 방향은 거의 잡혔어요."
+    if video_type == "상품홍보":
+        return "좋아요. 이제 방향만 마무리할게요."
+    return "좋아요. 이제 영상 방향을 맞출게요."
+
+
+def _build_phase2_content_context_lead(
+    *,
+    filled_slots: dict,
+    product_facts: dict,
+) -> str:
+    context_clauses = _build_context_clauses(
+        filled_slots=filled_slots,
+        product_facts=product_facts,
+        excluded_slots=set(),
+        include_product_name=False,
+    )
+    return _compose_context_lead(context_clauses[:2])
+
+
+def _build_decision_feedback_lead(target_slots: list[str], decision_cards: list[dict]) -> str:
+    for slot in target_slots:
+        decision_card = _find_decision_card(decision_cards, slot)
+        why_needed = str(decision_card.get("why_needed", "")).strip()
+        if "브리프 리뷰에서" in why_needed:
+            return why_needed.rstrip(". ") + "."
+    return ""
+
+
+def _build_context_clauses(
+    *,
+    filled_slots: dict,
+    product_facts: dict,
+    excluded_slots: set[str],
+    include_product_name: bool,
+) -> list[str]:
+    clauses: list[str] = []
+    product_name = _resolve_known_product_name(filled_slots, product_facts)
+    core_message = _shorten_context_value(str(filled_slots.get("core_message") or "").strip(), limit=32)
+    target_audience = _shorten_context_value(str(filled_slots.get("target_audience") or "").strip(), limit=24)
+
+    if include_product_name and product_name and "product_name" not in excluded_slots:
+        clauses.append(f"{product_name} 기준으로 보고 있어요")
+    if core_message and "core_message" not in excluded_slots:
+        clauses.append(f"메시지는 '{core_message}' 쪽으로 잡혀 있어요")
+    if target_audience and "target_audience" not in excluded_slots:
+        clauses.append(f"타겟은 '{target_audience}'로 보고 있어요")
+    return clauses
+
+
+def _resolve_known_product_name(filled_slots: dict, product_facts: dict) -> str:
+    return _shorten_context_value(
+        str(filled_slots.get("product_name") or product_facts.get("product_name") or "").strip(),
+        limit=24,
+    )
+
+
+def _shorten_context_value(value: str, *, limit: int) -> str:
+    cleaned = " ".join(str(value or "").split())
+    if not cleaned:
+        return ""
+    return cleaned if len(cleaned) <= limit else f"{cleaned[: limit - 1].rstrip()}…"
+
+
+def _compose_context_lead(clauses: list[str]) -> str:
+    normalized = [clause.strip().rstrip(". ") for clause in clauses if clause and clause.strip()]
+    if not normalized:
+        return ""
+    return ". ".join(normalized) + "."
 
 
 def _summarize_filled_slots_inline(filled_slots_summary: str) -> str:

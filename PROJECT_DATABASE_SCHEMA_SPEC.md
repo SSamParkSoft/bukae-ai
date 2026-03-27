@@ -1,47 +1,22 @@
 # BUKAE `Project` DB 스키마 기준서
 
-## 1. 문서 목적
+## 1. 문서 상태
 
-이 문서는 현재 MVP에서 `Project` 플로우가 사용하는 DB 구조를 정리한다.
+- 기준일: `2026-03-26`
+- 역할: `project` 플로우의 write model / projection / artifact ownership 정리
 
-이 문서의 목표는 아래다.
-
-1. 어떤 테이블이 제품 상태의 기준인지 명확히 한다.
-2. 어떤 테이블이 projection인지 구분한다.
-3. 현재 구현과 목표 저장 구조가 다른 부분을 숨기지 않는다.
-
-범위:
-
-- `project` 관련 테이블
-- projection / read model
-- 핵심 무결성 규칙
-
-비범위:
-
-- `studio_jobs`
-- `studio` 관련 MQ / Celery 파이프라인
-
-## 2. 현재 기준 원칙
+## 2. 핵심 원칙
 
 1. 최상위 제품 엔터티는 `Project`다.
-2. generation은 승인된 `BriefVersion`에서만 시작한다.
-3. benchmark 분석은 독립 아티팩트로 저장한다.
-4. 제품 상태와 실행 상태는 분리한다.
-5. UI는 projection을 읽는다.
-6. 중요한 조회 축은 JSONB 안에만 묻지 않는다.
-7. benchmark URL 제출 이력의 canonical 기준은 `benchmark_submissions`다.
+2. benchmark URL canonical ownership은 `benchmark_submissions`다.
+3. generation은 승인된 `brief_versions`에서만 시작한다.
+4. UI는 workflow history가 아니라 projection을 읽는다.
+5. planning과 generation의 근거 데이터는 재조회 가능해야 한다.
+6. 현재 구현과 목표 저장 구조가 다르면 둘을 분리해서 적는다.
 
-## 3. benchmark URL ownership
+## 3. 테이블 분류
 
-현재 문서 기준 ownership은 아래처럼 고정한다.
-
-- `benchmark_submissions.source_url`, `normalized_source_url`이 유저 제출 benchmark URL의 canonical 기록이다.
-- `projects.benchmark_url`은 프로젝트 헤더 / 최신 상태 표시를 위한 snapshot 성격으로 본다.
-- workflow start input은 benchmark URL을 직접 소유하지 않으며, benchmark 제출은 별도 signal과 submission record를 통해 반영된다.
-
-## 4. 테이블 분류
-
-### 4.1 Write model
+### Write model
 
 - `projects`
 - `benchmark_submissions`
@@ -56,7 +31,7 @@
 - `generated_artifacts`
 - `project_events`
 
-### 4.2 Projection / read model
+### Projection / read model
 
 - `project_views`
 - `benchmark_analysis_views`
@@ -64,374 +39,144 @@
 - `brief_views`
 - `generation_views`
 
-## 5. 핵심 테이블
+## 4. 핵심 ownership
 
-### 5.1 `projects`
+### `projects`
 
-역할:
-
-- `Project` 플로우의 루트
-- 소유권 / 현재 상태 / 현재 단계 기준
-- active workflow / brief 포인터 저장
-- 최신 benchmark 표시용 snapshot 필드 보유 가능
-
-핵심 컬럼:
-
-- `project_id`
-- `user_id`
-- `status`
-- `current_step`
-- `category`
-- `title`
-- `benchmark_url`
-- `active_brief_version_id`
-- `active_workflow_id`
-- `active_run_id`
-- `last_error_code`
-- `last_error_message`
-- `created_at`
-- `updated_at`
+- 제품 루트
+- 현재 단계 / 상태 / active brief 포인터
+- 최신 benchmark URL snapshot
 
 주의:
 
-- `benchmark_url`은 이 문서 기준 canonical benchmark 제출 기록이 아니다.
-- 유저가 실제로 어떤 URL을 제출했는지, 어떤 정규화 결과가 저장됐는지는 `benchmark_submissions`를 먼저 본다.
+- `projects.benchmark_url`은 canonical 제출 기록이 아니다.
 
-### 5.2 `benchmark_submissions`
+### `benchmark_submissions`
 
-역할:
+- 유저 제출 benchmark URL canonical 기록
+- `source_url`, `normalized_source_url`, `platform_type`
 
-- 유저가 제출한 benchmark URL 기록
-- URL 정규화 결과와 플랫폼 타입 저장
-- benchmark URL ownership의 canonical source
+현재 특이점:
 
-핵심 컬럼:
+- `FIXTURE` platform type이 추가돼 있다.
+- `fixture://...`도 정식 submission 경로를 사용한다.
 
-- `benchmark_submission_id`
-- `project_id`
-- `source_url`
-- `normalized_source_url`
-- `platform_type`
-- `status`
-- `requested_reference_points`
+### `benchmark_analyses`
 
-### 5.3 `benchmark_analyses`
+- benchmark 분석 결과 저장
+- planning / generation 근거 데이터
 
-역할:
+현재 보존 관점:
 
-- benchmark 분석 결과의 주 저장소
-- planning / generation 입력의 근거 데이터
-
-핵심 컬럼:
-
-- `benchmark_analysis_id`
-- `project_id`
-- `benchmark_submission_id`
-- `analysis_version`
-- `status`
-- `video_type_guess`
-- `hook_summary`
-- `edit_pace`
 - `benchmark_profile`
 - `benchmark_dna`
 - `risk_report`
 - `analysis_raw_payload`
-- `completed_at`
 
-### 5.4 `reference_selections`
+실제 활용:
 
-역할:
+- fixture benchmark도 이와 동일한 shape를 흉내 낸 payload를 만든다.
 
-- 유저가 benchmark에서 실제로 참고할 요소를 고른 결과
+### `reference_selections`
 
-핵심 컬럼:
+- 사용자 선택 결과 저장
+- 현재 컬럼은 비교적 얇다
 
-- `reference_selection_id`
-- `project_id`
-- `benchmark_analysis_id`
-- `selected_dimensions`
-- `selection_notes`
+현재 한계:
 
-### 5.5 `intake_submissions`
+- UI 모델은 아직 `선호/회피/강도/우선순위`까지 구조화돼 있지 않다.
+- planner는 저장된 `selected_dimensions`, `selection_notes`를 해석해 `selection_policy`로 승격한다.
 
-역할:
+### `intake_submissions`
 
-- 카테고리별 form 원문과 정규화 결과 저장
+- raw form과 normalized form 저장
 
-핵심 컬럼:
+현재 구현 포인트:
 
-- `intake_submission_id`
-- `project_id`
-- `category`
-- `version_no`
-- `status`
-- `raw_form_payload`
-- `normalized_form_payload`
+- `PRODUCT_PROMOTION` category 기준 `missing_fields`, `required_fields_completed`, `input_quality`를 normalized payload에 남긴다.
 
-### 5.6 `product_fact_sheets`
+### `product_fact_sheets`
 
-역할:
+- planning / generation이 읽는 정규화 facts 저장
 
-- planning / generation이 읽는 정규화된 fact sheet 저장
+현재 구현 포인트:
 
-핵심 컬럼:
+- `input_quality`
+- `strategic_gaps`
+- `proof_points`
+- `target_duration_sec`
 
-- `product_fact_sheet_id`
-- `project_id`
-- `intake_submission_id`
-- `category`
-- `fact_sheet_payload`
+### `planning_sessions`, `planning_messages`
 
-### 5.7 `planning_sessions`
+- planning lifecycle와 message history 저장
 
-역할:
+### `planning_views`
 
-- planning 라이프사이클 관리
-- planning mode / summary / 상태 유지
+- planning projection
+- 현재 `planning_artifacts` JSON 컬럼이 추가돼 있다
 
-핵심 컬럼:
+현재 여기에 저장되는 대표 구조:
 
-- `planning_session_id`
-- `project_id`
-- `status`
-- `planning_mode`
-- `agent_state_ref`
-- `latest_summary`
-- `turn_count`
+- `reference_dimension_cards`
+- `selection_policy`
+- `angle_scorecard`
+- `winning_angle`
+- `evidence_pack`
+- `storyboard_rewrite_plan`
+- `filming_guide_blueprint`
+- `script_blueprint`
+- `quality_scores`
+- `approval_blockers`
 
-### 5.8 `planning_messages`
+### `brief_versions`
 
-역할:
+- generation의 유일한 계약서
+- draft / review_ready / approved / superseded lifecycle
 
-- planning 대화 이력 저장
-- Planning Agent canonical 메시지 의미를 DB에 보존
+### `generation_requests`
 
-핵심 컬럼:
+- generation mode와 variant count를 포함한 요청 기록
 
-- `planning_message_id`
-- `planning_session_id`
-- `project_id`
-- `role`
-- `message_type`
-- `content`
-- `payload`
+### `generated_artifacts`
 
-주의:
+- 최종 generation 산출물 저장
+- guide / script의 content payload와 metadata 보존
 
-- DB 필드 기준 표현은 `message_type`이다.
-- 외부 API / workflow boundary에서 `messageType`를 쓰더라도, 같은 의미를 저장할 때는 이 테이블 기준으로 정리한다.
+현재 artifact metadata / content 관점:
 
-### 5.9 `brief_versions`
-
-역할:
-
-- generation의 유일한 기준 계약
-- approval / supersede / 비교의 기준
-
-핵심 컬럼:
-
-- `brief_version_id`
-- `project_id`
-- `planning_session_id`
-- `version_no`
-- `status`
-- `source_type`
-- `title`
-- `project_brief`
-- `adaptation_rules`
-- `risk_report`
-- `planning_summary`
-- `approved_by`
-- `approved_at`
-- `superseded_by_brief_version_id`
-
-### 5.10 `generation_requests`
-
-역할:
-
-- generation 실행 단위
-- 어떤 brief에서 어떤 생성이 발생했는지 기록
-
-핵심 컬럼:
-
-- `generation_request_id`
-- `project_id`
-- `brief_version_id`
-- `status`
-- `generation_mode`
-- `variant_count`
-- `prompt_bundle_version`
-- `model_route_version`
-- `started_at`
-- `completed_at`
-- `failed_at`
-- `last_error_code`
-- `last_error_message`
-
-### 5.11 `generated_artifacts`
-
-역할:
-
-- generation 결과물 메타데이터 저장
-
-핵심 컬럼:
-
-- `generated_artifact_id`
-- `generation_request_id`
-- `project_id`
-- `artifact_type`
 - `artifact_version`
-- `storage_key`
-- `public_url`
 - `content_checksum`
-- `metadata`
+- `content_type`
+- guide payload 내부의 `generation_quality_review`
+- guide payload 내부의 `variant_bundle`
+- guide payload 내부의 `script_payload`
+- guide payload 내부의 `generation_scorecard`
 
-현재 구현 주의:
+## 5. 현재 projection 사용 원칙
 
-- 목표는 object storage 중심이지만, 현재 일부 guide / script 본문이 `metadata.content`에 함께 저장된다.
-- 따라서 이 테이블은 “메타데이터만 저장”이라고 단정하지 않는다.
+1. UI는 `planning_views`, `brief_views`, `generation_views`를 우선 읽는다.
+2. workflow state 자체를 UI의 주 조회 원천으로 보지 않는다.
+3. planner / generation 품질 관련 payload는 projection 또는 artifact preview를 통해 다시 읽을 수 있어야 한다.
 
-### 5.12 `project_events`
+## 6. 현재 구현과 목표 저장 구조의 차이
 
-역할:
+### 이미 반영된 것
 
-- 프로젝트 타임라인 / 감사 기록
+1. `planning_views.planning_artifacts`
+2. generation artifact manifest의 checksum / version / content_type
+3. intake completeness와 input quality 저장
+4. generation QA payload carryover용 artifact preview 조립
 
-핵심 컬럼:
+### 아직 남은 것
 
-- `project_event_id`
-- `project_id`
-- `event_type`
-- `event_summary`
-- `payload`
-- `created_at`
+1. object storage publication 정리
+2. benchmark 파생 asset 저장 구조 정리
+3. category 확장에 맞는 intake normalization schema 확장
+4. selection semantics를 더 구조화한 저장 모델 검토
 
-## 6. Projection 테이블
+## 7. 지금 기준으로 꼭 기억할 것
 
-### 6.1 `project_views`
-
-역할:
-
-- 프로젝트 헤더 / 목록 화면
-
-주요 필드:
-
-- `status`
-- `current_step`
-- `category`
-- `brief_status`
-- `generation_status`
-- `last_summary`
-
-### 6.2 `benchmark_analysis_views`
-
-역할:
-
-- benchmark 결과 화면
-
-주요 필드:
-
-- `video_type_guess`
-- `hook_summary`
-- `edit_pace`
-- `subtitle_style_summary`
-- `narration_style_summary`
-- `adaptable_elements`
-- `do_not_copy_elements`
-
-### 6.3 `planning_views`
-
-역할:
-
-- planning 패널 조회
-
-주요 필드:
-
-- `planning_status`
-- `latest_summary`
-- `candidate_angles`
-- `decision_cards`
-- `clarifying_questions`
-
-### 6.4 `brief_views`
-
-역할:
-
-- brief review 화면
-
-주요 필드:
-
-- `brief_status`
-- `brief_summary`
-- `hook_direction`
-- `target_summary`
-- `cta_summary`
-- `risk_summary`
-
-### 6.5 `generation_views`
-
-역할:
-
-- generation 진행 / 결과 화면
-
-주요 필드:
-
-- `generation_status`
-- `guide_url`
-- `script_url`
-- `artifact_manifest`
-- `last_error_message`
-
-## 7. 핵심 무결성 규칙
-
-1. `generation_requests.brief_version_id`는 승인된 `BriefVersion`만 참조해야 한다.
-2. `brief_versions.version_no`는 프로젝트 내에서 증가해야 한다.
-3. `intake_submissions.version_no`도 프로젝트 내에서 증가해야 한다.
-4. `projects.active_brief_version_id`는 같은 프로젝트 소속 브리프여야 한다.
-5. generation 완료 전에는 project status가 `COMPLETED`가 되면 안 된다.
-6. `projects.benchmark_url`이 존재하더라도 benchmark 제출 이력의 기준 판단은 `benchmark_submissions`를 우선한다.
-
-## 8. 현재 구현 메모
-
-### 8.1 이미 반영된 것
-
-- core 테이블 migration
-- projection 테이블 migration
-- audit 테이블 migration
-- `Project`, `BriefVersion`, `GenerationRequest` 등 주요 JPA 엔터티
-- `project` API 최소 구현
-
-### 8.2 아직 정리 중인 것
-
-- artifact의 object storage publication 정리
-- generation 결과 저장 구조의 운영형 고도화
-- 일부 상태 전이와 workflow 실행 사이의 더 강한 원자성
-
-## 9. 인덱스 우선순위
-
-MVP에서 중요한 조회 패턴은 아래다.
-
-1. 유저의 최근 프로젝트 목록
-2. 특정 프로젝트의 현재 상태
-3. 특정 프로젝트의 최신 benchmark 분석
-4. 특정 프로젝트의 최신 brief
-5. 특정 프로젝트의 최신 generation 결과
-6. 특정 planning session의 메시지 이력
-
-따라서 아래 인덱스는 유지 우선순위가 높다.
-
-- `projects(user_id, updated_at)`
-- `projects(active_workflow_id)`
-- `benchmark_analyses(project_id, completed_at)`
-- `brief_versions(project_id, version_no)`
-- `generation_requests(project_id, created_at)`
-- `planning_messages(planning_session_id, created_at)`
-
-## 10. 이번 MVP에서 기억할 것
-
-1. DB의 기준 범위는 `project` 플로우다.
-2. `studio_jobs`와 섞지 않는다.
-3. projection은 캐시 / 조회 모델이고 source of truth가 아니다.
-4. `BriefVersion`이 generation의 계약이다.
-5. 현재 artifact 저장 방식은 목표 구조로 가는 과도기임을 문서에 남긴다.
-6. benchmark URL의 canonical ownership은 `benchmark_submissions`에 둔다.
+1. benchmark 제출 기준은 `benchmark_submissions`
+2. planning projection 기준은 `planning_views`
+3. generation 계약 기준은 `brief_versions`
+4. generation QA payload의 원본 근거는 `generated_artifacts` 쪽에 있다

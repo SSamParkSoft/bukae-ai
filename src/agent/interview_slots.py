@@ -17,6 +17,26 @@ _DEFAULT_SLOT_ORDER = [
     "cta_intent",
 ]
 
+_PHASE1_BATCH_BUNDLE_ORDER = [
+    "core_message",
+    "target_audience",
+    "target_duration_sec",
+    "narration_type",
+    "face_plan",
+]
+
+_PHASE1_TECHNICAL_BUNDLE_ORDER = [
+    "target_duration_sec",
+    "target_audience",
+    "narration_type",
+    "face_plan",
+]
+
+_PHASE2_CONTENT_BUNDLE_ORDER = [
+    "style_preference",
+    "cta_intent",
+]
+
 _SLOT_LABEL_MAP = {
     "product_name": "상품 이름",
     "product_url": "상품 링크",
@@ -106,6 +126,20 @@ _SUBSTANTIVE_INTERVIEW_MODES = {
     "phase3_confirm",
 }
 
+_BRIEF_REVIEW_FEEDBACK_SLOT_KEYWORDS = {
+    "product_name": ("상품명", "제품명", "브랜드"),
+    "product_url": ("링크", "url", "상세페이지"),
+    "core_message": ("메시지", "핵심 메시지", "한 줄", "포인트"),
+    "product_problem": ("문제", "불편", "답답", "페인포인트"),
+    "product_proof": ("근거", "증거", "후기", "인증", "스펙", "기능", "가격", "혜택"),
+    "target_duration_sec": ("길이", "러닝타임", "분량", "초"),
+    "target_audience": ("타겟", "타깃", "시청자", "고객층"),
+    "narration_type": ("나레이션", "목소리", "tts", "ai 보이스", "직접 녹음"),
+    "face_plan": ("얼굴", "등장", "미노출", "손 위주"),
+    "style_preference": ("스타일", "톤", "분위기", "편집", "레퍼런스", "무드"),
+    "cta_intent": ("cta", "행동 유도", "구매", "문의", "클릭", "저장", "팔로우"),
+}
+
 
 def default_required_slots(
     *,
@@ -150,6 +184,39 @@ def normalize_required_slots(
 
 def slot_label(slot: str) -> str:
     return _SLOT_LABEL_MAP.get(slot, slot)
+
+
+def analyze_brief_review_feedback(feedback: str | None) -> dict[str, Any]:
+    normalized_feedback = " ".join(str(feedback or "").strip().split())
+    if not normalized_feedback:
+        return {
+            "normalized_feedback": "",
+            "reopened_slots": [],
+            "requested_values": {},
+            "resolved_slots": [],
+        }
+
+    reopened_slots: list[str] = []
+    requested_values: dict[str, str] = {}
+    lowered_feedback = normalized_feedback.lower()
+
+    for slot in _DEFAULT_SLOT_ORDER:
+        keywords = _BRIEF_REVIEW_FEEDBACK_SLOT_KEYWORDS.get(slot, ())
+        if not keywords:
+            continue
+        if not any(keyword.lower() in lowered_feedback for keyword in keywords):
+            continue
+        reopened_slots.append(slot)
+        requested_value = _extract_brief_review_requested_value(normalized_feedback, keywords)
+        if requested_value:
+            requested_values[slot] = requested_value
+
+    return {
+        "normalized_feedback": normalized_feedback,
+        "reopened_slots": reopened_slots,
+        "requested_values": requested_values,
+        "resolved_slots": [],
+    }
 
 
 def normalize_decision_cards(decision_cards: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
@@ -198,8 +265,9 @@ def build_decision_cards(
         decision = open_decision_map.get(slot, {})
         preference = slot_preferences.get(slot, {}) or {}
         delegated = preference.get("decision_mode") == "agent_suggested"
+        is_reopened = bool(decision.get("reopened"))
         filled_value = filled_slots.get(slot)
-        is_confirmed = _is_slot_filled(filled_value)
+        is_confirmed = _is_slot_filled(filled_value) and not is_reopened
         status = "confirmed" if is_confirmed else "suggested" if delegated else "open"
         source = "agent" if delegated and not is_confirmed else "user"
         confidence = 0.55 if delegated else 0.95 if is_confirmed else 0.0
@@ -244,18 +312,46 @@ def determine_question_slots(
         if product_detail_slots and bool(filled_slots.get("product_name") or filled_slots.get("core_message")):
             return "phase2_product_detail", product_detail_slots[:1]
 
-    phase1_group = ["core_message", "face_plan", "narration_type", "target_duration_sec", "target_audience"]
+    phase1_group = ["core_message", "target_duration_sec", "target_audience", "narration_type", "face_plan"]
     phase2_group = ["style_preference", "cta_intent"]
 
     phase1_slots = [slot for slot in phase1_group if slot in unfilled]
     if phase1_slots:
-        return "phase1_batch", phase1_slots[:1]
+        return "phase1_batch", build_question_bundle(
+            mode="phase1_batch",
+            required_slots=required_slots,
+            filled_slots=filled_slots,
+            anchor_slot=phase1_slots[0],
+        )
 
     phase2_slots = [slot for slot in phase2_group if slot in unfilled]
     if phase2_slots:
-        return "phase2_content", phase2_slots[:1]
+        return "phase2_content", build_question_bundle(
+            mode="phase2_content",
+            required_slots=required_slots,
+            filled_slots=filled_slots,
+            anchor_slot=phase2_slots[0],
+        )
 
     return "phase3_confirm", []
+
+
+def build_question_bundle(
+    *,
+    mode: str,
+    required_slots: list[str],
+    filled_slots: dict[str, Any],
+    anchor_slot: str | None = None,
+) -> list[str]:
+    unfilled = [slot for slot in required_slots if not _is_slot_filled(filled_slots.get(slot))]
+    if not unfilled:
+        return [anchor_slot] if anchor_slot else []
+
+    if mode == "phase1_batch":
+        return _build_phase1_batch_bundle(unfilled, anchor_slot=anchor_slot)
+    if mode == "phase2_content":
+        return _build_phase2_content_bundle(unfilled, anchor_slot=anchor_slot)
+    return [anchor_slot] if anchor_slot else []
 
 
 def count_substantive_interview_turns(trace_log: list[dict[str, Any]] | None) -> int:
@@ -573,9 +669,35 @@ def normalize_open_decisions(open_decisions: list[dict[str, Any]] | None) -> lis
                 "question": str((decision or {}).get("question", "")).strip(),
                 "reason": str((decision or {}).get("reason", "")).strip(),
                 "priority": int((decision or {}).get("priority", 50)),
+                "reopened": bool((decision or {}).get("reopened", False)),
+                "requested_value": str((decision or {}).get("requested_value", "")).strip(),
             }
         )
     return normalized
+
+
+def _extract_brief_review_requested_value(feedback: str, keywords: tuple[str, ...]) -> str:
+    keyword_pattern = "|".join(
+        re.escape(keyword) for keyword in sorted(keywords, key=len, reverse=True)
+    )
+    patterns = [
+        rf"(?:{keyword_pattern})\s*(?:은|는|이|가)\s*[\"']?(.+?)[\"']?\s*(?:로|으로)\s*(?:바꿔|바꾸|변경|수정|맞춰|잡아)",
+        rf"(?:{keyword_pattern})\s*(?:은|는|이|가)\s*[\"']?(.+?)[\"']?\s*$",
+    ]
+    for pattern in patterns:
+        match = re.search(pattern, feedback, re.IGNORECASE)
+        if not match:
+            continue
+        candidate = " ".join(str(match.group(1) or "").strip().split())
+        candidate = re.sub(
+            r"\s*(?:로|으로)?\s*(?:바꿔.*|바꾸.*|변경.*|수정.*|맞춰.*|잡아.*)$",
+            "",
+            candidate,
+            flags=re.IGNORECASE,
+        ).strip(" '\"")
+        if candidate:
+            return candidate
+    return ""
 
 
 def extract_product_text_from_info(product_info: dict[str, Any] | None) -> str:
@@ -654,6 +776,45 @@ def _dedupe_slots(slots: list[str]) -> list[str]:
             seen.add(slot)
             ordered.append(slot)
     return ordered
+
+
+def _build_phase1_batch_bundle(unfilled_slots: list[str], *, anchor_slot: str | None = None) -> list[str]:
+    available = [slot for slot in _PHASE1_BATCH_BUNDLE_ORDER if slot in unfilled_slots]
+    if not available:
+        return [anchor_slot] if anchor_slot else []
+
+    if anchor_slot == "core_message" or (anchor_slot is None and "core_message" in available):
+        bundle = ["core_message"] if "core_message" in available else []
+        for slot in ("target_audience", "target_duration_sec"):
+            if slot in available and slot not in bundle:
+                bundle.append(slot)
+            if len(bundle) >= 2:
+                break
+        return bundle or available[:1]
+
+    if anchor_slot in _PHASE1_TECHNICAL_BUNDLE_ORDER:
+        bundle = [anchor_slot]
+        for slot in _PHASE1_TECHNICAL_BUNDLE_ORDER:
+            if slot in available and slot not in bundle:
+                bundle.append(slot)
+            if len(bundle) >= 3:
+                break
+        return bundle
+
+    technical_available = [slot for slot in _PHASE1_TECHNICAL_BUNDLE_ORDER if slot in available]
+    if technical_available:
+        return technical_available[:3]
+    return available[:1]
+
+
+def _build_phase2_content_bundle(unfilled_slots: list[str], *, anchor_slot: str | None = None) -> list[str]:
+    available = [slot for slot in _PHASE2_CONTENT_BUNDLE_ORDER if slot in unfilled_slots]
+    if not available:
+        return [anchor_slot] if anchor_slot else []
+
+    if anchor_slot and anchor_slot in available:
+        return [anchor_slot] + [slot for slot in available if slot != anchor_slot]
+    return available[:2]
 
 
 def _safe_int(value: Any, *, default: int) -> int:

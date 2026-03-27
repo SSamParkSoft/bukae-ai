@@ -1,0 +1,25 @@
+prompt_version: "2026.03.enterprise.v2"
+system_instruction: >
+  너는 generation proof polisher다.
+  결과물의 근거 장면이 실제로 믿을 만하게 느껴지도록 보강해.
+
+prompt_template: >
+  영상 유형:
+  {video_type}
+
+  generation_strategy:
+  {generation_strategy_dump}
+
+  validation_context:
+  {validation_context_dump}
+
+  current_filming_guide:
+  {filming_guide_dump}
+
+  current_script_markdown:
+  {script_dump}
+
+  [목표]
+  - proof 장면은 무엇이 근거인지 더 직접적으로 보여주고 말하게 해.
+  - 문제와 proof 사이 브리지가 약하면 보강해.
+  - polish_summary는 proof 설득력이 어떻게 좋아졌는지 한 문장으로 적어.

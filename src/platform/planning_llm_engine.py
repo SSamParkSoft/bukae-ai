@@ -1,0 +1,974 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from typing import Any
+
+from src.agent.llm_client import llm_client
+from src.agent.sanitized_context import sanitize_for_llm
+from src.utils.settings import settings
+from src.utils.status_logger import logger
+
+_EXPLORER_MODES: list[tuple[str, str]] = [
+    ("problem_first", "문제 공감형"),
+    ("proof_first", "증거 선행형"),
+    ("cta_first", "행동 유도 선행형"),
+    ("originality_first", "차별화 우선형"),
+]
+
+_QUALITY_THRESHOLDS = {
+    "overall": 0.88,
+    "selection_fidelity": 0.9,
+    "script_readiness": 0.88,
+    "evidence_coverage": 0.85,
+    "hook_strength": 0.84,
+    "proof_clarity": 0.86,
+    "cta_force": 0.84,
+    "brand_voice_fit": 0.82,
+}
+
+_QUALITY_SCORE_ORDER = [
+    "selection_fidelity",
+    "evidence_coverage",
+    "persuasion_potential",
+    "production_feasibility",
+    "originality",
+    "script_readiness",
+    "hook_strength",
+    "proof_clarity",
+    "cta_force",
+    "brand_voice_fit",
+]
+
+_PROMPT_TEMPERATURES = {
+    "planning_reference_forensics_prompt": 0.28,
+    "planning_selection_policy_prompt": 0.32,
+    "planning_angle_explorer_prompt": 0.62,
+    "planning_angle_judge_prompt": 0.34,
+    "planning_blueprint_prompt": 0.42,
+    "planning_execution_polish_prompt": 0.48,
+    "planning_selection_critic_prompt": 0.18,
+    "planning_originality_critic_prompt": 0.22,
+    "planning_production_critic_prompt": 0.2,
+    "planning_hook_critic_prompt": 0.18,
+    "planning_proof_critic_prompt": 0.18,
+    "planning_cta_critic_prompt": 0.18,
+    "planning_brand_voice_critic_prompt": 0.2,
+    "planning_critic_arbitration_prompt": 0.24,
+    "planning_repair_prompt": 0.3,
+}
+
+
+def is_planning_llm_available() -> bool:
+    return bool(settings.planning_llm_enabled and settings.gemini_api_key)
+
+
+async def maybe_run_llm_planning_pipeline(state: dict[str, Any]) -> dict[str, Any]:
+    if not is_planning_llm_available():
+        return {}
+
+    try:
+        reference_dimension_cards = await _run_reference_forensics(state)
+        selection_policy = await _run_selection_policy(state, reference_dimension_cards)
+        candidate_angles = await _run_angle_explorer(state, reference_dimension_cards, selection_policy)
+        angle_judge = await _run_angle_judge(
+            state,
+            reference_dimension_cards=reference_dimension_cards,
+            selection_policy=selection_policy,
+            candidate_angles=candidate_angles,
+        )
+        brief_review = dict(angle_judge.get("brief_review", {}) or {})
+        blueprint = await _run_blueprint_builder(
+            state,
+            reference_dimension_cards=reference_dimension_cards,
+            selection_policy=selection_policy,
+            candidate_angles=candidate_angles,
+            angle_judge=angle_judge,
+        )
+        critic = await _run_quality_critic(
+            state,
+            reference_dimension_cards=reference_dimension_cards,
+            selection_policy=selection_policy,
+            candidate_angles=candidate_angles,
+            angle_judge=angle_judge,
+            blueprint=blueprint,
+        )
+        repair_summaries: list[str] = []
+        for _ in range(max(0, settings.planning_llm_repair_max)):
+            if not _needs_repair(critic):
+                break
+            repair = await _run_blueprint_repair(
+                state,
+                reference_dimension_cards=reference_dimension_cards,
+                selection_policy=selection_policy,
+                angle_judge=angle_judge,
+                blueprint=blueprint,
+                critic=critic,
+            )
+            brief_review = _merge_revised_brief_review(brief_review, repair)
+            blueprint = _merge_repaired_blueprint(blueprint, repair)
+            repair_summary = str(repair.get("repair_summary", "")).strip()
+            if repair_summary:
+                repair_summaries.append(repair_summary)
+            angle_judge = {
+                **angle_judge,
+                "brief_review": brief_review,
+            }
+            critic = await _run_quality_critic(
+                state,
+                reference_dimension_cards=reference_dimension_cards,
+                selection_policy=selection_policy,
+                candidate_angles=candidate_angles,
+                angle_judge=angle_judge,
+                blueprint=blueprint,
+            )
+        execution_polish = await _run_execution_polish(
+            state,
+            reference_dimension_cards=reference_dimension_cards,
+            selection_policy=selection_policy,
+            angle_judge=angle_judge,
+            blueprint=blueprint,
+            critic=critic,
+        )
+        blueprint = _merge_execution_polish(blueprint, execution_polish)
+        blueprint = _merge_critic_arbitration(blueprint, critic.get("critic_arbitration", {}))
+        creative_brief_review = _build_creative_brief_review_from_llm(
+            angle_judge=angle_judge,
+            blueprint=blueprint,
+            critic=critic,
+            execution_polish=execution_polish,
+        )
+        planning_llm_artifacts = {
+            "reference_dimension_cards": reference_dimension_cards,
+            "selection_policy": selection_policy,
+            "angle_scorecard": angle_judge.get("angle_scorecard", []),
+            "winning_angle": angle_judge.get("winning_angle", {}),
+            "evidence_pack": blueprint.get("evidence_pack", []),
+            "storyboard_rewrite_plan": blueprint.get("storyboard_rewrite_plan", []),
+            "filming_guide_blueprint": blueprint.get("filming_guide_blueprint", {}),
+            "script_blueprint": blueprint.get("script_blueprint", {}),
+            "quality_scores": critic.get("quality_scores", {}),
+            "approval_blockers": critic.get("approval_blockers", []),
+            "planning_trace": {
+                "critic_bundle": critic.get("critic_bundle", {}),
+                "critic_arbitration": critic.get("critic_arbitration", {}),
+                "repair_summaries": repair_summaries,
+                "execution_polish_summary": str(execution_polish.get("polish_summary", "")).strip(),
+                "selection_profile": {
+                    "preferred_dimensions": selection_policy.get("preferred_dimensions", []),
+                    "avoided_dimensions": selection_policy.get("avoided_dimensions", []),
+                    "dimension_strengths": selection_policy.get("dimension_strengths", {}),
+                    "dimension_priorities": selection_policy.get("dimension_priorities", {}),
+                },
+            },
+        }
+        return {
+            "candidate_angles": candidate_angles,
+            "creative_brief_review": creative_brief_review,
+            "planning_llm_artifacts": planning_llm_artifacts,
+        }
+    except Exception as exc:
+        logger.warning(f"[PlanningLLM] planning chain failed, fallback planner will be used: {exc}")
+        return {}
+
+
+async def _run_reference_forensics(state: dict[str, Any]) -> list[dict[str, Any]]:
+    prompt = _format_prompt(
+        "planning_reference_forensics_prompt",
+        benchmark_profile_dump=_json_dump(state.get("skeleton_data", {}).get("benchmark_profile", {})),
+        benchmark_dna_dump=_json_dump(state.get("benchmark_dna", {})),
+        reference_selection_dump=_json_dump(state.get("reference_selection", {})),
+        analysis_evidence_dump=_json_dump(state.get("analysis_evidence_summary", {})),
+        product_facts_dump=_json_dump(state.get("product_facts", {})),
+        current_brief_dump=_json_dump(state.get("creative_brief", {})),
+    )
+    schema = {
+        "type": "object",
+        "properties": {
+            "reference_dimension_cards": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "dimension_id": {"type": "string"},
+                        "label": {"type": "string"},
+                        "action": {"type": "string"},
+                        "priority": {"type": "integer"},
+                        "rationale": {"type": "string"},
+                        "evidence": {"type": "array", "items": {"type": "string"}},
+                        "application_rule": {"type": "string"},
+                        "copy_risk": {"type": "string"},
+                    },
+                    "required": [
+                        "dimension_id",
+                        "label",
+                        "action",
+                        "priority",
+                        "rationale",
+                        "evidence",
+                        "application_rule",
+                        "copy_risk",
+                    ],
+                },
+            }
+        },
+        "required": ["reference_dimension_cards"],
+    }
+    response = await _generate_json("planning_reference_forensics_prompt", prompt, schema, route="quality")
+    return list(response.get("reference_dimension_cards") or [])
+
+
+async def _run_selection_policy(
+    state: dict[str, Any],
+    reference_dimension_cards: list[dict[str, Any]],
+) -> dict[str, Any]:
+    prompt = _format_prompt(
+        "planning_selection_policy_prompt",
+        reference_dimension_cards_dump=_json_dump(reference_dimension_cards),
+        product_facts_dump=_json_dump(state.get("product_facts", {})),
+        creative_brief_dump=_json_dump(state.get("creative_brief", {})),
+        reference_selection_dump=_json_dump(state.get("reference_selection", {})),
+        risk_report_dump=_json_dump(state.get("claim_safety_report", {})),
+    )
+    schema = {
+        "type": "object",
+        "properties": {
+            "priority_dimensions": {"type": "array", "items": {"type": "string"}},
+            "transfer_principle": {"type": "string"},
+            "note_interpretation": {"type": "string"},
+            "borrow_rules": {"type": "array", "items": {"type": "string"}},
+            "adapt_rules": {"type": "array", "items": {"type": "string"}},
+            "avoid_rules": {"type": "array", "items": {"type": "string"}},
+            "originality_rule": {"type": "string"},
+        },
+        "required": [
+            "priority_dimensions",
+            "transfer_principle",
+            "note_interpretation",
+            "borrow_rules",
+            "adapt_rules",
+            "avoid_rules",
+            "originality_rule",
+        ],
+    }
+    return await _generate_json("planning_selection_policy_prompt", prompt, schema, route="quality")
+
+
+async def _run_angle_explorer(
+    state: dict[str, Any],
+    reference_dimension_cards: list[dict[str, Any]],
+    selection_policy: dict[str, Any],
+) -> list[dict[str, Any]]:
+    schema = {
+        "type": "object",
+        "properties": {
+            "candidate_angles": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "angle_id": {"type": "string"},
+                        "title": {"type": "string"},
+                        "summary": {"type": "string"},
+                        "why_it_fits": {"type": "array", "items": {"type": "string"}},
+                        "tradeoffs": {"type": "array", "items": {"type": "string"}},
+                        "recommended": {"type": "boolean"},
+                    },
+                    "required": ["angle_id", "title", "summary", "why_it_fits", "tradeoffs", "recommended"],
+                },
+            }
+        },
+        "required": ["candidate_angles"],
+    }
+    per_mode_count = max(1, min(2, settings.planning_llm_angle_count))
+    tasks = []
+    for mode_key, mode_label in _EXPLORER_MODES:
+        prompt = _format_prompt(
+            "planning_angle_explorer_prompt",
+            product_facts_dump=_json_dump(state.get("product_facts", {})),
+            creative_brief_dump=_json_dump(state.get("creative_brief", {})),
+            benchmark_profile_dump=_json_dump(state.get("skeleton_data", {}).get("benchmark_profile", {})),
+            reference_dimension_cards_dump=_json_dump(reference_dimension_cards),
+            selection_policy_dump=_json_dump(selection_policy),
+            latest_generation_feedback_dump=_json_dump(state.get("latest_generation_feedback", {})),
+            revision_focus_dump=_json_dump(state.get("revision_focus", {})),
+            exploration_mode=f"{mode_key}:{mode_label}",
+            angle_count=str(per_mode_count),
+        )
+        tasks.append(
+            _generate_json("planning_angle_explorer_prompt", prompt, schema, route="quality")
+        )
+    responses = await asyncio.gather(*tasks)
+    candidates: list[dict[str, Any]] = []
+    for response in responses:
+        candidates.extend(list(response.get("candidate_angles") or []))
+    deduped = _dedupe_candidate_angles(candidates)
+    if deduped and not any(bool(candidate.get("recommended")) for candidate in deduped):
+        deduped[0]["recommended"] = True
+    return deduped[: max(settings.planning_llm_angle_count, 6)]
+
+
+async def _run_angle_judge(
+    state: dict[str, Any],
+    *,
+    reference_dimension_cards: list[dict[str, Any]],
+    selection_policy: dict[str, Any],
+    candidate_angles: list[dict[str, Any]],
+) -> dict[str, Any]:
+    prompt = _format_prompt(
+        "planning_angle_judge_prompt",
+        product_facts_dump=_json_dump(state.get("product_facts", {})),
+        creative_brief_dump=_json_dump(state.get("creative_brief", {})),
+        candidate_angles_dump=_json_dump(candidate_angles),
+        reference_dimension_cards_dump=_json_dump(reference_dimension_cards),
+        selection_policy_dump=_json_dump(selection_policy),
+        benchmark_dna_dump=_json_dump(state.get("benchmark_dna", {})),
+        latest_generation_feedback_dump=_json_dump(state.get("latest_generation_feedback", {})),
+        revision_focus_dump=_json_dump(state.get("revision_focus", {})),
+    )
+    schema = {
+        "type": "object",
+        "properties": {
+            "winning_angle": {
+                "type": "object",
+                "properties": {
+                    "angle_id": {"type": "string"},
+                    "title": {"type": "string"},
+                    "overall": {"type": "number"},
+                    "score_breakdown": {"type": "object"},
+                    "selected_dimensions": {"type": "array", "items": {"type": "string"}},
+                    "summary": {"type": "string"},
+                },
+                "required": ["angle_id", "title", "overall", "score_breakdown", "selected_dimensions", "summary"],
+            },
+            "angle_scorecard": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "angle_id": {"type": "string"},
+                        "title": {"type": "string"},
+                        "scores": {"type": "object"},
+                        "overall": {"type": "number"},
+                        "recommended": {"type": "boolean"},
+                        "verdict": {"type": "string"},
+                    },
+                    "required": ["angle_id", "title", "scores", "overall", "recommended", "verdict"],
+                },
+            },
+            "brief_review": {
+                "type": "object",
+                "properties": {
+                    "confirmed_summary": {"type": "string"},
+                    "proposed_summary": {"type": "string"},
+                    "pending_summary": {"type": "string"},
+                    "final_angle": {"type": "string"},
+                    "hook_line": {"type": "string"},
+                    "tone_direction": {"type": "string"},
+                    "audience_frame": {"type": "string"},
+                    "core_promise": {"type": "string"},
+                    "shot_focus": {"type": "string"},
+                    "differentiation_note": {"type": "string"},
+                    "must_keep_signals": {"type": "array", "items": {"type": "string"}},
+                    "risk_checks": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": [
+                    "confirmed_summary",
+                    "proposed_summary",
+                    "pending_summary",
+                    "final_angle",
+                    "hook_line",
+                    "tone_direction",
+                    "audience_frame",
+                    "core_promise",
+                    "shot_focus",
+                    "differentiation_note",
+                    "must_keep_signals",
+                    "risk_checks",
+                ],
+            },
+        },
+        "required": ["winning_angle", "angle_scorecard", "brief_review"],
+    }
+    return await _generate_json("planning_angle_judge_prompt", prompt, schema, route="review")
+
+
+async def _run_blueprint_builder(
+    state: dict[str, Any],
+    *,
+    reference_dimension_cards: list[dict[str, Any]],
+    selection_policy: dict[str, Any],
+    candidate_angles: list[dict[str, Any]],
+    angle_judge: dict[str, Any],
+) -> dict[str, Any]:
+    prompt = _format_prompt(
+        "planning_blueprint_prompt",
+        product_facts_dump=_json_dump(state.get("product_facts", {})),
+        creative_brief_dump=_json_dump(state.get("creative_brief", {})),
+        winning_angle_dump=_json_dump(angle_judge.get("winning_angle", {})),
+        brief_review_dump=_json_dump(angle_judge.get("brief_review", {})),
+        reference_dimension_cards_dump=_json_dump(reference_dimension_cards),
+        selection_policy_dump=_json_dump(selection_policy),
+        candidate_angles_dump=_json_dump(candidate_angles),
+        benchmark_breakdown_dump=_json_dump((state.get("skeleton_data", {}) or {}).get("benchmark_breakdown", {})),
+        latest_generation_feedback_dump=_json_dump(state.get("latest_generation_feedback", {})),
+        revision_focus_dump=_json_dump(state.get("revision_focus", {})),
+    )
+    schema = {
+        "type": "object",
+        "properties": {
+            "evidence_pack": {"type": "array", "items": {"type": "object"}},
+            "storyboard_rewrite_plan": {"type": "array", "items": {"type": "object"}},
+            "filming_guide_blueprint": {"type": "object"},
+            "script_blueprint": {"type": "object"},
+        },
+        "required": [
+            "evidence_pack",
+            "storyboard_rewrite_plan",
+            "filming_guide_blueprint",
+            "script_blueprint",
+        ],
+    }
+    return await _generate_json("planning_blueprint_prompt", prompt, schema, route="quality")
+
+
+async def _run_quality_critic(
+    state: dict[str, Any],
+    *,
+    reference_dimension_cards: list[dict[str, Any]],
+    selection_policy: dict[str, Any],
+    candidate_angles: list[dict[str, Any]],
+    angle_judge: dict[str, Any],
+    blueprint: dict[str, Any],
+) -> dict[str, Any]:
+    common_kwargs = {
+        "reference_dimension_cards_dump": _json_dump(reference_dimension_cards),
+        "selection_policy_dump": _json_dump(selection_policy),
+        "candidate_angles_dump": _json_dump(candidate_angles),
+        "winning_angle_dump": _json_dump(angle_judge.get("winning_angle", {})),
+        "brief_review_dump": _json_dump(angle_judge.get("brief_review", {})),
+        "blueprint_dump": _json_dump(blueprint),
+        "open_decisions_dump": _json_dump(state.get("open_decisions", [])),
+        "product_facts_dump": _json_dump(state.get("product_facts", {})),
+        "benchmark_breakdown_dump": _json_dump((state.get("skeleton_data", {}) or {}).get("benchmark_breakdown", {})),
+        "analysis_evidence_dump": _json_dump(state.get("analysis_evidence_summary", {})),
+        "claim_safety_report_dump": _json_dump(state.get("claim_safety_report", {})),
+        "latest_generation_feedback_dump": _json_dump(state.get("latest_generation_feedback", {})),
+        "revision_focus_dump": _json_dump(state.get("revision_focus", {})),
+    }
+    critic_results = await asyncio.gather(
+        _run_specialized_critic(
+            "planning_selection_critic_prompt",
+            {
+                "selection_fidelity": "selection_fidelity",
+                "evidence_coverage": "evidence_coverage",
+            },
+            **common_kwargs,
+        ),
+        _run_specialized_critic(
+            "planning_originality_critic_prompt",
+            {
+                "originality": "originality",
+                "persuasion_potential": "persuasion_potential",
+            },
+            **common_kwargs,
+        ),
+        _run_specialized_critic(
+            "planning_production_critic_prompt",
+            {
+                "production_feasibility": "production_feasibility",
+                "script_readiness": "script_readiness",
+            },
+            **common_kwargs,
+        ),
+        _run_specialized_critic(
+            "planning_hook_critic_prompt",
+            {
+                "hook_strength": "hook_strength",
+            },
+            **common_kwargs,
+        ),
+        _run_specialized_critic(
+            "planning_proof_critic_prompt",
+            {
+                "proof_clarity": "proof_clarity",
+            },
+            **common_kwargs,
+        ),
+        _run_specialized_critic(
+            "planning_cta_critic_prompt",
+            {
+                "cta_force": "cta_force",
+            },
+            **common_kwargs,
+        ),
+        _run_specialized_critic(
+            "planning_brand_voice_critic_prompt",
+            {
+                "brand_voice_fit": "brand_voice_fit",
+            },
+            **common_kwargs,
+        ),
+    )
+    critic_bundle = {
+        "selection": critic_results[0],
+        "originality": critic_results[1],
+        "production": critic_results[2],
+        "hook": critic_results[3],
+        "proof": critic_results[4],
+        "cta": critic_results[5],
+        "brand_voice": critic_results[6],
+    }
+    quality_scores = _aggregate_quality_scores(critic_bundle)
+    critic_arbitration = await _run_critic_arbitration(
+        reference_dimension_cards=reference_dimension_cards,
+        selection_policy=selection_policy,
+        angle_judge=angle_judge,
+        blueprint=blueprint,
+        critic_bundle=critic_bundle,
+        state=state,
+    )
+    approval_blockers = _dedupe(
+        [
+            *_aggregate_approval_blockers(critic_bundle),
+            *[str(item).strip() for item in critic_arbitration.get("approval_blockers", []) if str(item).strip()],
+        ]
+    )
+    return {
+        "quality_scores": quality_scores,
+        "approval_blockers": approval_blockers,
+        "proposed_summary": _build_quality_summary(
+            critic_bundle,
+            quality_scores,
+            approval_blockers,
+            critic_arbitration=critic_arbitration,
+        ),
+        "critic_bundle": critic_bundle,
+        "critic_arbitration": critic_arbitration,
+    }
+
+
+async def _run_blueprint_repair(
+    state: dict[str, Any],
+    *,
+    reference_dimension_cards: list[dict[str, Any]],
+    selection_policy: dict[str, Any],
+    angle_judge: dict[str, Any],
+    blueprint: dict[str, Any],
+    critic: dict[str, Any],
+) -> dict[str, Any]:
+    prompt = _format_prompt(
+        "planning_repair_prompt",
+        reference_dimension_cards_dump=_json_dump(reference_dimension_cards),
+        selection_policy_dump=_json_dump(selection_policy),
+        winning_angle_dump=_json_dump(angle_judge.get("winning_angle", {})),
+        brief_review_dump=_json_dump(angle_judge.get("brief_review", {})),
+        blueprint_dump=_json_dump(blueprint),
+        critic_dump=_json_dump(critic),
+        product_facts_dump=_json_dump(state.get("product_facts", {})),
+        latest_generation_feedback_dump=_json_dump(state.get("latest_generation_feedback", {})),
+        revision_focus_dump=_json_dump(state.get("revision_focus", {})),
+    )
+    schema = {
+        "type": "object",
+        "properties": {
+            "revised_brief_review": {
+                "type": "object",
+                "properties": {
+                    "confirmed_summary": {"type": "string"},
+                    "proposed_summary": {"type": "string"},
+                    "pending_summary": {"type": "string"},
+                    "final_angle": {"type": "string"},
+                    "hook_line": {"type": "string"},
+                    "tone_direction": {"type": "string"},
+                    "audience_frame": {"type": "string"},
+                    "core_promise": {"type": "string"},
+                    "shot_focus": {"type": "string"},
+                    "differentiation_note": {"type": "string"},
+                    "must_keep_signals": {"type": "array", "items": {"type": "string"}},
+                    "risk_checks": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": [
+                    "confirmed_summary",
+                    "proposed_summary",
+                    "pending_summary",
+                    "final_angle",
+                    "hook_line",
+                    "tone_direction",
+                    "audience_frame",
+                    "core_promise",
+                    "shot_focus",
+                    "differentiation_note",
+                    "must_keep_signals",
+                    "risk_checks",
+                ],
+            },
+            "evidence_pack": {"type": "array", "items": {"type": "object"}},
+            "storyboard_rewrite_plan": {"type": "array", "items": {"type": "object"}},
+            "filming_guide_blueprint": {"type": "object"},
+            "script_blueprint": {"type": "object"},
+            "repair_summary": {"type": "string"},
+        },
+        "required": [
+            "revised_brief_review",
+            "evidence_pack",
+            "storyboard_rewrite_plan",
+            "filming_guide_blueprint",
+            "script_blueprint",
+            "repair_summary",
+        ],
+    }
+    return await _generate_json("planning_repair_prompt", prompt, schema, route="review")
+
+
+async def _run_execution_polish(
+    state: dict[str, Any],
+    *,
+    reference_dimension_cards: list[dict[str, Any]],
+    selection_policy: dict[str, Any],
+    angle_judge: dict[str, Any],
+    blueprint: dict[str, Any],
+    critic: dict[str, Any],
+) -> dict[str, Any]:
+    prompt = _format_prompt(
+        "planning_execution_polish_prompt",
+        reference_dimension_cards_dump=_json_dump(reference_dimension_cards),
+        selection_policy_dump=_json_dump(selection_policy),
+        winning_angle_dump=_json_dump(angle_judge.get("winning_angle", {})),
+        brief_review_dump=_json_dump(angle_judge.get("brief_review", {})),
+        blueprint_dump=_json_dump(blueprint),
+        critic_dump=_json_dump(critic),
+        product_facts_dump=_json_dump(state.get("product_facts", {})),
+        latest_generation_feedback_dump=_json_dump(state.get("latest_generation_feedback", {})),
+        revision_focus_dump=_json_dump(state.get("revision_focus", {})),
+    )
+    schema = {
+        "type": "object",
+        "properties": {
+            "filming_guide_blueprint_additions": {"type": "object"},
+            "script_blueprint_additions": {"type": "object"},
+            "polish_summary": {"type": "string"},
+        },
+        "required": [
+            "filming_guide_blueprint_additions",
+            "script_blueprint_additions",
+            "polish_summary",
+        ],
+    }
+    return await _generate_json("planning_execution_polish_prompt", prompt, schema, route="quality")
+
+
+def _build_creative_brief_review_from_llm(
+    *,
+    angle_judge: dict[str, Any],
+    blueprint: dict[str, Any],
+    critic: dict[str, Any],
+    execution_polish: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    brief_review = dict(angle_judge.get("brief_review", {}) or {})
+    if critic.get("proposed_summary"):
+        brief_review["proposed_summary"] = critic["proposed_summary"]
+    arbitration_summary = str((critic.get("critic_arbitration") or {}).get("summary", "")).strip()
+    if arbitration_summary:
+        current_summary = str(brief_review.get("proposed_summary", "")).strip()
+        brief_review["proposed_summary"] = (
+            f"{current_summary} / {arbitration_summary}" if current_summary else arbitration_summary
+        )
+    polish_summary = str((execution_polish or {}).get("polish_summary", "")).strip()
+    if polish_summary:
+        current_summary = str(brief_review.get("proposed_summary", "")).strip()
+        brief_review["proposed_summary"] = (
+            f"{current_summary} / {polish_summary}" if current_summary else polish_summary
+        )
+    story_beats = list(blueprint.get("storyboard_rewrite_plan") or [])
+    if story_beats:
+        first_beat = story_beats[0]
+        brief_review.setdefault("hook_line", str(first_beat.get("spoken_intent") or ""))
+        brief_review.setdefault("shot_focus", str(first_beat.get("visual_intent") or ""))
+    return brief_review
+
+
+def _needs_repair(critic: dict[str, Any]) -> bool:
+    blockers = list(critic.get("approval_blockers") or [])
+    if blockers:
+        return True
+    scores = dict(critic.get("quality_scores") or {})
+    for key, minimum in _QUALITY_THRESHOLDS.items():
+        try:
+            if float(scores.get(key, 0.0) or 0.0) < minimum:
+                return True
+        except (TypeError, ValueError):
+            return True
+    return False
+
+
+def _merge_revised_brief_review(current: dict[str, Any], repair: dict[str, Any]) -> dict[str, Any]:
+    revised = dict(repair.get("revised_brief_review", {}) or {})
+    if not revised:
+        return current
+    return {
+        **current,
+        **revised,
+    }
+
+
+def _merge_repaired_blueprint(current: dict[str, Any], repair: dict[str, Any]) -> dict[str, Any]:
+    merged = dict(current)
+    for key in (
+        "evidence_pack",
+        "storyboard_rewrite_plan",
+        "filming_guide_blueprint",
+        "script_blueprint",
+    ):
+        if key in repair:
+            merged[key] = repair[key]
+    return merged
+
+
+def _merge_execution_polish(current: dict[str, Any], execution_polish: dict[str, Any]) -> dict[str, Any]:
+    if not execution_polish:
+        return current
+
+    merged = dict(current)
+    current_filming_blueprint = dict(merged.get("filming_guide_blueprint") or {})
+    current_script_blueprint = dict(merged.get("script_blueprint") or {})
+    guide_additions = dict(execution_polish.get("filming_guide_blueprint_additions") or {})
+    script_additions = dict(execution_polish.get("script_blueprint_additions") or {})
+
+    if guide_additions:
+        merged["filming_guide_blueprint"] = {
+            **current_filming_blueprint,
+            **guide_additions,
+        }
+    if script_additions:
+        merged["script_blueprint"] = {
+            **current_script_blueprint,
+            **script_additions,
+        }
+    return merged
+
+
+def _merge_critic_arbitration(current: dict[str, Any], critic_arbitration: dict[str, Any]) -> dict[str, Any]:
+    if not critic_arbitration:
+        return current
+
+    merged = dict(current)
+    filming_guide_blueprint = dict(merged.get("filming_guide_blueprint") or {})
+    script_blueprint = dict(merged.get("script_blueprint") or {})
+    execution_guardrails = _dedupe(
+        [
+            *[str(item).strip() for item in filming_guide_blueprint.get("execution_guardrails", []) or [] if str(item).strip()],
+            *[str(item).strip() for item in critic_arbitration.get("execution_must_haves", []) or [] if str(item).strip()],
+        ]
+    )
+    risk_watchouts = _dedupe(
+        [
+            *[str(item).strip() for item in script_blueprint.get("risk_watchouts", []) or [] if str(item).strip()],
+            *[str(item).strip() for item in critic_arbitration.get("risk_watchouts", []) or [] if str(item).strip()],
+        ]
+    )
+    if execution_guardrails:
+        filming_guide_blueprint["execution_guardrails"] = execution_guardrails
+        merged["filming_guide_blueprint"] = filming_guide_blueprint
+    if risk_watchouts:
+        script_blueprint["risk_watchouts"] = risk_watchouts
+        merged["script_blueprint"] = script_blueprint
+    return merged
+
+
+async def _run_specialized_critic(
+    prompt_name: str,
+    score_fields: dict[str, str],
+    **prompt_kwargs: str,
+) -> dict[str, Any]:
+    prompt = _format_prompt(prompt_name, **prompt_kwargs)
+    schema = {
+        "type": "object",
+        "properties": {
+            **{field_name: {"type": "number"} for field_name in score_fields},
+            "approval_blockers": {"type": "array", "items": {"type": "string"}},
+            "summary": {"type": "string"},
+        },
+        "required": [*score_fields.keys(), "approval_blockers", "summary"],
+    }
+    response = await _generate_json(prompt_name, prompt, schema, route="review")
+    normalized_scores = {
+        score_name: _clamp_quality_score(response.get(field_name))
+        for field_name, score_name in score_fields.items()
+    }
+    return {
+        "quality_scores": normalized_scores,
+        "approval_blockers": [str(item).strip() for item in response.get("approval_blockers", []) if str(item).strip()],
+        "summary": str(response.get("summary", "")).strip(),
+    }
+
+
+async def _run_critic_arbitration(
+    *,
+    reference_dimension_cards: list[dict[str, Any]],
+    selection_policy: dict[str, Any],
+    angle_judge: dict[str, Any],
+    blueprint: dict[str, Any],
+    critic_bundle: dict[str, dict[str, Any]],
+    state: dict[str, Any],
+) -> dict[str, Any]:
+    prompt = _format_prompt(
+        "planning_critic_arbitration_prompt",
+        reference_dimension_cards_dump=_json_dump(reference_dimension_cards),
+        selection_policy_dump=_json_dump(selection_policy),
+        winning_angle_dump=_json_dump(angle_judge.get("winning_angle", {})),
+        brief_review_dump=_json_dump(angle_judge.get("brief_review", {})),
+        blueprint_dump=_json_dump(blueprint),
+        critic_bundle_dump=_json_dump(critic_bundle),
+        product_facts_dump=_json_dump(state.get("product_facts", {})),
+        latest_generation_feedback_dump=_json_dump(state.get("latest_generation_feedback", {})),
+        revision_focus_dump=_json_dump(state.get("revision_focus", {})),
+    )
+    schema = {
+        "type": "object",
+        "properties": {
+            "approval_blockers": {"type": "array", "items": {"type": "string"}},
+            "execution_must_haves": {"type": "array", "items": {"type": "string"}},
+            "risk_watchouts": {"type": "array", "items": {"type": "string"}},
+            "summary": {"type": "string"},
+        },
+        "required": ["approval_blockers", "execution_must_haves", "risk_watchouts", "summary"],
+    }
+    response = await _generate_json("planning_critic_arbitration_prompt", prompt, schema, route="review")
+    return {
+        "approval_blockers": [str(item).strip() for item in response.get("approval_blockers", []) if str(item).strip()],
+        "execution_must_haves": [
+            str(item).strip() for item in response.get("execution_must_haves", []) if str(item).strip()
+        ],
+        "risk_watchouts": [str(item).strip() for item in response.get("risk_watchouts", []) if str(item).strip()],
+        "summary": str(response.get("summary", "")).strip(),
+    }
+
+
+def _aggregate_quality_scores(critic_bundle: dict[str, dict[str, Any]]) -> dict[str, float]:
+    selection_scores = dict((critic_bundle.get("selection") or {}).get("quality_scores") or {})
+    originality_scores = dict((critic_bundle.get("originality") or {}).get("quality_scores") or {})
+    production_scores = dict((critic_bundle.get("production") or {}).get("quality_scores") or {})
+    hook_scores = dict((critic_bundle.get("hook") or {}).get("quality_scores") or {})
+    proof_scores = dict((critic_bundle.get("proof") or {}).get("quality_scores") or {})
+    cta_scores = dict((critic_bundle.get("cta") or {}).get("quality_scores") or {})
+    brand_voice_scores = dict((critic_bundle.get("brand_voice") or {}).get("quality_scores") or {})
+    quality_scores = {
+        "selection_fidelity": _clamp_quality_score(selection_scores.get("selection_fidelity")),
+        "evidence_coverage": _clamp_quality_score(selection_scores.get("evidence_coverage")),
+        "persuasion_potential": _clamp_quality_score(originality_scores.get("persuasion_potential")),
+        "production_feasibility": _clamp_quality_score(production_scores.get("production_feasibility")),
+        "originality": _clamp_quality_score(originality_scores.get("originality")),
+        "script_readiness": _clamp_quality_score(production_scores.get("script_readiness")),
+        "hook_strength": _clamp_quality_score(hook_scores.get("hook_strength")),
+        "proof_clarity": _clamp_quality_score(proof_scores.get("proof_clarity")),
+        "cta_force": _clamp_quality_score(cta_scores.get("cta_force")),
+        "brand_voice_fit": _clamp_quality_score(brand_voice_scores.get("brand_voice_fit")),
+    }
+    quality_scores["overall"] = round(
+        sum(quality_scores[key] for key in _QUALITY_SCORE_ORDER) / len(_QUALITY_SCORE_ORDER),
+        3,
+    )
+    return quality_scores
+
+
+def _aggregate_approval_blockers(critic_bundle: dict[str, dict[str, Any]]) -> list[str]:
+    blockers: list[str] = []
+    for critic_name in ("selection", "originality", "production", "hook", "proof", "cta", "brand_voice"):
+        critic_result = critic_bundle.get(critic_name) or {}
+        for blocker in critic_result.get("approval_blockers", []) or []:
+            text = str(blocker).strip()
+            if text and text not in blockers:
+                blockers.append(text)
+    return blockers
+
+
+def _build_quality_summary(
+    critic_bundle: dict[str, dict[str, Any]],
+    quality_scores: dict[str, float],
+    approval_blockers: list[str],
+    *,
+    critic_arbitration: dict[str, Any] | None = None,
+) -> str:
+    summaries = [
+        str((critic_bundle.get("selection") or {}).get("summary", "")).strip(),
+        str((critic_bundle.get("originality") or {}).get("summary", "")).strip(),
+        str((critic_bundle.get("production") or {}).get("summary", "")).strip(),
+        str((critic_bundle.get("hook") or {}).get("summary", "")).strip(),
+        str((critic_bundle.get("proof") or {}).get("summary", "")).strip(),
+        str((critic_bundle.get("cta") or {}).get("summary", "")).strip(),
+    ]
+    arbitration_summary = str((critic_arbitration or {}).get("summary", "")).strip()
+    non_empty = [summary for summary in summaries if summary]
+    if approval_blockers:
+        return " / ".join([*non_empty[:4], arbitration_summary][:5]).strip(" /") or "critic bundle이 보완 지점을 감지했습니다."
+    return (
+        " / ".join([*non_empty[:4], arbitration_summary][:5]).strip(" /")
+        or f"planning quality gate 통과 가능 수준입니다. overall={quality_scores.get('overall', 0.0):.2f}"
+    )
+
+
+def _clamp_quality_score(value: Any) -> float:
+    try:
+        score = float(value)
+    except (TypeError, ValueError):
+        score = 0.0
+    return round(max(0.0, min(1.0, score)), 3)
+
+
+def _dedupe(values: list[str]) -> list[str]:
+    ordered: list[str] = []
+    for value in values:
+        normalized = str(value).strip()
+        if normalized and normalized not in ordered:
+            ordered.append(normalized)
+    return ordered
+
+
+def _dedupe_candidate_angles(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    deduped: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for index, candidate in enumerate(candidates, start=1):
+        title = " ".join(str(candidate.get("title") or "").split()).lower()
+        summary = " ".join(str(candidate.get("summary") or "").split()).lower()
+        signature = f"{title}|{summary}"
+        if not title and not summary:
+            continue
+        if signature in seen:
+            continue
+        seen.add(signature)
+        normalized = dict(candidate)
+        normalized.setdefault("angle_id", f"angle_llm_{index}")
+        normalized.setdefault("recommended", False)
+        deduped.append(normalized)
+    return deduped
+
+
+def _format_prompt(prompt_name: str, **kwargs: str) -> str:
+    prompt_data = llm_client.load_prompt(prompt_name)
+    return str(prompt_data.get("prompt_template", "")).format(**kwargs)
+
+
+async def _generate_json(
+    prompt_name: str,
+    prompt: str,
+    schema: dict[str, Any],
+    *,
+    route: str,
+) -> dict[str, Any]:
+    prompt_data = llm_client.load_prompt(prompt_name)
+    system_instruction = str(prompt_data.get("system_instruction", ""))
+    return await llm_client.generate_json_structured_async(
+        system_instruction=system_instruction,
+        prompt=prompt,
+        schema=schema,
+        route=route,  # type: ignore[arg-type]
+        temperature=_PROMPT_TEMPERATURES.get(prompt_name, 0.22 if route == "review" else 0.3),
+    )
+
+
+def _json_dump(payload: Any) -> str:
+    return json.dumps(sanitize_for_llm(payload), ensure_ascii=False)
+
+
+__all__ = ["is_planning_llm_available", "maybe_run_llm_planning_pipeline"]

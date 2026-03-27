@@ -68,6 +68,11 @@ class Settings(BaseSettings):
     gemini_quality_model_name: str = "gemini-2.5-flash"
     gemini_review_model_name: str = "gemini-2.5-pro"
     model_armor_enabled: bool = False
+    planning_llm_enabled: bool = True
+    generation_llm_enabled: bool = True
+    planning_llm_angle_count: int = 4
+    planning_llm_repair_max: int = 1
+    generation_variant_max_count: int = 4
     generator_corrective_rewrite_max: int = 1
     reviewer_repair_loop_max: int = 2
 

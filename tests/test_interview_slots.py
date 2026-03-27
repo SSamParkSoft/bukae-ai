@@ -60,6 +60,26 @@ class InterviewSlotsTest(unittest.TestCase):
         self.assertEqual(mode, "phase1_product")
         self.assertEqual(slots, ["core_message"])
 
+    def test_determine_question_slots_batches_phase1_technical_slots(self):
+        mode, slots = determine_question_slots(
+            video_type="정보튜토리얼",
+            required_slots=["target_duration_sec", "target_audience", "narration_type", "face_plan", "style_preference"],
+            filled_slots={},
+        )
+
+        self.assertEqual(mode, "phase1_batch")
+        self.assertEqual(slots, ["target_duration_sec", "target_audience", "narration_type"])
+
+    def test_determine_question_slots_batches_phase2_content_slots(self):
+        mode, slots = determine_question_slots(
+            video_type="정보튜토리얼",
+            required_slots=["style_preference", "cta_intent"],
+            filled_slots={},
+        )
+
+        self.assertEqual(mode, "phase2_content")
+        self.assertEqual(slots, ["style_preference", "cta_intent"])
+
     def test_count_substantive_interview_turns_ignores_confirmation_events(self):
         count = count_substantive_interview_turns(
             [

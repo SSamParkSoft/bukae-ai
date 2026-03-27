@@ -46,6 +46,14 @@ class PlanningSchemaTest(unittest.TestCase):
                     "첫 2초 안에 문제를 던지고 바로 제품을 보여주는 전개",
                     "전/후 비교 구조로 제품 체감 변화를 압축",
                 ],
+                "reference_selection": {
+                    "selected_dimensions": ["hook_idea", "edit_pace", "proof", "cta"],
+                    "selection_notes": "훅과 proof는 강하게 참고하되 자막 문구는 그대로 따라하지 않기",
+                    "preferred_dimensions": ["hook_idea", "proof", "cta"],
+                    "avoided_dimensions": ["subtitle_style"],
+                    "dimension_priorities": {"hook_idea": 1, "proof": 2, "cta": 3},
+                    "dimension_strengths": {"hook_idea": "high", "proof": "high", "cta": "medium"},
+                },
                 "creative_brief": {
                     "target_audience": "20~30대 1인가구",
                     "core_message": "가볍게 꺼내 바로 쓰는 청소 경험",
@@ -91,8 +99,16 @@ class PlanningSchemaTest(unittest.TestCase):
 
         self.assertEqual(planning_input["project_context"]["category"], "PRODUCT_PROMOTION")
         self.assertEqual(planning_input["product_fact_sheet"]["product_name"], "에어슬림 무선 청소기")
+        self.assertEqual(planning_input["reference_selection"]["selected_dimensions"], ["hook_idea", "edit_pace", "proof", "cta"])
+        self.assertEqual(planning_input["reference_selection"]["preferred_dimensions"], ["hook_idea", "proof", "cta"])
+        self.assertEqual(planning_input["reference_selection"]["avoided_dimensions"], ["subtitle_style"])
         self.assertEqual(planning_output["planning_status"], "WAITING_FOR_USER")
         self.assertEqual(planning_output["candidate_angles"][0]["recommended"], True)
+        self.assertIn("planning_artifacts", planning_output)
+        self.assertEqual(planning_output["planning_artifacts"]["winning_angle"]["angle_id"], "angle_1")
+        self.assertTrue(planning_output["planning_artifacts"]["storyboard_rewrite_plan"])
+        self.assertIn("planning_trace", planning_output["planning_artifacts"])
+        self.assertTrue(planning_output["planning_artifacts"]["storyboard_rewrite_plan"][0]["must_show"])
         self.assertEqual(planning_output["clarifying_questions"][0]["question_id"], "q_cta_intent")
         self.assertFalse(planning_output["ready_for_approval"])
 

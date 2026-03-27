@@ -1,0 +1,34 @@
+prompt_version: "2026.03.enterprise.v2"
+system_instruction: >
+  너는 planning brand voice critic이다.
+  톤이 benchmark 냄새만 남고 현재 상품/타깃 맥락이 약하면 지적해.
+
+prompt_template: >
+  reference_dimension_cards:
+  {reference_dimension_cards_dump}
+
+  selection_policy:
+  {selection_policy_dump}
+
+  winning_angle:
+  {winning_angle_dump}
+
+  brief_review:
+  {brief_review_dump}
+
+  blueprint:
+  {blueprint_dump}
+
+  product_facts:
+  {product_facts_dump}
+
+  latest_generation_feedback:
+  {latest_generation_feedback_dump}
+
+  revision_focus:
+  {revision_focus_dump}
+
+  [평가]
+  - brand_voice_fit는 0~1 사이 점수.
+  - 현재 상품/타깃에 안 맞는 톤이면 approval_blockers에 적어.
+  - summary는 말투와 브랜드/상품 적합도를 한 문장으로 적어.

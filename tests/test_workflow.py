@@ -410,7 +410,7 @@ class WorkflowTest(unittest.TestCase):
 
         self.assertEqual(workflow._resolve_resume_target_slots(state), ["video_type"])
 
-    def test_resolve_resume_target_slots_recovers_phase1_face_plan(self):
+    def test_resolve_resume_target_slots_recovers_phase1_batch_bundle(self):
         state = workflow._build_initial_state(TEST_JOB_ID, {}, {})
         state.update({
             "current_interview_mode": "phase1_batch",
@@ -419,7 +419,10 @@ class WorkflowTest(unittest.TestCase):
             "filled_slots": {"style_preference": "편집 구조만 참고", "core_message": "핵심 메시지"},
         })
 
-        self.assertEqual(workflow._resolve_resume_target_slots(state), ["face_plan"])
+        self.assertEqual(
+            workflow._resolve_resume_target_slots(state),
+            ["target_duration_sec", "target_audience", "narration_type"],
+        )
 
     def test_resolve_resume_target_slots_recovers_from_current_question_when_mode_is_missing(self):
         state = workflow._build_initial_state(TEST_JOB_ID, {}, {})
@@ -430,6 +433,24 @@ class WorkflowTest(unittest.TestCase):
         })
 
         self.assertEqual(workflow._resolve_resume_target_slots(state), ["target_duration_sec"])
+
+    def test_resolve_resume_target_slots_recovers_multiple_slots_from_numbered_question(self):
+        state = workflow._build_initial_state(TEST_JOB_ID, {}, {})
+        state.update({
+            "current_question": (
+                "좋아요. 이제 촬영 설정을 맞출게요.\n"
+                "① 원하는 길이를 초 단위로 알려주세요.\n"
+                "② 가장 잘 맞는 시청자를 알려주세요.\n"
+                "③ 직접 녹음할지, AI 보이스로 갈지 알려주세요."
+            ),
+            "current_interview_mode": None,
+            "current_target_slots": [],
+        })
+
+        self.assertEqual(
+            workflow._resolve_resume_target_slots(state),
+            ["target_duration_sec", "target_audience", "narration_type"],
+        )
 
     def test_resolve_resume_target_slots_does_not_parse_brief_review_question_when_mode_is_missing(self):
         state = workflow._build_initial_state(TEST_JOB_ID, {}, {})
@@ -947,6 +968,30 @@ class WorkflowTest(unittest.TestCase):
 
         execute_mock.assert_not_called()
 
+    def test_build_answer_confirmation_question_reflects_context_and_friendly_direction(self):
+        question = workflow._build_answer_confirmation_question(
+            ["narration_type"],
+            {
+                "extracted_slots": {"narration_type": "AI_TTS"},
+                "slot_preferences": {
+                    "narration_type": {
+                        "raw_answer": "ai로",
+                        "value": "AI_TTS",
+                    }
+                },
+            },
+            filled_slots={
+                "product_name": "클린봇 로봇청소기",
+                "core_message": "퇴근하고도 바로 돌릴 수 있을 만큼 가볍다",
+            },
+            product_facts={},
+        )
+
+        self.assertIn("클린봇 로봇청소기 기준으로 보면", question)
+        self.assertIn("방금 답변은 'ai로'로 들었어요.", question)
+        self.assertIn("지금은 'AI 보이스' 쪽으로 이해했어요.", question)
+        self.assertIn("제가 이해한 건 나레이션 방식이(가) 'AI_TTS'라는 뜻이에요.", question)
+
     def test_resume_confirmation_accepts_pending_slots(self):
         state_snapshot = {
             "skeletonData": {"total_cuts": 1},
@@ -1288,6 +1333,14 @@ class WorkflowTest(unittest.TestCase):
 
         self.assertFalse(captured_state["brief_review_done"])
         self.assertEqual(captured_state["brief_review_feedback"], "타겟은 30대 맞벌이 부부로 바꿔줘")
+        self.assertEqual(
+            captured_state["brief_review_feedback_analysis"]["reopened_slots"],
+            ["target_audience"],
+        )
+        self.assertEqual(
+            captured_state["brief_review_feedback_analysis"]["requested_values"]["target_audience"],
+            "30대 맞벌이 부부",
+        )
         self.assertIsNone(captured_state["current_interview_mode"])
         self.assertEqual(captured_state.get("filled_slots", {}).get("target_audience"), "40-50대 주부")
         feedback_events = [

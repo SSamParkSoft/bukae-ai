@@ -50,6 +50,11 @@ class SubmitReferenceSelectionSignalInput(WorkflowPayloadModel):
     benchmark_analysis_id: str = Field(alias="benchmarkAnalysisId")
     selected_dimensions: list[str] = Field(default_factory=list, alias="selectedDimensions")
     selection_notes: str | None = Field(default=None, alias="selectionNotes")
+    preferred_dimensions: list[str] = Field(default_factory=list, alias="preferredDimensions")
+    avoided_dimensions: list[str] = Field(default_factory=list, alias="avoidedDimensions")
+    dimension_priorities: dict[str, int] = Field(default_factory=dict, alias="dimensionPriorities")
+    dimension_strengths: dict[str, str] = Field(default_factory=dict, alias="dimensionStrengths")
+    selection_rationale_cards: list[dict[str, Any]] = Field(default_factory=list, alias="selectionRationaleCards")
 
 
 class SelectCategorySignalInput(WorkflowPayloadModel):

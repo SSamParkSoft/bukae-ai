@@ -13,12 +13,14 @@ from src.utils.status_logger import logger
 from src.agent.graph_state import AgentState
 from src.agent.sanitized_context import build_fact_record_context
 from src.agent.interview_slots import (
+    analyze_brief_review_feedback,
     build_decision_cards,
     build_creative_brief,
     create_trace_entry,
     extract_product_name_from_info,
     normalize_open_decisions,
     normalize_required_slots,
+    slot_label,
 )
 from src.agent.llm_client import llm_client
 from src.agent.planning_schema import build_planning_state_payload
@@ -398,6 +400,10 @@ def delta_plan_node(state: AgentState) -> AgentState:
         )
     )
     analysis_evidence_summary = state.get("analysis_evidence_summary") or summarize_analysis_evidence(skeleton_data_raw)
+    brief_review_feedback = " ".join(str(state.get("brief_review_feedback") or "").strip().split())
+    brief_review_feedback_analysis = state.get("brief_review_feedback_analysis")
+    if brief_review_feedback_analysis is None and brief_review_feedback:
+        brief_review_feedback_analysis = analyze_brief_review_feedback(brief_review_feedback)
     inferred_slots = _infer_slots_from_context(
         video_type=video_type,
         filled_slots=filled_slots,
@@ -421,6 +427,10 @@ def delta_plan_node(state: AgentState) -> AgentState:
         filled_slots=merged_filled_slots,
         product_info=state.get("product_info", {}),
     )
+    required_slots = _merge_feedback_reopened_slots(
+        required_slots=required_slots,
+        feedback_analysis=brief_review_feedback_analysis,
+    )
     candidate_angles = _build_candidate_angles(
         video_type=video_type,
         benchmark_dna=benchmark_dna,
@@ -440,6 +450,8 @@ def delta_plan_node(state: AgentState) -> AgentState:
             filled_slots=merged_filled_slots,
             slot_preferences=slot_preferences,
             video_type=video_type,
+            brief_review_feedback=brief_review_feedback,
+            feedback_analysis=brief_review_feedback_analysis,
         )
     )
     decision_cards = build_decision_cards(
@@ -465,6 +477,8 @@ def delta_plan_node(state: AgentState) -> AgentState:
             "creative_brief": creative_brief,
             "decision_cards": decision_cards,
             "open_decisions": open_decisions,
+            "brief_review_feedback": brief_review_feedback,
+            "brief_review_feedback_analysis": brief_review_feedback_analysis,
         }
     )
 
@@ -483,6 +497,8 @@ def delta_plan_node(state: AgentState) -> AgentState:
         "creative_brief": creative_brief,
         "decision_cards": decision_cards,
         "open_decisions": open_decisions,
+        "brief_review_feedback": brief_review_feedback,
+        "brief_review_feedback_analysis": brief_review_feedback_analysis,
         **planning_updates,
         "trace_log": [
             create_trace_entry(
@@ -691,6 +707,8 @@ def _build_open_decisions(
     filled_slots: dict,
     slot_preferences: dict,
     video_type: str,
+    brief_review_feedback: str = "",
+    feedback_analysis: dict | None = None,
 ) -> list[dict]:
     question_map = {
         "face_plan": "얼굴 노출 방식은 벤치마킹처럼 직접 등장할지, 제품/손 위주로 갈지 정해야 합니다.",
@@ -719,12 +737,30 @@ def _build_open_decisions(
         "cta_intent": 60,
     }
 
+    reopened_slots = {
+        slot for slot in list((feedback_analysis or {}).get("reopened_slots", []) or []) if slot
+    }
+    requested_values = dict((feedback_analysis or {}).get("requested_values", {}) or {})
+
     decisions: list[dict] = []
     for slot in required_slots:
-        if filled_slots.get(slot):
+        is_reopened = slot in reopened_slots
+        if filled_slots.get(slot) and not is_reopened:
             continue
         preference = slot_preferences.get(slot, {})
         reason = question_map.get(slot, f"{slot} 결정을 내려야 합니다.")
+        if is_reopened:
+            requested_value = str(requested_values.get(slot, "")).strip()
+            if requested_value:
+                reason = (
+                    f"브리프 리뷰에서 {slot_label(slot)} 방향을 '{requested_value}' 쪽으로 바꾸고 싶다고 했어요. "
+                    f"현재 값 대신 어떤 방향으로 확정할지 다시 확인해야 합니다."
+                )
+            elif brief_review_feedback:
+                reason = (
+                    f"브리프 리뷰에서 {slot_label(slot)} 수정 요청이 있었어요. "
+                    f"현재 방향 대신 무엇으로 갈지 다시 확인해야 합니다."
+                )
         if preference.get("decision_mode") == "agent_suggested":
             reason = f"유저가 {slot} 결정을 에이전트에게 위임했습니다. 제안안을 확인받아야 합니다."
         decisions.append(
@@ -732,7 +768,9 @@ def _build_open_decisions(
                 "slot": slot,
                 "question": reason,
                 "reason": reason,
-                "priority": priority_map.get(slot, 50),
+                "priority": 1 if is_reopened else priority_map.get(slot, 50),
+                "reopened": is_reopened,
+                "requested_value": requested_value if is_reopened else "",
             }
         )
 
@@ -740,6 +778,18 @@ def _build_open_decisions(
     if video_type == "미분류":
         return decisions[:1]
     return decisions[:4]
+
+
+def _merge_feedback_reopened_slots(
+    *,
+    required_slots: list[str],
+    feedback_analysis: dict | None,
+) -> list[str]:
+    merged = list(required_slots or [])
+    for slot in list((feedback_analysis or {}).get("reopened_slots", []) or []):
+        if slot and slot not in merged:
+            merged.append(slot)
+    return merged
 
 
 def _infer_proof_style(gemini_vision_analysis: dict, subtitle_cluster: str) -> str:

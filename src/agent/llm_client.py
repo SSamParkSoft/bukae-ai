@@ -150,6 +150,7 @@ class GeminiClient:
         *,
         route: Literal["fast", "quality", "review"] | None = None,
         model_name: str | None = None,
+        temperature: float | None = None,
     ) -> Dict[str, Any]:
         """
         API 자체 레벨에서 반환 포맷을 강제하는 JSON Structured Output 기능. (비동기)
@@ -167,7 +168,7 @@ class GeminiClient:
         
         config = types.GenerateContentConfig(
             system_instruction=system_instruction,
-            temperature=0.2, # JSON 키-밸류의 구조적 안정성을 위해 낮은 온도 세팅
+            temperature=0.2 if temperature is None else temperature, # 구조 안정성은 유지하되 프롬프트별 탐색 여지는 허용
             response_mime_type="application/json",
             # Gemini-specific schema parsing (google.genai SDK)
             response_schema=schema

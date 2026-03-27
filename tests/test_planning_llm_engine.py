@@ -1,0 +1,490 @@
+import asyncio
+import unittest
+from unittest.mock import patch
+
+from src.platform.planning_llm_engine import maybe_run_llm_planning_pipeline
+
+
+class PlanningLlmEngineTest(unittest.TestCase):
+    def test_maybe_run_llm_planning_pipeline_returns_empty_when_unavailable(self):
+        with patch("src.platform.planning_llm_engine.is_planning_llm_available", return_value=False):
+            result = asyncio.run(maybe_run_llm_planning_pipeline({}))
+
+        self.assertEqual(result, {})
+
+    def test_maybe_run_llm_planning_pipeline_repairs_failed_critic_result(self):
+        critic_call_count = {
+            "selection": 0,
+            "originality": 0,
+            "production": 0,
+            "hook": 0,
+            "proof": 0,
+            "cta": 0,
+            "brand_voice": 0,
+        }
+        repair_call_count = {"count": 0}
+
+        async def fake_generate_json(prompt_name, prompt, schema, route):
+            if prompt_name == "planning_reference_forensics_prompt":
+                return {
+                    "reference_dimension_cards": [
+                        {
+                            "dimension_id": "hook_idea",
+                            "label": "훅 아이디어",
+                            "action": "adapt",
+                            "priority": 1,
+                            "rationale": "문제를 먼저 찌르는 훅이 가장 적합하다.",
+                            "evidence": ["문제 제기형 훅"],
+                            "application_rule": "문제 장면 후 바로 해결 장면으로 전환한다.",
+                            "copy_risk": "문구는 반드시 새로 작성한다.",
+                        },
+                        {
+                            "dimension_id": "proof",
+                            "label": "증거 배치",
+                            "action": "keep",
+                            "priority": 2,
+                            "rationale": "proof가 전환과 신뢰를 만든다.",
+                            "evidence": ["초경량 설계"],
+                            "application_rule": "중반 beat에서 proof를 직접 보여준다.",
+                            "copy_risk": "증거 장면의 순서는 바꿔도 된다.",
+                        },
+                    ]
+                }
+            if prompt_name == "planning_selection_policy_prompt":
+                return {
+                    "priority_dimensions": ["hook_idea", "proof"],
+                    "preferred_dimensions": ["hook_idea", "proof"],
+                    "avoided_dimensions": ["subtitle_style"],
+                    "dimension_priorities": {"hook_idea": 1, "proof": 2},
+                    "dimension_strengths": {"hook_idea": "high", "proof": "high"},
+                    "selection_rationale_cards": [
+                        {
+                            "dimension_id": "hook_idea",
+                            "intent": "prefer",
+                            "priority": 1,
+                            "strength": "high",
+                            "reason": "첫 문제 훅을 가장 강하게 참고한다.",
+                        }
+                    ],
+                    "transfer_principle": "문제-해결-증거를 빠르게 잇는다.",
+                    "note_interpretation": "proof를 강하게 참고하되 자막은 새로 쓴다.",
+                    "borrow_rules": ["문제 장면 뒤 바로 해결 장면으로 전환"],
+                    "adapt_rules": ["자막과 카피는 새로 작성"],
+                    "avoid_rules": ["레퍼런스 문장 직접 차용 금지"],
+                    "originality_rule": "작동 원리만 차용하고 표현은 모두 새로 쓴다.",
+                }
+            if prompt_name == "planning_angle_explorer_prompt":
+                if "problem_first" in prompt:
+                    return {
+                        "candidate_angles": [
+                            {
+                                "angle_id": "angle_problem",
+                                "title": "문제 공감 직격형",
+                                "summary": "문제를 먼저 찌르고 바로 해결로 간다.",
+                                "why_it_fits": ["타겟 공감이 빠르다"],
+                                "tradeoffs": ["감성 톤은 약해질 수 있다"],
+                                "recommended": False,
+                            }
+                        ]
+                    }
+                if "proof_first" in prompt:
+                    return {
+                        "candidate_angles": [
+                            {
+                                "angle_id": "angle_proof",
+                                "title": "증거 선행 설득형",
+                                "summary": "proof를 먼저 보여주고 문제를 역으로 정리한다.",
+                                "why_it_fits": ["proof 반영이 강하다"],
+                                "tradeoffs": ["초반 감정 공감은 줄 수 있다"],
+                                "recommended": True,
+                            }
+                        ]
+                    }
+                if "cta_first" in prompt:
+                    return {
+                        "candidate_angles": [
+                            {
+                                "angle_id": "angle_cta",
+                                "title": "행동 유도 선명형",
+                                "summary": "행동 유도를 초반부터 암시한다.",
+                                "why_it_fits": ["전환 목적이 분명하다"],
+                                "tradeoffs": ["광고감이 세질 수 있다"],
+                                "recommended": False,
+                            }
+                        ]
+                    }
+                return {
+                    "candidate_angles": [
+                        {
+                            "angle_id": "angle_proof_dup",
+                            "title": "증거 선행 설득형",
+                            "summary": "proof를 먼저 보여주고 문제를 역으로 정리한다.",
+                            "why_it_fits": ["proof 반영이 강하다"],
+                            "tradeoffs": ["초반 감정 공감은 줄 수 있다"],
+                            "recommended": False,
+                        }
+                    ]
+                }
+            if prompt_name == "planning_angle_judge_prompt":
+                return {
+                    "winning_angle": {
+                        "angle_id": "angle_proof",
+                        "title": "증거 선행 설득형",
+                        "overall": 0.9,
+                        "score_breakdown": {
+                            "selection_fidelity": 0.92,
+                            "product_fit": 0.9,
+                        },
+                        "selected_dimensions": ["hook_idea", "proof"],
+                        "summary": "proof를 앞세워 신뢰와 전환을 동시에 노린다.",
+                    },
+                    "angle_scorecard": [
+                        {
+                            "angle_id": "angle_problem",
+                            "title": "문제 공감 직격형",
+                            "scores": {"selection_fidelity": 0.88},
+                            "overall": 0.84,
+                            "recommended": False,
+                            "verdict": "공감은 강하지만 proof 연계가 약하다.",
+                        },
+                        {
+                            "angle_id": "angle_proof",
+                            "title": "증거 선행 설득형",
+                            "scores": {"selection_fidelity": 0.92},
+                            "overall": 0.9,
+                            "recommended": True,
+                            "verdict": "proof와 CTA를 가장 잘 살린다.",
+                        },
+                    ],
+                    "brief_review": {
+                        "confirmed_summary": "핵심 문제와 proof를 잡았다.",
+                        "proposed_summary": "proof 선행형이 가장 강하다.",
+                        "pending_summary": "",
+                        "final_angle": "증거 선행 설득형",
+                        "hook_line": "무거운 청소기, 아직도 참고 쓰시나요?",
+                        "tone_direction": "생활 밀착형, 빠른 템포",
+                        "audience_frame": "1인가구",
+                        "core_promise": "가볍게 꺼내 바로 쓰는 경험",
+                        "shot_focus": "손과 제품 데모 중심",
+                        "differentiation_note": "문장과 장면은 새로 쓴다.",
+                        "must_keep_signals": ["빠른 템포"],
+                        "risk_checks": ["카피 문구 금지"],
+                    },
+                }
+            if prompt_name == "planning_blueprint_prompt":
+                return {
+                    "evidence_pack": [
+                        {
+                            "evidence_id": "proof-1",
+                            "source": "product_fact_sheet",
+                            "insight": "초경량 설계",
+                            "usage_rule": "중반 proof beat에서 보여준다.",
+                        }
+                    ],
+                    "storyboard_rewrite_plan": [
+                        {
+                            "beat_id": "beat_1_hook",
+                            "beat_goal": "문제를 찌른다",
+                            "visual_intent": "무거운 청소기를 드는 순간",
+                            "spoken_intent": "무거운 청소기, 아직도 참고 쓰시나요?",
+                            "subtitle_intent": "꺼내기도 버거운 청소기",
+                            "proof_insertion": "",
+                            "transition_rule": "hard_cut",
+                            "reference_dimensions": ["hook_idea"],
+                        }
+                    ],
+                    "filming_guide_blueprint": {
+                        "camera_energy": "fast",
+                        "subtitle_system": "keyword_punch",
+                        "face_exposure": "제품/손 위주",
+                        "must_capture_shots": ["문제를 찌르는 첫 장면"],
+                        "editing_rules": ["빠른 하드컷 유지"],
+                    },
+                    "script_blueprint": {
+                        "hook_line_candidates": ["무거운 청소기, 아직도 참고 쓰시나요?"],
+                        "beat_script_outline": [
+                            {
+                                "beat_id": "beat_1_hook",
+                                "spoken_intent": "무거운 청소기, 아직도 참고 쓰시나요?",
+                                "subtitle_intent": "꺼내기도 버거운 청소기",
+                            }
+                        ],
+                        "cta_variants": ["상세페이지에서 바로 확인하기"],
+                    },
+                }
+            if prompt_name == "planning_selection_critic_prompt":
+                critic_call_count["selection"] += 1
+                if critic_call_count["selection"] == 1:
+                    return {
+                        "selection_fidelity": 0.82,
+                        "evidence_coverage": 0.84,
+                        "approval_blockers": [
+                            "레퍼런스 차원이 각 beat에 충분히 연결되지 않았습니다.",
+                        ],
+                        "summary": "reference selection 반영이 아직 약합니다.",
+                    }
+                return {
+                    "selection_fidelity": 0.94,
+                    "evidence_coverage": 0.91,
+                    "approval_blockers": [],
+                    "summary": "reference selection이 storyboard와 evidence에 잘 묶였습니다.",
+                }
+            if prompt_name == "planning_originality_critic_prompt":
+                critic_call_count["originality"] += 1
+                if critic_call_count["originality"] == 1:
+                    return {
+                        "originality": 0.9,
+                        "persuasion_potential": 0.87,
+                        "approval_blockers": [],
+                        "summary": "설득 구조는 괜찮지만 proof 연결이 더 선명하면 좋습니다.",
+                    }
+                return {
+                    "originality": 0.93,
+                    "persuasion_potential": 0.92,
+                    "approval_blockers": [],
+                    "summary": "레퍼런스를 재해석하면서도 설득 흐름이 더 좋아졌습니다.",
+                }
+            if prompt_name == "planning_production_critic_prompt":
+                critic_call_count["production"] += 1
+                if critic_call_count["production"] == 1:
+                    return {
+                        "production_feasibility": 0.9,
+                        "script_readiness": 0.8,
+                        "approval_blockers": [
+                            "script readiness가 아직 부족합니다.",
+                        ],
+                        "summary": "촬영 가능성은 있지만 script 전개가 아직 덜 닫혔습니다.",
+                    }
+                return {
+                    "production_feasibility": 0.91,
+                    "script_readiness": 0.92,
+                    "approval_blockers": [],
+                    "summary": "촬영 지시와 script beat가 바로 생성 가능한 수준입니다.",
+                }
+            if prompt_name == "planning_hook_critic_prompt":
+                critic_call_count["hook"] += 1
+                return {
+                    "hook_strength": 0.94 if critic_call_count["hook"] > 1 else 0.82,
+                    "approval_blockers": [] if critic_call_count["hook"] > 1 else ["첫 훅의 압축도가 아직 약합니다."],
+                    "summary": "첫 문장이 더 빨라졌습니다." if critic_call_count["hook"] > 1 else "훅 진입이 한 박자 느립니다.",
+                }
+            if prompt_name == "planning_proof_critic_prompt":
+                critic_call_count["proof"] += 1
+                return {
+                    "proof_clarity": 0.93 if critic_call_count["proof"] > 1 else 0.84,
+                    "approval_blockers": [] if critic_call_count["proof"] > 1 else ["proof 장면의 직접성이 부족합니다."],
+                    "summary": "proof가 더 직접적으로 연결됐습니다." if critic_call_count["proof"] > 1 else "proof 설득력이 아직 약합니다.",
+                }
+            if prompt_name == "planning_cta_critic_prompt":
+                critic_call_count["cta"] += 1
+                return {
+                    "cta_force": 0.9 if critic_call_count["cta"] > 1 else 0.8,
+                    "approval_blockers": [],
+                    "summary": "CTA가 더 분명합니다." if critic_call_count["cta"] > 1 else "CTA 선명도가 보통 수준입니다.",
+                }
+            if prompt_name == "planning_brand_voice_critic_prompt":
+                critic_call_count["brand_voice"] += 1
+                return {
+                    "brand_voice_fit": 0.89 if critic_call_count["brand_voice"] > 1 else 0.83,
+                    "approval_blockers": [],
+                    "summary": "브랜드/타깃 말투 적합도가 높습니다." if critic_call_count["brand_voice"] > 1 else "브랜드 톤 적합도는 무난합니다.",
+                }
+            if prompt_name == "planning_critic_arbitration_prompt":
+                return {
+                    "approval_blockers": [],
+                    "execution_must_haves": [
+                        "첫 장면은 문제를 1문장으로 찌른다.",
+                        "proof는 문제 직후 한 컷 안에 들어온다.",
+                        "CTA는 마지막 컷에서 행동 동사를 남긴다.",
+                    ],
+                    "risk_watchouts": ["generic 표현 재유입 주의"],
+                    "summary": "현재 blueprint는 repair 이후 production-ready에 가깝습니다.",
+                }
+            if prompt_name == "planning_repair_prompt":
+                repair_call_count["count"] += 1
+                return {
+                    "revised_brief_review": {
+                        "confirmed_summary": "문제와 proof 연결을 강화했다.",
+                        "proposed_summary": "proof를 첫 구조부터 더 직접적으로 연결했다.",
+                        "pending_summary": "",
+                        "final_angle": "증거 선행 설득형",
+                        "hook_line": "무거운 청소기, 꺼내기부터 지치지 않나요?",
+                        "tone_direction": "생활 밀착형, 빠른 템포",
+                        "audience_frame": "1인가구",
+                        "core_promise": "가볍게 꺼내 바로 쓰는 경험",
+                        "shot_focus": "문제 직후 바로 proof를 보여주는 데모 중심",
+                        "differentiation_note": "레퍼런스 구조만 차용하고 문구는 전부 새로 쓴다.",
+                        "must_keep_signals": ["빠른 템포", "문제-증거 연결"],
+                        "risk_checks": ["카피 문구 금지", "proof 과장 금지"],
+                    },
+                    "evidence_pack": [
+                        {
+                            "evidence_id": "proof-1",
+                            "source": "product_fact_sheet",
+                            "insight": "초경량 설계",
+                            "usage_rule": "hook 직후 proof beat에 바로 연결한다.",
+                        }
+                    ],
+                    "storyboard_rewrite_plan": [
+                        {
+                            "beat_id": "beat_1_hook",
+                            "beat_goal": "문제를 찌른다",
+                            "visual_intent": "무거운 청소기를 들다 멈칫하는 순간",
+                            "spoken_intent": "무거운 청소기, 꺼내기부터 지치지 않나요?",
+                            "subtitle_intent": "꺼내기부터 버겁다",
+                            "proof_insertion": "",
+                            "transition_rule": "hard_cut",
+                            "reference_dimensions": ["hook_idea", "proof"],
+                        },
+                        {
+                            "beat_id": "beat_2_proof",
+                            "beat_goal": "proof를 바로 보여준다",
+                            "visual_intent": "가볍게 들어 올리는 데모",
+                            "spoken_intent": "초경량 설계라 바로 꺼내 쓰기 편합니다.",
+                            "subtitle_intent": "초경량 설계",
+                            "proof_insertion": "초경량 설계",
+                            "transition_rule": "hard_cut",
+                            "reference_dimensions": ["proof"],
+                        },
+                    ],
+                    "filming_guide_blueprint": {
+                        "camera_energy": "fast",
+                        "subtitle_system": "keyword_punch",
+                        "face_exposure": "제품/손 위주",
+                        "must_capture_shots": ["문제를 찌르는 첫 장면", "가볍게 들어 올리는 proof 샷"],
+                        "editing_rules": ["문제 직후 즉시 proof 샷으로 전환"],
+                    },
+                    "script_blueprint": {
+                        "hook_line_candidates": ["무거운 청소기, 꺼내기부터 지치지 않나요?"],
+                        "beat_script_outline": [
+                            {
+                                "beat_id": "beat_1_hook",
+                                "spoken_intent": "무거운 청소기, 꺼내기부터 지치지 않나요?",
+                                "subtitle_intent": "꺼내기부터 버겁다",
+                            },
+                            {
+                                "beat_id": "beat_2_proof",
+                                "spoken_intent": "초경량 설계라 바로 꺼내 쓰기 편합니다.",
+                                "subtitle_intent": "초경량 설계",
+                            },
+                        ],
+                        "cta_variants": ["상세페이지에서 지금 바로 확인하기"],
+                    },
+                    "repair_summary": "selection fidelity와 script readiness를 보강했다.",
+                }
+            if prompt_name == "planning_execution_polish_prompt":
+                return {
+                    "filming_guide_blueprint_additions": {
+                        "visual_motif": "문제 순간의 멈칫함과 proof 순간의 가벼움 대비",
+                        "transition_motif": "hook 뒤 즉시 proof로 박아 넣는 하드컷",
+                        "retention_devices": [
+                            "첫 1초 안에 타깃 불편을 찌르는 자막",
+                            "문제 직후 바로 들어오는 proof 데모",
+                            "마지막 2초 CTA 고정",
+                        ],
+                        "performance_notes": [
+                            "과장보다 생활 밀착형 직설 화법 유지",
+                            "proof 장면에서는 체감 표현보다 실제 근거를 먼저 말하기",
+                        ],
+                        "scene_emphasis": {
+                            "hook": "불편을 자기 일처럼 느끼게 만드는 첫 문장",
+                            "proof": "왜 믿어야 하는지가 한 컷에 보이게 하기",
+                            "cta": "행동 문장을 마지막에 크게 남기기",
+                        },
+                        "execution_guardrails": [
+                            "레퍼런스 자막 문장을 직접 옮기지 않는다",
+                            "hook은 길게 설명하지 말고 문제만 찌른다",
+                            "proof는 데모와 자막이 같은 사실을 가리키게 맞춘다",
+                        ],
+                    },
+                    "script_blueprint_additions": {
+                        "message_ladder": {
+                            "hook": "무거운 청소기, 꺼내기부터 지치지 않나요?",
+                            "problem": "자주 쓰고 싶어도 무거우면 손이 잘 안 갑니다.",
+                            "proof": "초경량 설계라 바로 꺼내 써도 부담이 적습니다.",
+                            "cta": "상세페이지에서 지금 바로 확인해 보세요.",
+                        },
+                        "subtitle_keywords": ["무거움", "초경량", "바로 사용", "지금 확인"],
+                        "proof_bridge_lines": ["문제 직후 바로 proof를 보여줘 광고감보다 신뢰를 먼저 만든다."],
+                        "cta_close_variants": ["상세페이지에서 지금 바로 확인해 보세요."],
+                        "tone_anchors": ["생활 밀착형", "직설적", "빠른 템포"],
+                        "forbidden_generic_lines": ["좋아요", "한 번 써보세요"],
+                    },
+                    "polish_summary": "execution metadata를 보강해 hook, proof, CTA가 더 직접적으로 연결되도록 sharpen했습니다.",
+                }
+            raise AssertionError(f"unexpected prompt name: {prompt_name}")
+
+        with patch("src.platform.planning_llm_engine.is_planning_llm_available", return_value=True):
+            with patch("src.platform.planning_llm_engine._generate_json", side_effect=fake_generate_json):
+                result = asyncio.run(
+                    maybe_run_llm_planning_pipeline(
+                        {
+                            "product_facts": {
+                                "product_name": "테스트 청소기",
+                                "problem_statement": "무거워서 자주 꺼내기 어렵다",
+                                "proof_points": ["초경량 설계"],
+                                "cta_goal": "상세페이지 클릭 유도",
+                            },
+                            "creative_brief": {
+                                "target_audience": "1인가구",
+                                "core_message": "가볍게 꺼내 바로 쓰는 경험",
+                                "cta_intent": "상세페이지 클릭 유도",
+                            },
+                            "reference_selection": {
+                                "selected_dimensions": ["hook_idea", "proof"],
+                                "selection_notes": "proof를 강하게 참고하되 문구는 새로 쓰기",
+                            },
+                            "benchmark_dna": {
+                                "hook_model": "problem_first",
+                            },
+                            "analysis_evidence_summary": {
+                                "headline": "문제 제기 후 빠른 해결",
+                            },
+                            "skeleton_data": {
+                                "benchmark_profile": {
+                                    "hook_summary": "문제 제기형 훅",
+                                },
+                                "benchmark_breakdown": {
+                                    "scenes": [
+                                        {"scene_role": "hook"},
+                                        {"scene_role": "proof"},
+                                    ]
+                                },
+                            },
+                        }
+                    )
+                )
+
+        self.assertEqual(repair_call_count["count"], 1)
+        self.assertEqual(critic_call_count["selection"], 2)
+        self.assertEqual(critic_call_count["originality"], 2)
+        self.assertEqual(critic_call_count["production"], 2)
+        self.assertEqual(critic_call_count["hook"], 2)
+        self.assertEqual(critic_call_count["proof"], 2)
+        self.assertEqual(critic_call_count["cta"], 2)
+        self.assertEqual(critic_call_count["brand_voice"], 2)
+        self.assertAlmostEqual(result["planning_llm_artifacts"]["quality_scores"]["overall"], 0.919, places=3)
+        self.assertEqual(result["creative_brief_review"]["hook_line"], "무거운 청소기, 꺼내기부터 지치지 않나요?")
+        self.assertEqual(len(result["candidate_angles"]), 3)
+        self.assertEqual(result["planning_llm_artifacts"]["approval_blockers"], [])
+        self.assertIn("planning_trace", result["planning_llm_artifacts"])
+        self.assertEqual(
+            result["planning_llm_artifacts"]["planning_trace"]["critic_arbitration"]["execution_must_haves"][0],
+            "첫 장면은 문제를 1문장으로 찌른다.",
+        )
+        self.assertEqual(
+            result["planning_llm_artifacts"]["filming_guide_blueprint"]["visual_motif"],
+            "문제 순간의 멈칫함과 proof 순간의 가벼움 대비",
+        )
+        self.assertEqual(
+            result["planning_llm_artifacts"]["script_blueprint"]["message_ladder"]["proof"],
+            "초경량 설계라 바로 꺼내 써도 부담이 적습니다.",
+        )
+        self.assertEqual(
+            result["planning_llm_artifacts"]["storyboard_rewrite_plan"][0]["reference_dimensions"],
+            ["hook_idea", "proof"],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

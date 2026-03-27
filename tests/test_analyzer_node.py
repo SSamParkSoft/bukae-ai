@@ -217,6 +217,55 @@ class AnalyzerNodeTest(unittest.TestCase):
         self.assertEqual(result["filled_slots"]["product_name"], "최강 로봇청소기")
         self.assertNotEqual(result["video_type"], "미분류")
 
+    def test_delta_planner_reopens_slots_requested_in_brief_review_feedback(self):
+        state = {
+            "job_id": "job-123",
+            "skeleton_data": {
+                "vision_metrics": {"person_ratio": 0.2},
+                "content_classification": {"voice_type": "tts"},
+                "benchmark_profile": {},
+                "gemini_vision_analysis": {"hook_strategy": "문제 제기형 훅"},
+            },
+            "product_info": {"client_request": "청소기 홍보"},
+            "chat_history": [{"role": "assistant", "content": "브리프 확인"}],
+            "filled_slots": {
+                "product_name": "클린봇 로봇청소기",
+                "core_message": "퇴근하고도 바로 돌릴 수 있을 만큼 가볍다",
+                "product_problem": "먼지통 비울 때 손이 더 간다",
+                "target_audience": "40-50대 주부",
+                "target_duration_sec": 30,
+            },
+            "slot_preferences": {},
+            "trace_log": [],
+            "video_type": "상품홍보",
+            "required_slots": [
+                "product_name",
+                "core_message",
+                "product_problem",
+                "target_audience",
+                "target_duration_sec",
+            ],
+            "brief_review_feedback": "타겟은 30대 맞벌이 부부로 바꿔줘",
+            "brief_review_feedback_analysis": {
+                "normalized_feedback": "타겟은 30대 맞벌이 부부로 바꿔줘",
+                "reopened_slots": ["target_audience"],
+                "requested_values": {"target_audience": "30대 맞벌이 부부"},
+                "resolved_slots": [],
+            },
+        }
+
+        result = delta_plan_node(state)
+
+        open_decisions_by_slot = {decision["slot"]: decision for decision in result["open_decisions"]}
+        decision_cards_by_slot = {card["slot"]: card for card in result["decision_cards"]}
+
+        self.assertIn("target_audience", open_decisions_by_slot)
+        self.assertTrue(open_decisions_by_slot["target_audience"]["reopened"])
+        self.assertEqual(open_decisions_by_slot["target_audience"]["requested_value"], "30대 맞벌이 부부")
+        self.assertIn("30대 맞벌이 부부", open_decisions_by_slot["target_audience"]["reason"])
+        self.assertEqual(decision_cards_by_slot["target_audience"]["status"], "open")
+        self.assertEqual(result["filled_slots"]["target_audience"], "40-50대 주부")
+
 
 if __name__ == "__main__":
     unittest.main()

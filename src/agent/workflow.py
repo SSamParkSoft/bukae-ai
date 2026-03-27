@@ -22,6 +22,7 @@ from src.utils.runtime_monitoring import start_span
 from src.utils.control_logger import control_logger, control_heartbeat_guard
 from src.pipeline.storage import upload_to_supabase
 from src.agent.interview_slots import (
+    analyze_brief_review_feedback,
     analyze_answer_signals,
     build_decision_cards,
     build_creative_brief,
@@ -274,6 +275,7 @@ async def _resume_agent_workflow_async(
             state["filled_slots"] = _merge_dicts(state.get("filled_slots", {}), pending_slots)
             state["slot_preferences"] = _merge_dicts(state.get("slot_preferences", {}), pending_preferences)
             _sync_state_from_extracted_slots(state, pending_slots)
+            _resolve_brief_review_feedback_slots(state, pending_slots)
             _record_answer_interpreted(
                 state,
                 mode="answer_confirm",
@@ -297,6 +299,8 @@ async def _resume_agent_workflow_async(
             corrected_confirmation_prompt = _build_answer_confirmation_question(
                 confirmation_target_slots,
                 corrected_answer_signals,
+                filled_slots=dict(state.get("filled_slots", {}) or {}),
+                product_facts=dict(state.get("product_facts", {}) or {}),
             )
             if corrected_confirmation_prompt:
                 corrected_pending_confirmation = {
@@ -369,6 +373,10 @@ async def _resume_agent_workflow_async(
                 state,
                 dict(corrected_answer_signals.get("extracted_slots", {}) or {}),
             )
+            _resolve_brief_review_feedback_slots(
+                state,
+                dict(corrected_answer_signals.get("extracted_slots", {}) or {}),
+            )
             _record_answer_interpreted(
                 state,
                 mode="answer_confirm",
@@ -437,6 +445,7 @@ async def _resume_agent_workflow_async(
         if is_brief_confirmation_answer(normalized_answer):
             state["brief_review_done"] = True
             state["brief_review_feedback"] = None
+            state["brief_review_feedback_analysis"] = None
             _record_interview_mode_event(
                 state,
                 event_type="BRIEF_REVIEW_ACCEPTED",
@@ -453,8 +462,10 @@ async def _resume_agent_workflow_async(
                 reason="brief review approved",
             )
         elif normalized_answer:
+            feedback_analysis = analyze_brief_review_feedback(normalized_answer)
             state["brief_review_done"] = False
             state["brief_review_feedback"] = normalized_answer
+            state["brief_review_feedback_analysis"] = feedback_analysis
             _record_interview_mode_event(
                 state,
                 event_type="BRIEF_REVIEW_FEEDBACK",
@@ -463,6 +474,8 @@ async def _resume_agent_workflow_async(
                 reason="brief review reopened",
                 answer=normalized_answer,
                 target_slots=[],
+                reopened_slots=feedback_analysis.get("reopened_slots", []),
+                requested_values=feedback_analysis.get("requested_values", {}),
             )
             _record_interview_state_transition(
                 state,
@@ -549,7 +562,12 @@ async def _resume_agent_workflow_async(
         accepted=bool(extracted_slots),
         reason="slot extraction complete" if extracted_slots else "no slots extracted",
     )
-    confirmation_prompt = _build_answer_confirmation_question(prior_target_slots, answer_signals)
+    confirmation_prompt = _build_answer_confirmation_question(
+        prior_target_slots,
+        answer_signals,
+        filled_slots=dict(state.get("filled_slots", {}) or {}),
+        product_facts=dict(state.get("product_facts", {}) or {}),
+    )
     if confirmation_prompt:
         pending_confirmation = {
             "slots": extracted_slots,
@@ -608,6 +626,7 @@ async def _resume_agent_workflow_async(
     state["filled_slots"] = _merge_dicts(state.get("filled_slots", {}), extracted_slots)
     state["slot_preferences"] = _merge_dicts(state.get("slot_preferences", {}), answer_signals["slot_preferences"])
     _sync_state_from_extracted_slots(state, extracted_slots)
+    _resolve_brief_review_feedback_slots(state, extracted_slots)
     state["decision_cards"] = build_decision_cards(
         required_slots=state.get("required_slots", []),
         filled_slots=state.get("filled_slots", {}),
@@ -900,6 +919,7 @@ def _build_initial_state(
         "brief_review_done": False,
         "brief_reviewer_done": False,
         "brief_review_feedback": None,
+        "brief_review_feedback_analysis": None,
         "final_confirm_note": None,
         "current_interview_mode": None,
         "trace_log": [],
@@ -1116,6 +1136,12 @@ def _hydrate_state(
     )
     state["brief_review_feedback"] = _read_snapshot(
         state_snapshot, "briefReviewFeedback", "brief_review_feedback"
+    )
+    state["brief_review_feedback_analysis"] = _read_snapshot(
+        state_snapshot,
+        "briefReviewFeedbackAnalysis",
+        "brief_review_feedback_analysis",
+        default=None,
     )
     state["final_confirm_note"] = _read_snapshot(
         state_snapshot, "finalConfirmNote", "final_confirm_note"
@@ -1392,6 +1418,7 @@ def _build_state_snapshot(state: AgentState, *, extra_trace_entries: list[dict[s
         "approvedBrief": state.get("brief_review_done", False),
         "briefReviewerDone": state.get("brief_reviewer_done", False),
         "briefReviewFeedback": state.get("brief_review_feedback"),
+        "briefReviewFeedbackAnalysis": state.get("brief_review_feedback_analysis"),
         "finalConfirmNote": state.get("final_confirm_note"),
         "currentInterviewMode": current_interview_mode,
         "conversationMode": current_interview_mode,
@@ -1806,10 +1833,43 @@ def _get_node_functions():
     )
 
 
-def _build_answer_confirmation_question(target_slots: list[str], answer_signals: dict[str, Any]) -> str | None:
+def _resolve_brief_review_feedback_slots(state: AgentState, extracted_slots: dict[str, Any]) -> None:
+    feedback_analysis = state.get("brief_review_feedback_analysis")
+    if not isinstance(feedback_analysis, dict) or not feedback_analysis:
+        return
+
+    resolved_now = [slot for slot in list(extracted_slots.keys()) if slot in set(feedback_analysis.get("reopened_slots", []) or [])]
+    if not resolved_now:
+        return
+
+    remaining_slots = [
+        slot for slot in list(feedback_analysis.get("reopened_slots", []) or [])
+        if slot not in resolved_now
+    ]
+    resolved_slots = list(feedback_analysis.get("resolved_slots", []) or [])
+    for slot in resolved_now:
+        if slot not in resolved_slots:
+            resolved_slots.append(slot)
+
+    state["brief_review_feedback_analysis"] = {
+        **feedback_analysis,
+        "reopened_slots": remaining_slots,
+        "resolved_slots": resolved_slots,
+    }
+
+
+def _build_answer_confirmation_question(
+    target_slots: list[str],
+    answer_signals: dict[str, Any],
+    *,
+    filled_slots: dict[str, Any] | None = None,
+    product_facts: dict[str, Any] | None = None,
+) -> str | None:
     if len(target_slots) != 1:
         return None
 
+    filled_slots = filled_slots or {}
+    product_facts = product_facts or {}
     slot = target_slots[0]
     extracted_slots = dict(answer_signals.get("extracted_slots", {}) or {})
     slot_preferences = dict(answer_signals.get("slot_preferences", {}) or {})
@@ -1817,17 +1877,81 @@ def _build_answer_confirmation_question(target_slots: list[str], answer_signals:
         return None
 
     raw_answer = str((slot_preferences.get(slot, {}) or {}).get("raw_answer", "")).strip()
-    if not raw_answer or len(raw_answer) > 8:
+    if not raw_answer or len(raw_answer) > 16:
         return None
 
     if slot not in {"face_plan", "narration_type"}:
         return None
 
     value = extracted_slots.get(slot)
+    context_clause = _build_answer_confirmation_context(
+        slot=slot,
+        raw_answer=raw_answer,
+        filled_slots=filled_slots,
+        product_facts=product_facts,
+    )
+    display_value = _describe_confirmation_value(slot, value)
+    if display_value and display_value != str(value):
+        direction_clause = f"지금은 '{display_value}' 쪽으로 이해했어요. "
+    else:
+        direction_clause = ""
     return (
+        f"{context_clause}{direction_clause}"
         f"제가 이해한 건 {slot_label(slot)}이(가) '{value}'라는 뜻이에요. "
         "맞으면 '네'라고 답해 주세요. 아니면 바로 수정해 주세요."
     )
+
+
+def _build_answer_confirmation_context(
+    *,
+    slot: str,
+    raw_answer: str,
+    filled_slots: dict[str, Any],
+    product_facts: dict[str, Any],
+) -> str:
+    clauses: list[str] = []
+    product_name = _shorten_confirmation_text(
+        str(filled_slots.get("product_name") or product_facts.get("product_name") or "").strip(),
+        limit=24,
+    )
+    core_message = _shorten_confirmation_text(
+        str(filled_slots.get("core_message") or "").strip(),
+        limit=28,
+    )
+    if product_name:
+        clauses.append(f"{product_name} 기준으로 보면")
+    if slot == "narration_type" and core_message:
+        clauses.append(f"메시지는 '{core_message}' 쪽으로 보고 있어서")
+    elif slot == "face_plan" and core_message:
+        clauses.append(f"메시지는 '{core_message}' 쪽으로 잡혀 있어서")
+
+    prefix = ""
+    normalized_clauses = [clause.strip() for clause in clauses if clause and clause.strip()]
+    if normalized_clauses:
+        prefix = f"{' '.join(normalized_clauses)}, "
+    return f"{prefix}방금 답변은 '{raw_answer}'로 들었어요. "
+
+
+def _describe_confirmation_value(slot: str, value: Any) -> str:
+    normalized = str(value or "").strip()
+    if slot == "narration_type":
+        if normalized == "AI_TTS":
+            return "AI 보이스"
+        if normalized == "직접녹음":
+            return "직접 녹음"
+    if slot == "face_plan":
+        if normalized == "얼굴 노출":
+            return "직접 등장"
+        if normalized == "얼굴 미노출":
+            return "얼굴 없이 진행"
+    return normalized
+
+
+def _shorten_confirmation_text(value: str, *, limit: int) -> str:
+    cleaned = " ".join(str(value or "").split())
+    if not cleaned:
+        return ""
+    return cleaned if len(cleaned) <= limit else f"{cleaned[: limit - 1].rstrip()}…"
 
 
 def _resolve_answer_confirmation_context(state: AgentState) -> dict[str, Any]:
@@ -2070,12 +2194,29 @@ def _derive_target_slots_from_question(current_question: str) -> list[str]:
         (("얼굴이 나와도 괜찮은지", "얼굴 노출 여부", "얼굴 노출 방식"), ["face_plan"]),
         (("직접 녹음", "ai 보이스", "ai tts", "나레이션 방식"), ["narration_type"]),
         (("몇 초 길이", "초 단위", "원하는 길이"), ["target_duration_sec"]),
-        (("타겟 시청자", "누가 봐야", "어떤 시청자"), ["target_audience"]),
+        (("타겟 시청자", "누가 봐야", "어떤 시청자", "가장 잘 맞는 시청자", "가장 잘 맞아야 하는 시청자"), ["target_audience"]),
     )
+    matched_slots: list[tuple[int, str]] = []
     for fragments, slots in question_slot_rules:
-        if any(fragment in normalized or fragment in lowered for fragment in fragments):
-            return list(slots)
-    return []
+        fragment_positions = []
+        for fragment in fragments:
+            normalized_position = normalized.find(fragment)
+            lowered_position = lowered.find(fragment.lower())
+            if normalized_position >= 0:
+                fragment_positions.append(normalized_position)
+            if lowered_position >= 0:
+                fragment_positions.append(lowered_position)
+        if not fragment_positions:
+            continue
+        base_position = min(fragment_positions)
+        for offset, slot in enumerate(slots):
+            matched_slots.append((base_position + offset, slot))
+
+    ordered_slots: list[str] = []
+    for _, slot in sorted(matched_slots, key=lambda item: item[0]):
+        if slot not in ordered_slots:
+            ordered_slots.append(slot)
+    return ordered_slots
 
 
 def _normalize_legacy_phase0_answer(answer_signals: dict[str, Any], target_slots: list[str]) -> dict[str, Any]:

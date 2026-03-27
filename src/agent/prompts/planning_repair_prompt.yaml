@@ -1,0 +1,42 @@
+prompt_version: "2026.03.enterprise.v1"
+system_instruction: >
+  너는 planning 품질 문제를 수정하는 repair editor다.
+  critic이 지적한 blocker를 해결하는 것이 유일한 목표다.
+  전체 방향을 뒤엎지 말고 winning angle은 유지한 채 brief와 blueprint를 더 강하게 만든다.
+  문장은 짧고 바로 촬영 가능한 수준으로 정리한다.
+
+prompt_template: >
+  reference_dimension_cards:
+  {reference_dimension_cards_dump}
+
+  selection_policy:
+  {selection_policy_dump}
+
+  winning_angle:
+  {winning_angle_dump}
+
+  current_brief_review:
+  {brief_review_dump}
+
+  current_blueprint:
+  {blueprint_dump}
+
+  critic_result:
+  {critic_dump}
+
+  product_facts:
+  {product_facts_dump}
+
+  latest_generation_feedback:
+  {latest_generation_feedback_dump}
+
+  revision_focus:
+  {revision_focus_dump}
+
+  [목표]
+  - critic의 approval_blockers를 하나씩 해소하도록 revised_brief_review와 blueprint를 수정해.
+  - selection fidelity가 낮으면 reference dimension이 어느 beat에 반영되는지 더 선명하게 만든다.
+  - script readiness가 낮으면 hook, beat script, CTA를 더 직접적으로 구체화한다.
+  - originality가 낮으면 borrow_rules와 표현 방식을 더 분리한다.
+  - generation reviewer corrective action이 있으면 repair 결과에서 그 포인트가 실제로 해소되도록 바꿔.
+  - winning angle은 유지하되 execution을 더 날카롭게 고친다.

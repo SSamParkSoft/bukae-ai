@@ -27,8 +27,50 @@ class InterviewerNodeTest(unittest.TestCase):
             decision_cards=[],
         )
 
-        self.assertIn("얼굴 노출 여부부터 정할게요", question)
-        self.assertNotIn("나레이션 방식", question)
+        self.assertIn("아래 항목만 정하면", question)
+        self.assertIn("① 얼굴이 나와도 괜찮은지 알려주세요.", question)
+        self.assertIn("② 원하는 길이를 초 단위로 알려주세요.", question)
+        self.assertIn("③ 가장 잘 맞는 시청자를 알려주세요.", question)
+        self.assertNotIn("AI 보이스", question)
+
+    def test_build_phase1_batch_question_reflects_known_product_context(self):
+        question = _build_phase1_batch_question(
+            video_type="상품홍보",
+            has_product_info=True,
+            is_first_turn=False,
+            target_slots=["target_duration_sec", "narration_type"],
+            decision_cards=[],
+            filled_slots={
+                "product_name": "클린봇 로봇청소기",
+                "core_message": "퇴근하고도 바로 돌릴 수 있을 만큼 가볍다",
+            },
+            product_facts={},
+        )
+
+        self.assertTrue(question.startswith("좋아요. 클린봇 로봇청소기 기준으로 촬영 설정을 맞출게요."))
+        self.assertIn("메시지는 '퇴근하고도 바로 돌릴 수 있을 만큼 가볍다' 쪽으로 잡혀 있어요.", question)
+
+    def test_build_phase1_batch_question_surfaces_brief_review_feedback_context(self):
+        question = _build_phase1_batch_question(
+            video_type="상품홍보",
+            has_product_info=True,
+            is_first_turn=False,
+            target_slots=["target_audience", "narration_type"],
+            decision_cards=[
+                {
+                    "slot": "target_audience",
+                    "why_needed": "브리프 리뷰에서 타겟 시청자 방향을 '30대 맞벌이 부부' 쪽으로 바꾸고 싶다고 했어요. 현재 값 대신 어떤 방향으로 확정할지 다시 확인해야 합니다.",
+                }
+            ],
+            filled_slots={
+                "product_name": "클린봇 로봇청소기",
+                "core_message": "퇴근하고도 바로 돌릴 수 있을 만큼 가볍다",
+            },
+            product_facts={},
+        )
+
+        self.assertIn("브리프 리뷰에서 타겟 시청자 방향을 '30대 맞벌이 부부' 쪽으로 바꾸고 싶다고 했어요.", question)
+        self.assertIn("가장 잘 맞는 시청자", question)
 
     def test_build_phase1_batch_question_supports_core_message_first(self):
         question = _build_phase1_batch_question(
@@ -106,11 +148,30 @@ class InterviewerNodeTest(unittest.TestCase):
             decision_cards=[],
         )
 
-        self.assertTrue(question.startswith("좋아요. 이제 영상 스타일을 맞출게요."))
+        self.assertTrue(question.startswith("좋아요. 이제 영상 방향을 맞출게요."))
         self.assertIn("현재까지 정리된 내용은 core_message: 핵심 정리; target_duration_sec: 30", question)
-        self.assertIn("스타일 방향과 타겟 시청자 방향만 정하면", question)
-        self.assertNotIn("\n", question)
-        self.assertTrue(question.endswith("포인트를 짧게 알려주세요."))
+        self.assertIn("아래 항목만 정하면 기획을 닫을 수 있어요.", question)
+        self.assertIn("① 참고 영상에서 살리고 싶은 점이나 다르게 가고 싶은 점을 알려주세요.", question)
+        self.assertIn("② 이번 영상이 가장 잘 맞아야 하는 시청자를 알려주세요.", question)
+        self.assertIn("\n", question)
+
+    def test_build_phase2_content_question_reflects_known_direction_for_product(self):
+        question = _build_phase2_content_question(
+            video_type="상품홍보",
+            target_slots=["style_preference", "cta_intent"],
+            filled_slots_summary="- product_name: 클린봇 로봇청소기\n- core_message: 먼지 비움을 더 가볍게 한다\n- target_audience: 30대 맞벌이 부부",
+            decision_cards=[],
+            filled_slots={
+                "product_name": "클린봇 로봇청소기",
+                "core_message": "먼지 비움을 더 가볍게 한다",
+                "target_audience": "30대 맞벌이 부부",
+            },
+            product_facts={},
+        )
+
+        self.assertTrue(question.startswith("좋아요. 클린봇 로봇청소기 방향은 거의 잡혔어요."))
+        self.assertIn("메시지는 '먼지 비움을 더 가볍게 한다' 쪽으로 잡혀 있어요.", question)
+        self.assertIn("타겟은 '30대 맞벌이 부부'로 보고 있어요.", question)
 
     def test_question_builders_use_decision_card_reason(self):
         question = _build_phase1_product_question(
@@ -257,7 +318,7 @@ class InterviewerNodeTest(unittest.TestCase):
         )
 
         self.assertEqual(mode, "phase1_batch")
-        self.assertEqual(slots, ["target_audience"])
+        self.assertEqual(slots, ["target_audience", "target_duration_sec"])
 
     def test_determine_dialogue_step_prioritizes_claim_safety(self):
         mode, slots = _determine_dialogue_step(
@@ -308,6 +369,7 @@ class InterviewerNodeTest(unittest.TestCase):
         question = _build_brief_review_question(
             creative_brief={
                 "video_type": "상품홍보",
+                "product_name": "클린봇 로봇청소기",
                 "lead_angle": "문제 제기 -> 해결",
                 "target_audience": "20대 자취생",
             },
@@ -315,17 +377,42 @@ class InterviewerNodeTest(unittest.TestCase):
                 "confirmed_summary": "- 영상 유형: 상품홍보\n- 타겟 시청자: 20대 자취생",
                 "proposed_summary": "문제 제기 뒤 해결책으로 빠르게 수렴하는 방향",
                 "pending_summary": "CTA 한 줄만 더 확인하면 돼요.",
+                "final_angle": "문제 제기 후 빠른 해결 수렴형",
+                "hook_line": "청소 끝났는데 왜 손이 더 가죠?",
+                "must_keep_signals": ["문제 공감", "빠른 해결 전환"],
+                "risk_checks": ["과장 표현 금지"],
             },
             candidate_angles=["문제 제기 -> 해결", "전/후 비교"],
             decision_cards=[{"slot": "cta_intent", "goal": "마지막 행동 유도를 확정한다."}],
             open_decisions=[{"slot": "cta_intent"}],
+            product_facts={"product_name": "클린봇 로봇청소기"},
         )
 
+        self.assertTrue(question.startswith("좋아요. 클린봇 로봇청소기 기준으로"))
         self.assertIn("이렇게 정리했어요", question)
         self.assertIn("제가 추천하는 방향", question)
+        self.assertIn("첫 훅은", question)
+        self.assertIn("꼭 살릴 신호", question)
+        self.assertIn("특히 조심할 점", question)
         self.assertIn("CTA 한 줄만 더 확인", question)
         self.assertIn("이대로 진행", question)
         self.assertNotIn("cta_intent", question)
+
+    def test_build_brief_review_question_uses_candidate_angle_when_review_fields_are_sparse(self):
+        question = _build_brief_review_question(
+            creative_brief={
+                "video_type": "정보튜토리얼",
+                "core_message": "먼지통을 덜 번거롭게 비운다",
+            },
+            creative_brief_review={},
+            candidate_angles=["불편함을 먼저 보여준 뒤 바로 해결로 넘어가는 구조"],
+            decision_cards=[],
+            open_decisions=[],
+        )
+
+        self.assertTrue(question.startswith("좋아요. 지금까지 받은 내용을 제작 브리프로 묶어봤어요."))
+        self.assertIn("가장 설득력 있어 보여요", question)
+        self.assertIn("다음 제작 단계로 넘어갈게요", question)
 
     def test_interview_gap_node_records_question_text_hash(self):
         state = {
