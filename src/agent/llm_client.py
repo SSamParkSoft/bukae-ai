@@ -189,6 +189,51 @@ class GeminiClient:
              logger.error(f"[GeminiClient] API 통신 또는 알 수 없는 예외: {str(e)}")
              raise e
 
+    async def generate_grounded_json_structured_async(
+        self,
+        system_instruction: str,
+        prompt: str,
+        schema: Dict[str, Any],
+        *,
+        route: Literal["fast", "quality", "review"] | None = None,
+        model_name: str | None = None,
+        temperature: float | None = None,
+    ) -> Dict[str, Any]:
+        """
+        Google Search Grounding + Structured JSON Output을 동시에 사용하는 모드.
+        최신 웹 맥락이 필요한 분석 결과를 JSON schema로 고정해서 받는다.
+        """
+        resolved_model_name = self._resolve_model_name(route=route, model_name=model_name)
+        logger.info(f"[GeminiClient] {resolved_model_name} 추론 시작 (Grounded Structured JSON 모드 Async)")
+        system_instruction, prompt = protect_prompt(
+            system_instruction=system_instruction,
+            prompt=prompt,
+            metadata={"route": route or "default", "model_name": resolved_model_name, "grounding": "google_search"},
+        )
+
+        config = types.GenerateContentConfig(
+            system_instruction=system_instruction,
+            temperature=0.2 if temperature is None else temperature,
+            response_mime_type="application/json",
+            response_schema=schema,
+            tools=[types.Tool(google_search=types.GoogleSearch())],
+        )
+
+        try:
+            response = await asyncio.to_thread(
+                self._generate_content_sync,
+                contents=prompt,
+                config=config,
+                model_name=resolved_model_name,
+            )
+            return json.loads(response.text)
+        except json.JSONDecodeError as je:
+            logger.error(f"[GeminiClient] Grounded JSON 응답 파싱 실패: {response.text}")
+            raise je
+        except Exception as e:
+            logger.error(f"[GeminiClient] Grounded Structured API 오류: {str(e)}")
+            raise e
+
     async def generate_vision_analysis_async(
         self,
         frame_bytes_list: list,

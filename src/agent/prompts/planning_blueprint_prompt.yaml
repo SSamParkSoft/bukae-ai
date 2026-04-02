@@ -29,6 +29,9 @@ prompt_template: >
   benchmark_breakdown:
   {benchmark_breakdown_dump}
 
+  deep_dive_analysis:
+  {deep_dive_dump}
+
   latest_generation_feedback:
   {latest_generation_feedback_dump}
 
@@ -37,6 +40,7 @@ prompt_template: >
 
   [목표]
   - evidence_pack은 "어떤 단서를 어디에 쓸지"가 보여야 한다.
+  - deep_dive_analysis의 applied_takeaways와 trend context가 있으면 beat 설계와 filming rule에 녹여.
   - storyboard_rewrite_plan은 beat_goal, visual_intent, spoken_intent, subtitle_intent를 반드시 포함한다.
   - filming_guide_blueprint은 camera_energy, subtitle_system, face_exposure, must_capture_shots, editing_rules를 포함한다.
   - script_blueprint은 hook_line_candidates, beat_script_outline, cta_variants를 포함한다.

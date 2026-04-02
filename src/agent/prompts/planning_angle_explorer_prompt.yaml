@@ -21,6 +21,9 @@ prompt_template: >
   selection_policy:
   {selection_policy_dump}
 
+  deep_dive_analysis:
+  {deep_dive_dump}
+
   latest_generation_feedback:
   {latest_generation_feedback_dump}
 
@@ -35,6 +38,7 @@ prompt_template: >
 
   [목표]
   - 후보는 최소 3개 이상, 서로 다른 구조로 제안해.
+  - deep_dive_analysis가 있으면 최신 트렌드와 영상 내부 근거를 함께 반영해.
   - 문제 제기형, 증거 선행형, CTA 선행형처럼 전략 차이가 느껴져야 해.
   - revision_focus나 latest_generation_feedback에 reviewer corrective action이 있으면 그 약점을 해소하는 후보를 최소 1개 포함해.
   - recommended는 아직 임시값으로 두되 가장 유력한 하나만 true로 표시해.

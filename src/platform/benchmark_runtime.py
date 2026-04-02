@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import os
 from typing import Any
 
@@ -9,6 +10,7 @@ from src.platform.benchmark_fixture_library import (
     build_fixture_benchmark_analysis,
     is_fixture_benchmark_request,
 )
+from src.platform.benchmark_deep_dive_engine import build_grounded_deep_dive_analysis
 from src.platform.evaluation_trace import build_benchmark_evaluation_trace
 from src.pipeline.analysis_execution import run_analysis_tasks
 from src.pipeline.analysis_quality import (
@@ -33,6 +35,10 @@ from src.utils.settings import settings
 
 
 def build_benchmark_analysis(context: dict[str, Any]) -> dict[str, Any]:
+    return asyncio.run(build_benchmark_analysis_async(context))
+
+
+async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, Any]:
     project_id = _string_value(context.get("projectId"), "project")
     benchmark_submission_id = _string_value(context.get("benchmarkSubmissionId"), project_id)
     source_url = _string_value(context.get("normalizedSourceUrl"), _string_value(context.get("sourceUrl"), ""))
@@ -174,6 +180,19 @@ def build_benchmark_analysis(context: dict[str, Any]) -> dict[str, Any]:
             "generation_validation_context": generation_validation_context,
             "skeleton_data": skeleton_data,
         }
+        deep_dive_analysis = await build_grounded_deep_dive_analysis(
+            benchmark_submission_id=benchmark_submission_id,
+            source_url=source_url,
+            platform_type=platform_type,
+            benchmark_profile=benchmark_profile,
+            benchmark_breakdown=benchmark_breakdown,
+            content_classification=content_classification,
+            analysis_evidence_summary=analysis_evidence_summary,
+            transcript_segments=list(audio_ocr_results.get("transcript_segments", []) or []),
+            text_events=list(audio_ocr_results.get("text_events", []) or []),
+            force_refresh=bool(context.get("forceDeepDiveRefresh")),
+        )
+        analysis_raw_payload["deep_dive_analysis"] = deep_dive_analysis
         analysis_response = build_benchmark_analysis_response(
             job_id=benchmark_submission_id,
             benchmark_profile=benchmark_profile,

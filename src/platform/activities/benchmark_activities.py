@@ -3,7 +3,7 @@ from time import perf_counter
 
 from temporalio import activity
 
-from src.platform.runtime_logic import build_benchmark_analysis
+from src.platform.benchmark_runtime import build_benchmark_analysis_async
 from src.utils.json_safety import make_json_safe
 
 
@@ -21,7 +21,7 @@ async def handle_benchmark_submission(context: dict[str, Any]) -> dict[str, Any]
     started_at = perf_counter()
     summary = _payload_summary(context)
     activity.logger.info("benchmark AI activity 시작", extra=summary)
-    result = build_benchmark_analysis(context)
+    result = await build_benchmark_analysis_async(context)
     result["benchmarkSubmissionId"] = context["benchmarkSubmissionId"]
     activity.logger.info(
         "benchmark AI activity 완료",

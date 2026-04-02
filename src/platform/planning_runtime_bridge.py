@@ -24,6 +24,7 @@ def build_planning_bridge_state(
     latest_brief = dict(context.get("latestBrief") or {})
     messages = list(context.get("messages") or [])
     analysis_raw_payload = dict(context.get("analysisRawPayload") or {})
+    deep_dive_analysis = dict(analysis_raw_payload.get("deep_dive_analysis") or {})
     latest_generation_feedback = dict(context.get("latestGenerationFeedback") or {})
     revision_focus = _build_revision_focus(
         messages=messages,
@@ -103,6 +104,7 @@ def build_planning_bridge_state(
         ),
         "benchmark_dna": benchmark_dna,
         "analysis_evidence_summary": dict(analysis_raw_payload.get("analysis_evidence_summary") or {}),
+        "deep_dive_analysis": deep_dive_analysis,
         "claim_safety_report": to_claim_safety_report(risk_report),
         "latest_generation_feedback": latest_generation_feedback,
         "revision_focus": revision_focus,
@@ -110,6 +112,7 @@ def build_planning_bridge_state(
             **dict(analysis_raw_payload.get("skeleton_data") or {}),
             "benchmark_profile": benchmark_profile,
             "benchmark_breakdown": dict(analysis_raw_payload.get("benchmark_breakdown") or {}),
+            "deep_dive_analysis": deep_dive_analysis,
         },
         "filled_slots": filled_slots,
         "required_slots": [] if force_ready else required_slots,

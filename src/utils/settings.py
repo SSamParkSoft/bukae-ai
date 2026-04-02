@@ -70,6 +70,10 @@ class Settings(BaseSettings):
     model_armor_enabled: bool = False
     planning_llm_enabled: bool = True
     generation_llm_enabled: bool = True
+    benchmark_deep_dive_llm_enabled: bool = True
+    benchmark_deep_dive_grounding_enabled: bool = True
+    benchmark_deep_dive_model_name: str = "gemini-2.5-pro"
+    benchmark_deep_dive_cache_enabled: bool = True
     planning_llm_angle_count: int = 4
     planning_llm_repair_max: int = 1
     generation_variant_max_count: int = 4

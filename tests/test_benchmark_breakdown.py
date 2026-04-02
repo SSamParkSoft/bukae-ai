@@ -36,6 +36,7 @@ class BenchmarkBreakdownTest(unittest.TestCase):
         self.assertEqual(len(breakdown["scene_evidence"]), 2)
         self.assertEqual(breakdown["scenes"][0]["scene_role"], "hook")
         self.assertEqual(breakdown["scenes"][0]["transition_type"], "hard_cut")
+        self.assertIn("다시 출마할까요", breakdown["scenes"][0]["visual_summary"])
         self.assertIn("다시 출마할까요", breakdown["scenes"][0]["narration_excerpt"])
         self.assertIn("성과를 보여드리겠습니다", breakdown["scenes"][1]["subtitle_summary"])
         self.assertIn("viral_elements", breakdown["overview"])

@@ -159,6 +159,7 @@ async def _run_reference_forensics(state: dict[str, Any]) -> list[dict[str, Any]
         benchmark_dna_dump=_json_dump(state.get("benchmark_dna", {})),
         reference_selection_dump=_json_dump(state.get("reference_selection", {})),
         analysis_evidence_dump=_json_dump(state.get("analysis_evidence_summary", {})),
+        deep_dive_dump=_json_dump(state.get("deep_dive_analysis", {})),
         product_facts_dump=_json_dump(state.get("product_facts", {})),
         current_brief_dump=_json_dump(state.get("creative_brief", {})),
     )
@@ -208,6 +209,7 @@ async def _run_selection_policy(
         product_facts_dump=_json_dump(state.get("product_facts", {})),
         creative_brief_dump=_json_dump(state.get("creative_brief", {})),
         reference_selection_dump=_json_dump(state.get("reference_selection", {})),
+        deep_dive_dump=_json_dump(state.get("deep_dive_analysis", {})),
         risk_report_dump=_json_dump(state.get("claim_safety_report", {})),
     )
     schema = {
@@ -270,6 +272,7 @@ async def _run_angle_explorer(
             benchmark_profile_dump=_json_dump(state.get("skeleton_data", {}).get("benchmark_profile", {})),
             reference_dimension_cards_dump=_json_dump(reference_dimension_cards),
             selection_policy_dump=_json_dump(selection_policy),
+            deep_dive_dump=_json_dump(state.get("deep_dive_analysis", {})),
             latest_generation_feedback_dump=_json_dump(state.get("latest_generation_feedback", {})),
             revision_focus_dump=_json_dump(state.get("revision_focus", {})),
             exploration_mode=f"{mode_key}:{mode_label}",
@@ -303,6 +306,7 @@ async def _run_angle_judge(
         reference_dimension_cards_dump=_json_dump(reference_dimension_cards),
         selection_policy_dump=_json_dump(selection_policy),
         benchmark_dna_dump=_json_dump(state.get("benchmark_dna", {})),
+        deep_dive_dump=_json_dump(state.get("deep_dive_analysis", {})),
         latest_generation_feedback_dump=_json_dump(state.get("latest_generation_feedback", {})),
         revision_focus_dump=_json_dump(state.get("revision_focus", {})),
     )
@@ -391,6 +395,7 @@ async def _run_blueprint_builder(
         selection_policy_dump=_json_dump(selection_policy),
         candidate_angles_dump=_json_dump(candidate_angles),
         benchmark_breakdown_dump=_json_dump((state.get("skeleton_data", {}) or {}).get("benchmark_breakdown", {})),
+        deep_dive_dump=_json_dump(state.get("deep_dive_analysis", {})),
         latest_generation_feedback_dump=_json_dump(state.get("latest_generation_feedback", {})),
         revision_focus_dump=_json_dump(state.get("revision_focus", {})),
     )
@@ -432,6 +437,7 @@ async def _run_quality_critic(
         "product_facts_dump": _json_dump(state.get("product_facts", {})),
         "benchmark_breakdown_dump": _json_dump((state.get("skeleton_data", {}) or {}).get("benchmark_breakdown", {})),
         "analysis_evidence_dump": _json_dump(state.get("analysis_evidence_summary", {})),
+        "deep_dive_dump": _json_dump(state.get("deep_dive_analysis", {})),
         "claim_safety_report_dump": _json_dump(state.get("claim_safety_report", {})),
         "latest_generation_feedback_dump": _json_dump(state.get("latest_generation_feedback", {})),
         "revision_focus_dump": _json_dump(state.get("revision_focus", {})),
@@ -546,6 +552,7 @@ async def _run_blueprint_repair(
         blueprint_dump=_json_dump(blueprint),
         critic_dump=_json_dump(critic),
         product_facts_dump=_json_dump(state.get("product_facts", {})),
+        deep_dive_dump=_json_dump(state.get("deep_dive_analysis", {})),
         latest_generation_feedback_dump=_json_dump(state.get("latest_generation_feedback", {})),
         revision_focus_dump=_json_dump(state.get("revision_focus", {})),
     )
@@ -619,6 +626,7 @@ async def _run_execution_polish(
         blueprint_dump=_json_dump(blueprint),
         critic_dump=_json_dump(critic),
         product_facts_dump=_json_dump(state.get("product_facts", {})),
+        deep_dive_dump=_json_dump(state.get("deep_dive_analysis", {})),
         latest_generation_feedback_dump=_json_dump(state.get("latest_generation_feedback", {})),
         revision_focus_dump=_json_dump(state.get("revision_focus", {})),
     )
@@ -801,6 +809,7 @@ async def _run_critic_arbitration(
         blueprint_dump=_json_dump(blueprint),
         critic_bundle_dump=_json_dump(critic_bundle),
         product_facts_dump=_json_dump(state.get("product_facts", {})),
+        deep_dive_dump=_json_dump(state.get("deep_dive_analysis", {})),
         latest_generation_feedback_dump=_json_dump(state.get("latest_generation_feedback", {})),
         revision_focus_dump=_json_dump(state.get("revision_focus", {})),
     )

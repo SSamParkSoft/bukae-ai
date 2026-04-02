@@ -27,6 +27,9 @@ prompt_template: >
   product_facts:
   {product_facts_dump}
 
+  deep_dive_analysis:
+  {deep_dive_dump}
+
   latest_generation_feedback:
   {latest_generation_feedback_dump}
 
@@ -34,6 +37,7 @@ prompt_template: >
   {revision_focus_dump}
 
   [목표]
+  - deep_dive_analysis가 있으면 intrinsic evidence와 grounded trend를 함께 참고해 보정해.
   - critic의 approval_blockers를 하나씩 해소하도록 revised_brief_review와 blueprint를 수정해.
   - selection fidelity가 낮으면 reference dimension이 어느 beat에 반영되는지 더 선명하게 만든다.
   - script readiness가 낮으면 hook, beat script, CTA를 더 직접적으로 구체화한다.

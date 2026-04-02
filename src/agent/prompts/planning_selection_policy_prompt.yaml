@@ -17,11 +17,15 @@ prompt_template: >
   reference_selection:
   {reference_selection_dump}
 
+  deep_dive_analysis:
+  {deep_dive_dump}
+
   claim_safety_report:
   {risk_report_dump}
 
   [목표]
   - transfer_principle 한 줄로 planning 원칙을 정리해.
+  - deep_dive_analysis의 grounded takeaway가 있으면 borrow_rules와 adapt_rules에 반영해.
   - borrow_rules, adapt_rules, avoid_rules를 분리해.
   - originality_rule은 카피 리스크를 막는 핵심 문장으로 적어.
   - priority_dimensions에는 가장 중요한 차원을 먼저 넣어.

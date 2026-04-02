@@ -346,6 +346,37 @@ def build_fixture_benchmark_analysis(context: dict[str, Any]) -> dict[str, Any]:
             "fixture_label": fixture.get("label", fixture_id),
             "mode": "benchmark_fixture",
         },
+        "deep_dive_analysis": {
+            "schema_version": "2026.04.deep-dive.v1",
+            "status": "DISABLED",
+            "disabled_reason": "fixture_benchmark",
+            "intrinsic_analysis": {
+                "analysis_summary_long": "",
+                "hook_breakdown": "",
+                "plot_breakdown": "",
+                "editing_breakdown": "",
+                "audience_and_viral_breakdown": "",
+                "scene_narratives": [],
+            },
+            "trend_overlay": {
+                "trend_summary": "",
+                "format_context": "",
+                "hook_trend_context": "",
+                "editing_trend_context": "",
+                "cta_trend_context": "",
+                "audience_trend_context": "",
+            },
+            "grounding": {
+                "queries": [],
+                "sources": [],
+                "grounded_claims": [],
+            },
+            "final_deep_dive": {
+                "analysis_summary_long": "",
+                "benchmark_deep_dive_long": "",
+                "applied_takeaways": [],
+            },
+        },
     }
     analysis_response = build_benchmark_analysis_response(
         job_id=benchmark_submission_id,

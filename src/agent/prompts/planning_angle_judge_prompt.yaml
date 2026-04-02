@@ -24,6 +24,9 @@ prompt_template: >
   benchmark_dna:
   {benchmark_dna_dump}
 
+  deep_dive_analysis:
+  {deep_dive_dump}
+
   latest_generation_feedback:
   {latest_generation_feedback_dump}
 
@@ -32,6 +35,7 @@ prompt_template: >
 
   [목표]
   - winning_angle은 하나만 고른다.
+  - deep_dive_analysis의 grounded trend를 참고하되 영상 내부 근거보다 앞세우지 마.
   - angle_scorecard에는 모든 후보를 넣고 0~1 점수로 비교한다.
   - brief_review는 generation이 바로 쓸 수 있을 정도로 구체적으로 작성한다.
   - latest_generation_feedback나 revision_focus에 있는 corrective action은 brief_review의 risk_checks와 proposed_summary에 반영해.

@@ -21,6 +21,10 @@ def _summarize_text(value: str, limit: int = 120) -> str:
     return f"{text[: limit - 1].rstrip()}…"
 
 
+def _join_snippets(parts: list[str], limit: int = 120) -> str:
+    return _summarize_text(" ".join(part for part in parts if part), limit)
+
+
 def _derive_scene_role(index: int, total_scenes: int) -> str:
     if total_scenes <= 0:
         return "scene"
@@ -95,12 +99,58 @@ def _infer_camera_language(role: str, has_subtitles: bool, has_transcript: bool)
     return "비주얼 중심의 전개 컷으로 보입니다."
 
 
-def _infer_why_it_works(role: str, subtitles: list[str], transcript: str, duration_sec: float) -> str:
+def _build_scene_visual_summary(role: str, subtitles: list[str], transcript: str, duration_sec: float) -> str:
+    primary_text = subtitles[0] if subtitles else ""
+    transcript_hint = _summarize_text(transcript, 48)
+
     if role == "hook":
+        if primary_text:
+            return f"첫 장면에서 '{primary_text}' 자막으로 주제를 바로 박는 도입 훅 장면"
+        if transcript_hint:
+            return f"첫 장면에서 '{transcript_hint}' 대사로 시선을 잡는 도입 훅 장면"
+        return "도입 훅 장면"
+
+    if role == "problem_setup":
+        if transcript_hint:
+            return f"'{transcript_hint}' 흐름으로 문제나 상황 맥락을 설명하는 장면"
+        if primary_text:
+            return f"'{primary_text}' 자막으로 문제/상황을 정리하는 장면"
+        return "문제/상황 제시 장면"
+
+    if role == "proof_or_demo":
+        if primary_text:
+            return f"'{primary_text}' 포인트를 화면 근거와 함께 보여주는 데모/증명 장면"
+        if transcript_hint:
+            return f"'{transcript_hint}' 메시지를 실제 화면 근거로 받쳐주는 데모 장면"
+        return "기능/근거/데모 장면"
+
+    if role == "cta":
+        if primary_text:
+            return f"'{primary_text}' 메시지로 마무리와 행동 유도를 고정하는 장면"
+        if transcript_hint:
+            return f"'{transcript_hint}' 흐름으로 마무리와 행동 유도를 붙이는 장면"
+        return "마무리/CTA 장면"
+
+    if transcript_hint:
+        return f"'{transcript_hint}' 메시지로 전개를 이어가는 {duration_sec:.1f}초 연결 장면"
+    if primary_text:
+        return f"'{primary_text}' 자막을 중심으로 전개를 이어가는 장면"
+    return "전개 장면"
+
+
+def _infer_why_it_works(role: str, subtitles: list[str], transcript: str, duration_sec: float) -> str:
+    has_dual_signal = bool(subtitles) and bool(transcript)
+    if role == "hook":
+        if has_dual_signal:
+            return "첫 장면에서 자막과 대사가 같은 메시지를 동시에 밀어 넣어 이탈을 막는 역할을 합니다."
         return "첫 장면에서 질문이나 강한 정보 포인트를 던져 이탈을 막는 역할을 합니다."
     if role == "problem_setup":
+        if subtitles:
+            return "문제 상황을 자막으로 먼저 고정해 공감 포인트를 빠르게 잡아주는 역할을 합니다."
         return "시청자가 공감할 문제를 먼저 인식하게 만들어 뒤의 해결 장면 설득력을 높입니다."
     if role == "proof_or_demo":
+        if transcript:
+            return "설명과 화면 근거가 함께 붙어 '말만 하는 영상'으로 보이지 않게 막아줍니다."
         return "제품/주장의 근거를 보여줘 '말만 하는 영상'이 되지 않게 막아줍니다."
     if role == "cta":
         return "마지막 행동 유도를 붙여 메시지를 소비에서 행동으로 연결합니다."
@@ -177,14 +227,31 @@ def _build_scene_evidence(
 def _scene_point_for_role(role: str, duration_sec: float, transcript: str, subtitles: list[str]) -> str:
     subtitle_flag = "자막" if subtitles else "무자막/약자막"
     narration_flag = "내레이션 동반" if transcript else "비주얼 중심"
+    primary_text = subtitles[0] if subtitles else ""
+    transcript_hint = _summarize_text(transcript, 56)
     if role == "hook":
+        detail = primary_text or transcript_hint
+        if detail:
+            return f"첫 인상 구간입니다. '{detail}' 메시지를 전면에 두고 {subtitle_flag}와 {narration_flag}로 시선을 멈추게 만드는 장면입니다."
         return f"첫 인상 구간입니다. {subtitle_flag}와 {narration_flag}로 시선을 멈추게 만드는 장면으로 해석됩니다."
     if role == "problem_setup":
+        detail = primary_text or transcript_hint
+        if detail:
+            return f"문제 상황을 인지시키는 구간입니다. '{detail}' 포인트를 반복하면서 {narration_flag}로 공감 포인트를 쌓는 장면입니다."
         return f"문제 상황을 인지시키는 구간입니다. {narration_flag}로 공감 포인트를 쌓는 장면입니다."
     if role == "proof_or_demo":
+        detail = primary_text or transcript_hint
+        if detail:
+            return f"핵심 기능이나 근거를 보여주는 구간입니다. '{detail}'를 화면에서 확인시키는 컷 길이 {duration_sec:.1f}초의 데모/증명 장면입니다."
         return f"핵심 기능이나 근거를 보여주는 구간입니다. 컷 길이 {duration_sec:.1f}초 기준으로 데모/증명 장면으로 읽힙니다."
     if role == "cta":
+        detail = primary_text or transcript_hint
+        if detail:
+            return f"마무리 구간입니다. '{detail}' 메시지로 전달 내용을 정리하고 행동 유도를 붙이는 장면입니다."
         return f"마무리 구간입니다. 전달한 메시지를 정리하고 행동 유도를 붙이는 장면으로 해석됩니다."
+    detail = primary_text or transcript_hint
+    if detail:
+        return f"전개를 이어가는 중간 장면입니다. '{detail}'를 중심으로 컷 길이 {duration_sec:.1f}초의 리듬을 이어갑니다."
     return f"전개를 이어가는 중간 장면입니다. 컷 길이 {duration_sec:.1f}초로 리듬을 이어갑니다."
 
 
@@ -231,17 +298,7 @@ def build_benchmark_breakdown(
                 "duration_sec": round(duration_sec, 3),
                 "time_range": f"{start_sec:05.2f}s - {end_sec:05.2f}s",
                 "scene_role": role,
-                "visual_summary": (
-                    "도입 훅 장면"
-                    if role == "hook"
-                    else "문제/상황 제시 장면"
-                    if role == "problem_setup"
-                    else "기능/근거/데모 장면"
-                    if role == "proof_or_demo"
-                    else "마무리/CTA 장면"
-                    if role == "cta"
-                    else "전개 장면"
-                ),
+                "visual_summary": _build_scene_visual_summary(role, subtitles, transcript, duration_sec),
                 "camera_language": _infer_camera_language(role, bool(subtitles), bool(transcript)),
                 "transition_type": transition_type,
                 "transition_confidence": transition_confidence,
@@ -283,4 +340,3 @@ def build_benchmark_breakdown(
         "scene_evidence": scene_evidence,
         "scenes": scenes_payload,
     }
-
