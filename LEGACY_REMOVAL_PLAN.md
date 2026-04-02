@@ -156,7 +156,7 @@ legacy workflow handoff 제거
 2. `src/worker/main.py`, `src/worker/analysis_worker.py`, `src/agent/workflow.py`가 제거된다.
 3. `scripts/run_source_worker.sh`, `scripts/run_analysis_worker.sh`가 제거된다.
 4. legacy handoff와 옛 파일명 참조가 제거된다.
-5. 전체 Python 테스트가 새 기준선 `Ran 232 tests in 0.103s / OK (skipped=2)`로 통과한다.
+5. 전체 Python 테스트가 새 기준선 `Ran 234 tests in 0.086s / OK (skipped=3)`로 통과한다.
 6. README / onboarding / QA 문서가 Temporal-only 운영 경계로 정리된다.
 
 ## 9. 검증 체크리스트

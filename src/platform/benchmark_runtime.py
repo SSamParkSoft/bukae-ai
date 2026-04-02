@@ -28,6 +28,7 @@ from src.pipeline.analysis_quality import (
 from src.pipeline.downloader import download_video
 from src.pipeline.sourcing_task import build_local_source_video_path
 from src.utils.artifact_validation import build_generation_validation_context
+from src.utils.json_safety import make_json_safe
 from src.utils.settings import settings
 
 
@@ -41,7 +42,7 @@ def build_benchmark_analysis(context: dict[str, Any]) -> dict[str, Any]:
     if is_fixture_benchmark_request(context):
         result = build_fixture_benchmark_analysis(context)
         result["evaluationTrace"] = build_benchmark_evaluation_trace(context=context, result=result)
-        return result
+        return make_json_safe(result)
 
     platform_type = _string_value(context.get("platformType"), "OTHER")
     requested_points = list(context.get("requestedReferencePoints") or [])
@@ -201,7 +202,7 @@ def build_benchmark_analysis(context: dict[str, Any]) -> dict[str, Any]:
             "analysisRawPayload": dict(analysis_response.get("analysis_raw_payload") or {}),
         }
         result["evaluationTrace"] = build_benchmark_evaluation_trace(context=context, result=result)
-        return result
+        return make_json_safe(result)
     finally:
         if local_video_path and os.path.exists(local_video_path):
             try:

@@ -25,7 +25,7 @@
 ### 현재 제약
 
 - `TEMPORAL_ENABLED=false` 기본값이 존재한다.
-- `NoopTemporalWorkflowGateway` fallback이 있으므로, 현재 코드가 항상 full async orchestration으로만 돈다고 가정하면 안 된다.
+- `api-server`에서 Temporal 비활성화 상태의 project workflow 호출은 fail-fast 설정 오류로 처리되므로, 운영 기준에서는 Temporal runtime이 항상 준비돼 있어야 한다.
 
 ## 4. 식별자와 큐
 

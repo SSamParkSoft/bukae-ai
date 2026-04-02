@@ -2,10 +2,10 @@
 
 ## 1. 기준
 
-- 기준일: `2026-04-01`
+- 기준일: `2026-04-02`
 - 현재 자동 검사 결과:
   - `./venv/bin/python -m unittest discover -s tests`
-  - 결과: `Ran 232 tests in 0.103s / OK (skipped=2)`
+  - 결과: `Ran 234 tests in 0.086s / OK (skipped=3)`
 
 현재 테스트는 active `project` / Temporal 경로 중심으로 다시 정리된 상태다. 레거시 workflow와 RabbitMQ worker 테스트를 제거하면서 기준선은 줄었지만, 현재 운영 경로와의 정합성은 더 좋아졌다.
 
@@ -49,7 +49,17 @@
 
 이건 테스트 실패는 아니지만, 실제 실패 신호를 묻히게 만든다.
 
-## 2.4 정적 분석 게이트가 없다
+## 2.4 운영 스크립트와 activity payload 경계에 회귀 위험이 있다
+
+최근 GPU 서버 기준으로 아래 두 종류의 운영성 이슈가 확인됐다.
+
+1. Temporal server PID 파일이 유실되면 helper script가 실제 실행 중인 server를 감지하지 못하고 `address already in use`를 낸다.
+2. Temporal worker가 중복 실행되면 stale 코드가 workflow task를 잡아 예전 필드 스키마와 충돌할 수 있다.
+3. benchmark activity 응답 안에 `numpy.float32` 같은 값이 섞이면 Temporal payload 직렬화가 실패한다.
+
+즉, 현재 QA는 business logic뿐 아니라 runtime control script와 JSON-safe payload 경계도 같이 봐야 한다.
+
+## 2.5 정적 분석 게이트가 없다
 
 현재 저장소에는 아래 품질 게이트가 보이지 않는다.
 
@@ -213,9 +223,10 @@
 
 1. `workflow.py` interview state machine 추가 분리
 2. `GeminiClient` 테스트 강화
-3. downloader/Ray mock fixture 공통화
-4. 로그 노이즈 제거
-5. lint/type/coverage 게이트 추가
+3. runtime control script 회귀 체크 추가
+4. downloader/Ray mock fixture 공통화
+5. 로그 노이즈 제거
+6. lint/type/coverage 게이트 추가
 
 ## 5. 완료 판단 기준
 

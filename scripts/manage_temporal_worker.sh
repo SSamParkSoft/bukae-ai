@@ -32,6 +32,36 @@ pid_is_running() {
   [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null
 }
 
+worker_process_pids() {
+  pgrep -f "python -m src.platform.temporal_worker" || true
+}
+
+process_command() {
+  local pid="${1:-}"
+  [[ -n "$pid" ]] || return 1
+  ps -p "$pid" -o command= 2>/dev/null
+}
+
+recover_worker_pidfile() {
+  mapfile -t pids < <(worker_process_pids)
+
+  if [[ "${#pids[@]}" -eq 1 ]] && pid_is_running "${pids[0]}"; then
+    echo "${pids[0]}" >"$PID_FILE"
+    log_warn "pid file was missing or stale; recovered running worker PID ${pids[0]}"
+    return 0
+  fi
+
+  if [[ "${#pids[@]}" -gt 1 ]]; then
+    log_error "multiple Temporal worker processes detected: ${pids[*]}"
+    for pid in "${pids[@]}"; do
+      log_error "pid=$pid command=$(process_command "$pid")"
+    done
+    return 1
+  fi
+
+  return 1
+}
+
 current_pid() {
   [[ -f "$PID_FILE" ]] || return 1
   cat "$PID_FILE"
@@ -39,6 +69,11 @@ current_pid() {
 
 start_worker() {
   if [[ -f "$PID_FILE" ]] && pid_is_running "$(current_pid)"; then
+    log_info "already running (PID $(current_pid))"
+    return 0
+  fi
+
+  if recover_worker_pidfile; then
     log_info "already running (PID $(current_pid))"
     return 0
   fi
@@ -69,16 +104,28 @@ start_worker() {
 }
 
 stop_worker() {
-  if [[ ! -f "$PID_FILE" ]]; then
-    log_warn "pid file not found ($PID_FILE)"
+  mapfile -t pids < <(worker_process_pids)
+
+  if [[ -f "$PID_FILE" ]] && [[ "${#pids[@]}" -eq 0 ]]; then
+    log_warn "pid file exists but Temporal worker is not running (PID $(cat "$PID_FILE"))"
+    rm -f "$PID_FILE"
     return 0
   fi
 
-  local pid
-  pid="$(cat "$PID_FILE")"
-  if pid_is_running "$pid"; then
-    log_info "stopping process (PID $pid)"
-    kill "$pid" 2>/dev/null || true
+  if [[ "${#pids[@]}" -eq 0 ]]; then
+    log_warn "Temporal worker is not running"
+    rm -f "$PID_FILE"
+    return 0
+  fi
+
+  for pid in "${pids[@]}"; do
+    if pid_is_running "$pid"; then
+      log_info "stopping process (PID $pid)"
+      kill "$pid" 2>/dev/null || true
+    fi
+  done
+
+  for pid in "${pids[@]}"; do
     for _ in {1..10}; do
       pid_is_running "$pid" || break
       sleep 0.5
@@ -88,8 +135,10 @@ stop_worker() {
       kill -9 "$pid" 2>/dev/null || true
     fi
     log_info "stopped (PID $pid)"
-  else
-    log_warn "pid file exists but process is gone (PID $pid)"
+  done
+
+  if [[ "${#pids[@]}" -gt 1 ]]; then
+    log_warn "duplicate worker processes were found and stopped together"
   fi
 
   rm -f "$PID_FILE"
@@ -102,6 +151,17 @@ restart_worker() {
 
 status_worker() {
   if [[ -f "$PID_FILE" ]] && pid_is_running "$(current_pid)"; then
+    log_info "running (PID $(current_pid))"
+    log_info "log_file=$LOG_FILE pid_file=$PID_FILE run_script=$RUN_SCRIPT"
+    ps -p "$(current_pid)" -o pid=,stat=,etime=,command= || true
+    mapfile -t pids < <(worker_process_pids)
+    if [[ "${#pids[@]}" -gt 1 ]]; then
+      log_warn "duplicate Temporal worker processes detected: ${pids[*]}"
+    fi
+    return 0
+  fi
+
+  if recover_worker_pidfile; then
     log_info "running (PID $(current_pid))"
     log_info "log_file=$LOG_FILE pid_file=$PID_FILE run_script=$RUN_SCRIPT"
     ps -p "$(current_pid)" -o pid=,stat=,etime=,command= || true

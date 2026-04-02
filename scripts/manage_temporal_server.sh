@@ -33,6 +33,51 @@ pid_is_running() {
   [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null
 }
 
+frontend_port_pids() {
+  ss -ltnp 2>/dev/null \
+    | grep -F ":7233" \
+    | grep -o 'pid=[0-9]\+' \
+    | cut -d= -f2 \
+    | sort -u
+}
+
+temporal_process_pids() {
+  pgrep -f "$TEMPORAL_BIN server start-dev" || true
+}
+
+process_command() {
+  local pid="${1:-}"
+  [[ -n "$pid" ]] || return 1
+  ps -p "$pid" -o command= 2>/dev/null
+}
+
+collect_known_temporal_pids() {
+  {
+    temporal_process_pids
+    frontend_port_pids
+  } | awk 'NF {print $1}' | sort -u
+}
+
+recover_temporal_pidfile() {
+  mapfile -t pids < <(collect_known_temporal_pids)
+
+  if [[ "${#pids[@]}" -eq 1 ]] && pid_is_running "${pids[0]}"; then
+    echo "${pids[0]}" >"$PID_FILE"
+    log_warn "pid file was missing or stale; recovered running Temporal server PID ${pids[0]}"
+    return 0
+  fi
+
+  if [[ "${#pids[@]}" -gt 1 ]]; then
+    log_error "multiple Temporal-related processes detected: ${pids[*]}"
+    for pid in "${pids[@]}"; do
+      log_error "pid=$pid command=$(process_command "$pid")"
+    done
+    return 1
+  fi
+
+  return 1
+}
+
 current_pid() {
   [[ -f "$PID_FILE" ]] || return 1
   cat "$PID_FILE"
@@ -40,6 +85,11 @@ current_pid() {
 
 start_temporal() {
   if [[ -f "$PID_FILE" ]] && pid_is_running "$(current_pid)"; then
+    log_info "already running (PID $(current_pid))"
+    return 0
+  fi
+
+  if recover_temporal_pidfile; then
     log_info "already running (PID $(current_pid))"
     return 0
   fi
@@ -67,16 +117,28 @@ start_temporal() {
 }
 
 stop_temporal() {
-  if [[ ! -f "$PID_FILE" ]]; then
-    log_warn "pid file not found ($PID_FILE)"
+  mapfile -t pids < <(collect_known_temporal_pids)
+
+  if [[ -f "$PID_FILE" ]] && [[ "${#pids[@]}" -eq 0 ]]; then
+    log_warn "pid file exists but Temporal server is not running (PID $(cat "$PID_FILE"))"
+    rm -f "$PID_FILE"
     return 0
   fi
 
-  local pid
-  pid="$(cat "$PID_FILE")"
-  if pid_is_running "$pid"; then
-    log_info "stopping process (PID $pid)"
-    kill "$pid" 2>/dev/null || true
+  if [[ "${#pids[@]}" -eq 0 ]]; then
+    log_warn "Temporal server is not running"
+    rm -f "$PID_FILE"
+    return 0
+  fi
+
+  for pid in "${pids[@]}"; do
+    if pid_is_running "$pid"; then
+      log_info "stopping process (PID $pid)"
+      kill "$pid" 2>/dev/null || true
+    fi
+  done
+
+  for pid in "${pids[@]}"; do
     for _ in {1..10}; do
       pid_is_running "$pid" || break
       sleep 0.5
@@ -86,9 +148,7 @@ stop_temporal() {
       kill -9 "$pid" 2>/dev/null || true
     fi
     log_info "stopped (PID $pid)"
-  else
-    log_warn "pid file exists but process is gone (PID $pid)"
-  fi
+  done
 
   rm -f "$PID_FILE"
 }
@@ -100,6 +160,13 @@ restart_temporal() {
 
 status_temporal() {
   if [[ -f "$PID_FILE" ]] && pid_is_running "$(current_pid)"; then
+    log_info "running (PID $(current_pid))"
+    log_info "log_file=$LOG_FILE pid_file=$PID_FILE db_file=$DB_FILE"
+    ps -p "$(current_pid)" -o pid=,stat=,etime=,command= || true
+    return 0
+  fi
+
+  if recover_temporal_pidfile; then
     log_info "running (PID $(current_pid))"
     log_info "log_file=$LOG_FILE pid_file=$PID_FILE db_file=$DB_FILE"
     ps -p "$(current_pid)" -o pid=,stat=,etime=,command= || true

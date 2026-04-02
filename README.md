@@ -122,7 +122,7 @@ Python 테스트:
 
 - 현재 로컬 회귀 기준선:
   - `./venv/bin/python -m unittest discover -s tests`
-  - 결과: `Ran 232 tests in 0.103s / OK (skipped=2)`
+  - 결과: `Ran 234 tests in 0.086s / OK (skipped=3)`
 - GPU가 없는 로컬 환경에서는 `core-regression`, `planning-smoke` fixture set과 `fixture://product-hook-proof-fastcut`, `fixture://testimonial-demo-cta`, `fixture://talking-head-problem-solution`를 사용한다.
 - `agent-test`는 나중에 붙일 QA surface다. 현재 기능 완료 기준은 API / projection / automated test / fixture QA다.
 - 실제 benchmark 다운로드가 필요하면 [INSTAGRAM_COOKIES_GUIDE.md](/Users/sehyeon/bukae/bukae-ai/INSTAGRAM_COOKIES_GUIDE.md)와 시스템 바이너리 의존성(`ffmpeg`, `yt-dlp`, `gallery-dl`)을 먼저 확인한다.
@@ -136,6 +136,8 @@ Python 테스트:
 - `api-server`의 `studio` RabbitMQ는 `bukae-backend/worker` 전용 경로이며 `bukae-ai`의 source/analysis worker와는 연결되지 않는다.
 - `src/worker/main.py`, `src/worker/analysis_worker.py`, `scripts/run_source_worker.sh`, `scripts/run_analysis_worker.sh`, `src.agent.workflow` 계열은 1차 제거를 완료했다.
 - `src/pipeline/benchmark_breakdown.py`는 `build_benchmark_breakdown()` helper만 남긴 benchmark support 모듈이다.
+- Temporal helper script는 PID 파일 유실 시 실제 실행 중인 server/worker를 복구 감지하고, duplicate worker를 경고/정리할 수 있게 보강됐다.
+- benchmark activity 응답은 `numpy.float32` 같은 값을 JSON-safe 타입으로 정규화한 뒤 Temporal payload로 반환한다.
 - 관련 정리 순서는 [LEGACY_REMOVAL_PLAN.md](/Users/sehyeon/bukae/bukae-ai/LEGACY_REMOVAL_PLAN.md)를 기준으로 진행한다.
 
 ## 최근 완료 기록

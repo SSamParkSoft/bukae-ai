@@ -138,8 +138,9 @@ cd /home/bukae/bukae-ai
 
 ### `address already in use`
 
-- Another Temporal server is already bound to `7233`.
-- Stop the old server before starting a new one.
+- Another process is already bound to `7233`.
+- The helper script now tries to recover a missing PID file from the real running Temporal process before starting a new one.
+- If the bound process is not the Temporal dev server, the script will fail and print the conflicting PID so you can inspect it.
 
 ### `ModuleNotFoundError`
 
@@ -155,8 +156,14 @@ cd /home/bukae/bukae-ai
 
 ### PID file exists but process is gone
 
-- The helper script will report that the process is missing.
-- Run `restart` to refresh the PID file and relaunch cleanly.
+- The helper script will remove the stale PID file automatically during `stop`/`status`.
+- Run `start` or `restart` after that to relaunch cleanly.
+
+### Duplicate worker processes
+
+- The worker helper now detects duplicate `python -m src.platform.temporal_worker` processes.
+- `status` warns when duplicates are present.
+- `stop` terminates all matching worker processes so you can relaunch a single clean worker.
 
 ## Notes
 

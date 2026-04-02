@@ -4,6 +4,7 @@ from time import perf_counter
 from temporalio import activity
 
 from src.platform.runtime_logic import build_benchmark_analysis
+from src.utils.json_safety import make_json_safe
 
 
 def _payload_summary(payload: dict[str, Any]) -> dict[str, Any]:
@@ -30,7 +31,7 @@ async def handle_benchmark_submission(context: dict[str, Any]) -> dict[str, Any]
             "result_keys": sorted(result.keys()),
         },
     )
-    return result
+    return make_json_safe(result)
 
 
 @activity.defn
