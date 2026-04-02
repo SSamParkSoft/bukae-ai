@@ -3,9 +3,8 @@ from __future__ import annotations
 import hashlib
 import json
 import mimetypes
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
-
 
 ARTIFACT_MANIFEST_VERSION = "2026.03.v1"
 DEFAULT_ARTIFACT_VERSION = "v1"
@@ -73,8 +72,34 @@ def build_generation_artifact_manifest(
         "manifest_version": ARTIFACT_MANIFEST_VERSION,
         "artifact_group": "generation",
         "job_id": job_id,
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(UTC).isoformat(),
+        "evaluation_trace": dict(guide_content.get("evaluation_trace") or {}),
+        "storage_contract": {
+            "artifact_group": "generation",
+            "evaluation_trace_root_path": "evaluation_trace",
+            "evaluation_trace_source_path": "guide_content.evaluation_trace",
+            "guide_artifact_name": "guide",
+            "script_artifact_name": "script",
+            "trace_version": str((guide_content.get("evaluation_trace") or {}).get("traceVersion") or "").strip(),
+        },
         "artifacts": artifacts,
+        "artifact_policy": {
+            "publication_mode": "dual_upload_with_manifest",
+            "preview_policy": (
+                "manifest에는 미리보기와 메타데이터만 남기고 "
+                "원본 payload는 guide/script artifact에 유지한다"
+            ),
+            "retention_class": "project_generation_artifacts",
+            "content_separation": {
+                "guide": "full_payload",
+                "script": "full_payload",
+                "manifest": "metadata_and_preview_only",
+            },
+        },
+        "preview_payloads": {
+            "guide": _build_guide_preview(guide_content),
+            "script": _build_script_preview(script_markdown),
+        },
         "summary": {
             "artifact_count": len(artifacts),
             "artifact_versions": sorted({entry["artifact_version"] for entry in artifacts}),
@@ -99,3 +124,23 @@ def _build_content_preview(content: str, *, preview_limit: int = 400) -> str:
     if preview_limit <= 0:
         return ""
     return normalized[:preview_limit]
+
+
+def _build_guide_preview(guide_content: dict[str, Any]) -> dict[str, Any]:
+    scenes = list(guide_content.get("scenes") or [])
+    return {
+        "scene_count": len(scenes),
+        "first_scene_subject": str((scenes[0] if scenes else {}).get("subject") or "").strip(),
+        "last_scene_subject": str((scenes[-1] if scenes else {}).get("subject") or "").strip(),
+        "core_message": str((guide_content.get("differentiation") or {}).get("core_message") or "").strip(),
+        "cta": str((guide_content.get("differentiation") or {}).get("cta") or "").strip(),
+    }
+
+
+def _build_script_preview(script_markdown: str) -> dict[str, Any]:
+    lines = [line.strip() for line in str(script_markdown).splitlines() if line.strip()]
+    body_lines = [line for line in lines if not line.startswith("| :---")]
+    return {
+        "line_count": len(body_lines),
+        "headline": body_lines[0][:120] if body_lines else "",
+    }

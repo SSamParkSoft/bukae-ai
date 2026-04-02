@@ -12,11 +12,6 @@ class Settings(BaseSettings):
     amqp_url: str = "amqp://guest:guest@localhost:5672//"
     rabbitmq_exchange_name: str = "studio.exchange"
     rabbitmq_dlx_exchange_name: str = "studio.dlx"
-    rabbitmq_agent_source_queue: str = "agent.source.queue"
-    rabbitmq_agent_analysis_queue: str = "agent.analysis.queue"
-    rabbitmq_agent_analysis_routing_key: str = "agent.analysis.create"
-    rabbitmq_agent_analysis_experiment_queue: str = "agent.analysis.experiment.queue"
-    rabbitmq_agent_analysis_experiment_routing_key: str = "agent.analysis.experiment.start"
     rabbitmq_agent_status_queue: str = "agent.status.queue"
     rabbitmq_agent_status_routing_key: str = "agent.status.update"
     rabbitmq_agent_control_queue: str = "agent.control.queue"
@@ -30,6 +25,7 @@ class Settings(BaseSettings):
 
     # System
     log_level: str = "INFO"
+    status_logger_enabled: bool = True
     temp_dir: str = "temp"
     prompt_bundle_version: str = "2026.03.enterprise.v1"
     model_route_version: str = "2026.03.enterprise.v1"
@@ -38,8 +34,12 @@ class Settings(BaseSettings):
     temporal_namespace: str = "default"
     temporal_project_task_queue: str = "project-lifecycle"
     temporal_project_persistence_task_queue: str = "project-persistence"
-    temporal_activity_start_to_close_seconds: int = 30
+    temporal_activity_start_to_close_seconds: int = 600
     temporal_persistence_activity_start_to_close_seconds: int = 15
+    temporal_activity_retry_max_attempts: int = 3
+    temporal_persistence_retry_max_attempts: int = 5
+    temporal_activity_retry_initial_interval_seconds: int = 2
+    temporal_persistence_retry_initial_interval_seconds: int = 1
     workflow_lock_ttl_seconds: int = 900
     control_heartbeat_interval_seconds: int = 15
     control_lease_ttl_seconds: int = 60

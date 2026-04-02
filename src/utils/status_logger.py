@@ -80,6 +80,9 @@ class AgentStatusLogger:
         
     def _get_channel(self):
         """싱글톤 형태의 내부 채널 반환 (없으면 연결 시도)"""
+        if not settings.status_logger_enabled:
+            logger.debug("status logger disabled; RabbitMQ 채널 연결을 건너뜁니다.")
+            return None
         if self._connection and self._connection.is_open and self._channel and self._channel.is_open:
             return self._channel
             
@@ -126,7 +129,7 @@ class AgentStatusLogger:
             )
             return self._channel
         except Exception as e:
-            logger.error(f"RabbitMQ Status 연결 실패: {e}")
+            logger.debug(f"RabbitMQ Status 연결 실패: {e}")
             return None
 
     def _publish_payload(self, channel, payload: dict):
@@ -166,7 +169,7 @@ class AgentStatusLogger:
         is_terminal_stage = stage in TERMINAL_STAGES
         channel = self._get_channel()
         if not channel:
-            logger.warning("RabbitMQ 채널이 없어 SSE 로그를 발송하지 못했습니다.")
+            logger.debug("RabbitMQ 채널이 없어 SSE 로그를 발송하지 못했습니다.")
             if is_terminal_stage:
                 raise RuntimeError(f"RabbitMQ channel unavailable while publishing terminal stage: {stage}")
             return

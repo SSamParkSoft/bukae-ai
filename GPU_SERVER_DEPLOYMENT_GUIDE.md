@@ -47,7 +47,8 @@
 - 학교 서버 방화벽이나 보안정책 때문에 `7233`을 외부에 직접 열 수 없으면, `GPU server -> EC2` 방향의 reverse SSH tunnel을 사용한다.
 - 이 경우 GPU 서버의 Temporal은 계속 `127.0.0.1:7233`에서만 듣고, EC2의 `api-server`는 호스트에 열린 터널 엔드포인트를 바라본다.
 - EC2 Docker 컨테이너는 `--network host`로 띄우는 것이 가장 단순하다.
-- 즉, `APP_TEMPORAL_TARGET=127.0.0.1:7233` 같은 형태로 연결하면 된다.
+- 즉, reverse tunnel의 종착점이 EC2 호스트의 `127.0.0.1:7233`이라면 `APP_TEMPORAL_TARGET=127.0.0.1:7233` 같은 형태가 맞다.
+- 반대로 reverse tunnel이 없고 GPU 서버 private IP로 직접 붙는 구조라면 `APP_TEMPORAL_TARGET`은 GPU 서버의 reachable address여야 한다.
 - 배포 스크립트에는 `--network host`가 들어가 있어야 한다.
 
 예시:
@@ -129,6 +130,8 @@ TEMPORAL_TARGET_HOST=127.0.0.1:7233
 TEMPORAL_NAMESPACE=default
 TEMPORAL_PROJECT_TASK_QUEUE=project-lifecycle
 TEMPORAL_PROJECT_PERSISTENCE_TASK_QUEUE=project-persistence
+TEMPORAL_ACTIVITY_START_TO_CLOSE_SECONDS=600
+TEMPORAL_PERSISTENCE_ACTIVITY_START_TO_CLOSE_SECONDS=15
 
 GEMINI_API_KEY=your_key
 GEMINI_MODEL_NAME=gemini-3.1-flash-lite-preview
@@ -182,6 +185,15 @@ AI_EXPERIMENT_GPU_IDS=
 3. `tail_temporal_stack.sh`로 두 로그를 동시에 확인
 4. 필요 시 실제 benchmark 제출
 5. Temporal UI + worker 로그 확인
+
+정상 startup 로그 예시:
+
+```text
+Temporal worker bootstrap 시작: enabled=True log_level=INFO
+Temporal worker 연결 시도: target=127.0.0.1:7233 namespace=default task_queue=project-lifecycle
+Temporal client 연결 완료: target=127.0.0.1:7233 namespace=default
+Temporal worker 등록 완료: task_queue=project-lifecycle workflows=['ProjectWorkflow'] activities=[...]
+```
 
 ## 7. 백그라운드 실행 방법
 
@@ -257,6 +269,15 @@ fixture QA만 할 때는 실제 다운로드 대신 아래 경로를 먼저 쓴�
 1. `fixture://product-hook-proof-fastcut`
 2. `fixture://testimonial-demo-cta`
 3. `fixture://talking-head-problem-solution`
+
+GPU QA 직전 로컬 회귀 기준으로는 아래 fixture set을 먼저 돈다.
+
+1. `core-regression`
+2. `planning-smoke`
+
+정의 위치:
+
+- `src/platform/evaluation_fixture_sets.py`
 
 ## 10. 장애 / 트러블슈팅 포인트
 

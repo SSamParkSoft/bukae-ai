@@ -1,0 +1,149 @@
+import asyncio
+import importlib
+import sys
+import types
+import unittest
+from contextlib import contextmanager
+from datetime import timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
+
+
+def _install_temporalio_stubs() -> None:
+    if "temporalio" in sys.modules:
+        return
+
+    temporalio_module = types.ModuleType("temporalio")
+    common_module = types.ModuleType("temporalio.common")
+
+    class RetryPolicy:
+        def __init__(self, *, initial_interval, backoff_coefficient, maximum_interval, maximum_attempts):
+            self.initial_interval = initial_interval
+            self.backoff_coefficient = backoff_coefficient
+            self.maximum_interval = maximum_interval
+            self.maximum_attempts = maximum_attempts
+
+    common_module.RetryPolicy = RetryPolicy
+
+    class WorkflowStub:
+        logger = Mock()
+
+        @staticmethod
+        def defn(*args, **kwargs):
+            def decorator(target):
+                return target
+
+            return decorator
+
+        @staticmethod
+        def signal(*args, **kwargs):
+            def decorator(target):
+                return target
+
+            return decorator
+
+        @staticmethod
+        def run(target):
+            return target
+
+        @staticmethod
+        @contextmanager
+        def imports_passed_through():
+            yield
+
+        unsafe = types.SimpleNamespace(imports_passed_through=imports_passed_through)
+        execute_activity = AsyncMock()
+        wait_condition = AsyncMock()
+        info = Mock(return_value=SimpleNamespace(workflow_id="wf-stub", run_id="run-stub", task_queue="stub"))
+
+    class ActivityStub:
+        logger = Mock()
+
+        @staticmethod
+        def defn(target):
+            return target
+
+    temporalio_module.workflow = WorkflowStub
+    temporalio_module.activity = ActivityStub
+    sys.modules["temporalio"] = temporalio_module
+    sys.modules["temporalio.common"] = common_module
+
+
+_install_temporalio_stubs()
+project_workflow = importlib.import_module("src.platform.workflows.project_workflow")
+
+
+class ProjectWorkflowRuntimeTest(unittest.TestCase):
+    def setUp(self):
+        self.workflow = project_workflow.ProjectWorkflow()
+        self.workflow._state.project_id = "project-1"
+        project_workflow.workflow.logger = Mock()
+        project_workflow.workflow.info = Mock(
+            return_value=SimpleNamespace(workflow_id="wf-1", run_id="run-1", task_queue="project-lifecycle")
+        )
+
+    def test_activity_retry_policy_uses_configured_intervals_and_attempts(self):
+        with patch.object(project_workflow.settings, "temporal_activity_retry_initial_interval_seconds", 3), \
+             patch.object(project_workflow.settings, "temporal_activity_retry_max_attempts", 5), \
+             patch.object(project_workflow.settings, "temporal_persistence_retry_initial_interval_seconds", 2), \
+             patch.object(project_workflow.settings, "temporal_persistence_retry_max_attempts", 4):
+            activity_policy = self.workflow._activity_retry_policy
+            persistence_policy = self.workflow._persistence_activity_retry_policy
+
+        self.assertEqual(activity_policy.initial_interval, timedelta(seconds=3))
+        self.assertEqual(activity_policy.maximum_interval, timedelta(seconds=30))
+        self.assertEqual(activity_policy.maximum_attempts, 5)
+        self.assertEqual(activity_policy.backoff_coefficient, 2.0)
+        self.assertEqual(persistence_policy.initial_interval, timedelta(seconds=2))
+        self.assertEqual(persistence_policy.maximum_interval, timedelta(seconds=10))
+        self.assertEqual(persistence_policy.maximum_attempts, 4)
+
+    def test_execute_ai_activity_logs_failure_classification(self):
+        project_workflow.workflow.execute_activity = AsyncMock(
+            side_effect=RuntimeError("activity timed out while waiting for worker")
+        )
+
+        with self.assertRaises(RuntimeError):
+            asyncio.run(
+                self.workflow._execute_ai_activity(
+                    "handle_generation_request",
+                    object(),
+                    {"projectId": "project-1"},
+                )
+            )
+
+        project_workflow.workflow.logger.error.assert_called_once()
+        extra = project_workflow.workflow.logger.error.call_args.kwargs["extra"]
+        self.assertEqual(extra["activity_name"], "handle_generation_request")
+        self.assertEqual(extra["failure_category"], "timeout")
+        self.assertTrue(extra["retryable"])
+        self.assertEqual(extra["exception_type"], "RuntimeError")
+
+    def test_apply_event_records_failure_context_for_signal_pipeline(self):
+        self.workflow._state.current_step = "INTAKE_FORM"
+        queued_event = project_workflow.QueuedWorkflowEvent(
+            project_workflow.SIGNAL_SUBMIT_INTAKE,
+            {
+                "projectId": "project-1",
+                "intakeSubmissionId": "intake-1",
+                "category": "PRODUCT_PROMOTION",
+                "normalizedPayload": {},
+            },
+        )
+
+        with patch.object(
+            project_workflow,
+            "handle_planning_step",
+            AsyncMock(side_effect=RuntimeError("activity timed out while waiting for worker")),
+        ):
+            with self.assertRaises(RuntimeError):
+                asyncio.run(self.workflow._apply_event(queued_event))
+
+        self.assertEqual(self.workflow._state.last_failed_signal_name, project_workflow.SIGNAL_SUBMIT_INTAKE)
+        self.assertEqual(self.workflow._state.last_failed_operation_name, "handle_intake_submission")
+        self.assertEqual(self.workflow._state.last_failure_category, "timeout")
+        self.assertTrue(self.workflow._state.last_failure_retryable)
+
+
+if __name__ == "__main__":
+    unittest.main()

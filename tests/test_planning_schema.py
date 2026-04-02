@@ -98,17 +98,35 @@ class PlanningSchemaTest(unittest.TestCase):
         planning_output = payloads["planning_output_payload"]
 
         self.assertEqual(planning_input["project_context"]["category"], "PRODUCT_PROMOTION")
+        self.assertEqual(planning_input["benchmark_profile"]["narration_mode"], "voiceover")
+        self.assertEqual(planning_input["benchmark_dna"]["hook_pattern"]["type"], "problem_first")
+        self.assertEqual(planning_input["benchmark_dna"]["edit_rhythm"]["tempo_curve"], "front_loaded")
         self.assertEqual(planning_input["product_fact_sheet"]["product_name"], "에어슬림 무선 청소기")
         self.assertEqual(planning_input["reference_selection"]["selected_dimensions"], ["hook_idea", "edit_pace", "proof", "cta"])
         self.assertEqual(planning_input["reference_selection"]["preferred_dimensions"], ["hook_idea", "proof", "cta"])
         self.assertEqual(planning_input["reference_selection"]["avoided_dimensions"], ["subtitle_style"])
+        self.assertEqual(planning_input["planning_context"]["messages"][0]["content"], "CTA를 더 직접적으로 바꿔줘")
         self.assertEqual(planning_output["planning_status"], "WAITING_FOR_USER")
         self.assertEqual(planning_output["candidate_angles"][0]["recommended"], True)
+        self.assertEqual(planning_output["decision_cards"][0]["recommended_option_id"], "cta_intent:keep")
+        self.assertEqual(planning_output["updated_brief_draft"]["core_message"], "가볍게 꺼내 바로 쓰는 청소 경험")
+        self.assertEqual(planning_output["updated_adaptation_rules"]["change_rules"][0], "생활 밀착형, 빠른 템포")
+        self.assertEqual(planning_output["updated_risk_report"]["risk_items"][0]["type"], "copy_risk")
         self.assertIn("planning_artifacts", planning_output)
         self.assertEqual(planning_output["planning_artifacts"]["winning_angle"]["angle_id"], "angle_1")
         self.assertTrue(planning_output["planning_artifacts"]["storyboard_rewrite_plan"])
         self.assertIn("planning_trace", planning_output["planning_artifacts"])
+        self.assertEqual(
+            planning_output["planning_artifacts"]["selection_policy"]["priority_dimensions"],
+            ["hook_idea", "proof", "cta", "edit_pace"],
+        )
+        self.assertTrue(planning_output["planning_artifacts"]["angle_scorecard"])
+        self.assertEqual(
+            planning_output["planning_artifacts"]["angle_scorecard"][0]["scores"]["selection_fidelity"],
+            0.94,
+        )
         self.assertTrue(planning_output["planning_artifacts"]["storyboard_rewrite_plan"][0]["must_show"])
+        self.assertEqual(planning_output["clarifying_questions"][0]["title"], "마지막 행동 유도")
         self.assertEqual(planning_output["clarifying_questions"][0]["question_id"], "q_cta_intent")
         self.assertFalse(planning_output["ready_for_approval"])
 

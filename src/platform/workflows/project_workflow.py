@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any
 
+from temporalio.common import RetryPolicy
 from temporalio import workflow
 
 with workflow.unsafe.imports_passed_through():
@@ -47,6 +48,23 @@ with workflow.unsafe.imports_passed_through():
         SubmitReferenceSelectionSignalInput,
     )
     from src.platform.workflows.models import ProjectWorkflowRuntimeState, QueuedWorkflowEvent
+    from src.platform.workflows.failure_classification import classify_project_failure
+    from src.platform.workflows.persistence_payloads import (
+        build_benchmark_analysis_persistence_payload,
+        build_generation_result_persistence_payload,
+        build_planning_result_persistence_payload,
+    )
+    from src.platform.workflows.policies import build_signal_rejection_reason, is_signal_allowed
+    from src.platform.workflows.runtime_support import build_failure_logging_extra, build_retry_policy_spec
+    from src.platform.workflows.workflow_steps import (
+        apply_planning_state_transition,
+        handle_brief_approval_step,
+        handle_category_selection_step,
+        handle_generation_request_step,
+        handle_planning_step,
+        handle_reference_selection_step,
+        handle_submit_benchmark_step,
+    )
     from src.utils.settings import settings
 
 
@@ -68,6 +86,18 @@ class ProjectWorkflow:
             status="CREATED",
             current_step="PROJECT_CREATED",
         )
+        workflow.logger.info(
+            "Project workflow run 시작",
+            extra={
+                "project_id": request.project_id,
+                "user_id": request.user_id,
+                "workflow_id": workflow.info().workflow_id,
+                "run_id": workflow.info().run_id,
+                "task_queue": getattr(workflow.info(), "task_queue", None),
+                "status": self._state.status,
+                "current_step": self._state.current_step,
+            },
+        )
 
         while True:
             await workflow.wait_condition(lambda: bool(self._pending_events))
@@ -76,185 +106,370 @@ class ProjectWorkflow:
 
     @workflow.signal(name=SIGNAL_SUBMIT_BENCHMARK)
     def submit_benchmark(self, payload: dict[str, Any]) -> None:
-        self._pending_events.append(QueuedWorkflowEvent(SIGNAL_SUBMIT_BENCHMARK, payload))
+        self._enqueue_signal(SIGNAL_SUBMIT_BENCHMARK, payload)
 
     @workflow.signal(name=SIGNAL_SUBMIT_REFERENCE_SELECTION)
     def submit_reference_selection(self, payload: dict[str, Any]) -> None:
-        self._pending_events.append(QueuedWorkflowEvent(SIGNAL_SUBMIT_REFERENCE_SELECTION, payload))
+        self._enqueue_signal(SIGNAL_SUBMIT_REFERENCE_SELECTION, payload)
 
     @workflow.signal(name=SIGNAL_SELECT_CATEGORY)
     def select_category(self, payload: dict[str, Any]) -> None:
-        self._pending_events.append(QueuedWorkflowEvent(SIGNAL_SELECT_CATEGORY, payload))
+        self._enqueue_signal(SIGNAL_SELECT_CATEGORY, payload)
 
     @workflow.signal(name=SIGNAL_SUBMIT_INTAKE)
     def submit_intake(self, payload: dict[str, Any]) -> None:
-        self._pending_events.append(QueuedWorkflowEvent(SIGNAL_SUBMIT_INTAKE, payload))
+        self._enqueue_signal(SIGNAL_SUBMIT_INTAKE, payload)
 
     @workflow.signal(name=SIGNAL_SUBMIT_PLANNING_MESSAGE)
     def submit_planning_message(self, payload: dict[str, Any]) -> None:
-        self._pending_events.append(QueuedWorkflowEvent(SIGNAL_SUBMIT_PLANNING_MESSAGE, payload))
+        self._enqueue_signal(SIGNAL_SUBMIT_PLANNING_MESSAGE, payload)
 
     @workflow.signal(name=SIGNAL_APPROVE_BRIEF)
     def approve_brief(self, payload: dict[str, Any]) -> None:
-        self._pending_events.append(QueuedWorkflowEvent(SIGNAL_APPROVE_BRIEF, payload))
+        self._enqueue_signal(SIGNAL_APPROVE_BRIEF, payload)
 
     @workflow.signal(name=SIGNAL_REQUEST_BRIEF_REVISION)
     def request_brief_revision(self, payload: dict[str, Any]) -> None:
-        self._pending_events.append(QueuedWorkflowEvent(SIGNAL_REQUEST_BRIEF_REVISION, payload))
+        self._enqueue_signal(SIGNAL_REQUEST_BRIEF_REVISION, payload)
 
     @workflow.signal(name=SIGNAL_REQUEST_GENERATION)
     def request_generation(self, payload: dict[str, Any]) -> None:
-        self._pending_events.append(QueuedWorkflowEvent(SIGNAL_REQUEST_GENERATION, payload))
+        self._enqueue_signal(SIGNAL_REQUEST_GENERATION, payload)
+
+    def _enqueue_signal(self, signal_name: str, payload: dict[str, Any]) -> None:
+        self._pending_events.append(QueuedWorkflowEvent(signal_name, payload))
+        workflow.logger.info(
+            "Project workflow signal queue 적재",
+            extra={
+                "project_id": payload.get("projectId", self._state.project_id),
+                "workflow_id": workflow.info().workflow_id,
+                "run_id": workflow.info().run_id,
+                "signal_name": signal_name,
+                "current_step": self._state.current_step,
+                "queue_depth": len(self._pending_events),
+                "payload_keys": sorted(payload.keys()),
+            },
+        )
 
     async def _apply_event(self, queued_event: QueuedWorkflowEvent) -> None:
+        previous_status = self._state.status
+        previous_step = self._state.current_step
         self._state.last_signal_name = queued_event.signal_name
+        self._state.last_rejected_signal_name = None
+        self._state.last_rejected_signal_reason = None
+        self._reset_failure_context()
+        workflow.logger.info(
+            "Project workflow signal 처리 시작",
+            extra={
+                "project_id": self._state.project_id,
+                "workflow_id": workflow.info().workflow_id,
+                "run_id": workflow.info().run_id,
+                "signal_name": queued_event.signal_name,
+                "status": previous_status,
+                "current_step": previous_step,
+                "remaining_queue_depth": len(self._pending_events),
+                "payload_keys": sorted(queued_event.payload.keys()),
+            },
+        )
 
-        if queued_event.signal_name == SIGNAL_SUBMIT_BENCHMARK:
-            payload = SubmitBenchmarkSignalInput.model_validate(queued_event.payload)
-            self._state.status = "BENCHMARK_ANALYZING"
-            self._state.current_step = "BENCHMARK_ANALYSIS"
-            benchmark_context = await workflow.execute_activity(
-                ACTIVITY_FETCH_BENCHMARK_CONTEXT,
-                {"projectId": payload.project_id},
-                start_to_close_timeout=self._persistence_activity_timeout,
-                task_queue=settings.temporal_project_persistence_task_queue,
-            )
-            benchmark_result = await workflow.execute_activity(
-                handle_benchmark_submission,
-                benchmark_context,
-                start_to_close_timeout=self._activity_timeout,
-            )
-            await workflow.execute_activity(
-                ACTIVITY_PERSIST_BENCHMARK_ANALYSIS,
-                {"projectId": payload.project_id, "payload": benchmark_result},
-                start_to_close_timeout=self._persistence_activity_timeout,
-                task_queue=settings.temporal_project_persistence_task_queue,
-            )
-            self._state.status = "REFERENCE_SELECTION_READY"
-            self._state.current_step = "REFERENCE_SELECTION"
-        elif queued_event.signal_name == SIGNAL_SUBMIT_REFERENCE_SELECTION:
-            payload = SubmitReferenceSelectionSignalInput.model_validate(queued_event.payload)
-            self._state.status = "INTAKE_READY"
-            self._state.current_step = "CATEGORY_SELECTION"
-            await workflow.execute_activity(
-                handle_reference_selection,
-                payload.model_dump(by_alias=True),
-                start_to_close_timeout=self._activity_timeout,
-            )
-        elif queued_event.signal_name == SIGNAL_SELECT_CATEGORY:
-            payload = SelectCategorySignalInput.model_validate(queued_event.payload)
-            self._state.status = "INTAKE_READY"
-            self._state.current_step = "INTAKE_FORM"
-            await workflow.execute_activity(
-                handle_category_selection,
-                payload.model_dump(by_alias=True),
-                start_to_close_timeout=self._activity_timeout,
-            )
-        elif queued_event.signal_name == SIGNAL_SUBMIT_INTAKE:
-            payload = SubmitIntakeSignalInput.model_validate(queued_event.payload)
-            self._state.status = "PLANNING_READY"
-            self._state.current_step = "PLANNING"
-            planning_context = await workflow.execute_activity(
-                ACTIVITY_FETCH_PLANNING_CONTEXT,
-                {"projectId": payload.project_id},
-                start_to_close_timeout=self._persistence_activity_timeout,
-                task_queue=settings.temporal_project_persistence_task_queue,
-            )
-            planning_result = await workflow.execute_activity(
-                handle_intake_submission,
-                planning_context,
-                start_to_close_timeout=self._activity_timeout,
-            )
-            await workflow.execute_activity(
-                ACTIVITY_PERSIST_PLANNING_RESULT,
-                {"projectId": payload.project_id, "payload": planning_result},
-                start_to_close_timeout=self._persistence_activity_timeout,
-                task_queue=settings.temporal_project_persistence_task_queue,
-            )
-            self._apply_planning_state(planning_result)
-        elif queued_event.signal_name == SIGNAL_SUBMIT_PLANNING_MESSAGE:
-            payload = SubmitPlanningMessageSignalInput.model_validate(queued_event.payload)
-            self._state.status = "PLANNING_IN_PROGRESS"
-            self._state.current_step = "PLANNING"
-            planning_context = await workflow.execute_activity(
-                ACTIVITY_FETCH_PLANNING_CONTEXT,
-                {"projectId": payload.project_id},
-                start_to_close_timeout=self._persistence_activity_timeout,
-                task_queue=settings.temporal_project_persistence_task_queue,
-            )
-            planning_result = await workflow.execute_activity(
-                handle_planning_message,
-                planning_context,
-                start_to_close_timeout=self._activity_timeout,
-            )
-            await workflow.execute_activity(
-                ACTIVITY_PERSIST_PLANNING_RESULT,
-                {"projectId": payload.project_id, "payload": planning_result},
-                start_to_close_timeout=self._persistence_activity_timeout,
-                task_queue=settings.temporal_project_persistence_task_queue,
-            )
-            self._apply_planning_state(planning_result)
-        elif queued_event.signal_name == SIGNAL_APPROVE_BRIEF:
-            payload = ApproveBriefSignalInput.model_validate(queued_event.payload)
-            self._state.status = "BRIEF_APPROVED"
-            self._state.current_step = "GENERATION"
-            await workflow.execute_activity(
-                handle_brief_approval,
-                payload.model_dump(by_alias=True),
-                start_to_close_timeout=self._activity_timeout,
-            )
-        elif queued_event.signal_name == SIGNAL_REQUEST_BRIEF_REVISION:
-            payload = RequestBriefRevisionSignalInput.model_validate(queued_event.payload)
-            self._state.status = "PLANNING_IN_PROGRESS"
-            self._state.current_step = "PLANNING"
-            planning_context = await workflow.execute_activity(
-                ACTIVITY_FETCH_PLANNING_CONTEXT,
-                {"projectId": payload.project_id},
-                start_to_close_timeout=self._persistence_activity_timeout,
-                task_queue=settings.temporal_project_persistence_task_queue,
-            )
-            planning_result = await workflow.execute_activity(
-                handle_brief_revision_request,
-                planning_context,
-                start_to_close_timeout=self._activity_timeout,
-            )
-            await workflow.execute_activity(
-                ACTIVITY_PERSIST_PLANNING_RESULT,
-                {"projectId": payload.project_id, "payload": planning_result},
-                start_to_close_timeout=self._persistence_activity_timeout,
-                task_queue=settings.temporal_project_persistence_task_queue,
-            )
-            self._apply_planning_state(planning_result)
-        elif queued_event.signal_name == SIGNAL_REQUEST_GENERATION:
-            payload = RequestGenerationSignalInput.model_validate(queued_event.payload)
-            self._state.status = "GENERATION_IN_PROGRESS"
-            self._state.current_step = "GENERATION"
-            generation_context = await workflow.execute_activity(
-                ACTIVITY_FETCH_GENERATION_CONTEXT,
-                {
-                    "projectId": payload.project_id,
-                    "generationRequestId": payload.generation_request_id,
+        if not is_signal_allowed(self._state.current_step, queued_event.signal_name):
+            rejection_reason = build_signal_rejection_reason(self._state.current_step, queued_event.signal_name)
+            workflow.logger.warning(
+                "Rejecting out-of-order project workflow signal",
+                extra={
+                    "project_id": self._state.project_id,
+                    "current_step": self._state.current_step,
+                    "signal_name": queued_event.signal_name,
+                    "reason": rejection_reason,
                 },
-                start_to_close_timeout=self._persistence_activity_timeout,
-                task_queue=settings.temporal_project_persistence_task_queue,
             )
-            generation_result = await workflow.execute_activity(
-                handle_generation_request,
-                generation_context,
-                start_to_close_timeout=self._activity_timeout,
+            self._state.last_rejected_signal_name = queued_event.signal_name
+            self._state.last_rejected_signal_reason = rejection_reason
+            return
+
+        failed_operation_name = queued_event.signal_name
+        try:
+            if queued_event.signal_name == SIGNAL_SUBMIT_BENCHMARK:
+                failed_operation_name = "handle_benchmark_submission"
+                payload = SubmitBenchmarkSignalInput.model_validate(queued_event.payload)
+                await handle_submit_benchmark_step(
+                    state=self._state,
+                    fetch_benchmark_context=lambda: self._execute_persistence_activity(
+                        ACTIVITY_FETCH_BENCHMARK_CONTEXT,
+                        {"projectId": payload.project_id},
+                    ),
+                    run_benchmark=lambda benchmark_context: self._execute_ai_activity(
+                        "handle_benchmark_submission",
+                        handle_benchmark_submission,
+                        benchmark_context,
+                    ),
+                    persist_benchmark_result=lambda benchmark_result: self._execute_persistence_activity(
+                        ACTIVITY_PERSIST_BENCHMARK_ANALYSIS,
+                        build_benchmark_analysis_persistence_payload(payload.project_id, benchmark_result),
+                    ),
+                )
+            elif queued_event.signal_name == SIGNAL_SUBMIT_REFERENCE_SELECTION:
+                failed_operation_name = "handle_reference_selection"
+                payload = SubmitReferenceSelectionSignalInput.model_validate(queued_event.payload)
+                await handle_reference_selection_step(
+                    state=self._state,
+                    submit_reference_selection=lambda: self._execute_ai_activity(
+                        "handle_reference_selection",
+                        handle_reference_selection,
+                        payload.model_dump(by_alias=True),
+                    ),
+                )
+            elif queued_event.signal_name == SIGNAL_SELECT_CATEGORY:
+                failed_operation_name = "handle_category_selection"
+                payload = SelectCategorySignalInput.model_validate(queued_event.payload)
+                await handle_category_selection_step(
+                    state=self._state,
+                    select_category=lambda: self._execute_ai_activity(
+                        "handle_category_selection",
+                        handle_category_selection,
+                        payload.model_dump(by_alias=True),
+                    ),
+                )
+            elif queued_event.signal_name == SIGNAL_SUBMIT_INTAKE:
+                failed_operation_name = "handle_intake_submission"
+                payload = SubmitIntakeSignalInput.model_validate(queued_event.payload)
+                await self._execute_planning_signal(
+                    project_id=payload.project_id,
+                    pre_status="PLANNING_READY",
+                    activity_name="handle_intake_submission",
+                    activity_fn=handle_intake_submission,
+                )
+            elif queued_event.signal_name == SIGNAL_SUBMIT_PLANNING_MESSAGE:
+                failed_operation_name = "handle_planning_message"
+                payload = SubmitPlanningMessageSignalInput.model_validate(queued_event.payload)
+                await self._execute_planning_signal(
+                    project_id=payload.project_id,
+                    pre_status="PLANNING_IN_PROGRESS",
+                    activity_name="handle_planning_message",
+                    activity_fn=handle_planning_message,
+                )
+            elif queued_event.signal_name == SIGNAL_APPROVE_BRIEF:
+                failed_operation_name = "handle_brief_approval"
+                payload = ApproveBriefSignalInput.model_validate(queued_event.payload)
+                await handle_brief_approval_step(
+                    state=self._state,
+                    approve_brief=lambda: self._execute_ai_activity(
+                        "handle_brief_approval",
+                        handle_brief_approval,
+                        payload.model_dump(by_alias=True),
+                    ),
+                )
+            elif queued_event.signal_name == SIGNAL_REQUEST_BRIEF_REVISION:
+                failed_operation_name = "handle_brief_revision_request"
+                payload = RequestBriefRevisionSignalInput.model_validate(queued_event.payload)
+                await self._execute_planning_signal(
+                    project_id=payload.project_id,
+                    pre_status="PLANNING_IN_PROGRESS",
+                    activity_name="handle_brief_revision_request",
+                    activity_fn=handle_brief_revision_request,
+                )
+            elif queued_event.signal_name == SIGNAL_REQUEST_GENERATION:
+                failed_operation_name = "handle_generation_request"
+                payload = RequestGenerationSignalInput.model_validate(queued_event.payload)
+                await handle_generation_request_step(
+                    state=self._state,
+                    fetch_generation_context=lambda: self._execute_persistence_activity(
+                        ACTIVITY_FETCH_GENERATION_CONTEXT,
+                        {
+                            "projectId": payload.project_id,
+                            "generationRequestId": payload.generation_request_id,
+                        },
+                    ),
+                    run_generation=lambda generation_context: self._execute_ai_activity(
+                        "handle_generation_request",
+                        handle_generation_request,
+                        generation_context,
+                    ),
+                    persist_generation_result=lambda generation_result: self._execute_persistence_activity(
+                        ACTIVITY_PERSIST_GENERATION_RESULT,
+                        build_generation_result_persistence_payload(
+                            payload.project_id,
+                            payload.generation_request_id,
+                            generation_result,
+                        ),
+                    ),
+                )
+        except Exception as exc:
+            failure = classify_project_failure(exc)
+            self._record_failure_context(
+                signal_name=queued_event.signal_name,
+                operation_name=failed_operation_name,
+                failure=failure,
             )
-            await workflow.execute_activity(
-                ACTIVITY_PERSIST_GENERATION_RESULT,
-                {
-                    "projectId": payload.project_id,
-                    "generationRequestId": payload.generation_request_id,
-                    "payload": generation_result,
+            workflow.logger.error(
+                "Project workflow signal 처리 실패",
+                extra={
+                    "project_id": self._state.project_id,
+                    "workflow_id": workflow.info().workflow_id,
+                    "run_id": workflow.info().run_id,
+                    "signal_name": queued_event.signal_name,
+                    "operation_name": failed_operation_name,
+                    "failure_category": failure["failureCategory"],
+                    "retryable": failure["retryable"],
+                    "failure_summary": failure["summary"],
                 },
+            )
+            raise
+
+        workflow.logger.info(
+            "Project workflow signal 처리 완료",
+            extra={
+                "project_id": self._state.project_id,
+                "workflow_id": workflow.info().workflow_id,
+                "run_id": workflow.info().run_id,
+                "signal_name": queued_event.signal_name,
+                "previous_status": previous_status,
+                "previous_step": previous_step,
+                "status": self._state.status,
+                "current_step": self._state.current_step,
+                "remaining_queue_depth": len(self._pending_events),
+            },
+        )
+
+    async def _execute_planning_signal(
+        self,
+        *,
+        project_id: str,
+        pre_status: str,
+        activity_name: str,
+        activity_fn: Any,
+    ) -> None:
+        await handle_planning_step(
+            state=self._state,
+            pre_status=pre_status,
+            fetch_planning_context=lambda: self._execute_persistence_activity(
+                ACTIVITY_FETCH_PLANNING_CONTEXT,
+                {"projectId": project_id},
+            ),
+            run_planning=lambda planning_context: self._execute_ai_activity(
+                activity_name,
+                activity_fn,
+                planning_context,
+            ),
+            persist_planning_result=lambda planning_result: self._execute_persistence_activity(
+                ACTIVITY_PERSIST_PLANNING_RESULT,
+                build_planning_result_persistence_payload(project_id, planning_result),
+            ),
+            apply_planning_state=apply_planning_state_transition,
+        )
+
+    def _reset_failure_context(self) -> None:
+        self._state.last_failed_signal_name = None
+        self._state.last_failed_operation_name = None
+        self._state.last_failure_category = None
+        self._state.last_failure_summary = None
+        self._state.last_failure_retryable = None
+
+    def _record_failure_context(
+        self,
+        *,
+        signal_name: str,
+        operation_name: str,
+        failure: dict[str, Any],
+    ) -> None:
+        self._state.last_failed_signal_name = signal_name
+        self._state.last_failed_operation_name = operation_name
+        self._state.last_failure_category = failure["failureCategory"]
+        self._state.last_failure_summary = failure["summary"]
+        self._state.last_failure_retryable = failure["retryable"]
+
+    async def _execute_persistence_activity(self, activity_name: str, payload: dict[str, Any]) -> Any:
+        workflow.logger.info(
+            "Project workflow persistence activity dispatch",
+            extra={
+                "project_id": self._state.project_id,
+                "workflow_id": workflow.info().workflow_id,
+                "run_id": workflow.info().run_id,
+                "activity_name": activity_name,
+                "task_queue": settings.temporal_project_persistence_task_queue,
+                "timeout_seconds": settings.temporal_persistence_activity_start_to_close_seconds,
+                "payload_keys": sorted(payload.keys()),
+            },
+        )
+        try:
+            result = await workflow.execute_activity(
+                activity_name,
+                payload,
                 start_to_close_timeout=self._persistence_activity_timeout,
                 task_queue=settings.temporal_project_persistence_task_queue,
+                retry_policy=self._persistence_activity_retry_policy,
             )
-            self._state.status = "COMPLETED"
-            self._state.current_step = "RESULT"
+        except Exception as exc:
+            failure = classify_project_failure(exc)
+            workflow.logger.error(
+                "Project workflow persistence activity 실패",
+                extra=build_failure_logging_extra(
+                    project_id=self._state.project_id,
+                    workflow_id=workflow.info().workflow_id,
+                    run_id=workflow.info().run_id,
+                    activity_name=activity_name,
+                    failure=failure,
+                ),
+            )
+            raise
+        workflow.logger.info(
+            "Project workflow persistence activity 완료",
+            extra={
+                "project_id": self._state.project_id,
+                "workflow_id": workflow.info().workflow_id,
+                "run_id": workflow.info().run_id,
+                "activity_name": activity_name,
+                "result_type": type(result).__name__,
+                "result_keys": sorted(result.keys()) if isinstance(result, dict) else None,
+            },
+        )
+        return result
+
+    async def _execute_ai_activity(self, activity_name: str, activity_fn: Any, payload: dict[str, Any]) -> Any:
+        workflow.logger.info(
+            "Project workflow AI activity dispatch",
+            extra={
+                "project_id": self._state.project_id,
+                "workflow_id": workflow.info().workflow_id,
+                "run_id": workflow.info().run_id,
+                "activity_name": activity_name,
+                "task_queue": settings.temporal_project_task_queue,
+                "timeout_seconds": settings.temporal_activity_start_to_close_seconds,
+                "payload_keys": sorted(payload.keys()),
+            },
+        )
+        try:
+            result = await workflow.execute_activity(
+                activity_fn,
+                payload,
+                start_to_close_timeout=self._activity_timeout,
+                retry_policy=self._activity_retry_policy,
+            )
+        except Exception as exc:
+            failure = classify_project_failure(exc)
+            workflow.logger.error(
+                "Project workflow AI activity 실패",
+                extra=build_failure_logging_extra(
+                    project_id=self._state.project_id,
+                    workflow_id=workflow.info().workflow_id,
+                    run_id=workflow.info().run_id,
+                    activity_name=activity_name,
+                    failure=failure,
+                ),
+            )
+            raise
+        workflow.logger.info(
+            "Project workflow AI activity 완료",
+            extra={
+                "project_id": self._state.project_id,
+                "workflow_id": workflow.info().workflow_id,
+                "run_id": workflow.info().run_id,
+                "activity_name": activity_name,
+                "result_type": type(result).__name__,
+                "result_keys": sorted(result.keys()) if isinstance(result, dict) else None,
+            },
+        )
+        return result
 
     @property
     def _activity_timeout(self) -> timedelta:
@@ -264,10 +479,30 @@ class ProjectWorkflow:
     def _persistence_activity_timeout(self) -> timedelta:
         return timedelta(seconds=settings.temporal_persistence_activity_start_to_close_seconds)
 
-    def _apply_planning_state(self, planning_result: dict[str, Any]) -> None:
-        if planning_result.get("readyForApproval"):
-            self._state.status = "BRIEF_REVIEW_READY"
-            self._state.current_step = "BRIEF_REVIEW"
-            return
-        self._state.status = "PLANNING_IN_PROGRESS"
-        self._state.current_step = "PLANNING"
+    @property
+    def _activity_retry_policy(self) -> RetryPolicy:
+        spec = build_retry_policy_spec(
+            initial_interval_seconds=settings.temporal_activity_retry_initial_interval_seconds,
+            maximum_interval_seconds=30,
+            maximum_attempts=settings.temporal_activity_retry_max_attempts,
+        )
+        return RetryPolicy(
+            initial_interval=timedelta(seconds=spec["initial_interval_seconds"]),
+            backoff_coefficient=spec["backoff_coefficient"],
+            maximum_interval=timedelta(seconds=spec["maximum_interval_seconds"]),
+            maximum_attempts=spec["maximum_attempts"],
+        )
+
+    @property
+    def _persistence_activity_retry_policy(self) -> RetryPolicy:
+        spec = build_retry_policy_spec(
+            initial_interval_seconds=settings.temporal_persistence_retry_initial_interval_seconds,
+            maximum_interval_seconds=10,
+            maximum_attempts=settings.temporal_persistence_retry_max_attempts,
+        )
+        return RetryPolicy(
+            initial_interval=timedelta(seconds=spec["initial_interval_seconds"]),
+            backoff_coefficient=spec["backoff_coefficient"],
+            maximum_interval=timedelta(seconds=spec["maximum_interval_seconds"]),
+            maximum_attempts=spec["maximum_attempts"],
+        )

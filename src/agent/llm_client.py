@@ -23,9 +23,6 @@ class GeminiClient:
         :param model_name: 미지정 시 settings.gemini_model_name 사용
         """
         api_key = settings.gemini_api_key
-        if not api_key:
-            logger.warning("[GeminiClient] GEMINI_API_KEY가 환경 변수에 없습니다. 시스템 동작이 실패할 수 있습니다.")
-
         self.api_key = api_key
         self.model_name = model_name or settings.gemini_model_name
         self._prompt_cache = {}
@@ -38,6 +35,7 @@ class GeminiClient:
                 location=settings.google_cloud_location,
             )
         if not self.api_key:
+            logger.warning("[GeminiClient] GEMINI_API_KEY가 없어 Gemini 호출을 시작할 수 없습니다.")
             raise RuntimeError("Gemini API key is not configured")
         return genai.Client(api_key=self.api_key)
 

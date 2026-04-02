@@ -13,14 +13,52 @@ downloader.py
   · 유튜브 숏츠/일반 영상 최고화질 다운로드에 최적
 """
 import os
-import glob
 import subprocess
 from urllib.parse import urlparse
 
 import yt_dlp
 
-from src.utils.status_logger import logger
 from src.utils.settings import settings
+from src.utils.status_logger import logger
+
+
+def _resolve_gallery_dl_cookies_file(platform: str) -> str | None:
+    cookies_file = (
+        getattr(settings, f"{platform.lower()}_cookies_file", None)
+        or os.environ.get(f"{platform.upper()}_COOKIES_FILE")
+        or os.environ.get("GALLERY_DL_COOKIES_FILE")
+    )
+    if cookies_file and os.path.exists(cookies_file):
+        return cookies_file
+    return None
+
+
+def _discover_downloaded_gallery_file(output_dir: str, base_name: str, stdout: str) -> str | None:
+    output_lines = stdout.strip().split("\n") if stdout else []
+    for line in reversed(output_lines):
+        candidate = line.strip()
+        if not candidate or candidate.startswith("#"):
+            continue
+        if os.path.exists(candidate) and candidate.lower().endswith((".mp4", ".mov", ".mkv", ".webm", ".m4v")):
+            return candidate
+
+    possible_files: list[str] = []
+    for root, _, files in os.walk(output_dir):
+        for file in files:
+            if file.startswith(base_name) and file.lower().endswith((".mp4", ".mov", ".mkv", ".webm", ".m4v")):
+                possible_files.append(os.path.join(root, file))
+    if not possible_files:
+        return None
+    return max(possible_files, key=os.path.getsize)
+
+
+def _platform_for_url(url: str) -> str:
+    domain = urlparse(url).netloc.lower()
+    if "instagram.com" in domain:
+        return "Instagram"
+    if "tiktok.com" in domain:
+        return "TikTok"
+    return "YouTube"
 
 
 def _handle_gallery_dl(url: str, output_path: str, platform: str) -> None:
@@ -44,11 +82,7 @@ def _handle_gallery_dl(url: str, output_path: str, platform: str) -> None:
     """
     # 쿠키 파일 경로: 환경변수 GALLERY_DL_COOKIES_FILE 또는 플랫폼별 환경변수로 관리
     # 비로그인 요청 제한(429, login required) 우회 시 쿠키 파일을 제공하세요.
-    cookies_file = (
-        getattr(settings, f"{platform.lower()}_cookies_file", None)
-        or os.environ.get(f"{platform.upper()}_COOKIES_FILE")
-        or os.environ.get("GALLERY_DL_COOKIES_FILE")
-    )
+    cookies_file = _resolve_gallery_dl_cookies_file(platform)
 
     # gallery-dl은 기본적으로 파일명에 플랫폼 고유 ID와 제목을 붙이므로,
     # 출력 디렉터리와 파일명 패턴을 명시적으로 제어해야 합니다.
@@ -95,30 +129,7 @@ def _handle_gallery_dl(url: str, output_path: str, platform: str) -> None:
 
     # gallery-dl은 성공 시 다운로드된 파일의 '절대 경로'를 stdout에 한 줄씩 출력합니다.
     # 출력된 경로들을 파싱해서 실제 저장된 비디오 파일을 찾습니다.
-    downloaded_file = None
-    output_lines = result.stdout.strip().split("\n") if result.stdout else []
-    
-    # 1순위: stdout 로그에서 얻은 실제 파일 경로
-    for line in reversed(output_lines):  # 가장 마지막에 처리된 파일 우선
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue # 코멘트(에러스킵 등) 무시
-        
-        # 파일이 실제로 존재하고 비디오 확장자면 채택
-        if os.path.exists(line) and any(line.lower().endswith(ext) for ext in [".mp4", ".mov", ".mkv", ".webm", ".m4v"]):
-            downloaded_file = line
-            break
-
-    # 2순위: 혹시 stdout 파싱에 실패했다면 Recursive 하위폴더 풀 서치 (gallery-dl 하위폴더 생성 대비)
-    if not downloaded_file:
-        possible_files = []
-        for root, dirs, files in os.walk(output_dir):
-            for file in files:
-                if file.startswith(base_name) and file.lower().endswith((".mp4", ".mov", ".mkv", ".webm", ".m4v")):
-                    possible_files.append(os.path.join(root, file))
-        
-        if possible_files:
-            downloaded_file = max(possible_files, key=os.path.getsize)
+    downloaded_file = _discover_downloaded_gallery_file(output_dir, base_name, result.stdout)
 
     if not downloaded_file:
         logger.error(f"[{platform}] 비디오 파일 탐색 실패. 출력 로그:\n{result.stdout}")
@@ -202,16 +213,12 @@ def download_video(url: str, output_path: str) -> str:
     :return: 다운로드 완료된 최종 파일 경로
     """
     try:
-        domain = urlparse(url).netloc.lower()
-
-        if "instagram.com" in domain:
+        platform = _platform_for_url(url)
+        if platform == "Instagram":
             _handle_gallery_dl(url, output_path, platform="Instagram")
-
-        elif "tiktok.com" in domain:
+        elif platform == "TikTok":
             _handle_gallery_dl(url, output_path, platform="TikTok")
-
         else:
-            # YouTube 및 일반 플랫폼
             _download_with_ytdlp(url, output_path)
 
         # 다운로드가 정상적으로 파일 시스템에 쓰였는지 검증

@@ -29,6 +29,11 @@ class ProjectRuntimeLogicTest(unittest.TestCase):
         self.assertEqual(result["analysisRawPayload"]["fixture_metadata"]["fixture_id"], "product-hook-proof-fastcut")
         self.assertEqual(result["analysisRawPayload"]["generation_validation_context"]["total_cuts"], 4)
         self.assertEqual(result["analysisRawPayload"]["benchmark_breakdown"]["scenes"][0]["scene_role"], "hook")
+        self.assertEqual(result["evaluationTrace"]["stage"], "benchmark")
+        self.assertEqual(result["evaluationTrace"]["benchmarkSourceKind"], "fixture")
+        self.assertEqual(result["evaluationTrace"]["requestedReferencePointCount"], 3)
+        self.assertEqual(result["evaluationTrace"]["evaluationPolicyVersion"], "2026.04.eval-policy.v1")
+        self.assertIn("evaluationSummary", result["evaluationTrace"])
 
     def test_build_planning_result_returns_boundary_payload(self):
         result = build_planning_result(
@@ -84,8 +89,46 @@ class ProjectRuntimeLogicTest(unittest.TestCase):
         self.assertIn(result["planningStatus"], {"WAITING_FOR_USER", "READY_FOR_APPROVAL"})
         self.assertIn("assistantMessage", result)
         self.assertIn("planningSurface", result)
+        self.assertIn("evaluation_summary", result["planningSurface"])
         self.assertIn("selection_profile", result["planningSurface"])
+        self.assertIn("categoryProfile", result)
+        self.assertIn("evaluationTrace", result)
+        self.assertEqual(result["evaluationTrace"]["stage"], "planning")
+        self.assertEqual(result["evaluationTrace"]["planningMode"], "initial")
+        self.assertIn("evaluationSummary", result["evaluationTrace"])
+        self.assertEqual(result["categoryProfile"]["category"], "PRODUCT_PROMOTION")
         self.assertIsInstance(result["readyForApproval"], bool)
+
+    def test_build_planning_result_applies_category_required_slots(self):
+        result = build_planning_result(
+            {
+                "projectId": "project-review",
+                "planningSessionId": "session-review",
+                "category": "REVIEW",
+                "currentStep": "PLANNING",
+                "productFactSheet": {
+                    "product_name": "테스트 리뷰 상품",
+                    "core_benefits": ["실사용 만족도"],
+                    "target_customer": "구매 검토층",
+                    "cta_goal": "리뷰 전문 보기",
+                    "proof_points": ["실사용 7일 후기"],
+                },
+                "benchmarkProfile": {
+                    "profile_summary": "후기 톤",
+                    "hook_summary": "후기 한 줄 훅",
+                },
+                "benchmarkDna": {},
+                "benchmarkRiskReport": {"risk_items": []},
+                "selectedDimensions": ["tone", "proof"],
+                "messages": [],
+            },
+            planning_mode="initial",
+            force_ready=False,
+        )
+
+        self.assertEqual(result["categoryProfile"]["category"], "REVIEW")
+        self.assertIn("credibility", result["categoryProfile"]["qa_focus"])
+        self.assertIn(result["planningStatus"], {"WAITING_FOR_USER", "READY_FOR_APPROVAL"})
 
     def test_build_planning_result_async_applies_llm_artifacts(self):
         llm_updates = {
@@ -260,6 +303,9 @@ class ProjectRuntimeLogicTest(unittest.TestCase):
         self.assertEqual(result["adaptationRules"]["selection_policy"]["priority_dimensions"], ["hook_idea", "proof"])
         self.assertIn("planning_trace", result["planningArtifacts"])
         self.assertIn("planningSurface", result)
+        self.assertEqual(result["evaluationTrace"]["winningAngleId"], "angle_llm_1")
+        self.assertEqual(result["evaluationTrace"]["approvalBlockerCount"], 0)
+        self.assertGreaterEqual(result["planningSurface"]["evaluation_summary"]["quality_score_count"], 1)
 
     def test_build_planning_result_revision_uses_latest_generation_feedback(self):
         result = build_planning_result(
@@ -513,6 +559,14 @@ class ProjectRuntimeLogicTest(unittest.TestCase):
         self.assertIn("delivery_strategy", result["guideContent"]["script_payload"])
         self.assertIn("output_audit_report", result["guideContent"])
         self.assertIn("production_surface", result["guideContent"])
+        self.assertIn("evaluation_trace", result["guideContent"])
+        self.assertIn("qaSurface", result)
+        self.assertEqual(result["evaluationTrace"]["stage"], "generation")
+        self.assertIn("evaluationSummary", result["evaluationTrace"])
+        self.assertEqual(result["guideContent"]["evaluation_trace"]["selectedVariantId"], "balanced")
+        self.assertEqual(result["categoryProfile"]["category"], "PRODUCT_PROMOTION")
+        self.assertIn("evaluation_summary", result["qaSurface"])
+        self.assertIn("scorecard_preview", result["qaSurface"])
         self.assertEqual(result["guideContent"]["script_payload"]["scene_count"], 3)
         self.assertEqual(result["guideContent"]["filming_guide"]["scenes"][0]["subject"], "무거운 청소기를 드는 답답한 순간")
         self.assertTrue(result["scriptContent"].startswith("| 타임라인 |"))
@@ -624,6 +678,11 @@ class ProjectRuntimeLogicTest(unittest.TestCase):
         self.assertIn("script_payload", result["guideContent"]["variant_bundle"]["variants"][0])
         self.assertIn("output_audit_report", result["guideContent"]["variant_bundle"]["variants"][0])
         self.assertIn("production_surface", result["guideContent"])
+        self.assertIn("variantBundle", result)
+        self.assertEqual(result["evaluationTrace"]["variantCount"], 3)
+        self.assertEqual(result["variantBundle"]["selected_variant_id"], "balanced")
+        self.assertEqual(result["qaSurface"]["variant_overview"]["variant_count"], 3)
+        self.assertGreaterEqual(result["qaSurface"]["evaluation_summary"]["metric_score_count"], 1)
 
     def test_build_generation_result_async_applies_quality_review(self):
         with patch(
@@ -739,6 +798,7 @@ class ProjectRuntimeLogicTest(unittest.TestCase):
 
         self.assertEqual(result["guideContent"]["filming_guide"]["scenes"][0]["subject"], "수정된 훅 장면")
         self.assertEqual(result["guideContent"]["generation_quality_review"]["repair_count"], 1)
+        self.assertEqual(result["generationQualityReview"]["repair_count"], 1)
         self.assertTrue(result["scriptContent"].startswith("| 타임라인 |"))
 
     def test_build_generation_result_async_selects_best_variant_by_review_score(self):
@@ -885,6 +945,8 @@ class ProjectRuntimeLogicTest(unittest.TestCase):
         self.assertIn("output_audit_report", result["guideContent"])
         self.assertIn("production_surface", result["guideContent"])
         self.assertIn("scorecard", result["guideContent"]["variant_bundle"]["variants"][0])
+        self.assertEqual(result["generationScorecard"]["traceability"]["priority_dimensions"], ["hook_idea", "proof", "cta"])
+        self.assertEqual(result["qaSurface"]["selected_variant"]["variant_id"], "proof_push")
         self.assertIn("proof_push 스크립트", result["scriptContent"])
 
 

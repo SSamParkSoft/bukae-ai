@@ -1,19 +1,47 @@
 from typing import Any
+from time import perf_counter
 
 from temporalio import activity
 
 from src.platform.runtime_logic import build_benchmark_analysis
 
 
+def _payload_summary(payload: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "project_id": payload.get("projectId"),
+        "benchmark_submission_id": payload.get("benchmarkSubmissionId"),
+        "platform_type": payload.get("platformType"),
+        "keys": sorted(payload.keys()),
+    }
+
+
 @activity.defn
 async def handle_benchmark_submission(context: dict[str, Any]) -> dict[str, Any]:
-    activity.logger.info("benchmark AI activity 실행", extra={"project_id": context.get("projectId")})
+    started_at = perf_counter()
+    summary = _payload_summary(context)
+    activity.logger.info("benchmark AI activity 시작", extra=summary)
     result = build_benchmark_analysis(context)
     result["benchmarkSubmissionId"] = context["benchmarkSubmissionId"]
+    activity.logger.info(
+        "benchmark AI activity 완료",
+        extra={
+            **summary,
+            "duration_ms": round((perf_counter() - started_at) * 1000, 2),
+            "result_keys": sorted(result.keys()),
+        },
+    )
     return result
 
 
 @activity.defn
 async def handle_reference_selection(payload: dict[str, Any]) -> dict[str, Any]:
-    activity.logger.info("reference selection signal 수신", extra={"payload": payload})
+    activity.logger.info(
+        "reference selection signal 수신",
+        extra={
+            "project_id": payload.get("projectId"),
+            "reference_selection_id": payload.get("referenceSelectionId"),
+            "benchmark_analysis_id": payload.get("benchmarkAnalysisId"),
+            "selected_dimension_count": len(list(payload.get("selectedDimensions") or [])),
+        },
+    )
     return {"accepted": True, "signal": "submitReferenceSelection"}

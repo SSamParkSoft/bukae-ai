@@ -2,7 +2,7 @@
 
 ## 1. 문서 상태
 
-- 기준일: `2026-03-26`
+- 기준일: `2026-04-01`
 - 역할: `ProjectWorkflow`의 start / signal / activity 계약 정리
 
 ## 2. 현재 구조 요약
@@ -101,7 +101,7 @@
 ```json
 {
   "projectId": "uuid",
-  "category": "PRODUCT_PROMOTION"
+  "category": "PRODUCT_PROMOTION | REVIEW | INFORMATION_TUTORIAL | DAILY_VLOG | PERSONAL_BRANDING | EVENT_PROMOTION | ENTERTAINMENT"
 }
 ```
 
@@ -111,14 +111,15 @@
 {
   "projectId": "uuid",
   "intakeSubmissionId": "uuid",
-  "category": "PRODUCT_PROMOTION",
+  "category": "PRODUCT_PROMOTION | REVIEW | INFORMATION_TUTORIAL | DAILY_VLOG | PERSONAL_BRANDING | EVENT_PROMOTION | ENTERTAINMENT",
   "normalizedPayload": {}
 }
 ```
 
 현재 특이점:
 
-- 현재 지원 category는 실질적으로 `PRODUCT_PROMOTION` 하나다.
+- category baseline은 위 7개 canonical category까지 열어뒀다.
+- legacy alias(`TUTORIAL`, `VLOG`, `VENUE_PROMOTION`)는 Python 쪽에서 canonical category로 정규화한다.
 - completeness 관련 `missing_fields`, `input_quality` 계산은 backend normalization 단계가 맡는다.
 
 ### `submitPlanningMessage`
@@ -233,6 +234,8 @@
 - intake completeness
 - latest brief
 - latest generation feedback
+- `evaluationTrace.evaluationPolicyVersion`
+- `evaluationTrace.evaluationSummary`
 
 ### generation
 
@@ -247,12 +250,25 @@
 - `variant_bundle`
 - `script_payload`
 - `generation_scorecard`
+- `evaluationTrace.evaluationPolicyVersion`
+- `evaluationTrace.evaluationSummary`
+- `qaSurface.evaluation_summary`
 
-## 10. 현재 남은 운영 작업
+## 10. 현재 hardening 상태
 
-1. retry / timeout / heartbeat 정책 정교화
-2. out-of-order signal 방어 보강
-3. failure classification과 project status 반영 일관화
+이미 반영된 baseline:
+
+1. activity timeout 분리
+2. lifecycle activity / persistence activity retry baseline
+3. out-of-order signal step guard
+4. failure classification 기반 signal failure context 기록
+5. planning signal dispatch helper 정리
+
+아직 남은 운영 작업:
+
+1. heartbeat 도입
+2. failure context의 projection / API 노출 정책 정리
+3. retry 정책의 activity별 세분화
 4. GPU 서버 기준 real benchmark E2E 검증
 
 ## 11. QA 메모

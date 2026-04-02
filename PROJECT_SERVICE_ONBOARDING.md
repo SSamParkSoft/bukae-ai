@@ -2,7 +2,7 @@
 
 ## 1. 문서 상태
 
-- 기준일: `2026-03-26`
+- 기준일: `2026-04-01`
 - 역할: `project` 플로우를 가장 먼저 이해시키는 입구 문서
 
 ## 2. 서비스 한 줄 정의
@@ -21,6 +21,15 @@ BUKAE `Project`는 레퍼런스 숏폼 benchmark를 분석해 바이럴 구조�
 - benchmark / planning / generation 기능 고도화 대상
 
 현재 문서와 작업의 기준 범위는 항상 `project`다.
+
+### 운영 경계 메모
+
+- 현재 GPU 서버 운영 컨트롤은 `scripts/manage_temporal_server.sh`, `scripts/manage_temporal_worker.sh`, `scripts/tail_temporal_stack.sh`만 사용한다.
+- 즉, 운영자가 직접 다루는 런타임은 Temporal dev server와 `src.platform.temporal_worker`다.
+- `api-server`의 `project` 서비스는 Temporal gateway와 persistence activity worker로 닫혀 있고 RabbitMQ를 쓰지 않는다.
+- `api-server`의 `studio` RabbitMQ는 `bukae-backend/worker`와 연결되는 별도 런타임이다.
+- RabbitMQ 기반 `src/worker/main.py`, `src/worker/analysis_worker.py`, `src.agent.workflow` 계열은 현재 `project` 운영 경로와 분리된 레거시로 판단했고 1차 제거를 완료했다.
+- `src/pipeline/benchmark_breakdown.py`는 benchmark breakdown helper만 유지하는 support 모듈이다.
 
 ## 4. 현재 제품 프로세스
 
@@ -69,15 +78,24 @@ BUKAE `Project`는 레퍼런스 숏폼 benchmark를 분석해 바이럴 구조�
 9. generation feedback 기반 planning revision carryover
 10. fixture benchmark 기반 로컬 QA
 11. `PRODUCT_PROMOTION` intake completeness 계산
+12. category profile baseline 확장
+13. generation QA payload direct surface
+14. artifact publication helper / preview policy
+15. `evaluationTrace` 기반 benchmark / planning / generation 품질 trace
+16. persistence payload / storage contract의 evaluation trace 연결
+17. workflow failure classification / retry support
+18. workflow step helper 분리와 step-level 테스트
+19. `planning_schema.py` 다중 모듈 분리
+20. `runtime_logic.py` facade 수준 분리
 
 ### 아직 얇은 부분
 
 1. reference selection UI 모델의 세밀함
-2. category 확장성
-3. QA payload의 UI 시각화
-4. GPU 서버 실데이터 평가
-5. Temporal 운영 hardening
-6. artifact/object storage publication 정리
+2. GPU 서버 실데이터 평가
+3. Temporal 운영 hardening의 마지막 마감
+4. 앱 레벨 로그/관측성 정리
+5. QA payload의 실제 UI 시각화 마감
+6. historical 문서 정리와 active 경로 기준 관측성 보강
 
 ### 지금 상태를 한 문장으로 요약하면
 
@@ -91,8 +109,9 @@ BUKAE `Project`는 레퍼런스 숏폼 benchmark를 분석해 바이럴 구조�
 
 1. planner가 `reference_dimension_cards`, `selection_policy`, `winning_angle`, `evidence_pack`, `storyboard_rewrite_plan`, `filming_guide_blueprint`, `script_blueprint`, `quality_scores`, `approval_blockers`를 만든다.
 2. planning LLM chain은 `reference forensics -> selection policy -> angle explorer -> angle judge -> blueprint -> critic -> repair -> execution polish` 순서로 동작한다.
-3. generation은 planning blueprint를 바탕으로 deterministic draft를 만든 뒤 polish -> reviewer / repair loop를 태우고 `generation_quality_review`, `variant_bundle`, `script_payload`, `generation_scorecard`를 남긴다.
+3. generation은 planning blueprint를 바탕으로 deterministic draft를 만든 뒤 polish -> reviewer / repair loop를 태우고 `generation_quality_review`, `variant_bundle`, `script_payload`, `generation_scorecard`, `qaSurface`를 남긴다.
 4. revision 단계에서는 최신 generation reviewer 결과와 variant scorecard가 planning 입력으로 다시 들어간다.
+5. benchmark / planning / generation 응답은 `evaluationTrace`를 같이 내보내고 persistence / artifact에서도 같은 trace를 이어받는다.
 
 즉, generation은 점점 “창작 단계”보다 “planning blueprint를 신뢰성 있게 렌더하는 단계”에 가까워지고 있다.
 
@@ -111,12 +130,14 @@ BUKAE `Project`는 레퍼런스 숏폼 benchmark를 분석해 바이럴 구조�
 - `ProjectWorkflow` durable execution
 - signal 기반 단계 재개
 - activity 경계 제공
+- failure classification / retry support / workflow step helper 적용
 
 ### Python worker (`bukae-ai`)
 
 - benchmark / planning / generation AI activity 실행
 - planning / generation LLM chain 실행
 - guide / script 렌더
+- facade runtime에서 benchmark / planning bridge / generation runtime 모듈을 조합
 
 ### Postgres
 
@@ -152,7 +173,7 @@ BUKAE `Project`는 레퍼런스 숏폼 benchmark를 분석해 바이럴 구조�
 3. [PROJECT_DATABASE_SCHEMA_SPEC.md](/Users/sehyeon/bukae/bukae-ai/PROJECT_DATABASE_SCHEMA_SPEC.md)
 4. [PLANNING_AGENT_SCHEMA_SPEC.md](/Users/sehyeon/bukae/bukae-ai/PLANNING_AGENT_SCHEMA_SPEC.md)
 5. [FUNCTIONAL_ADVANCEMENT_PLAN.md](/Users/sehyeon/bukae/bukae-ai/FUNCTIONAL_ADVANCEMENT_PLAN.md)
-6. [PLANNING_ENGINE_UPGRADE_LOG.md](/Users/sehyeon/bukae/bukae-ai/PLANNING_ENGINE_UPGRADE_LOG.md)
+6. [PLANNING_ENGINE_UPGRADE_LOG.md](/Users/sehyeon/bukae/bukae-ai/docs/archive/PLANNING_ENGINE_UPGRADE_LOG.md)
 
 ## 10. 지금 당장 기억할 것
 

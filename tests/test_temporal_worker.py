@@ -1,0 +1,56 @@
+import logging
+import unittest
+from unittest.mock import AsyncMock, Mock, patch
+
+try:
+    from src.platform import temporal_worker
+except ModuleNotFoundError:
+    temporal_worker = None
+
+
+@unittest.skipIf(temporal_worker is None, "temporalio dependency is not installed in the local test environment")
+class TemporalWorkerTest(unittest.TestCase):
+    def test_configure_temporal_worker_logging_sets_root_level(self):
+        root_logger = logging.getLogger()
+        original_level = root_logger.level
+        original_handlers = list(root_logger.handlers)
+
+        try:
+            root_logger.handlers = []
+            with patch.object(temporal_worker.settings, "log_level", "DEBUG"):
+                temporal_worker.configure_temporal_worker_logging()
+
+            self.assertEqual(root_logger.level, logging.DEBUG)
+        finally:
+            root_logger.handlers = original_handlers
+            root_logger.setLevel(original_level)
+
+    @patch("src.platform.temporal_worker.Worker")
+    @patch("src.platform.temporal_worker.Client.connect", new_callable=AsyncMock)
+    def test_run_temporal_worker_connects_and_registers_worker(self, connect_mock, worker_cls):
+        client = object()
+        worker_instance = Mock()
+        worker_instance.run = AsyncMock()
+        connect_mock.return_value = client
+        worker_cls.return_value = worker_instance
+
+        with patch.object(temporal_worker.settings, "temporal_enabled", True), \
+             patch.object(temporal_worker.settings, "temporal_target_host", "127.0.0.1:7233"), \
+             patch.object(temporal_worker.settings, "temporal_namespace", "default"), \
+             patch.object(temporal_worker.settings, "temporal_project_task_queue", "project-lifecycle"):
+            temporal_worker.configure_temporal_worker_logging()
+            temporal_worker.logger.handlers = []
+            self.assertIsNone(self._run_async(temporal_worker.run_temporal_worker()))
+
+        connect_mock.assert_awaited_once_with("127.0.0.1:7233", namespace="default")
+        worker_cls.assert_called_once()
+        worker_instance.run.assert_awaited_once()
+
+    @staticmethod
+    def _run_async(coro):
+        import asyncio
+        return asyncio.run(coro)
+
+
+if __name__ == "__main__":
+    unittest.main()

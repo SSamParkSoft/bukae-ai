@@ -42,6 +42,9 @@ class AgentControlLogger:
         self.__dict__.update(state)
 
     def _get_channel(self):
+        if not settings.status_logger_enabled:
+            logger.debug("control logger disabled; RabbitMQ control 채널 연결을 건너뜁니다.")
+            return None
         if self._connection and self._connection.is_open and self._channel and self._channel.is_open:
             return self._channel
 
@@ -93,7 +96,7 @@ class AgentControlLogger:
         except Exception as exc:
             error_message = str(exc)
             if error_message != self._last_connection_error:
-                logger.error(f"RabbitMQ Control 연결 실패: {exc}")
+                logger.debug(f"RabbitMQ Control 연결 실패: {exc}")
             self._last_connection_error = error_message
             self._next_retry_at = now + self._retry_cooldown_seconds
             return None
@@ -123,7 +126,7 @@ class AgentControlLogger:
         if not channel:
             now = time.monotonic()
             if now >= self._next_retry_at or (now - self._last_channel_unavailable_warning_at) >= self._retry_cooldown_seconds:
-                logger.warning("RabbitMQ control 채널이 없어 control event를 발송하지 못했습니다.")
+                logger.debug("RabbitMQ control 채널이 없어 control event를 발송하지 못했습니다.")
                 self._last_channel_unavailable_warning_at = now
             else:
                 logger.debug("RabbitMQ control 채널이 아직 unavailable 상태입니다.")

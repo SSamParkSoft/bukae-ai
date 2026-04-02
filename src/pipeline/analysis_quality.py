@@ -2,21 +2,11 @@ from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
-
-_VIDEO_TYPE_MAP = {
-    "상품홍보": "PRODUCT_PROMOTION",
-    "후기리뷰": "REVIEW",
-    "정보튜토리얼": "TUTORIAL",
-    "일상브이로그": "VLOG",
-    "개인브랜딩": "PERSONAL_BRANDING",
-    "이벤트장소홍보": "VENUE_PROMOTION",
-    "엔터테인먼트": "ENTERTAINMENT",
-}
+from src.platform.category_profiles import analysis_video_type_from_content_category
 
 
 def map_project_video_type(raw_category: str | None) -> str:
-    normalized = str(raw_category or "").strip()
-    return _VIDEO_TYPE_MAP.get(normalized, "UNCLASSIFIED")
+    return analysis_video_type_from_content_category(raw_category)
 
 
 def build_scene_pacing_metrics(cuts: list[dict[str, Any]]) -> dict[str, Any]:

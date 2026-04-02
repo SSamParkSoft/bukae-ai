@@ -1,0 +1,286 @@
+"""
+Benchmark breakdown assembly helpers.
+
+This module used to own the legacy RabbitMQ analysis orchestration path.
+That runtime is no longer part of the active project/Temporal system, so the
+module now only keeps the breakdown-building helpers that are still reused by
+the benchmark runtime.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+
+def _summarize_text(value: str, limit: int = 120) -> str:
+    text = " ".join(str(value or "").split())
+    if not text:
+        return ""
+    if len(text) <= limit:
+        return text
+    return f"{text[: limit - 1].rstrip()}…"
+
+
+def _derive_scene_role(index: int, total_scenes: int) -> str:
+    if total_scenes <= 0:
+        return "scene"
+    if index == 0:
+        return "hook"
+    if index == total_scenes - 1:
+        return "cta"
+    progress = (index + 1) / total_scenes
+    if progress <= 0.35:
+        return "problem_setup"
+    if progress <= 0.7:
+        return "proof_or_demo"
+    return "payoff"
+
+
+def _collect_scene_transcript(start_sec: float, end_sec: float, transcript_segments: list[dict[str, Any]]) -> str:
+    snippets: list[str] = []
+    for segment in transcript_segments or []:
+        seg_start = float(segment.get("start", 0.0))
+        seg_end = float(segment.get("end", 0.0))
+        if seg_end < start_sec or seg_start > end_sec:
+            continue
+        text = " ".join(str(segment.get("text", "")).split())
+        if text:
+            snippets.append(text)
+    return _summarize_text(" ".join(snippets), 140)
+
+
+def _collect_scene_texts(start_sec: float, end_sec: float, text_events: list[dict[str, Any]]) -> list[str]:
+    texts: list[str] = []
+    seen = set()
+    for event in text_events or []:
+        time_sec = float(event.get("time_sec", 0.0))
+        if time_sec < start_sec or time_sec > end_sec:
+            continue
+        text = " ".join(str(event.get("text", "")).split())
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        texts.append(text)
+    return texts[:3]
+
+
+def _infer_transition_hint(index: int, scenes: list[dict[str, Any]]) -> str:
+    if not scenes or index >= len(scenes):
+        return "전환 추정 불가"
+    duration = float(scenes[index].get("duration_sec", 0.0))
+    if duration <= 1.5:
+        return "매우 빠른 하드컷 전개 추정"
+    if duration <= 3.5:
+        return "하드컷 중심의 리듬 전환 추정"
+    return "상대적으로 여유 있는 컷 전환 추정"
+
+
+def _infer_transition_type(duration_sec: float) -> tuple[str, float]:
+    if duration_sec <= 1.6:
+        return "hard_cut", 0.72
+    if duration_sec <= 3.5:
+        return "hard_cut", 0.62
+    return "unknown", 0.3
+
+
+def _infer_camera_language(role: str, has_subtitles: bool, has_transcript: bool) -> str:
+    if role == "hook":
+        return "빠른 주제 진입용 임팩트 컷 구성이 유력합니다."
+    if role == "proof_or_demo":
+        return "기능/근거가 잘 보이는 클로즈업 또는 데모 컷 중심일 가능성이 높습니다."
+    if role == "cta":
+        return "메시지를 정리하는 정면/정보 전달 컷일 가능성이 높습니다."
+    if has_subtitles and has_transcript:
+        return "자막과 음성을 함께 쓰는 설명형 컷으로 보입니다."
+    return "비주얼 중심의 전개 컷으로 보입니다."
+
+
+def _infer_why_it_works(role: str, subtitles: list[str], transcript: str, duration_sec: float) -> str:
+    if role == "hook":
+        return "첫 장면에서 질문이나 강한 정보 포인트를 던져 이탈을 막는 역할을 합니다."
+    if role == "problem_setup":
+        return "시청자가 공감할 문제를 먼저 인식하게 만들어 뒤의 해결 장면 설득력을 높입니다."
+    if role == "proof_or_demo":
+        return "제품/주장의 근거를 보여줘 '말만 하는 영상'이 되지 않게 막아줍니다."
+    if role == "cta":
+        return "마지막 행동 유도를 붙여 메시지를 소비에서 행동으로 연결합니다."
+    if subtitles or transcript:
+        return f"길이 {duration_sec:.1f}초 안에 정보 전달을 이어가며 리듬을 유지하는 역할을 합니다."
+    return "짧은 연결 컷으로 전체 리듬을 끊기지 않게 이어줍니다."
+
+
+def _infer_transfer_note(role: str) -> str:
+    if role == "hook":
+        return "우리 영상도 첫 1~2컷 안에 질문형 훅이나 시각 충격 포인트를 배치하는 게 좋습니다."
+    if role == "problem_setup":
+        return "문제 제기 장면은 길게 끌지 말고 바로 해결 장면으로 넘기는 편이 좋습니다."
+    if role == "proof_or_demo":
+        return "근거 장면은 숫자, 기능, 후기 중 최소 하나가 화면에 직접 보여야 설득력이 생깁니다."
+    if role == "cta":
+        return "마지막 컷은 행동 유도나 핵심 메시지 고정용으로 쓰는 게 좋습니다."
+    return "중간 전개 컷은 정보 한 가지에만 집중시키는 편이 좋습니다."
+
+
+def _build_scene_evidence(
+    *,
+    cuts: list[dict[str, Any]],
+    transcript_segments: list[dict[str, Any]],
+    text_events: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    evidence_items: list[dict[str, Any]] = []
+    for index, cut in enumerate(cuts or []):
+        start_sec = float(cut.get("start_time_sec", 0.0))
+        end_sec = float(cut.get("end_time_sec", 0.0))
+        overlapping_segments = []
+        for segment in transcript_segments or []:
+            seg_start = float(segment.get("start", 0.0))
+            seg_end = float(segment.get("end", 0.0))
+            if seg_end < start_sec or seg_start > end_sec:
+                continue
+            overlapping_segments.append(
+                {
+                    "start": round(seg_start, 3),
+                    "end": round(seg_end, 3),
+                    "text": " ".join(str(segment.get("text", "")).split()),
+                }
+            )
+
+        overlapping_texts = []
+        for event in text_events or []:
+            time_sec = float(event.get("time_sec", 0.0))
+            if time_sec < start_sec or time_sec > end_sec:
+                continue
+            overlapping_texts.append(
+                {
+                    "time_sec": round(time_sec, 3),
+                    "text": " ".join(str(event.get("text", "")).split()),
+                    "zone": str(event.get("zone", "")).strip(),
+                }
+            )
+
+        duration_sec = float(cut.get("duration_sec", max(end_sec - start_sec, 0.0)))
+        evidence_items.append(
+            {
+                "scene_number": index + 1,
+                "start_time_sec": round(start_sec, 3),
+                "end_time_sec": round(end_sec, 3),
+                "duration_sec": round(duration_sec, 3),
+                "transcript_segments": overlapping_segments[:5],
+                "ocr_events": overlapping_texts[:5],
+                "speech_density": round(min(1.0, len(overlapping_segments) / max(duration_sec, 1.0)), 3),
+                "text_density": round(min(1.0, len(overlapping_texts) / max(duration_sec, 1.0)), 3),
+            }
+        )
+    return evidence_items
+
+
+def _scene_point_for_role(role: str, duration_sec: float, transcript: str, subtitles: list[str]) -> str:
+    subtitle_flag = "자막" if subtitles else "무자막/약자막"
+    narration_flag = "내레이션 동반" if transcript else "비주얼 중심"
+    if role == "hook":
+        return f"첫 인상 구간입니다. {subtitle_flag}와 {narration_flag}로 시선을 멈추게 만드는 장면으로 해석됩니다."
+    if role == "problem_setup":
+        return f"문제 상황을 인지시키는 구간입니다. {narration_flag}로 공감 포인트를 쌓는 장면입니다."
+    if role == "proof_or_demo":
+        return f"핵심 기능이나 근거를 보여주는 구간입니다. 컷 길이 {duration_sec:.1f}초 기준으로 데모/증명 장면으로 읽힙니다."
+    if role == "cta":
+        return f"마무리 구간입니다. 전달한 메시지를 정리하고 행동 유도를 붙이는 장면으로 해석됩니다."
+    return f"전개를 이어가는 중간 장면입니다. 컷 길이 {duration_sec:.1f}초로 리듬을 이어갑니다."
+
+
+def build_benchmark_breakdown(
+    *,
+    cuts: list[dict[str, Any]],
+    transcript_segments: list[dict[str, Any]],
+    text_events: list[dict[str, Any]],
+    gemini_vision_result: dict[str, Any],
+    benchmark_profile: dict[str, Any],
+    voice_style_metrics: dict[str, Any],
+) -> dict[str, Any]:
+    scene_evidence = _build_scene_evidence(
+        cuts=cuts,
+        transcript_segments=transcript_segments,
+        text_events=text_events,
+    )
+    scenes_payload: list[dict[str, Any]] = []
+    total_scenes = len(cuts or [])
+
+    for index, cut in enumerate(cuts or []):
+        start_sec = float(cut.get("start_time_sec", 0.0))
+        end_sec = float(cut.get("end_time_sec", 0.0))
+        duration_sec = float(cut.get("duration_sec", max(end_sec - start_sec, 0.0)))
+        role = _derive_scene_role(index, total_scenes)
+        transcript = _collect_scene_transcript(start_sec, end_sec, transcript_segments)
+        subtitles = _collect_scene_texts(start_sec, end_sec, text_events)
+        transition_type, transition_confidence = _infer_transition_type(duration_sec)
+        confidence = round(
+            min(
+                0.92,
+                0.45
+                + (0.15 if transcript else 0.0)
+                + (0.15 if subtitles else 0.0)
+                + (0.12 if role in {"hook", "cta"} else 0.0),
+            ),
+            2,
+        )
+        scenes_payload.append(
+            {
+                "scene_number": index + 1,
+                "start_time_sec": round(start_sec, 3),
+                "end_time_sec": round(end_sec, 3),
+                "duration_sec": round(duration_sec, 3),
+                "time_range": f"{start_sec:05.2f}s - {end_sec:05.2f}s",
+                "scene_role": role,
+                "visual_summary": (
+                    "도입 훅 장면"
+                    if role == "hook"
+                    else "문제/상황 제시 장면"
+                    if role == "problem_setup"
+                    else "기능/근거/데모 장면"
+                    if role == "proof_or_demo"
+                    else "마무리/CTA 장면"
+                    if role == "cta"
+                    else "전개 장면"
+                ),
+                "camera_language": _infer_camera_language(role, bool(subtitles), bool(transcript)),
+                "transition_type": transition_type,
+                "transition_confidence": transition_confidence,
+                "transition_hint": _infer_transition_hint(index, cuts or []),
+                "subtitle_texts": subtitles,
+                "subtitle_summary": _summarize_text(" / ".join(subtitles), 100) if subtitles else "",
+                "narration_excerpt": transcript,
+                "narration_summary": transcript or "뚜렷한 대사 힌트 없음",
+                "scene_point": _scene_point_for_role(role, duration_sec, transcript, subtitles),
+                "why_it_works": _infer_why_it_works(role, subtitles, transcript, duration_sec),
+                "transfer_note": _infer_transfer_note(role),
+                "editing_takeaway": (
+                    "짧은 컷과 즉시 이해되는 메시지로 리텐션을 확보하는 역할"
+                    if role == "hook"
+                    else "문제와 해결 구조를 연결하는 브리지 역할"
+                    if role == "problem_setup"
+                    else "근거/기능을 빠르게 쌓아 설득력을 만드는 역할"
+                    if role == "proof_or_demo"
+                    else "행동 유도 또는 결론을 고정하는 역할"
+                ),
+                "confidence": confidence,
+            }
+        )
+
+    return {
+        "overview": {
+            "core_summary": gemini_vision_result.get("core_summary", ""),
+            "hook_strategy": gemini_vision_result.get("hook_strategy", ""),
+            "story_structure": gemini_vision_result.get("story_structure", ""),
+            "editing_style": gemini_vision_result.get("editing_points", ""),
+            "visual_style": gemini_vision_result.get("visual_style", ""),
+            "estimated_audience": gemini_vision_result.get("estimated_audience", ""),
+            "audio_style_guess": gemini_vision_result.get("audio_style_guess", ""),
+            "benchmark_profile": benchmark_profile,
+            "voice_style_metrics": voice_style_metrics,
+            "viral_elements": gemini_vision_result.get("viral_elements", []),
+            "detected_elements": gemini_vision_result.get("detected_elements", []),
+        },
+        "scene_evidence": scene_evidence,
+        "scenes": scenes_payload,
+    }
+

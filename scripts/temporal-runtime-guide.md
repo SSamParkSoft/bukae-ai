@@ -151,6 +151,7 @@ cd /home/bukae/bukae-ai
 - This is often normal.
 - The worker may be connected and waiting for workflow tasks.
 - Check the EC2 `api-server` side and trigger a workflow to verify end-to-end connectivity.
+- A healthy startup should now log worker bootstrap, connect attempt, client connected, and worker registration lines before it goes idle.
 
 ### PID file exists but process is gone
 
@@ -161,5 +162,6 @@ cd /home/bukae/bukae-ai
 
 - The helper scripts use `nohup` and PID files, so they are safe to run from an SSH session.
 - `tail -F` is used so log following survives file rotation.
-- `127.0.0.1:7233` is only for processes on the GPU machine itself.
-- The EC2 `api-server` must point at the GPU machine's reachable IP for Temporal, not `127.0.0.1`.
+- `127.0.0.1:7233` is always correct for processes that run on the GPU machine itself.
+- For the EC2 `api-server`, `127.0.0.1:7233` is correct only when a reverse SSH tunnel terminates on the EC2 host at that address.
+- Without a reverse tunnel, the EC2 `api-server` must point at the GPU machine's reachable Temporal address instead.

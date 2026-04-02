@@ -2,23 +2,26 @@
 
 ## 1. 기준
 
-- 기준일: `2026-03-26`
+- 기준일: `2026-04-01`
 - 현재 자동 검사 결과:
   - `./venv/bin/python -m unittest discover -s tests`
-  - 결과: `237/237` 통과
+  - 결과: `Ran 232 tests in 0.103s / OK (skipped=2)`
 
-현재 테스트는 양과 회귀 범위가 꽤 좋은 편이다. 다만 시니어 개발자 관점에서는 "통과는 하지만 앞으로 변경 비용과 회귀 리스크가 빠르게 커질 수 있는 구조"라는 점이 아쉽다.
+현재 테스트는 active `project` / Temporal 경로 중심으로 다시 정리된 상태다. 레거시 workflow와 RabbitMQ worker 테스트를 제거하면서 기준선은 줄었지만, 현재 운영 경로와의 정합성은 더 좋아졌다.
 
 ## 2. 지금 테스트가 아쉬운 이유
 
 ### 2.1 핵심 오케스트레이션 파일이 너무 크다
 
-현재 핵심 로직이 아래 거대 파일에 많이 몰려 있다.
+현재 핵심 로직이 아래 파일에 많이 몰려 있다.
 
-- `src/platform/runtime_logic.py`
-- `src/agent/workflow.py`
+- `src/platform/workflows/project_workflow.py`
 
-이 두 파일은 테스트가 있더라도 다음 문제가 남는다.
+현재 상태 기준 참고 수치:
+
+1. `src/platform/workflows/project_workflow.py`: `508`줄
+
+이 파일은 테스트가 있더라도 다음 문제가 남는다.
 
 1. 한 함수가 여러 책임을 동시에 가진다.
 2. 작은 변경이 넓은 회귀를 만들기 쉽다.
@@ -63,8 +66,8 @@
 
 우선 대상:
 
-1. `src/platform/runtime_logic.py`
-2. `src/agent/workflow.py`
+1. `src/agent/workflow.py`
+2. `src/platform/workflows/project_workflow.py`의 추가 경량화
 
 권장 방향:
 
@@ -76,6 +79,46 @@
 
 1. 핵심 오케스트레이션 파일 길이를 줄인다.
 2. 상태 전이 테스트가 “기능별 파일” 기준으로 분리된다.
+
+현재 반영:
+
+1. `src/platform/category_profiles.py`
+2. `src/platform/runtime_surfaces.py`
+3. `src/agent/final_artifacts.py`
+4. `src/platform/benchmark_runtime.py`
+5. `src/platform/planning_runtime_bridge.py`
+6. `src/platform/generation_runtime.py`
+7. `src/platform/workflows/workflow_steps.py`
+8. `src/agent/planning_schema_support.py`
+9. `src/agent/planning_schema_blueprints.py`
+10. `src/agent/planning_schema_strategy.py`
+11. `src/agent/planning_schema_interactions.py`
+12. `src/agent/planning_schema_briefing.py`
+13. `src/agent/planning_schema_assembler.py`
+14. `src/agent/planning_schema_runtime.py`
+15. `tests/test_project_workflow_steps.py`
+16. `tests/test_planning_schema_strategy_module.py`
+17. `tests/test_planning_schema_interactions_module.py`
+18. `tests/test_planning_schema_briefing_module.py`
+19. `tests/test_planning_schema_runtime_module.py`
+20. `src/platform/evaluation_fixture_sets.py`
+21. `tests/test_evaluation_fixture_sets.py`
+22. RabbitMQ source / analysis worker 제거
+23. legacy `src.agent.workflow` 체인 제거
+
+완료 여부 기록:
+
+1. `[완료]` `src/platform/runtime_logic.py` benchmark / planning / generation 축 분리
+2. `[완료]` `src/agent/planning_schema.py` 다중 모듈 분리와 모듈별 테스트 추가
+3. `[완료]` `src/platform/workflows/project_workflow.py` signal failure context와 planning signal helper 정리
+4. `[완료]` fixture 기반 eval set과 focused test 추가
+5. `[완료]` RabbitMQ source / analysis worker 제거
+6. `[완료]` legacy `src.agent.workflow` 체인 제거
+
+후속 잔여:
+
+1. `src/platform/workflows/project_workflow.py` projection 연동 관측성 확장
+2. active 경로 기준 외부 의존성 mock 표준화
 
 ### P1. LLM 경계 테스트 강화
 
@@ -128,6 +171,10 @@
 
 1. 운영 장애가 잦은 다운로드/GPU 분기가 테스트로 고정된다.
 
+현재 반영:
+
+1. 플랫폼 감지 / cookies / gallery-dl 탐색 / yt-dlp / ffmpeg fallback 테스트 추가
+
 ### P2. 테스트 로그 정리
 
 권장 방향:
@@ -139,6 +186,11 @@
 완료 기준:
 
 1. 실패 로그가 의미 있는 것만 남는다.
+
+현재 반영:
+
+1. test bootstrap에서 status/control logger 비활성화
+2. Gemini API key 경고를 실제 호출 시점으로 이동
 
 ### P3. 정적 분석/커버리지 게이트 추가
 
@@ -153,9 +205,13 @@
 1. 변경 파일 lint 100% 통과
 2. 핵심 모듈 coverage 하한선 설정
 
+현재 반영:
+
+1. `pyproject.toml`에 `ruff`, `mypy`, `coverage` 기준 추가
+
 ## 4. 추천 실행 순서
 
-1. `runtime_logic.py`, `workflow.py` 분해 설계
+1. `workflow.py` interview state machine 추가 분리
 2. `GeminiClient` 테스트 강화
 3. downloader/Ray mock fixture 공통화
 4. 로그 노이즈 제거

@@ -2,6 +2,7 @@ import os
 import tempfile
 import unittest
 
+from src.utils.artifact_manifest import build_generation_artifact_manifest
 from src.utils.artifact_validation import (
     ArtifactValidationError,
     build_generation_strategy_context,
@@ -9,7 +10,6 @@ from src.utils.artifact_validation import (
     validate_final_artifacts,
     validate_generated_outputs,
 )
-from src.utils.artifact_manifest import build_generation_artifact_manifest
 from src.utils.storage_paths import (
     build_artifact_manifest_storage_key,
     build_artifact_storage_key,
@@ -253,7 +253,14 @@ class ArtifactValidationTest(unittest.TestCase):
     def test_build_generation_artifact_manifest_includes_content_metadata(self):
         manifest = build_generation_artifact_manifest(
             job_id="job-123",
-            guide_content={"scenes": [{"scene_number": 1, "subject": "제품"}]},
+            guide_content={
+                "scenes": [{"scene_number": 1, "subject": "제품"}],
+                "evaluation_trace": {
+                    "traceVersion": "2026.04.eval.v1",
+                    "stage": "generation",
+                    "selectedVariantId": "balanced",
+                },
+            },
             guide_storage_path=build_artifact_storage_key("job-123", "guide.json"),
             guide_url="https://cdn.example.com/guide.json",
             script_markdown="| 타임라인 |\n| :--- |\n| 00:00~00:05 | 소개 |",
@@ -270,6 +277,13 @@ class ArtifactValidationTest(unittest.TestCase):
         self.assertEqual(manifest["artifacts"][1]["content_type"], "text/markdown")
         self.assertTrue(manifest["artifacts"][0]["content_checksum"])
         self.assertTrue(manifest["artifacts"][1]["content_checksum"])
+        self.assertEqual(manifest["artifact_policy"]["publication_mode"], "dual_upload_with_manifest")
+        self.assertEqual(manifest["preview_payloads"]["guide"]["scene_count"], 1)
+        self.assertTrue(manifest["preview_payloads"]["script"]["headline"])
+        self.assertEqual(manifest["evaluation_trace"]["stage"], "generation")
+        self.assertEqual(manifest["storage_contract"]["evaluation_trace_root_path"], "evaluation_trace")
+        self.assertEqual(manifest["storage_contract"]["evaluation_trace_source_path"], "guide_content.evaluation_trace")
+        self.assertEqual(manifest["storage_contract"]["trace_version"], "2026.04.eval.v1")
 
 
 if __name__ == "__main__":

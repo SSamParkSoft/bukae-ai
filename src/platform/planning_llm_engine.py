@@ -6,6 +6,10 @@ from typing import Any
 
 from src.agent.llm_client import llm_client
 from src.agent.sanitized_context import sanitize_for_llm
+from src.platform.evaluation_policy import (
+    PLANNING_EVALUATION_FOCUS as _QUALITY_SCORE_ORDER,
+    PLANNING_EVALUATION_THRESHOLDS as _QUALITY_THRESHOLDS,
+)
 from src.utils.settings import settings
 from src.utils.status_logger import logger
 
@@ -14,30 +18,6 @@ _EXPLORER_MODES: list[tuple[str, str]] = [
     ("proof_first", "증거 선행형"),
     ("cta_first", "행동 유도 선행형"),
     ("originality_first", "차별화 우선형"),
-]
-
-_QUALITY_THRESHOLDS = {
-    "overall": 0.88,
-    "selection_fidelity": 0.9,
-    "script_readiness": 0.88,
-    "evidence_coverage": 0.85,
-    "hook_strength": 0.84,
-    "proof_clarity": 0.86,
-    "cta_force": 0.84,
-    "brand_voice_fit": 0.82,
-}
-
-_QUALITY_SCORE_ORDER = [
-    "selection_fidelity",
-    "evidence_coverage",
-    "persuasion_potential",
-    "production_feasibility",
-    "originality",
-    "script_readiness",
-    "hook_strength",
-    "proof_clarity",
-    "cta_force",
-    "brand_voice_fit",
 ]
 
 _PROMPT_TEMPERATURES = {

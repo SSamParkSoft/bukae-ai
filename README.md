@@ -7,7 +7,7 @@
 
 ## 현재 상태 요약
 
-기준일: `2026-03-26`
+기준일: `2026-04-01`
 
 현재 `project` 플로우는 아래까지 구현돼 있다.
 
@@ -21,15 +21,34 @@
 8. generation feedback -> planning revision closed-loop
 9. fixture benchmark 기반 GPU 없는 반복 QA
 10. `PRODUCT_PROMOTION` intake completeness 계산
+11. category profile baseline 확장
+12. generation QA payload direct surface
+13. artifact manifest preview / publication policy
+14. `evaluationTrace` 기반 planning / generation / benchmark 품질 trace
+15. persistence payload / artifact storage contract에 evaluation trace 연결
+16. `runtime_logic.py`, `planning_schema.py` 핵심 분리 완료
+17. workflow step helper 분리와 step-level 테스트 추가
+18. `evaluation_policy.py` 도입과 `evaluationPolicyVersion` / `evaluationSummary` trace 연결
+19. planning / generation surface에 `evaluation_summary` direct payload 추가
+20. `ProjectWorkflow` signal failure context 캡처와 planning signal helper 정리
+21. legacy workflow state / interview support 분리 후 전체 레거시 orchestration 제거 완료
+22. `evaluation_fixture_sets.py`로 fixture 기반 eval set 정의
+23. GPU QA 직전 범위 전체 회귀 테스트 재통과
+24. RabbitMQ source / analysis worker와 `src.agent.workflow` 기반 레거시 체인 제거 완료
 
-아직 남은 핵심 작업은 아래다.
+GPU QA 직전까지 닫은 범위는 아래다.
 
-1. planning / generation QA payload UI 노출
-2. category 확장
-3. GPU 서버 통합 QA
-4. prompt 튜닝과 평가셋 정리
-5. storage / Temporal 운영 hardening
-6. `agent-test` 통합
+1. `[완료]` prompt / eval baseline 정리
+2. `[완료]` Temporal hardening 1차 마감
+3. `[완료]` legacy `src/agent/workflow.py` state / interview support 축 분리
+4. `[완료]` fixture 기반 eval set 코드화
+
+아직 남은 후속 작업은 아래다.
+
+1. `[다음]` GPU 서버 통합 QA
+2. `[후속]` 실 benchmark 비교 로그 축적
+3. `[후속]` active 경로 기준 관측성 보강
+4. `[미착수]` `agent-test` 통합
 
 ## 먼저 읽을 문서
 
@@ -45,12 +64,17 @@
    - planner canonical schema와 runtime extension 경계
 6. [FUNCTIONAL_ADVANCEMENT_PLAN.md](/Users/sehyeon/bukae/bukae-ai/FUNCTIONAL_ADVANCEMENT_PLAN.md)
    - 남은 작업 우선순위
-7. [PLANNING_ENGINE_UPGRADE_LOG.md](/Users/sehyeon/bukae/bukae-ai/PLANNING_ENGINE_UPGRADE_LOG.md)
-   - 구현/검증 변경 이력
 8. [DEVELOPMENT_WORKING_RULES.md](/Users/sehyeon/bukae/bukae-ai/DEVELOPMENT_WORKING_RULES.md)
    - 작업 규칙과 문서 갱신 기준
 9. [INSTAGRAM_COOKIES_GUIDE.md](/Users/sehyeon/bukae/bukae-ai/INSTAGRAM_COOKIES_GUIDE.md)
    - 인스타그램 다운로드 차단 대응
+
+참고 이력 문서:
+
+- [PLANNING_ENGINE_UPGRADE_LOG.md](/Users/sehyeon/bukae/bukae-ai/docs/archive/PLANNING_ENGINE_UPGRADE_LOG.md)
+- [PRODUCTION_QUALITY_UPGRADE_EXECUTION_REPORT.md](/Users/sehyeon/bukae/bukae-ai/docs/archive/PRODUCTION_QUALITY_UPGRADE_EXECUTION_REPORT.md)
+- [AGENT_CONVERSATION_SIMULATION_REPORT.md](/Users/sehyeon/bukae/bukae-ai/docs/archive/AGENT_CONVERSATION_SIMULATION_REPORT.md)
+- [2026-03-31_BUKAE_AI_REMAINING_7_TASKS_EXECUTION_PLAN.md](/Users/sehyeon/bukae/bukae-ai/docs/archive/2026-03-31_BUKAE_AI_REMAINING_7_TASKS_EXECUTION_PLAN.md)
 
 정리하면서 제거한 문서:
 
@@ -96,6 +120,33 @@ Python 테스트:
 
 ## 현재 QA 메모
 
-- GPU가 없는 로컬 환경에서는 `fixture://product-hook-proof-fastcut`, `fixture://testimonial-demo-cta`, `fixture://talking-head-problem-solution`를 사용한다.
+- 현재 로컬 회귀 기준선:
+  - `./venv/bin/python -m unittest discover -s tests`
+  - 결과: `Ran 232 tests in 0.103s / OK (skipped=2)`
+- GPU가 없는 로컬 환경에서는 `core-regression`, `planning-smoke` fixture set과 `fixture://product-hook-proof-fastcut`, `fixture://testimonial-demo-cta`, `fixture://talking-head-problem-solution`를 사용한다.
 - `agent-test`는 나중에 붙일 QA surface다. 현재 기능 완료 기준은 API / projection / automated test / fixture QA다.
 - 실제 benchmark 다운로드가 필요하면 [INSTAGRAM_COOKIES_GUIDE.md](/Users/sehyeon/bukae/bukae-ai/INSTAGRAM_COOKIES_GUIDE.md)와 시스템 바이너리 의존성(`ffmpeg`, `yt-dlp`, `gallery-dl`)을 먼저 확인한다.
+- 오늘 기준 레거시 제거 판단과 정리 순서는 [LEGACY_REMOVAL_PLAN.md](/Users/sehyeon/bukae/bukae-ai/LEGACY_REMOVAL_PLAN.md)에 기록한다.
+
+## 현재 운영 메모
+
+- GPU 서버 운영 컨트롤은 `scripts/manage_temporal_server.sh`, `scripts/manage_temporal_worker.sh`, `scripts/tail_temporal_stack.sh`만 사용한다.
+- 현재 운영 런타임은 `scripts/run_temporal_worker.sh -> python -m src.platform.temporal_worker -> ProjectWorkflow` 경로다.
+- `api-server`의 `project` 서비스는 RabbitMQ를 거치지 않고 Temporal gateway로 직접 `ProjectWorkflow`를 시작하고 signal을 보낸다.
+- `api-server`의 `studio` RabbitMQ는 `bukae-backend/worker` 전용 경로이며 `bukae-ai`의 source/analysis worker와는 연결되지 않는다.
+- `src/worker/main.py`, `src/worker/analysis_worker.py`, `scripts/run_source_worker.sh`, `scripts/run_analysis_worker.sh`, `src.agent.workflow` 계열은 1차 제거를 완료했다.
+- `src/pipeline/benchmark_breakdown.py`는 `build_benchmark_breakdown()` helper만 남긴 benchmark support 모듈이다.
+- 관련 정리 순서는 [LEGACY_REMOVAL_PLAN.md](/Users/sehyeon/bukae/bukae-ai/LEGACY_REMOVAL_PLAN.md)를 기준으로 진행한다.
+
+## 최근 완료 기록
+
+- `[완료]` `src/platform/runtime_logic.py`를 benchmark / planning bridge / generation runtime으로 분리
+- `[완료]` `src/agent/planning_schema.py`를 support / blueprints / strategy / interactions / briefing / assembler / runtime 모듈로 분리
+- `[완료]` planning schema 모듈별 단위 테스트 추가
+- `[완료]` `evaluationTrace`를 benchmark / planning / generation 응답과 persistence payload, artifact manifest까지 연결
+- `[완료]` `evaluation_policy.py`를 추가하고 `evaluationPolicyVersion` / `evaluationSummary`를 trace와 surface에 연결
+- `[완료]` failure classification, retry support, workflow step helper 테스트 추가
+- `[완료]` `ProjectWorkflow` signal failure context와 planning signal helper 정리
+- `[완료]` `src/platform/evaluation_fixture_sets.py`를 추가하고 fixture 기반 eval set을 코드로 선언
+- `[완료]` RabbitMQ source / analysis worker와 `src.agent.workflow` 기반 레거시 체인 1차 제거
+- `[완료]` `src/pipeline/benchmark_breakdown.py`로 benchmark breakdown helper를 분리하고 legacy 파일명을 정리
