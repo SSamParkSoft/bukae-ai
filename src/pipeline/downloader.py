@@ -26,6 +26,14 @@ class DownloadAuthenticationRequiredError(RuntimeError):
     """Raised when a platform requires authenticated cookies to proceed."""
 
 
+YTDLP_SAFE_YOUTUBE_FORMAT = (
+    "best[height<=1080][ext=mp4]/"
+    "best[ext=mp4]/"
+    "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/"
+    "best"
+)
+
+
 def _resolve_gallery_dl_cookies_file(platform: str) -> str | None:
     cookies_file = (
         getattr(settings, f"{platform.lower()}_cookies_file", None)
@@ -183,7 +191,7 @@ def _download_with_ytdlp(url: str, output_path: str) -> None:
         "-m",
         "yt_dlp",
         "--format",
-        "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best",
+        YTDLP_SAFE_YOUTUBE_FORMAT,
         "--output",
         output_path,
         "--no-warnings",
