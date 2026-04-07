@@ -14,9 +14,9 @@ downloader.py
 """
 import os
 import subprocess
+import shutil
+import sys
 from urllib.parse import urlparse
-
-import yt_dlp
 
 from src.utils.settings import settings
 from src.utils.status_logger import logger
@@ -56,6 +56,7 @@ def _is_authentication_block_error(message: str) -> bool:
         "use --cookies for the authentication",
         "authentication required",
         "login required",
+        "the page needs to be reloaded",
     )
     return any(needle in lowered for needle in needles)
 
@@ -177,31 +178,64 @@ def _download_with_ytdlp(url: str, output_path: str) -> None:
     yt-dlp를 사용하여 비디오를 다운로드합니다 (YouTube 및 일반 플랫폼 지원).
     1080p 해상도 이하의 비디오와 오디오를 최적 병합하여 MP4로 추출합니다.
     """
-    ydl_opts = {
-        'format': 'bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best',
-        'outtmpl': output_path,
-        'quiet': False,
-        'no_warnings': True,
-        'merge_output_format': 'mp4',
-    }
+    cmd = [
+        sys.executable,
+        "-m",
+        "yt_dlp",
+        "--format",
+        "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best",
+        "--output",
+        output_path,
+        "--no-warnings",
+        "--merge-output-format",
+        "mp4",
+    ]
     cookies_file = _resolve_youtube_cookies_file()
     if cookies_file:
-        ydl_opts["cookiefile"] = cookies_file
+        cmd.extend(["--cookies", cookies_file])
         logger.info(f"🍪 [YouTube] yt-dlp 쿠키 파일 적용: {cookies_file}")
     else:
         logger.info("📺 [YouTube] yt-dlp 비로그인 모드 시도")
 
+    node_path = shutil.which("node")
+    if node_path:
+        # YouTube JS challenge 해석을 위해 CLI 검증 조합을 그대로 사용합니다.
+        cmd.extend([
+            "--js-runtimes",
+            f"node:{node_path}",
+            "--remote-components",
+            "ejs:github",
+        ])
+        logger.info(f"🧠 [YouTube] yt-dlp JS runtime 활성화: {node_path}")
+    else:
+        logger.warning("⚠️ [YouTube] node 런타임을 찾지 못해 JS challenge 해석 없이 진행합니다.")
+
+    cmd.append(url)
+
     try:
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            logger.info(f"📥 yt-dlp 다운로드 시작: {url}")
-            ydl.download([url])
-    except Exception as exc:
-        if _is_authentication_block_error(exc):
+        logger.info(f"📥 yt-dlp 다운로드 시작: {url}")
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=180,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("yt-dlp 다운로드가 제한 시간(180초)을 초과했습니다.") from exc
+
+    combined_output = "\n".join(part for part in (result.stdout, result.stderr) if part).strip()
+    if result.returncode != 0:
+        if _is_authentication_block_error(combined_output):
             raise DownloadAuthenticationRequiredError(
                 "YouTube 다운로드가 인증 요구로 차단되었습니다. "
                 "YOUTUBE_COOKIES_FILE에 브라우저 로그인 쿠키 파일을 설정한 뒤 다시 시도해주세요."
-            ) from exc
-        raise
+            )
+        raise RuntimeError(
+            f"yt-dlp 다운로드 실패 (returncode={result.returncode}): "
+            f"{combined_output[-500:] if combined_output else '오류 메시지 없음'}"
+        )
 
 
 def _normalize_video_format(input_path: str) -> str:

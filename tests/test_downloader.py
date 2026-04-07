@@ -69,42 +69,62 @@ class DownloaderTest(unittest.TestCase):
         self.assertEqual(normalized, str(input_path))
 
     def test_download_with_ytdlp_configures_expected_format(self):
-        youtube_dl_instance = Mock()
-        youtube_dl_instance.__enter__ = Mock(return_value=youtube_dl_instance)
-        youtube_dl_instance.__exit__ = Mock(return_value=None)
-        youtube_dl_cls = Mock(return_value=youtube_dl_instance)
-        with patch("src.pipeline.downloader.yt_dlp.YoutubeDL", youtube_dl_cls):
+        completed = Mock(returncode=0, stdout="", stderr="")
+        with patch("src.pipeline.downloader.subprocess.run", return_value=completed) as run_mock, \
+             patch("src.pipeline.downloader.shutil.which", return_value=None):
             downloader._download_with_ytdlp("https://www.youtube.com/watch?v=demo", "/tmp/demo.mp4")
 
-        youtube_dl_cls.assert_called_once()
-        options = youtube_dl_cls.call_args.args[0]
-        self.assertIn("bestvideo", options["format"])
-        youtube_dl_instance.download.assert_called_once_with(["https://www.youtube.com/watch?v=demo"])
+        cmd = run_mock.call_args.args[0]
+        self.assertIn("--format", cmd)
+        self.assertIn("bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best", cmd)
+        self.assertIn("https://www.youtube.com/watch?v=demo", cmd)
 
     def test_download_with_ytdlp_applies_cookiefile_when_available(self):
-        youtube_dl_instance = Mock()
-        youtube_dl_instance.__enter__ = Mock(return_value=youtube_dl_instance)
-        youtube_dl_instance.__exit__ = Mock(return_value=None)
-        youtube_dl_cls = Mock(return_value=youtube_dl_instance)
+        completed = Mock(returncode=0, stdout="", stderr="")
         with tempfile.NamedTemporaryFile() as temp_file:
-            with patch("src.pipeline.downloader.yt_dlp.YoutubeDL", youtube_dl_cls), \
-                 patch.object(downloader.settings, "youtube_cookies_file", temp_file.name):
+            with patch("src.pipeline.downloader.subprocess.run", return_value=completed) as run_mock, \
+                 patch.object(downloader.settings, "youtube_cookies_file", temp_file.name), \
+                 patch("src.pipeline.downloader.shutil.which", return_value=None):
                 downloader._download_with_ytdlp("https://www.youtube.com/watch?v=demo", "/tmp/demo.mp4")
 
-        options = youtube_dl_cls.call_args.args[0]
-        self.assertEqual(options["cookiefile"], temp_file.name)
+        cmd = run_mock.call_args.args[0]
+        self.assertIn("--cookies", cmd)
+        self.assertIn(temp_file.name, cmd)
+
+    def test_download_with_ytdlp_enables_js_runtime_when_node_exists(self):
+        completed = Mock(returncode=0, stdout="", stderr="")
+        with patch("src.pipeline.downloader.subprocess.run", return_value=completed) as run_mock, \
+             patch("src.pipeline.downloader.shutil.which", return_value="/opt/node/bin/node"):
+            downloader._download_with_ytdlp("https://www.youtube.com/watch?v=demo", "/tmp/demo.mp4")
+
+        cmd = run_mock.call_args.args[0]
+        self.assertIn("--js-runtimes", cmd)
+        self.assertIn("node:/opt/node/bin/node", cmd)
+        self.assertIn("--remote-components", cmd)
+        self.assertIn("ejs:github", cmd)
 
     def test_download_with_ytdlp_raises_authentication_required_error_for_youtube_bot_block(self):
-        youtube_dl_instance = Mock()
-        youtube_dl_instance.__enter__ = Mock(return_value=youtube_dl_instance)
-        youtube_dl_instance.__exit__ = Mock(return_value=None)
-        youtube_dl_instance.download.side_effect = Exception(
-            "ERROR: [youtube] demo: Sign in to confirm you're not a bot. "
-            "Use --cookies-from-browser or --cookies for the authentication."
+        completed = Mock(
+            returncode=1,
+            stdout="",
+            stderr=(
+                "ERROR: [youtube] demo: Sign in to confirm you're not a bot. "
+                "Use --cookies-from-browser or --cookies for the authentication."
+            ),
         )
-        youtube_dl_cls = Mock(return_value=youtube_dl_instance)
+        with patch("src.pipeline.downloader.subprocess.run", return_value=completed), \
+             patch("src.pipeline.downloader.shutil.which", return_value=None):
+            with self.assertRaises(downloader.DownloadAuthenticationRequiredError):
+                downloader._download_with_ytdlp("https://www.youtube.com/watch?v=demo", "/tmp/demo.mp4")
 
-        with patch("src.pipeline.downloader.yt_dlp.YoutubeDL", youtube_dl_cls):
+    def test_download_with_ytdlp_raises_authentication_required_error_for_reload_block(self):
+        completed = Mock(
+            returncode=1,
+            stdout="",
+            stderr="ERROR: [youtube] demo: The page needs to be reloaded.",
+        )
+        with patch("src.pipeline.downloader.subprocess.run", return_value=completed), \
+             patch("src.pipeline.downloader.shutil.which", return_value=None):
             with self.assertRaises(downloader.DownloadAuthenticationRequiredError):
                 downloader._download_with_ytdlp("https://www.youtube.com/watch?v=demo", "/tmp/demo.mp4")
 

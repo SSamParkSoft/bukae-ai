@@ -11,6 +11,8 @@ __pycache__/
 .env
 .env.*
 !.env.example
+*_cookies.txt
+cookies.txt
 .venv/
 venv/
 ENV/
