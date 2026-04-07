@@ -29,7 +29,7 @@ _CATEGORY_LABELS = {
 _VIDEO_TYPE_TO_CATEGORY = {label: category for category, label in _CATEGORY_LABELS.items()}
 
 _CATEGORY_REQUIRED_SLOTS = {
-    PRODUCT_PROMOTION: ["product_problem", "product_proof"],
+    PRODUCT_PROMOTION: [],
     REVIEW: ["product_proof", "style_preference"],
     INFORMATION_TUTORIAL: ["style_preference"],
     DAILY_VLOG: ["style_preference"],
@@ -81,8 +81,6 @@ def planning_required_slots_for_category(raw_category: str | None, *, force_read
     base_required = [
         "product_name",
         "target_audience",
-        "core_message",
-        "cta_intent",
     ]
     if force_ready:
         return base_required

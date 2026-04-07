@@ -22,6 +22,10 @@ from src.utils.settings import settings
 from src.utils.status_logger import logger
 
 
+class DownloadAuthenticationRequiredError(RuntimeError):
+    """Raised when a platform requires authenticated cookies to proceed."""
+
+
 def _resolve_gallery_dl_cookies_file(platform: str) -> str | None:
     cookies_file = (
         getattr(settings, f"{platform.lower()}_cookies_file", None)
@@ -31,6 +35,29 @@ def _resolve_gallery_dl_cookies_file(platform: str) -> str | None:
     if cookies_file and os.path.exists(cookies_file):
         return cookies_file
     return None
+
+
+def _resolve_youtube_cookies_file() -> str | None:
+    cookies_file = (
+        getattr(settings, "youtube_cookies_file", None)
+        or os.environ.get("YOUTUBE_COOKIES_FILE")
+    )
+    if cookies_file and os.path.exists(cookies_file):
+        return cookies_file
+    return None
+
+
+def _is_authentication_block_error(message: str) -> bool:
+    lowered = str(message or "").lower()
+    needles = (
+        "sign in to confirm you're not a bot",
+        "sign in to confirm you’re not a bot",
+        "use --cookies-from-browser",
+        "use --cookies for the authentication",
+        "authentication required",
+        "login required",
+    )
+    return any(needle in lowered for needle in needles)
 
 
 def _discover_downloaded_gallery_file(output_dir: str, base_name: str, stdout: str) -> str | None:
@@ -157,10 +184,24 @@ def _download_with_ytdlp(url: str, output_path: str) -> None:
         'no_warnings': True,
         'merge_output_format': 'mp4',
     }
+    cookies_file = _resolve_youtube_cookies_file()
+    if cookies_file:
+        ydl_opts["cookiefile"] = cookies_file
+        logger.info(f"🍪 [YouTube] yt-dlp 쿠키 파일 적용: {cookies_file}")
+    else:
+        logger.info("📺 [YouTube] yt-dlp 비로그인 모드 시도")
 
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        logger.info(f"📥 yt-dlp 다운로드 시작: {url}")
-        ydl.download([url])
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            logger.info(f"📥 yt-dlp 다운로드 시작: {url}")
+            ydl.download([url])
+    except Exception as exc:
+        if _is_authentication_block_error(exc):
+            raise DownloadAuthenticationRequiredError(
+                "YouTube 다운로드가 인증 요구로 차단되었습니다. "
+                "YOUTUBE_COOKIES_FILE에 브라우저 로그인 쿠키 파일을 설정한 뒤 다시 시도해주세요."
+            ) from exc
+        raise
 
 
 def _normalize_video_format(input_path: str) -> str:

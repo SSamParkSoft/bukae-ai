@@ -2,8 +2,10 @@ from typing import Any
 from time import perf_counter
 
 from temporalio import activity
+from temporalio.exceptions import ApplicationError
 
 from src.platform.benchmark_runtime import build_benchmark_analysis_async
+from src.pipeline.downloader import DownloadAuthenticationRequiredError
 from src.utils.json_safety import make_json_safe
 
 
@@ -21,7 +23,18 @@ async def handle_benchmark_submission(context: dict[str, Any]) -> dict[str, Any]
     started_at = perf_counter()
     summary = _payload_summary(context)
     activity.logger.info("benchmark AI activity 시작", extra=summary)
-    result = await build_benchmark_analysis_async(context)
+    try:
+        result = await build_benchmark_analysis_async(context)
+    except DownloadAuthenticationRequiredError as exc:
+        activity.logger.warning(
+            "benchmark 다운로드 인증 필요로 non-retryable 처리",
+            extra={**summary, "error": str(exc)},
+        )
+        raise ApplicationError(
+            str(exc),
+            type="DownloadAuthenticationRequiredError",
+            non_retryable=True,
+        ) from exc
     result["benchmarkSubmissionId"] = context["benchmarkSubmissionId"]
     activity.logger.info(
         "benchmark AI activity 완료",

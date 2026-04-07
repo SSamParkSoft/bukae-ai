@@ -29,11 +29,11 @@ class CategoryProfilesTest(unittest.TestCase):
     def test_planning_required_slots_change_by_category(self):
         self.assertEqual(
             planning_required_slots_for_category("PRODUCT_PROMOTION", force_ready=False),
-            ["product_name", "target_audience", "core_message", "cta_intent", "product_problem", "product_proof"],
+            ["product_name", "target_audience"],
         )
         self.assertEqual(
             planning_required_slots_for_category("REVIEW", force_ready=False),
-            ["product_name", "target_audience", "core_message", "cta_intent", "product_proof", "style_preference"],
+            ["product_name", "target_audience", "product_proof", "style_preference"],
         )
 
     def test_build_category_profile_contains_required_slots_and_qa_focus(self):

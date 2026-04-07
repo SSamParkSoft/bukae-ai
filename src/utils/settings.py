@@ -57,6 +57,7 @@ class Settings(BaseSettings):
     # Cookie files for downloading
     instagram_cookies_file: str = ""
     tiktok_cookies_file: str = ""
+    youtube_cookies_file: str = ""
 
     # Gemini API
     vertex_ai_enabled: bool = False
