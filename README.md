@@ -48,7 +48,7 @@ GPU QA 직전까지 닫은 범위는 아래다.
 1. `[다음]` GPU 서버 통합 QA
 2. `[후속]` 실 benchmark 비교 로그 축적
 3. `[후속]` active 경로 기준 관측성 보강
-4. `[미착수]` `agent-test` 통합
+4. `[진행 중]` `agent-test` QA surface 정리
 
 ## 먼저 읽을 문서
 
@@ -67,14 +67,14 @@ GPU QA 직전까지 닫은 범위는 아래다.
 8. [DEVELOPMENT_WORKING_RULES.md](/Users/sehyeon/bukae/bukae-ai/DEVELOPMENT_WORKING_RULES.md)
    - 작업 규칙과 문서 갱신 기준
 9. [INSTAGRAM_COOKIES_GUIDE.md](/Users/sehyeon/bukae/bukae-ai/INSTAGRAM_COOKIES_GUIDE.md)
-   - 인스타그램 다운로드 차단 대응
+   - Instagram / YouTube 다운로드 인증 대응
 
 참고 이력 문서:
 
 - [PLANNING_ENGINE_UPGRADE_LOG.md](/Users/sehyeon/bukae/bukae-ai/docs/archive/PLANNING_ENGINE_UPGRADE_LOG.md)
 - [PRODUCTION_QUALITY_UPGRADE_EXECUTION_REPORT.md](/Users/sehyeon/bukae/bukae-ai/docs/archive/PRODUCTION_QUALITY_UPGRADE_EXECUTION_REPORT.md)
-- [AGENT_CONVERSATION_SIMULATION_REPORT.md](/Users/sehyeon/bukae/bukae-ai/docs/archive/AGENT_CONVERSATION_SIMULATION_REPORT.md)
 - [2026-03-31_BUKAE_AI_REMAINING_7_TASKS_EXECUTION_PLAN.md](/Users/sehyeon/bukae/bukae-ai/docs/archive/2026-03-31_BUKAE_AI_REMAINING_7_TASKS_EXECUTION_PLAN.md)
+- [LEGACY_REMOVAL_PLAN.md](/Users/sehyeon/bukae/bukae-ai/docs/archive/LEGACY_REMOVAL_PLAN.md)
 
 정리하면서 제거한 문서:
 
@@ -122,11 +122,11 @@ Python 테스트:
 
 - 현재 로컬 회귀 기준선:
   - `./venv/bin/python -m unittest discover -s tests`
-  - 결과: `Ran 234 tests in 0.086s / OK (skipped=3)`
+  - 최근 회귀 기준은 `tests/` 전체 통과와 `skipped=3` 유지 여부를 우선 확인한다.
 - GPU가 없는 로컬 환경에서는 `core-regression`, `planning-smoke` fixture set과 `fixture://product-hook-proof-fastcut`, `fixture://testimonial-demo-cta`, `fixture://talking-head-problem-solution`를 사용한다.
-- `agent-test`는 나중에 붙일 QA surface다. 현재 기능 완료 기준은 API / projection / automated test / fixture QA다.
-- 실제 benchmark 다운로드가 필요하면 [INSTAGRAM_COOKIES_GUIDE.md](/Users/sehyeon/bukae/bukae-ai/INSTAGRAM_COOKIES_GUIDE.md)와 시스템 바이너리 의존성(`ffmpeg`, `yt-dlp`, `gallery-dl`)을 먼저 확인한다.
-- 오늘 기준 레거시 제거 판단과 정리 순서는 [LEGACY_REMOVAL_PLAN.md](/Users/sehyeon/bukae/bukae-ai/LEGACY_REMOVAL_PLAN.md)에 기록한다.
+- `agent-test`는 여전히 QA surface이며 현재 기능 완료 기준은 API / projection / automated test / fixture QA다. 다만 analysis / intake 분리와 category-first 흐름 정리는 이미 진행됐다.
+- 실제 benchmark 다운로드가 필요하면 [INSTAGRAM_COOKIES_GUIDE.md](/Users/sehyeon/bukae/bukae-ai/INSTAGRAM_COOKIES_GUIDE.md)와 시스템 바이너리 의존성(`ffmpeg`, `yt-dlp`, `gallery-dl`, `node`)을 먼저 확인한다.
+- 레거시 제거 판단과 정리 순서는 [LEGACY_REMOVAL_PLAN.md](/Users/sehyeon/bukae/bukae-ai/docs/archive/LEGACY_REMOVAL_PLAN.md)에 기록한다.
 
 ## 현재 운영 메모
 
@@ -138,7 +138,7 @@ Python 테스트:
 - `src/pipeline/benchmark_breakdown.py`는 `build_benchmark_breakdown()` helper만 남긴 benchmark support 모듈이다.
 - Temporal helper script는 PID 파일 유실 시 실제 실행 중인 server/worker를 복구 감지하고, duplicate worker를 경고/정리할 수 있게 보강됐다.
 - benchmark activity 응답은 `numpy.float32` 같은 값을 JSON-safe 타입으로 정규화한 뒤 Temporal payload로 반환한다.
-- 관련 정리 순서는 [LEGACY_REMOVAL_PLAN.md](/Users/sehyeon/bukae/bukae-ai/LEGACY_REMOVAL_PLAN.md)를 기준으로 진행한다.
+- 관련 정리 순서는 [LEGACY_REMOVAL_PLAN.md](/Users/sehyeon/bukae/bukae-ai/docs/archive/LEGACY_REMOVAL_PLAN.md)를 기준으로 진행한다.
 
 ## 최근 완료 기록
 

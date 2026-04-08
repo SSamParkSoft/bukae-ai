@@ -7,6 +7,7 @@ import os
 import json
 import yaml
 import asyncio
+import time
 from typing import Any, Dict, Optional, Literal
 
 # 최신 google-genai (>=1.0) SDK
@@ -60,6 +61,96 @@ class GeminiClient:
         if route == "quality":
             return settings.gemini_quality_model_name
         return self.model_name
+
+    @staticmethod
+    def _extract_json_payload(text: str) -> str | None:
+        raw_text = str(text or "").strip()
+        if not raw_text:
+            return None
+
+        fence_markers = ("```json", "```JSON", "```")
+        normalized = raw_text
+        for marker in fence_markers:
+            normalized = normalized.replace(marker, "")
+        normalized = normalized.strip()
+
+        candidate_ranges: list[tuple[int, int]] = []
+        first_object = normalized.find("{")
+        last_object = normalized.rfind("}")
+        if first_object != -1 and last_object != -1 and first_object < last_object:
+            candidate_ranges.append((first_object, last_object + 1))
+
+        first_array = normalized.find("[")
+        last_array = normalized.rfind("]")
+        if first_array != -1 and last_array != -1 and first_array < last_array:
+            candidate_ranges.append((first_array, last_array + 1))
+
+        for start, end in candidate_ranges:
+            candidate = normalized[start:end].strip()
+            if candidate:
+                return candidate
+        return None
+
+    @classmethod
+    def _parse_json_response_text(cls, text: str) -> Dict[str, Any]:
+        raw_text = str(text or "").strip()
+        if not raw_text:
+            raise json.JSONDecodeError("Empty JSON response", raw_text, 0)
+
+        try:
+            parsed = json.loads(raw_text)
+        except json.JSONDecodeError:
+            extracted = cls._extract_json_payload(raw_text)
+            if not extracted or extracted == raw_text:
+                raise
+            parsed = json.loads(extracted)
+
+        if not isinstance(parsed, dict):
+            raise json.JSONDecodeError("Structured JSON response must be an object", raw_text, 0)
+        return parsed
+
+    @staticmethod
+    def _preview_text(text: str, *, max_length: int = 600) -> str:
+        normalized = " ".join(str(text or "").split())
+        if len(normalized) <= max_length:
+            return normalized
+        return normalized[: max_length - 3] + "..."
+
+    @staticmethod
+    def _nearby_text(text: str, *, center: int, radius: int = 160) -> str:
+        if not text:
+            return ""
+        start = max(0, center - radius)
+        end = min(len(text), center + radius)
+        snippet = text[start:end]
+        return snippet.replace("\n", "\\n")
+
+    @classmethod
+    def _json_error_diagnostics(
+        cls,
+        text: str,
+        error: json.JSONDecodeError,
+    ) -> dict[str, Any]:
+        raw_text = str(text or "")
+        return {
+            "line": error.lineno,
+            "column": error.colno,
+            "position": error.pos,
+            "response_length": len(raw_text),
+            "open_braces": raw_text.count("{"),
+            "close_braces": raw_text.count("}"),
+            "open_brackets": raw_text.count("["),
+            "close_brackets": raw_text.count("]"),
+            "near_error": cls._nearby_text(raw_text, center=error.pos),
+        }
+
+    @staticmethod
+    def _schema_summary(schema: Dict[str, Any]) -> str:
+        properties = schema.get("properties", {}) if isinstance(schema, dict) else {}
+        if not isinstance(properties, dict):
+            return "no-properties"
+        keys = [str(key) for key in properties.keys()][:8]
+        return ",".join(keys) if keys else "no-properties"
 
     def _generate_content_sync(self, *, contents, config, model_name: str):
         client = self._create_client()
@@ -149,6 +240,7 @@ class GeminiClient:
         route: Literal["fast", "quality", "review"] | None = None,
         model_name: str | None = None,
         temperature: float | None = None,
+        prompt_name: str | None = None,
     ) -> Dict[str, Any]:
         """
         API 자체 레벨에서 반환 포맷을 강제하는 JSON Structured Output 기능. (비동기)
@@ -157,7 +249,12 @@ class GeminiClient:
         :param schema: pydantic 모델을 활용할 수도 있으나, 여기서는 순수 Json Schema 명세 기반(오버헤드 감소)
         """
         resolved_model_name = self._resolve_model_name(route=route, model_name=model_name)
-        logger.info(f"[GeminiClient] {resolved_model_name} 추론 시작 (Structured JSON 모드 Async)")
+        started_at = time.perf_counter()
+        logger.info(
+            f"[GeminiClient] {resolved_model_name} 추론 시작 (Structured JSON 모드 Async) "
+            f"prompt={prompt_name or 'unknown'} route={route or 'default'} "
+            f"prompt_length={len(prompt)} schema_keys={self._schema_summary(schema)}"
+        )
         system_instruction, prompt = protect_prompt(
             system_instruction=system_instruction,
             prompt=prompt,
@@ -179,15 +276,74 @@ class GeminiClient:
                 config=config,
                 model_name=resolved_model_name,
             )
-            # JSON 텍스트 파싱하여 dict 반환
-            return json.loads(response.text)
-            
+            parsed = self._parse_json_response_text(response.text)
+            logger.info(
+                f"[GeminiClient] {resolved_model_name} 추론 완료 "
+                f"prompt={prompt_name or 'unknown'} elapsed_ms={int((time.perf_counter() - started_at) * 1000)} "
+                f"response_length={len(getattr(response, 'text', '') or '')} "
+                f"root_keys={','.join(list(parsed.keys())[:8]) or 'none'}"
+            )
+            return parsed
         except json.JSONDecodeError as je:
-             logger.error(f"[GeminiClient] Gemini가 유효하지 않은 JSON을 반환했습니다: {response.text}")
-             raise je
+            response_text = getattr(locals().get("response"), "text", "") or ""
+            diagnostics = self._json_error_diagnostics(response_text, je)
+            logger.warning(
+                f"[GeminiClient] Structured JSON 파싱 실패 - prompt={prompt_name or 'unknown'} "
+                f"model={resolved_model_name} elapsed_ms={int((time.perf_counter() - started_at) * 1000)} "
+                f"prompt_length={len(prompt)} response_length={len(response_text)} "
+                f"schema_keys={self._schema_summary(schema)} "
+                f"line={diagnostics['line']} column={diagnostics['column']} pos={diagnostics['position']} "
+                f"brace_balance={diagnostics['open_braces'] - diagnostics['close_braces']} "
+                f"bracket_balance={diagnostics['open_brackets'] - diagnostics['close_brackets']} "
+                f"near_error={diagnostics['near_error']} "
+                f"preview={self._preview_text(response_text)}. 저온 재시도를 수행합니다."
+            )
+            retry_config = types.GenerateContentConfig(
+                system_instruction=system_instruction,
+                temperature=0.0,
+                response_mime_type="application/json",
+                response_schema=schema
+            )
+            try:
+                retry_response = await asyncio.to_thread(
+                    self._generate_content_sync,
+                    contents=prompt,
+                    config=retry_config,
+                    model_name=resolved_model_name,
+                )
+                parsed = self._parse_json_response_text(retry_response.text)
+                logger.info(
+                    f"[GeminiClient] {resolved_model_name} 저온 재시도 성공 "
+                    f"prompt={prompt_name or 'unknown'} elapsed_ms={int((time.perf_counter() - started_at) * 1000)} "
+                    f"response_length={len(getattr(retry_response, 'text', '') or '')} "
+                    f"root_keys={','.join(list(parsed.keys())[:8]) or 'none'}"
+                )
+                return parsed
+            except json.JSONDecodeError as retry_error:
+                retry_text = getattr(locals().get("retry_response"), "text", "") or ""
+                retry_diagnostics = self._json_error_diagnostics(retry_text or response_text, retry_error)
+                logger.error(
+                    f"[GeminiClient] Gemini가 유효하지 않은 JSON을 반환했습니다: "
+                    f"prompt={prompt_name or 'unknown'} model={resolved_model_name} "
+                    f"elapsed_ms={int((time.perf_counter() - started_at) * 1000)} "
+                    f"prompt_length={len(prompt)} first_response_length={len(response_text)} "
+                    f"retry_response_length={len(retry_text)} schema_keys={self._schema_summary(schema)} "
+                    f"retry_line={retry_diagnostics['line']} retry_column={retry_diagnostics['column']} "
+                    f"retry_pos={retry_diagnostics['position']} "
+                    f"retry_brace_balance={retry_diagnostics['open_braces'] - retry_diagnostics['close_braces']} "
+                    f"retry_bracket_balance={retry_diagnostics['open_brackets'] - retry_diagnostics['close_brackets']} "
+                    f"first_preview={self._preview_text(response_text)} "
+                    f"retry_preview={self._preview_text(retry_text or response_text)} "
+                    f"retry_near_error={retry_diagnostics['near_error']}"
+                )
+                raise retry_error
         except Exception as e:
-             logger.error(f"[GeminiClient] API 통신 또는 알 수 없는 예외: {str(e)}")
-             raise e
+            logger.error(
+                f"[GeminiClient] API 통신 또는 알 수 없는 예외: prompt={prompt_name or 'unknown'} "
+                f"model={resolved_model_name} elapsed_ms={int((time.perf_counter() - started_at) * 1000)} "
+                f"type={type(e).__name__} detail={str(e)}"
+            )
+            raise e
 
     async def generate_grounded_json_structured_async(
         self,

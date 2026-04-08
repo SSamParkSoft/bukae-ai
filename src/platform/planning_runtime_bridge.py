@@ -83,6 +83,14 @@ def build_planning_bridge_state(
         "locale": "ko-KR",
         "timezone": "Asia/Seoul",
     }
+    planning_llm_context = build_planning_llm_context_summary(
+        benchmark_profile=benchmark_profile,
+        benchmark_dna=benchmark_dna,
+        analysis_raw_payload=analysis_raw_payload,
+        deep_dive_analysis=deep_dive_analysis,
+        latest_generation_feedback=latest_generation_feedback,
+        revision_focus=revision_focus,
+    )
     return {
         "project_id": _string_value(context.get("projectId"), "project"),
         "planning_session_id": context.get("planningSessionId"),
@@ -108,6 +116,7 @@ def build_planning_bridge_state(
         "claim_safety_report": to_claim_safety_report(risk_report),
         "latest_generation_feedback": latest_generation_feedback,
         "revision_focus": revision_focus,
+        "planning_llm_context": planning_llm_context,
         "skeleton_data": {
             **dict(analysis_raw_payload.get("skeleton_data") or {}),
             "benchmark_profile": benchmark_profile,
@@ -125,6 +134,41 @@ def build_planning_bridge_state(
         "ready_for_approval": force_ready and not missing_slots,
         "planning_status": "READY_FOR_APPROVAL" if force_ready and not missing_slots else None,
         "brief_review_feedback": _string_value(revision_focus.get("combined_note"), "") if planning_mode == "revise" else None,
+    }
+
+
+def build_planning_llm_context_summary(
+    *,
+    benchmark_profile: dict[str, Any],
+    benchmark_dna: dict[str, Any],
+    analysis_raw_payload: dict[str, Any],
+    deep_dive_analysis: dict[str, Any],
+    latest_generation_feedback: dict[str, Any],
+    revision_focus: dict[str, Any],
+) -> dict[str, Any]:
+    benchmark_breakdown = dict(analysis_raw_payload.get("benchmark_breakdown") or {})
+    analysis_evidence_summary = dict(analysis_raw_payload.get("analysis_evidence_summary") or {})
+    benchmark_summary = summarize_benchmark_breakdown_for_planning(
+        benchmark_profile=benchmark_profile,
+        benchmark_dna=benchmark_dna,
+        benchmark_breakdown=benchmark_breakdown,
+    )
+    deep_dive_summary = summarize_deep_dive_for_planning(deep_dive_analysis)
+    generation_feedback_summary = summarize_generation_feedback_for_planning(latest_generation_feedback)
+    revision_focus_summary = summarize_revision_focus_for_planning(revision_focus)
+    analysis_evidence_compact = summarize_analysis_evidence_for_planning(analysis_evidence_summary)
+    return {
+        "benchmark_summary": benchmark_summary,
+        "benchmark_scene_summary": benchmark_summary.get("scene_summary", {}),
+        "analysis_evidence_summary": analysis_evidence_compact,
+        "deep_dive_summary": deep_dive_summary,
+        "generation_feedback_summary": generation_feedback_summary,
+        "revision_focus_summary": revision_focus_summary,
+        "token_budget_report": {
+            "benchmark_scene_count": int(benchmark_summary.get("scene_summary", {}).get("scene_count", 0) or 0),
+            "deep_dive_takeaway_count": len(list(deep_dive_summary.get("applied_takeaways") or [])),
+            "feedback_target_count": len(list(revision_focus_summary.get("carryover_targets") or [])),
+        },
     }
 
 
@@ -342,6 +386,12 @@ def _build_revision_focus(
     if corrective_actions:
         summary_parts.append(f"보완 포인트: {'; '.join(corrective_actions[:3])}")
     combined_note = " / ".join(summary_parts).strip()
+    revision_goal = (
+        reviewer_verdict
+        or (f"선택된 variant의 '{selected_variant_focus}' 강점을 유지하면서 보완 포인트를 해결" if selected_variant_focus else "")
+        or (f"사용자 수정 요청 '{user_revision_note}'을 반영" if user_revision_note else "")
+        or ""
+    )
     return {
         "planning_mode": planning_mode,
         "user_revision_note": user_revision_note,
@@ -351,8 +401,120 @@ def _build_revision_focus(
         "selected_variant_focus": selected_variant_focus,
         "variant_scorecard": list(latest_generation_feedback.get("variant_scorecard") or []),
         "carryover_targets": carryover_targets,
+        "revision_goal": revision_goal,
         "summary": combined_note or reviewer_verdict or user_revision_note or "",
         "combined_note": combined_note or user_revision_note or reviewer_verdict or "",
+    }
+
+
+def summarize_benchmark_breakdown_for_planning(
+    *,
+    benchmark_profile: dict[str, Any],
+    benchmark_dna: dict[str, Any],
+    benchmark_breakdown: dict[str, Any],
+) -> dict[str, Any]:
+    scenes = list(benchmark_breakdown.get("scenes") or [])
+    representative_scenes: list[dict[str, Any]] = []
+    seen_roles: set[str] = set()
+    for scene in scenes:
+        role = _string_value(scene.get("scene_role"), "")
+        if not role or role in seen_roles:
+            continue
+        seen_roles.add(role)
+        representative_scenes.append(
+            {
+                "role": role,
+                "summary": _string_value(
+                    scene.get("summary"),
+                    _string_value(scene.get("narrative"), _string_value(scene.get("visual_summary"), "")),
+                ),
+                "subtitle": _string_value(scene.get("subtitle_summary"), ""),
+            }
+        )
+        if len(representative_scenes) >= 5:
+            break
+    return {
+        "profile_summary": _string_value(benchmark_profile.get("profile_summary"), ""),
+        "hook_summary": _string_value(benchmark_profile.get("hook_summary"), ""),
+        "target_audience_guess": _string_value(benchmark_profile.get("target_audience_guess"), ""),
+        "hook_model": _string_value(benchmark_dna.get("hook_model"), ""),
+        "edit_rhythm": _string_value(benchmark_dna.get("edit_rhythm"), ""),
+        "scene_summary": {
+            "scene_count": len(scenes),
+            "representative_scenes": representative_scenes,
+        },
+    }
+
+
+def summarize_deep_dive_for_planning(deep_dive_analysis: dict[str, Any]) -> dict[str, Any]:
+    final_deep_dive = dict(deep_dive_analysis.get("final_deep_dive") or {})
+    trend_overlay = dict(deep_dive_analysis.get("trend_overlay") or {})
+    analysis_summary = _string_value(final_deep_dive.get("analysis_summary_long"), "")
+    if len(analysis_summary) > 600:
+        analysis_summary = analysis_summary[:597] + "..."
+    trend_notes = _dedupe(
+        [
+            _string_value(trend_overlay.get("trend_summary"), ""),
+            _string_value(trend_overlay.get("hook_trend_context"), ""),
+            _string_value(trend_overlay.get("editing_trend_context"), ""),
+            _string_value(trend_overlay.get("cta_trend_context"), ""),
+        ]
+    )[:3]
+    return {
+        "summary": analysis_summary,
+        "applied_takeaways": _normalize_string_list(final_deep_dive.get("applied_takeaways"))[:5],
+        "trend_notes": trend_notes,
+    }
+
+
+def summarize_generation_feedback_for_planning(latest_generation_feedback: dict[str, Any]) -> dict[str, Any]:
+    generation_quality_review = dict(latest_generation_feedback.get("generation_quality_review") or {})
+    selected_variant_summary = dict(latest_generation_feedback.get("selected_variant_summary") or {})
+    variant_scorecard = list(latest_generation_feedback.get("variant_scorecard") or [])
+    condensed_scorecard = [
+        {
+            "variant_id": _string_value(item.get("variant_id"), ""),
+            "overall_score": item.get("overall_score"),
+            "approved": bool(item.get("approved", False)),
+            "verdict": _string_value(item.get("verdict"), ""),
+        }
+        for item in variant_scorecard[:3]
+    ]
+    return {
+        "reviewer_verdict": _string_value(generation_quality_review.get("verdict"), ""),
+        "corrective_actions": _normalize_string_list(generation_quality_review.get("corrective_actions"))[:4],
+        "risk_flags": _normalize_string_list(generation_quality_review.get("risk_flags"))[:3],
+        "selected_variant_focus": _string_value(selected_variant_summary.get("focus"), ""),
+        "variant_scorecard": condensed_scorecard,
+    }
+
+
+def summarize_revision_focus_for_planning(revision_focus: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "summary": _string_value(revision_focus.get("summary"), ""),
+        "reviewer_verdict": _string_value(revision_focus.get("reviewer_verdict"), ""),
+        "selected_variant_focus": _string_value(revision_focus.get("selected_variant_focus"), ""),
+        "carryover_targets": _normalize_string_list(revision_focus.get("carryover_targets"))[:3],
+        "revision_goal": _string_value(revision_focus.get("revision_goal"), ""),
+    }
+
+
+def summarize_analysis_evidence_for_planning(analysis_evidence_summary: dict[str, Any]) -> dict[str, Any]:
+    summary = _string_value(analysis_evidence_summary.get("headline"), "")
+    if len(summary) > 400:
+        summary = summary[:397] + "..."
+    supporting_points = _normalize_string_list(analysis_evidence_summary.get("key_points"))[:5]
+    if not supporting_points:
+        supporting_points = _dedupe(
+            [
+                _string_value(analysis_evidence_summary.get("hook_summary"), ""),
+                _string_value(analysis_evidence_summary.get("proof_summary"), ""),
+                _string_value(analysis_evidence_summary.get("cta_summary"), ""),
+            ]
+        )[:3]
+    return {
+        "headline": summary,
+        "key_points": supporting_points,
     }
 
 

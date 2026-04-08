@@ -12,6 +12,55 @@ class PlanningLlmEngineTest(unittest.TestCase):
 
         self.assertEqual(result, {})
 
+    def test_maybe_run_llm_planning_pipeline_logs_failed_stage(self):
+        async def fake_generate_json(prompt_name, prompt, schema, route):
+            if prompt_name == "planning_blueprint_prompt":
+                raise ValueError("invalid json from blueprint")
+            if prompt_name == "planning_reference_forensics_prompt":
+                return {"reference_dimension_cards": []}
+            if prompt_name == "planning_selection_policy_prompt":
+                return {
+                    "priority_dimensions": [],
+                    "transfer_principle": "",
+                    "note_interpretation": "",
+                    "borrow_rules": [],
+                    "adapt_rules": [],
+                    "avoid_rules": [],
+                    "originality_rule": "",
+                }
+            if prompt_name == "planning_angle_explorer_prompt":
+                return {"candidate_angles": []}
+            if prompt_name == "planning_angle_judge_prompt":
+                return {
+                    "winning_angle": {},
+                    "angle_scorecard": [],
+                    "brief_review": {
+                        "confirmed_summary": "",
+                        "proposed_summary": "",
+                        "pending_summary": "",
+                        "final_angle": "",
+                        "hook_line": "",
+                        "tone_direction": "",
+                        "audience_frame": "",
+                        "core_promise": "",
+                        "shot_focus": "",
+                        "differentiation_note": "",
+                        "must_keep_signals": [],
+                        "risk_checks": [],
+                    },
+                }
+            raise AssertionError(f"Unexpected prompt: {prompt_name}")
+
+        with patch("src.platform.planning_llm_engine.is_planning_llm_available", return_value=True), \
+             patch("src.platform.planning_llm_engine._generate_json", side_effect=fake_generate_json), \
+             patch("src.platform.planning_llm_engine.logger.warning") as warning_mock:
+            result = asyncio.run(maybe_run_llm_planning_pipeline({}))
+
+        self.assertEqual(result, {})
+        warning_message = warning_mock.call_args[0][0]
+        self.assertIn("stage=blueprint_builder", warning_message)
+        self.assertIn("ValueError", warning_message)
+
     def test_maybe_run_llm_planning_pipeline_repairs_failed_critic_result(self):
         critic_call_count = {
             "selection": 0,
@@ -465,7 +514,7 @@ class PlanningLlmEngineTest(unittest.TestCase):
         self.assertEqual(critic_call_count["brand_voice"], 2)
         self.assertAlmostEqual(result["planning_llm_artifacts"]["quality_scores"]["overall"], 0.919, places=3)
         self.assertEqual(result["creative_brief_review"]["hook_line"], "무거운 청소기, 꺼내기부터 지치지 않나요?")
-        self.assertEqual(len(result["candidate_angles"]), 3)
+        self.assertEqual(len(result["candidate_angles"]), 2)
         self.assertEqual(result["planning_llm_artifacts"]["approval_blockers"], [])
         self.assertIn("planning_trace", result["planning_llm_artifacts"])
         self.assertEqual(

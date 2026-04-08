@@ -32,6 +32,7 @@ from src.pipeline.sourcing_task import build_local_source_video_path
 from src.utils.artifact_validation import build_generation_validation_context
 from src.utils.json_safety import make_json_safe
 from src.utils.settings import settings
+from src.utils.status_logger import logger
 
 
 def build_benchmark_analysis(context: dict[str, Any]) -> dict[str, Any]:
@@ -201,25 +202,7 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             analysis_raw_payload=analysis_raw_payload,
             breakdown_storage_key=f"projects/{project_id}/benchmarks/{benchmark_submission_id}/breakdown.json",
         )
-        result = {
-            "analysisVersion": analysis_response["analysis_version"],
-            "videoTypeGuess": analysis_response["video_type_guess"],
-            "hookSummary": analysis_response["hook_summary"],
-            "editPace": analysis_response["edit_pace"],
-            "subtitleStyleSummary": analysis_response["subtitle_style_summary"],
-            "narrationStyleSummary": analysis_response["narration_style_summary"],
-            "persuasionStructureSummary": analysis_response["persuasion_structure_summary"],
-            "targetAudienceGuess": analysis_response["target_audience_guess"],
-            "adaptableElements": list(analysis_response.get("adaptable_elements") or []),
-            "doNotCopyElements": list(analysis_response.get("do_not_copy_elements") or []),
-            "benchmarkProfile": dict(analysis_response.get("benchmark_profile") or {}),
-            "benchmarkDna": dict(analysis_response.get("benchmark_dna") or {}),
-            "riskReport": {
-                **dict(analysis_response.get("risk_report") or {}),
-                "claim_risk_level": "low",
-            },
-            "analysisRawPayload": dict(analysis_response.get("analysis_raw_payload") or {}),
-        }
+        result = _build_benchmark_result_payload(analysis_response)
         result["evaluationTrace"] = build_benchmark_evaluation_trace(context=context, result=result)
         return make_json_safe(result)
     finally:
@@ -241,8 +224,30 @@ def _maybe_run_clip_classification(job_id: str, video_path: str) -> dict[str, An
 
         pool = get_analysis_lane_pool()
         return dict(pool.run_clip_classification(job_id, video_path, settings.gemini_vision_max_frames) or {})
-    except Exception:
+    except Exception as exc:
+        logger.warning(
+            f"[{job_id}] CLIP classification failed; continuing without clip hints: {exc}"
+        )
         return {}
+
+
+def _build_benchmark_result_payload(analysis_response: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "analysisVersion": analysis_response["analysis_version"],
+        "videoTypeGuess": analysis_response["video_type_guess"],
+        "hookSummary": analysis_response["hook_summary"],
+        "editPace": analysis_response["edit_pace"],
+        "subtitleStyleSummary": analysis_response["subtitle_style_summary"],
+        "narrationStyleSummary": analysis_response["narration_style_summary"],
+        "persuasionStructureSummary": analysis_response["persuasion_structure_summary"],
+        "targetAudienceGuess": analysis_response["target_audience_guess"],
+        "adaptableElements": list(analysis_response.get("adaptable_elements") or []),
+        "doNotCopyElements": list(analysis_response.get("do_not_copy_elements") or []),
+        "benchmarkProfile": dict(analysis_response.get("benchmark_profile") or {}),
+        "benchmarkDna": dict(analysis_response.get("benchmark_dna") or {}),
+        "riskReport": dict(analysis_response.get("risk_report") or {}),
+        "analysisRawPayload": dict(analysis_response.get("analysis_raw_payload") or {}),
+    }
 
 
 def _build_gemini_fallback(

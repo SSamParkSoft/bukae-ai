@@ -1,0 +1,54 @@
+import unittest
+from unittest.mock import Mock, patch
+
+try:
+    from src.platform.benchmark_runtime import (
+        _build_benchmark_result_payload,
+        _maybe_run_clip_classification,
+    )
+except ModuleNotFoundError:
+    _build_benchmark_result_payload = None
+    _maybe_run_clip_classification = None
+
+
+@unittest.skipIf(
+    _build_benchmark_result_payload is None or _maybe_run_clip_classification is None,
+    "benchmark runtime dependencies are not installed in the local test environment",
+)
+class BenchmarkRuntimeTest(unittest.TestCase):
+    def test_build_benchmark_result_payload_preserves_claim_risk_level(self):
+        result = _build_benchmark_result_payload(
+            {
+                "analysis_version": "2026.04",
+                "video_type_guess": "PRODUCT_PROMOTION",
+                "hook_summary": "문제 제기형 훅",
+                "edit_pace": "fast",
+                "subtitle_style_summary": "키워드 자막",
+                "narration_style_summary": "voiceover",
+                "persuasion_structure_summary": "problem-solution-proof",
+                "target_audience_guess": "1인가구",
+                "adaptable_elements": ["hook"],
+                "do_not_copy_elements": ["verbatim copy"],
+                "benchmark_profile": {"profile_summary": "빠른 템포"},
+                "benchmark_dna": {"hook_model": "problem_first"},
+                "risk_report": {"claim_risk_level": "high", "risk_items": ["과장 claim"]},
+                "analysis_raw_payload": {"benchmark_breakdown": {"scenes": []}},
+            }
+        )
+
+        self.assertEqual(result["riskReport"]["claim_risk_level"], "high")
+
+    def test_maybe_run_clip_classification_logs_warning_on_failure(self):
+        fake_pool = Mock()
+        fake_pool.run_clip_classification.side_effect = RuntimeError("clip lane unavailable")
+
+        with patch("src.pipeline.analysis_lane_pool.get_analysis_lane_pool", return_value=fake_pool):
+            with patch("src.platform.benchmark_runtime.logger.warning") as warning_mock:
+                result = _maybe_run_clip_classification("job-1", "/tmp/video.mp4")
+
+        self.assertEqual(result, {})
+        warning_mock.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -462,6 +462,13 @@ class ProjectRuntimeLogicTest(unittest.TestCase):
         self.assertEqual(captured_state["latest_generation_feedback"]["generation_quality_review"]["verdict"], "CTA가 약합니다.")
         self.assertIn("CTA 문장을 더 직접적으로 바꿔라", captured_state["revision_focus"]["carryover_targets"])
         self.assertIn("직전 generation reviewer verdict", captured_state["brief_review_feedback"])
+        self.assertIn("planning_llm_context", captured_state)
+        self.assertIn("deep_dive_summary", captured_state["planning_llm_context"])
+        self.assertIn("generation_feedback_summary", captured_state["planning_llm_context"])
+        self.assertEqual(
+            captured_state["planning_llm_context"]["revision_focus_summary"]["revision_goal"],
+            "CTA가 약합니다.",
+        )
 
     def test_build_generation_result_returns_guide_and_script(self):
         result = build_generation_result(

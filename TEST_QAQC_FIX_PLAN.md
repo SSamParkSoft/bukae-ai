@@ -5,7 +5,7 @@
 - 기준일: `2026-04-02`
 - 현재 자동 검사 결과:
   - `./venv/bin/python -m unittest discover -s tests`
-  - 결과: `Ran 234 tests in 0.086s / OK (skipped=3)`
+  - 결과는 개별 테스트 수치보다 `tests/` 전체 통과와 `skipped=3` 유지 여부를 우선 기준으로 본다.
 
 현재 테스트는 active `project` / Temporal 경로 중심으로 다시 정리된 상태다. 레거시 workflow와 RabbitMQ worker 테스트를 제거하면서 기준선은 줄었지만, 현재 운영 경로와의 정합성은 더 좋아졌다.
 
