@@ -40,6 +40,8 @@ def _resolve_gallery_dl_cookies_file(platform: str) -> str | None:
         or os.environ.get(f"{platform.upper()}_COOKIES_FILE")
         or os.environ.get("GALLERY_DL_COOKIES_FILE")
     )
+    if cookies_file and not os.path.exists(cookies_file):
+        logger.warning(f"⚠️ [{platform}] gallery-dl 쿠키 파일 경로가 설정됐지만 파일이 없습니다: {cookies_file}")
     if cookies_file and os.path.exists(cookies_file):
         return cookies_file
     return None
@@ -65,6 +67,8 @@ def _is_authentication_block_error(message: str) -> bool:
         "authentication required",
         "login required",
         "the page needs to be reloaded",
+        "redirect to login page",
+        "/accounts/login",
     )
     return any(needle in lowered for needle in needles)
 
@@ -154,10 +158,16 @@ def _handle_gallery_dl(url: str, output_path: str, platform: str) -> None:
 
     # gallery-dl 종료 코드 (0 = 성공, 1 = 스킵 등, 2+ = 오류)
     if result.returncode >= 2:
+        combined_output = "\n".join(part for part in (result.stdout, result.stderr) if part).strip()
         logger.error(
             f"[{platform}] gallery-dl 오류 (returncode={result.returncode})\n"
             f"stderr: {result.stderr[-500:] if result.stderr else ''}"
         )
+        if _is_authentication_block_error(combined_output):
+            raise DownloadAuthenticationRequiredError(
+                f"{platform} 다운로드가 인증 요구로 차단되었습니다. "
+                f"{platform.upper()}_COOKIES_FILE 또는 GALLERY_DL_COOKIES_FILE에 로그인 쿠키 파일을 설정한 뒤 다시 시도해주세요."
+            )
         raise RuntimeError(
             f"gallery-dl {platform} 다운로드 실패 (returncode={result.returncode}): "
             f"{result.stderr[-200:] if result.stderr else '오류 메시지 없음'}"

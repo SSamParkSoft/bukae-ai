@@ -76,7 +76,7 @@ class DownloaderTest(unittest.TestCase):
 
         cmd = run_mock.call_args.args[0]
         self.assertIn("--format", cmd)
-        self.assertIn("bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best", cmd)
+        self.assertIn(downloader.YTDLP_SAFE_YOUTUBE_FORMAT, cmd)
         self.assertIn("https://www.youtube.com/watch?v=demo", cmd)
 
     def test_download_with_ytdlp_applies_cookiefile_when_available(self):
@@ -127,6 +127,22 @@ class DownloaderTest(unittest.TestCase):
              patch("src.pipeline.downloader.shutil.which", return_value=None):
             with self.assertRaises(downloader.DownloadAuthenticationRequiredError):
                 downloader._download_with_ytdlp("https://www.youtube.com/watch?v=demo", "/tmp/demo.mp4")
+
+    def test_handle_gallery_dl_raises_authentication_required_error_for_instagram_login_redirect(self):
+        completed = Mock(
+            returncode=4,
+            stdout="",
+            stderr="[instagram][error] HTTP redirect to login page (https://www.instagram.com/accounts/login/)",
+        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output_path = str(Path(temp_dir) / "video.mp4")
+            with patch("src.pipeline.downloader.subprocess.run", return_value=completed):
+                with self.assertRaises(downloader.DownloadAuthenticationRequiredError):
+                    downloader._handle_gallery_dl(
+                        "https://www.instagram.com/reel/demo",
+                        output_path,
+                        platform="Instagram",
+                    )
 
 
 if __name__ == "__main__":
