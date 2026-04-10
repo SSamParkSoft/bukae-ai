@@ -138,13 +138,14 @@ def _build_clarifying_questions(
     current_target_slots = [str(item).strip() for item in state.get("current_target_slots", []) or [] if str(item).strip()]
     if current_question:
         slot = current_target_slots[0] if current_target_slots else "planning"
+        options = _build_clarifying_question_options(state, slot)
         questions.append(
             clarifying_question_factory(
                 question_id=f"q_{slot}",
                 title=slot_label(slot),
                 question=current_question,
-                question_type="short_text",
-                options=[],
+                question_type="single_select_with_custom" if options else "short_text",
+                options=options,
                 required=True,
             )
         )
@@ -156,17 +157,114 @@ def _build_clarifying_questions(
         question_id = f"q_{slot}"
         if any(item.question_id == question_id for item in questions):
             continue
+        options = _build_clarifying_question_options(state, slot)
         questions.append(
             clarifying_question_factory(
                 question_id=question_id,
                 title=slot_label(slot),
                 question=prompt,
-                question_type="short_text",
-                options=[],
+                question_type="single_select_with_custom" if options else "short_text",
+                options=options,
                 required=True,
             )
         )
     return questions
+
+
+def _build_clarifying_question_options(state: Mapping[str, Any], slot: str) -> list[dict[str, str]]:
+    category = str(state.get("category") or state.get("video_type") or "").strip().upper()
+    option_labels = _slot_option_labels(slot, category=category)
+    return [
+        {
+            "option_id": f"{slot}:{index + 1}",
+            "label": label,
+        }
+        for index, label in enumerate(option_labels)
+    ]
+
+
+def _slot_option_labels(slot: str, *, category: str) -> list[str]:
+    if slot == "hook_point":
+        return [
+            "성취 결과 강조",
+            "문제 제기형 시작",
+            "반전 포인트로 시작",
+            "결과 장면 먼저 노출",
+            "직접 입력",
+        ]
+    if slot == "story_direction":
+        return [
+            "결과 먼저",
+            "과정 먼저",
+            "반전 중심",
+            "비교 중심",
+            "직접 입력",
+        ]
+    if slot in {"core_message", "cta_intent"}:
+        if category in {"PRODUCT_PROMOTION", "REVIEW", "EVENT_PROMOTION", "VENUE_PROMOTION"}:
+            return [
+                "편리함 강조",
+                "가성비 강조",
+                "믿고 살 만함 강조",
+                "당장 써보고 싶게",
+                "직접 입력",
+            ]
+        return [
+            "성취 결과 강조",
+            "노력 과정 강조",
+            "현실 조언형 강조",
+            "공감 포인트 강조",
+            "직접 입력",
+        ]
+    if slot == "target_reaction":
+        return [
+            "부러움 유도형",
+            "공감 유도형",
+            "신뢰 형성형",
+            "정보성 납득형",
+            "구매 욕구형",
+            "직접 입력",
+        ]
+    if slot == "cta_goal":
+        return [
+            "댓글 달게 만들기",
+            "팔로우하게 만들기",
+            "구매하게 만들기",
+            "다음 편 기다리게 만들기",
+            "직접 입력",
+        ]
+    if slot == "target_duration_sec":
+        return [
+            "15초 이내",
+            "15~30초",
+            "30~45초",
+            "45~60초",
+            "직접 입력",
+        ]
+    if slot == "face_plan":
+        return [
+            "얼굴 노출 가능",
+            "얼굴 노출 불가",
+            "손만 노출",
+            "직접 입력",
+        ]
+    if slot == "upload_platforms":
+        return [
+            "유튜브",
+            "인스타그램",
+            "틱톡",
+            "유튜브 + 인스타그램",
+            "직접 입력",
+        ]
+    if slot == "shoot_environment":
+        return [
+            "집",
+            "사무실",
+            "매장",
+            "야외",
+            "직접 입력",
+        ]
+    return []
 
 
 def _build_planning_summary(

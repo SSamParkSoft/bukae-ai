@@ -37,6 +37,41 @@ def build_generation_result_persistence_payload(
     )
 
 
+def build_project_failure_persistence_payload(
+    *,
+    project_id: str,
+    signal_name: str,
+    operation_name: str,
+    failure: dict[str, Any],
+    current_step: str,
+    planning_session_id: str | None = None,
+    generation_request_id: str | None = None,
+) -> dict[str, Any]:
+    payload = {
+        "projectId": project_id,
+        "payload": {
+            "signalName": signal_name,
+            "operationName": operation_name,
+            "failureStage": current_step,
+            "failureCategory": _string_value(failure.get("failureCategory"), "UNKNOWN_FAILURE"),
+            "failureSummary": _string_value(failure.get("summary"), "프로젝트 처리 중 오류가 발생했습니다."),
+            "retryable": bool(failure.get("retryable", False)),
+            "suggestedAction": _suggested_action(failure),
+            "source": _source_from_signal(signal_name, operation_name, current_step),
+            "occurredAt": _string_value(failure.get("occurredAt"), ""),
+            "errorCode": _string_value(failure.get("failureCategory"), "UNKNOWN_FAILURE"),
+            "errorMessage": _string_value(failure.get("summary"), "프로젝트 처리 중 오류가 발생했습니다."),
+        },
+    }
+    if planning_session_id:
+        payload["planningSessionId"] = planning_session_id
+        payload["payload"]["planningSessionId"] = planning_session_id
+    if generation_request_id:
+        payload["generationRequestId"] = generation_request_id
+        payload["payload"]["generationRequestId"] = generation_request_id
+    return payload
+
+
 def _build_result_persistence_payload(
     *,
     project_id: str,
@@ -71,3 +106,31 @@ def _string_value(value: Any, fallback: str) -> str:
         return fallback
     normalized = str(value).strip()
     return normalized or fallback
+
+
+def _source_from_signal(signal_name: str, operation_name: str, current_step: str) -> str:
+    token = " ".join([signal_name, operation_name, current_step]).lower()
+    if "generation" in token or "brief_approval" in token:
+        return "generation"
+    if "intake" in token:
+        return "intake"
+    if "reference" in token or "category" in token or "benchmark" in token:
+        return "benchmark"
+    if "planning" in token:
+        return "planning"
+    if "persist" in token:
+        return "persistence"
+    return "project"
+
+
+def _suggested_action(failure: dict[str, Any]) -> str:
+    category = _string_value(failure.get("failureCategory"), "").upper()
+    if "AUTH" in category or "PERMISSION" in category:
+        return "인증 또는 쿠키 설정을 확인한 뒤 다시 시도해 주세요."
+    if "JSON" in category or "VALIDATION" in category:
+        return "입력 길이를 줄이거나 내용을 정리한 뒤 다시 시도해 주세요."
+    if "TIMEOUT" in category:
+        return "잠시 후 다시 시도하거나 입력 범위를 줄여 주세요."
+    if failure.get("retryable"):
+        return "잠시 후 다시 시도해 주세요."
+    return "설정과 입력값을 확인한 뒤 다시 시도해 주세요."

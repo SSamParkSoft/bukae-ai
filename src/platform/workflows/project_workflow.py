@@ -28,6 +28,7 @@ with workflow.unsafe.imports_passed_through():
         ACTIVITY_PERSIST_BENCHMARK_ANALYSIS,
         ACTIVITY_PERSIST_GENERATION_RESULT,
         ACTIVITY_PERSIST_PLANNING_RESULT,
+        ACTIVITY_RECORD_PROJECT_FAILURE,
         PROJECT_WORKFLOW_NAME,
         SIGNAL_APPROVE_BRIEF,
         SIGNAL_REQUEST_BRIEF_REVISION,
@@ -52,6 +53,7 @@ with workflow.unsafe.imports_passed_through():
     from src.platform.workflows.persistence_payloads import (
         build_benchmark_analysis_persistence_payload,
         build_generation_result_persistence_payload,
+        build_project_failure_persistence_payload,
         build_planning_result_persistence_payload,
     )
     from src.platform.workflows.policies import build_signal_rejection_reason, is_signal_allowed
@@ -301,6 +303,30 @@ class ProjectWorkflow:
                 operation_name=failed_operation_name,
                 failure=failure,
             )
+            try:
+                await self._execute_persistence_activity(
+                    ACTIVITY_RECORD_PROJECT_FAILURE,
+                    build_project_failure_persistence_payload(
+                        project_id=self._state.project_id,
+                        signal_name=queued_event.signal_name,
+                        operation_name=failed_operation_name,
+                        failure=failure,
+                        current_step=self._state.current_step,
+                        planning_session_id=queued_event.payload.get("planningSessionId"),
+                        generation_request_id=queued_event.payload.get("generationRequestId"),
+                    ),
+                )
+            except Exception:
+                workflow.logger.warning(
+                    "Project workflow failure persistence 기록 실패",
+                    extra={
+                        "project_id": self._state.project_id,
+                        "workflow_id": workflow.info().workflow_id,
+                        "run_id": workflow.info().run_id,
+                        "signal_name": queued_event.signal_name,
+                        "operation_name": failed_operation_name,
+                    },
+                )
             workflow.logger.error(
                 "Project workflow signal 처리 실패",
                 extra={

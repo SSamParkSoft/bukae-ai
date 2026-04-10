@@ -5,6 +5,7 @@ from src.platform.category_profiles import (
     build_category_profile,
     category_from_video_type_label,
     normalize_project_category,
+    planning_priority_slots_for_category,
     planning_required_slots_for_category,
     video_type_label_from_category,
 )
@@ -29,18 +30,29 @@ class CategoryProfilesTest(unittest.TestCase):
     def test_planning_required_slots_change_by_category(self):
         self.assertEqual(
             planning_required_slots_for_category("PRODUCT_PROMOTION", force_ready=False),
-            ["product_name", "target_audience"],
+            ["target_audience", "hook_point", "story_direction", "core_message", "target_reaction", "cta_goal", "target_duration_sec", "face_plan", "upload_platforms", "product_name"],
         )
         self.assertEqual(
             planning_required_slots_for_category("REVIEW", force_ready=False),
-            ["product_name", "target_audience", "product_proof", "style_preference"],
+            ["target_audience", "hook_point", "story_direction", "core_message", "target_reaction", "cta_goal", "target_duration_sec", "face_plan", "upload_platforms", "product_name"],
         )
 
     def test_build_category_profile_contains_required_slots_and_qa_focus(self):
         profile = build_category_profile("REVIEW")
         self.assertEqual(profile["label"], "후기리뷰")
-        self.assertIn("product_proof", profile["required_slots"])
+        self.assertIn("hook_point", profile["required_slots"])
+        self.assertEqual(profile["priority_slots"][:3], ["core_message", "target_reaction", "cta_goal"])
         self.assertIn("credibility", profile["qa_focus"])
+
+    def test_planning_priority_slots_change_by_category(self):
+        self.assertEqual(
+            planning_priority_slots_for_category("PRODUCT_PROMOTION", force_ready=False)[:3],
+            ["core_message", "target_reaction", "cta_goal"],
+        )
+        self.assertEqual(
+            planning_priority_slots_for_category("PERSONAL_BRANDING", force_ready=False)[:3],
+            ["hook_point", "story_direction", "core_message"],
+        )
 
 
 if __name__ == "__main__":

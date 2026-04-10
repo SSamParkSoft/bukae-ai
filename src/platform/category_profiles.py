@@ -29,13 +29,13 @@ _CATEGORY_LABELS = {
 _VIDEO_TYPE_TO_CATEGORY = {label: category for category, label in _CATEGORY_LABELS.items()}
 
 _CATEGORY_REQUIRED_SLOTS = {
-    PRODUCT_PROMOTION: [],
-    REVIEW: ["product_proof", "style_preference"],
-    INFORMATION_TUTORIAL: ["style_preference"],
-    DAILY_VLOG: ["style_preference"],
-    PERSONAL_BRANDING: ["style_preference"],
-    EVENT_PROMOTION: ["product_proof", "style_preference"],
-    ENTERTAINMENT: ["style_preference"],
+    PRODUCT_PROMOTION: ["target_audience", "hook_point", "story_direction", "core_message", "target_reaction", "cta_goal", "target_duration_sec", "face_plan", "upload_platforms", "product_name"],
+    REVIEW: ["target_audience", "hook_point", "story_direction", "core_message", "target_reaction", "cta_goal", "target_duration_sec", "face_plan", "upload_platforms", "product_name"],
+    INFORMATION_TUTORIAL: ["target_audience", "hook_point", "story_direction", "core_message", "target_reaction", "cta_goal", "target_duration_sec", "face_plan", "upload_platforms"],
+    DAILY_VLOG: ["target_audience", "hook_point", "story_direction", "core_message", "target_reaction", "cta_goal", "target_duration_sec", "face_plan", "upload_platforms"],
+    PERSONAL_BRANDING: ["target_audience", "hook_point", "story_direction", "core_message", "target_reaction", "cta_goal", "target_duration_sec", "face_plan", "upload_platforms"],
+    EVENT_PROMOTION: ["target_audience", "hook_point", "story_direction", "core_message", "target_reaction", "cta_goal", "target_duration_sec", "face_plan", "upload_platforms", "product_name"],
+    ENTERTAINMENT: ["target_audience", "hook_point", "story_direction", "core_message", "target_reaction", "cta_goal", "target_duration_sec", "face_plan", "upload_platforms"],
 }
 
 _CATEGORY_QA_FOCUS = {
@@ -46,6 +46,16 @@ _CATEGORY_QA_FOCUS = {
     PERSONAL_BRANDING: ["persona", "tone", "message_clarity"],
     EVENT_PROMOTION: ["atmosphere", "proof", "cta"],
     ENTERTAINMENT: ["hook", "rhythm", "novelty"],
+}
+
+_CATEGORY_PRIORITY_SLOTS = {
+    PRODUCT_PROMOTION: ["core_message", "target_reaction", "cta_goal", "hook_point", "story_direction", "product_name", "target_audience", "target_duration_sec", "face_plan", "upload_platforms"],
+    REVIEW: ["core_message", "target_reaction", "cta_goal", "hook_point", "story_direction", "product_name", "target_audience", "target_duration_sec", "face_plan", "upload_platforms"],
+    INFORMATION_TUTORIAL: ["core_message", "story_direction", "target_reaction", "cta_goal", "hook_point", "target_audience", "target_duration_sec", "face_plan", "upload_platforms"],
+    DAILY_VLOG: ["hook_point", "story_direction", "core_message", "target_reaction", "cta_goal", "target_audience", "target_duration_sec", "face_plan", "upload_platforms"],
+    PERSONAL_BRANDING: ["hook_point", "story_direction", "core_message", "target_reaction", "cta_goal", "target_audience", "target_duration_sec", "face_plan", "upload_platforms"],
+    EVENT_PROMOTION: ["core_message", "target_reaction", "cta_goal", "hook_point", "story_direction", "product_name", "target_audience", "target_duration_sec", "face_plan", "upload_platforms"],
+    ENTERTAINMENT: ["hook_point", "target_reaction", "story_direction", "cta_goal", "core_message", "target_audience", "target_duration_sec", "face_plan", "upload_platforms"],
 }
 
 
@@ -78,14 +88,17 @@ def video_type_label_from_category(raw_category: str | None) -> str:
 
 
 def planning_required_slots_for_category(raw_category: str | None, *, force_ready: bool) -> list[str]:
-    base_required = [
-        "product_name",
-        "target_audience",
-    ]
     if force_ready:
-        return base_required
+        return []
     category = normalize_project_category(raw_category)
-    return [*base_required, *_CATEGORY_REQUIRED_SLOTS.get(category, _CATEGORY_REQUIRED_SLOTS[PRODUCT_PROMOTION])]
+    return list(_CATEGORY_REQUIRED_SLOTS.get(category, _CATEGORY_REQUIRED_SLOTS[PRODUCT_PROMOTION]))
+
+
+def planning_priority_slots_for_category(raw_category: str | None, *, force_ready: bool) -> list[str]:
+    if force_ready:
+        return []
+    category = normalize_project_category(raw_category)
+    return list(_CATEGORY_PRIORITY_SLOTS.get(category, _CATEGORY_PRIORITY_SLOTS[PRODUCT_PROMOTION]))
 
 
 def build_category_profile(raw_category: str | None) -> dict[str, Any]:
@@ -94,5 +107,6 @@ def build_category_profile(raw_category: str | None) -> dict[str, Any]:
         "category": category,
         "label": _CATEGORY_LABELS.get(category, "미분류"),
         "required_slots": list(_CATEGORY_REQUIRED_SLOTS.get(category, [])),
+        "priority_slots": list(_CATEGORY_PRIORITY_SLOTS.get(category, [])),
         "qa_focus": list(_CATEGORY_QA_FOCUS.get(category, [])),
     }

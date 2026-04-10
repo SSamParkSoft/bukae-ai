@@ -91,6 +91,7 @@ def _render_planning_result(
         planning_artifacts=planning_artifacts,
         planning_summary=planning_summary,
         ready_for_approval=ready_for_approval,
+        canonical_slot_state=dict(output.get("canonical_slot_state") or {}),
     )
 
     return {
@@ -101,6 +102,7 @@ def _render_planning_result(
         "candidateAngles": list(output.get("candidate_angles") or []),
         "decisionCards": list(output.get("decision_cards") or []),
         "clarifyingQuestions": list(output.get("clarifying_questions") or []),
+        "canonicalSlotState": dict(output.get("canonical_slot_state") or {}),
         "planningArtifacts": planning_artifacts,
         "briefTitle": f"{product_name} 브리프",
         "projectBrief": project_brief,

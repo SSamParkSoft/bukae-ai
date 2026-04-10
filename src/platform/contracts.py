@@ -21,6 +21,7 @@ ACTIVITY_FETCH_PLANNING_CONTEXT = "fetchPlanningContext"
 ACTIVITY_PERSIST_PLANNING_RESULT = "persistPlanningResult"
 ACTIVITY_FETCH_GENERATION_CONTEXT = "fetchGenerationContext"
 ACTIVITY_PERSIST_GENERATION_RESULT = "persistGenerationResult"
+ACTIVITY_RECORD_PROJECT_FAILURE = "recordProjectFailure"
 
 
 class WorkflowPayloadModel(BaseModel):

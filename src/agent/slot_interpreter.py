@@ -21,12 +21,18 @@ from src.utils.status_logger import logger
 EXTRACTOR_SLOT_SET = {
     "product_name",
     "video_type",
+    "hook_point",
+    "story_direction",
     "core_message",
+    "target_reaction",
+    "cta_goal",
     "target_audience",
     "style_preference",
     "product_problem",
     "product_proof",
     "cta_intent",
+    "upload_platforms",
+    "shoot_environment",
 }
 
 CLASSIFIER_SLOT_SET = {
@@ -207,13 +213,19 @@ async def interpret_extractor_slots_with_llm(
     supported_slots = {
         "product_name",
         "video_type",
+        "hook_point",
+        "story_direction",
         "core_message",
+        "target_reaction",
+        "cta_goal",
         "product_problem",
         "product_proof",
         "cta_intent",
         "target_audience",
         "target_duration_sec",
         "style_preference",
+        "upload_platforms",
+        "shoot_environment",
     }
     if not target_slots or any(slot not in supported_slots for slot in target_slots):
         return {}
@@ -477,14 +489,20 @@ def canonicalize_interpreted_slot_keys(extracted: dict[str, Any]) -> dict[str, A
     alias_map = {
         "videoType": "video_type",
         "productName": "product_name",
+        "hookPoint": "hook_point",
+        "storyDirection": "story_direction",
         "productProblem": "product_problem",
         "productProof": "product_proof",
+        "targetReaction": "target_reaction",
+        "ctaGoal": "cta_goal",
         "ctaIntent": "cta_intent",
         "targetAudience": "target_audience",
         "targetDurationSec": "target_duration_sec",
         "stylePreference": "style_preference",
         "narrationType": "narration_type",
         "facePlan": "face_plan",
+        "uploadPlatforms": "upload_platforms",
+        "shootEnvironment": "shoot_environment",
     }
     normalized: dict[str, Any] = {}
     for key, value in dict(extracted or {}).items():
@@ -528,6 +546,10 @@ def normalize_interpreted_slot_value(key: str, value: Any) -> Any | None:
         ):
             return None
         return text
+    if key == "hook_point":
+        return None if is_brief_confirmation_answer(text) or is_final_confirmation_answer(text) else text
+    if key == "story_direction":
+        return None if is_brief_confirmation_answer(text) or is_final_confirmation_answer(text) else text
     if key == "product_name":
         cleaned = re.sub(r"(?:라고|이라도|이라고|라서|인데|입니다|이에요|예요|이야|야)\b.*$", "", text).strip(" ,.!?~")
         cleaned = re.sub(r"^(?:내|저희|우리)\s+", "", cleaned).strip()
@@ -562,6 +584,10 @@ def normalize_interpreted_slot_value(key: str, value: Any) -> Any | None:
         ):
             return text
         return None
+    if key == "target_reaction":
+        return None if is_brief_confirmation_answer(text) or is_final_confirmation_answer(text) else text
+    if key == "cta_goal":
+        return text if looks_like_cta_intent(text) else None
     if key == "cta_intent":
         return text if looks_like_cta_intent(text) else None
     if key == "target_duration_sec":
@@ -603,6 +629,19 @@ def normalize_interpreted_slot_value(key: str, value: Any) -> Any | None:
             return None
         return text
     if key == "style_preference":
+        return None if is_brief_confirmation_answer(text) else text
+    if key == "upload_platforms":
+        platforms = []
+        if "youtube" in normalized_ascii or "유튜브" in text:
+            platforms.append("YOUTUBE")
+        if "instagram" in normalized_ascii or "인스타" in text:
+            platforms.append("INSTAGRAM")
+        if "tiktok" in normalized_ascii or "틱톡" in text:
+            platforms.append("TIKTOK")
+        if platforms:
+            return list(dict.fromkeys(platforms))
+        return [item.strip().upper() for item in re.split(r"[,/]|및|그리고", text) if item.strip()] or None
+    if key == "shoot_environment":
         return None if is_brief_confirmation_answer(text) else text
     return text
 

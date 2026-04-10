@@ -6,15 +6,29 @@ from uuid import uuid4
 _DEFAULT_SLOT_ORDER = [
     "product_name",
     "product_url",
+    "hook_point",
+    "story_direction",
     "core_message",
+    "target_reaction",
+    "cta_goal",
     "product_problem",
     "product_proof",
     "target_duration_sec",
+    "upload_platforms",
     "target_audience",
     "narration_type",
     "face_plan",
+    "shoot_environment",
     "style_preference",
     "cta_intent",
+]
+
+_CANONICAL_SLOT_ORDER = [
+    "hook_point",
+    "story_direction",
+    "core_message",
+    "target_reaction",
+    "cta_goal",
 ]
 
 _PHASE1_BATCH_BUNDLE_ORDER = [
@@ -40,13 +54,19 @@ _PHASE2_CONTENT_BUNDLE_ORDER = [
 _SLOT_LABEL_MAP = {
     "product_name": "상품 이름",
     "product_url": "상품 링크",
+    "hook_point": "후킹 방향",
+    "story_direction": "스토리 방향",
     "core_message": "핵심 장점",
+    "target_reaction": "유도 반응",
+    "cta_goal": "CTA 목표",
     "product_problem": "해결하는 문제",
     "product_proof": "믿을 근거",
     "target_duration_sec": "목표 길이",
+    "upload_platforms": "업로드 플랫폼",
     "target_audience": "타겟 시청자",
     "narration_type": "나레이션 방식",
     "face_plan": "얼굴 노출 방식",
+    "shoot_environment": "촬영 환경",
     "style_preference": "스타일 방향",
     "cta_intent": "마지막 행동 유도",
     "video_type": "영상 유형",
@@ -129,13 +149,19 @@ _SUBSTANTIVE_INTERVIEW_MODES = {
 _BRIEF_REVIEW_FEEDBACK_SLOT_KEYWORDS = {
     "product_name": ("상품명", "제품명", "브랜드"),
     "product_url": ("링크", "url", "상세페이지"),
+    "hook_point": ("후킹", "훅", "첫 장면", "시작 방식"),
+    "story_direction": ("스토리", "전개", "과정", "결과", "반전"),
     "core_message": ("메시지", "핵심 메시지", "한 줄", "포인트"),
+    "target_reaction": ("반응", "공감", "신뢰", "부러움", "구매 욕구", "다음 편"),
+    "cta_goal": ("cta", "행동 유도", "댓글", "팔로우", "구매", "다음 편"),
     "product_problem": ("문제", "불편", "답답", "페인포인트"),
     "product_proof": ("근거", "증거", "후기", "인증", "스펙", "기능", "가격", "혜택"),
     "target_duration_sec": ("길이", "러닝타임", "분량", "초"),
+    "upload_platforms": ("플랫폼", "유튜브", "인스타", "틱톡", "업로드"),
     "target_audience": ("타겟", "타깃", "시청자", "고객층"),
     "narration_type": ("나레이션", "목소리", "tts", "ai 보이스", "직접 녹음"),
     "face_plan": ("얼굴", "등장", "미노출", "손 위주"),
+    "shoot_environment": ("촬영", "환경", "장소", "집", "매장", "사무실", "야외"),
     "style_preference": ("스타일", "톤", "분위기", "편집", "레퍼런스", "무드"),
     "cta_intent": ("cta", "행동 유도", "구매", "문의", "클릭", "저장", "팔로우"),
 }
@@ -293,8 +319,12 @@ def determine_question_slots(
     video_type: str,
     required_slots: list[str],
     filled_slots: dict[str, Any],
+    trace_log: list[dict[str, Any]] | None = None,
 ) -> tuple[str, list[str]]:
-    unfilled = [slot for slot in required_slots if not _is_slot_filled(filled_slots.get(slot))]
+    unfilled = [
+        slot for slot in required_slots
+        if not _is_slot_filled(filled_slots.get(slot)) and not _has_reached_follow_up_limit(slot, trace_log)
+    ]
 
     if video_type == "미분류":
         return "phase0_purpose", ["video_type"]
@@ -311,6 +341,10 @@ def determine_question_slots(
         product_detail_slots = [slot for slot in product_detail_group if slot in unfilled]
         if product_detail_slots and bool(filled_slots.get("product_name") or filled_slots.get("core_message")):
             return "phase2_product_detail", product_detail_slots[:1]
+
+    prioritized_unfilled = [slot for slot in _category_priority_slots_for_video_type(video_type) if slot in unfilled]
+    if prioritized_unfilled:
+        return "phase2_content", prioritized_unfilled[:1]
 
     phase1_group = ["core_message", "target_duration_sec", "target_audience", "narration_type", "face_plan"]
     phase2_group = ["style_preference", "cta_intent"]
@@ -360,6 +394,20 @@ def count_substantive_interview_turns(trace_log: list[dict[str, Any]] | None) ->
         if (entry or {}).get("event_type") != "INTERVIEW_QUESTION":
             continue
         if str((entry or {}).get("interview_mode", "")).strip() in _SUBSTANTIVE_INTERVIEW_MODES:
+            count += 1
+    return count
+
+
+def count_slot_question_turns(trace_log: list[dict[str, Any]] | None, slot: str) -> int:
+    normalized_slot = str(slot or "").strip()
+    if not normalized_slot:
+        return 0
+    count = 0
+    for entry in trace_log or []:
+        if (entry or {}).get("event_type") != "INTERVIEW_QUESTION":
+            continue
+        target_slots = [str(item).strip() for item in list((entry or {}).get("target_slots", []) or []) if str(item).strip()]
+        if normalized_slot in target_slots:
             count += 1
     return count
 
@@ -778,6 +826,19 @@ def _dedupe_slots(slots: list[str]) -> list[str]:
     return ordered
 
 
+def _category_priority_slots_for_video_type(video_type: str) -> list[str]:
+    normalized = str(video_type or "").strip()
+    if normalized in {"상품홍보", "후기리뷰", "이벤트장소홍보"}:
+        return ["core_message", "target_reaction", "cta_goal", "hook_point", "story_direction"]
+    if normalized in {"정보튜토리얼"}:
+        return ["core_message", "story_direction", "target_reaction", "cta_goal", "hook_point"]
+    if normalized in {"일상브이로그", "개인브랜딩"}:
+        return list(_CANONICAL_SLOT_ORDER)
+    if normalized in {"엔터테인먼트"}:
+        return ["hook_point", "target_reaction", "story_direction", "cta_goal", "core_message"]
+    return list(_CANONICAL_SLOT_ORDER)
+
+
 def _build_phase1_batch_bundle(unfilled_slots: list[str], *, anchor_slot: str | None = None) -> list[str]:
     available = [slot for slot in _PHASE1_BATCH_BUNDLE_ORDER if slot in unfilled_slots]
     if not available:
@@ -837,6 +898,10 @@ def _is_slot_filled(value: Any) -> bool:
     if isinstance(value, str):
         return bool(value.strip())
     return True
+
+
+def _has_reached_follow_up_limit(slot: str, trace_log: list[dict[str, Any]] | None, *, limit: int = 2) -> bool:
+    return count_slot_question_turns(trace_log, slot) >= limit
 
 
 def _is_non_answer(value: str) -> bool:

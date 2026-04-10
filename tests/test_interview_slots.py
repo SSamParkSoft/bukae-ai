@@ -5,6 +5,7 @@ from src.agent.interview_slots import (
     build_decision_cards,
     build_interview_strategy_context,
     build_creative_brief,
+    count_slot_question_turns,
     count_substantive_interview_turns,
     determine_question_slots,
     is_brief_confirmation_answer,
@@ -91,6 +92,32 @@ class InterviewSlotsTest(unittest.TestCase):
         )
 
         self.assertEqual(count, 2)
+
+    def test_count_slot_question_turns_counts_slot_occurrences(self):
+        count = count_slot_question_turns(
+            [
+                {"event_type": "INTERVIEW_QUESTION", "target_slots": ["hook_point"]},
+                {"event_type": "INTERVIEW_QUESTION", "target_slots": ["hook_point", "story_direction"]},
+                {"event_type": "INTERVIEW_CONFIRM_REQUESTED", "target_slots": ["hook_point"]},
+            ],
+            "hook_point",
+        )
+
+        self.assertEqual(count, 2)
+
+    def test_determine_question_slots_skips_slot_after_two_follow_ups(self):
+        mode, slots = determine_question_slots(
+            video_type="개인브랜딩",
+            required_slots=["hook_point", "story_direction", "core_message"],
+            filled_slots={},
+            trace_log=[
+                {"event_type": "INTERVIEW_QUESTION", "target_slots": ["hook_point"]},
+                {"event_type": "INTERVIEW_QUESTION", "target_slots": ["hook_point"]},
+            ],
+        )
+
+        self.assertEqual(mode, "phase2_content")
+        self.assertEqual(slots, ["story_direction"])
 
     def test_build_decision_cards_marks_confirmed_and_suggested_status(self):
         cards = build_decision_cards(

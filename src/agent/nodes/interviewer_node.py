@@ -21,6 +21,7 @@ from src.agent.interview_engine import is_slot_collection_mode
 from src.agent.interview_slots import (
     build_question_bundle,
     build_interview_strategy_context,
+    count_slot_question_turns,
     count_substantive_interview_turns,
     create_trace_entry,
     determine_question_slots,
@@ -95,6 +96,7 @@ async def interview_gap_node(state: AgentState) -> AgentState:
         creative_brief=creative_brief,
         brief_review_done=brief_review_done,
         claim_safety_report=claim_safety_report,
+        trace_log=trace_log,
     )
     logger.info(f"[{job_id}] 💬 [Interviewer Node] {interview_mode} 질문 생성 target_slots={target_slots}")
     interview_strategy_context = build_interview_strategy_context(
@@ -311,6 +313,7 @@ def _determine_dialogue_step(
     creative_brief: dict,
     brief_review_done: bool,
     claim_safety_report: dict,
+    trace_log: list[dict] | None = None,
 ) -> tuple[str, list[str]]:
     if claim_safety_report.get("status") == "clarify":
         return "claim_safety", []
@@ -319,6 +322,7 @@ def _determine_dialogue_step(
     prioritized_slots = [card.get("slot") for card in pending_cards if card.get("slot")]
     if not prioritized_slots:
         prioritized_slots = [decision.get("slot") for decision in open_decisions if decision.get("slot")]
+    prioritized_slots = [slot for slot in prioritized_slots if count_slot_question_turns(trace_log, slot) < 2]
     if video_type == "미분류":
         return "phase0_purpose", ["video_type"]
 
@@ -338,6 +342,7 @@ def _determine_dialogue_step(
         prioritized_slots=prioritized_slots,
         required_slots=required_slots,
         filled_slots=filled_slots,
+        trace_log=trace_log,
     )
     if priority_mode and priority_slots:
         return priority_mode, priority_slots
@@ -346,6 +351,7 @@ def _determine_dialogue_step(
         video_type=video_type,
         required_slots=required_slots,
         filled_slots=filled_slots,
+        trace_log=trace_log,
     )
     if prioritized_slots:
         prioritized_bundle = [slot for slot in prioritized_slots if slot in slots]
@@ -360,14 +366,16 @@ def _select_mode_from_prioritized_slots(
     prioritized_slots: list[str],
     required_slots: list[str],
     filled_slots: dict,
+    trace_log: list[dict] | None = None,
 ) -> tuple[str, list[str]]:
     unfilled_required = {slot for slot in required_slots if not filled_slots.get(slot)}
-    unfilled_required.update(slot for slot in prioritized_slots if slot)
+    unfilled_required.update(slot for slot in prioritized_slots if slot and count_slot_question_turns(trace_log, slot) < 2)
     if not prioritized_slots or not unfilled_required:
         return "", []
 
     product_foundation_group = {"product_name", "core_message", "product_url"}
     product_detail_group = {"product_problem", "product_proof", "cta_intent"}
+    canonical_group = {"hook_point", "story_direction", "core_message", "target_reaction", "cta_goal"}
     phase1_group = {"core_message", "face_plan", "narration_type", "target_duration_sec", "target_audience"}
     phase2_group = {"style_preference", "cta_intent"}
 
@@ -375,12 +383,16 @@ def _select_mode_from_prioritized_slots(
     foundation_ready = bool(filled_slots.get("product_name") or filled_slots.get("core_message"))
 
     for slot in prioritized_slots:
+        if count_slot_question_turns(trace_log, slot) >= 2:
+            continue
         if slot not in unfilled_required:
             continue
         if video_type == "상품홍보" and slot in product_foundation_group and foundation_missing:
             return "phase1_product", [slot]
         if video_type == "상품홍보" and slot in product_detail_group and foundation_ready:
             return "phase2_product_detail", [slot]
+        if slot in canonical_group:
+            return "phase2_content", [slot]
         if slot in phase1_group:
             return "phase1_batch", build_question_bundle(
                 mode="phase1_batch",
@@ -894,9 +906,13 @@ def _build_phase1_batch_slot_prompt(slot: str) -> str:
 
 def _build_phase2_content_slot_prompt(slot: str) -> str:
     prompt_map = {
+        "hook_point": "초반에 가장 강하게 내세우고 싶은 포인트를 알려주세요.",
+        "story_direction": "결과 먼저, 과정 먼저, 반전 중심 중 어떤 흐름이 맞는지 알려주세요.",
         "style_preference": "참고 영상에서 살리고 싶은 점이나 다르게 가고 싶은 점을 알려주세요. 없으면 '추천해줘'라고 답해 주세요.",
         "cta_intent": "영상 끝에서 만들고 싶은 반응을 알려주세요. 없으면 '추천해줘'라고 답해 주세요.",
         "core_message": "이번 영상에서 가장 세게 남길 메시지를 한 줄로 알려주세요.",
+        "target_reaction": "부러움, 공감, 신뢰, 정보성 납득 중 어떤 반응을 가장 노리는지 알려주세요.",
+        "cta_goal": "댓글, 팔로우, 구매, 다음 편 기대 중 어떤 행동을 만들고 싶은지 알려주세요.",
         "target_audience": "이번 영상이 가장 잘 맞아야 하는 시청자를 알려주세요.",
     }
     return prompt_map.get(slot, f"{slot_label(slot)} 방향을 짧게 알려주세요.")

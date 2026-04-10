@@ -109,6 +109,7 @@ class PlanningSchemaTest(unittest.TestCase):
         self.assertEqual(planning_output["planning_status"], "WAITING_FOR_USER")
         self.assertEqual(planning_output["candidate_angles"][0]["recommended"], True)
         self.assertEqual(planning_output["decision_cards"][0]["recommended_option_id"], "cta_intent:keep")
+        self.assertIn("canonical_slot_state", planning_output)
         self.assertEqual(planning_output["updated_brief_draft"]["core_message"], "가볍게 꺼내 바로 쓰는 청소 경험")
         self.assertEqual(planning_output["updated_adaptation_rules"]["change_rules"][0], "생활 밀착형, 빠른 템포")
         self.assertEqual(planning_output["updated_risk_report"]["risk_items"][0]["type"], "copy_risk")
@@ -128,6 +129,8 @@ class PlanningSchemaTest(unittest.TestCase):
         self.assertTrue(planning_output["planning_artifacts"]["storyboard_rewrite_plan"][0]["must_show"])
         self.assertEqual(planning_output["clarifying_questions"][0]["title"], "마지막 행동 유도")
         self.assertEqual(planning_output["clarifying_questions"][0]["question_id"], "q_cta_intent")
+        self.assertEqual(planning_output["clarifying_questions"][0]["question_type"], "single_select_with_custom")
+        self.assertTrue(planning_output["clarifying_questions"][0]["options"])
         self.assertFalse(planning_output["ready_for_approval"])
 
 

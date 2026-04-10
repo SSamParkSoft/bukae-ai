@@ -41,6 +41,7 @@ def build_generation_strategy_context(
     product_facts: dict | None = None,
     claim_safety_report: dict | None = None,
     shot_strategy: dict | None = None,
+    revision_hints: dict | None = None,
     brand_persona: dict | None = None,
     session_memory: dict | None = None,
     long_term_memory: dict | None = None,
@@ -57,6 +58,7 @@ def build_generation_strategy_context(
     product_facts = product_facts or {}
     claim_safety_report = claim_safety_report or {}
     shot_strategy = shot_strategy or {}
+    revision_hints = revision_hints or {}
     brand_persona = brand_persona or {}
     session_memory = session_memory or {}
     long_term_memory = long_term_memory or {}
@@ -110,6 +112,7 @@ def build_generation_strategy_context(
         "person_identity_hint": person_identity_hint,
         "claim_safety_report": claim_safety_report,
         "shot_strategy": shot_strategy,
+        "revision_hints": revision_hints,
     }
 
 

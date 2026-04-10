@@ -1,17 +1,18 @@
 import unittest
 
 from src.platform.generation_context import (
+    build_generation_creative_brief_payload,
+    build_generation_revision_hints,
     build_filled_slots_from_context,
     derive_generation_validation_context,
     to_claim_safety_report,
     to_generation_product_facts,
-    to_legacy_creative_brief,
     video_type_label_from_context,
 )
 
 
 class GenerationContextTest(unittest.TestCase):
-    def test_to_legacy_creative_brief_and_product_facts_normalize_fields(self):
+    def test_generation_creative_brief_and_product_facts_normalize_fields(self):
         project_brief = {
             "target_audience": "1인가구",
             "core_message": "가볍게 꺼내 바로 쓰는 경험",
@@ -29,16 +30,25 @@ class GenerationContextTest(unittest.TestCase):
             "core_benefits": ["가볍다", "보관이 쉽다"],
             "price_or_offer": "런칭 특가",
             "cta_goal": "지금 확인하기",
+            "face_exposure_plan": "face_on",
+            "narration_style": "human_voice",
+            "target_duration_sec": 30,
+            "upload_platforms": ["YOUTUBE", "INSTAGRAM"],
+            "shoot_planned": True,
+            "shoot_environment": "집",
         }
 
-        legacy = to_legacy_creative_brief(project_brief, fact_sheet)
+        creative_brief = build_generation_creative_brief_payload(project_brief, fact_sheet)
         product_facts = to_generation_product_facts(fact_sheet)
 
-        self.assertEqual(legacy["product_name"], "테스트 상품")
-        self.assertEqual(legacy["product_proof"], "초경량 설계")
-        self.assertEqual(legacy["target_audience"], "1인가구")
+        self.assertEqual(creative_brief["product_name"], "테스트 상품")
+        self.assertEqual(creative_brief["product_proof"], "초경량 설계")
+        self.assertEqual(creative_brief["target_audience"], "1인가구")
+        self.assertEqual(creative_brief["upload_platforms"], ["YOUTUBE", "INSTAGRAM"])
+        self.assertTrue(creative_brief["shoot_planned"])
         self.assertEqual(product_facts["primary_benefits"], ["가볍다", "보관이 쉽다"])
         self.assertEqual(product_facts["price_points"], ["런칭 특가"])
+        self.assertEqual(product_facts["shoot_environment"], "집")
 
     def test_build_filled_slots_and_claim_safety_report(self):
         context = {
@@ -47,6 +57,10 @@ class GenerationContextTest(unittest.TestCase):
                 "target_customer": "1인가구",
                 "one_line_intro": "핵심 메시지",
                 "cta_goal": "지금 확인하기",
+                "face_exposure_plan": "face_off",
+                "target_duration_sec": 25,
+                "upload_platforms": ["YOUTUBE", "TIKTOK"],
+                "shoot_planned": False,
             },
             "projectBrief": {
                 "target_audience": "20대 자취생",
@@ -69,9 +83,43 @@ class GenerationContextTest(unittest.TestCase):
 
         self.assertEqual(slots["product_name"], "테스트 상품")
         self.assertEqual(slots["target_audience"], "20대 자취생")
+        self.assertEqual(slots["face_plan"], "face_off")
+        self.assertEqual(slots["upload_platforms"], "YOUTUBE, TIKTOK")
+        self.assertFalse(slots["shoot_planned"])
         self.assertEqual(safety["risk_level"], "medium")
         self.assertEqual(safety["risky_claims"], ["평생 사용 가능"])
         self.assertEqual(safety["safe_usage_instruction"], "과장 표현 금지")
+
+    def test_build_generation_revision_hints_maps_slots_to_scene_and_script_targets(self):
+        revision_hints = build_generation_revision_hints(
+            project_brief={
+                "revision_note": "CTA를 더 직접적으로 바꾸고 첫 장면도 세게 잡아줘",
+                "storyboard_rewrite_plan": [
+                    {"beat_id": "beat_1_hook", "beat_goal": "첫 장면 후킹 강화", "visual_intent": "강한 문제 제기"},
+                    {"beat_id": "beat_3_cta", "beat_goal": "직접 행동 유도", "visual_intent": "버튼 클릭 유도"},
+                ],
+                "script_blueprint": {
+                    "hook_line_candidates": ["지금도 이거 꺼내기 귀찮으신가요?"],
+                    "cta_variants": ["지금 바로 확인해 보세요."],
+                    "beat_script_outline": [{"beat_id": "beat_1_hook"}],
+                },
+            },
+            adaptation_rules={"selection_policy": {"priority_dimensions": ["hook_idea", "cta"]}},
+            canonical_slot_state={
+                "reopened_slots": ["hook_point", "cta_goal"],
+                "priority_slots": ["cta_goal", "hook_point"],
+                "revision_target_slots": ["cta_goal", "hook_point"],
+                "requested_values": {"cta_goal": "더 직접적인 구매 유도"},
+                "revision_summary": "CTA와 첫 장면 후킹을 다시 조정 중",
+            },
+        )
+
+        self.assertEqual(revision_hints["reopened_slots"], ["hook_point", "cta_goal"])
+        self.assertEqual(revision_hints["scene_rewrite_targets"][0]["slot"], "hook_point")
+        self.assertEqual(revision_hints["scene_rewrite_targets"][1]["slot"], "cta_goal")
+        self.assertEqual(revision_hints["script_rewrite_targets"][0]["blueprint_field"], "hook_line_candidates")
+        self.assertEqual(revision_hints["script_rewrite_targets"][1]["blueprint_field"], "cta_variants")
+        self.assertEqual(revision_hints["requested_values"]["cta_goal"], "더 직접적인 구매 유도")
 
     def test_video_type_label_and_validation_context(self):
         context = {

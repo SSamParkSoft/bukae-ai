@@ -68,6 +68,8 @@ class Settings(BaseSettings):
     gemini_fast_model_name: str = "gemini-3.1-flash-lite-preview"
     gemini_quality_model_name: str = "gemini-2.5-flash"
     gemini_review_model_name: str = "gemini-2.5-pro"
+    gemini_request_timeout_seconds: float = 90.0
+    gemini_slow_call_threshold_ms: int = 20000
     model_armor_enabled: bool = False
     planning_llm_enabled: bool = True
     generation_llm_enabled: bool = True

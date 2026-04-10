@@ -796,8 +796,6 @@ async def _run_quality_critic(
         "critic_bundle": critic_bundle,
         "critic_arbitration": critic_arbitration,
     }
-
-
 async def _run_blueprint_repair(
     state: dict[str, Any],
     *,

@@ -32,6 +32,7 @@ class PlanningSchemaInteractionsModuleTest(unittest.TestCase):
     def test_build_decision_cards_and_questions_respect_slot_labels(self):
         state = {
             "filled_slots": {"cta_intent": "상세페이지 클릭 유도"},
+            "category": "PRODUCT_PROMOTION",
             "decision_cards": [
                 {
                     "decision_id": "decision:cta",
@@ -61,6 +62,8 @@ class PlanningSchemaInteractionsModuleTest(unittest.TestCase):
         self.assertEqual(cards[0].title, "마지막 행동 유도")
         self.assertEqual(cards[0].recommended_option_id, "cta_intent:keep")
         self.assertEqual(questions[0].question_id, "q_cta_intent")
+        self.assertEqual(questions[0].question_type, "single_select_with_custom")
+        self.assertGreaterEqual(len(questions[0].options), 4)
         self.assertEqual(questions[1].question_id, "q_tone")
 
     def test_build_messages_and_summary_fall_back_cleanly(self):

@@ -80,10 +80,10 @@ def _build_planning_agent_input_model(
 
     return planning_input_factory(
         project_context=project_context_factory(
-            project_id=str(state.get("project_id") or state.get("job_id") or "legacy-job"),
+            project_id=str(state.get("project_id") or state.get("job_id") or "project"),
             user_id=blank_to_none(product_info.get("user_id")),
             category=category,
-            planning_session_id=str(state.get("planning_session_id") or state.get("job_id") or "legacy-job"),
+            planning_session_id=str(state.get("planning_session_id") or state.get("job_id") or "planning-session"),
             planning_mode=normalize_planning_mode(state.get("planning_mode")),
             current_step=blank_to_none(state.get("current_stage")) or "PLANNING_IN_PROGRESS",
             brief_version_no=1,
@@ -153,6 +153,9 @@ def _build_planning_agent_input_model(
             face_exposure_plan=blank_to_none(creative_brief.get("face_plan")),
             narration_style=blank_to_none(creative_brief.get("narration_type")),
             target_duration_sec=safe_int(creative_brief.get("target_duration_sec")),
+            upload_platforms=non_empty_list(product_facts.get("upload_platforms")),
+            shoot_planned=product_facts.get("shoot_planned"),
+            shoot_environment=blank_to_none(product_facts.get("shoot_environment")),
             must_include_phrases=build_must_include_phrases(state),
             avoid_phrases=build_avoid_phrases(claim_safety_report),
         ),
@@ -249,6 +252,7 @@ def _build_planning_agent_output_model(
         candidate_angles=candidate_angles,
         decision_cards=decision_cards,
         clarifying_questions=clarifying_questions,
+        canonical_slot_state=dict(state.get("canonical_slot_state") or {}),
         updated_brief_draft=updated_brief,
         updated_adaptation_rules=updated_adaptation_rules,
         updated_risk_report=updated_risk_report,

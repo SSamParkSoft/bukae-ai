@@ -6,11 +6,12 @@ from src.platform.category_profiles import build_category_profile
 from src.platform.evaluation_trace import build_generation_evaluation_trace
 from src.platform.generation_artifacts import build_output_audit_report, build_script_markdown, build_script_payload
 from src.platform.generation_context import (
+    build_generation_creative_brief_payload,
+    build_generation_revision_hints,
     build_filled_slots_from_context,
     derive_generation_validation_context,
     to_claim_safety_report,
     to_generation_product_facts,
-    to_legacy_creative_brief,
     video_type_label_from_context,
 )
 from src.platform.generation_filming_guide import build_filming_guide
@@ -232,15 +233,21 @@ def _render_single_generation_result(context: dict[str, Any]) -> dict[str, Any]:
     adaptation_rules = dict(context.get("adaptationRules") or {})
     risk_report = dict(context.get("riskReport") or {})
     product_fact_sheet = dict(context.get("productFactSheet") or {})
+    canonical_slot_state = dict(context.get("canonicalSlotState") or {})
 
     video_type = video_type_label_from_context(context, validation_context)
     filled_slots = build_filled_slots_from_context(context)
+    revision_hints = build_generation_revision_hints(
+        project_brief=project_brief,
+        adaptation_rules=adaptation_rules,
+        canonical_slot_state=canonical_slot_state,
+    )
     strategy_context = build_generation_strategy_context(
         video_type=video_type,
         benchmark_profile=benchmark_profile,
         analysis_evidence_summary=analysis_evidence_summary,
         filled_slots=filled_slots,
-        creative_brief=to_legacy_creative_brief(project_brief, product_fact_sheet),
+        creative_brief=build_generation_creative_brief_payload(project_brief, product_fact_sheet),
         creative_brief_review={},
         benchmark_dna=benchmark_dna,
         benchmark_breakdown=benchmark_breakdown,
@@ -248,6 +255,7 @@ def _render_single_generation_result(context: dict[str, Any]) -> dict[str, Any]:
         product_facts=to_generation_product_facts(product_fact_sheet),
         claim_safety_report=to_claim_safety_report(risk_report),
         shot_strategy={},
+        revision_hints=revision_hints,
         brand_persona={},
         session_memory={},
         long_term_memory={},
@@ -257,6 +265,7 @@ def _render_single_generation_result(context: dict[str, Any]) -> dict[str, Any]:
     strategy_context["reference_dimension_cards"] = list(adaptation_rules.get("reference_dimension_cards") or [])
     strategy_context["winning_angle"] = dict(project_brief.get("winning_angle") or {})
     strategy_context["evidence_pack"] = list(adaptation_rules.get("evidence_pack") or [])
+    strategy_context["revision_hints"] = revision_hints
 
     filming_guide = build_filming_guide(
         context=context,

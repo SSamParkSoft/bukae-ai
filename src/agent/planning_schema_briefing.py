@@ -27,16 +27,30 @@ def _build_updated_brief_draft(state: Mapping[str, Any], *, risk_memo: list[str]
     hook_direction = _first_non_empty(
         creative_brief_review.get("hook_line"),
         creative_brief_review.get("final_angle"),
+        creative_brief.get("hook_point"),
         creative_brief.get("hook_model"),
         benchmark_dna.get("hook_model"),
         "문제 제기형",
     )
+    story_direction = _first_non_empty(
+        creative_brief.get("story_direction"),
+        creative_brief.get("editing_direction"),
+        benchmark_dna.get("edit_rhythm"),
+        "문제 제기 -> 해결 -> CTA",
+    )
+    target_reaction = _first_non_empty(
+        creative_brief.get("target_reaction"),
+        creative_brief_review.get("tone_direction"),
+        "공감과 신뢰 형성",
+    )
     tone_direction = _first_non_empty(
         creative_brief_review.get("tone_direction"),
+        creative_brief.get("target_reaction"),
         creative_brief.get("style_preference"),
         "생활 밀착형",
     )
     cta_direction = _first_non_empty(
+        creative_brief.get("cta_goal"),
         creative_brief.get("cta_intent"),
         "상세페이지 클릭 유도",
     )
@@ -49,9 +63,12 @@ def _build_updated_brief_draft(state: Mapping[str, Any], *, risk_memo: list[str]
         "target_audience": target_audience,
         "core_message": core_message,
         "hook_direction": hook_direction,
+        "story_direction": story_direction,
+        "target_reaction": target_reaction,
         "tone_direction": tone_direction,
         "cta_direction": cta_direction,
         "editing_direction": _first_non_empty(
+            creative_brief.get("story_direction"),
             benchmark_dna.get("edit_rhythm"),
             creative_brief_review.get("shot_focus"),
             "초반 템포는 빠르게, 자막은 짧고 강하게",

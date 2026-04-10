@@ -120,6 +120,9 @@ class PlanningProductFactSheet(_StrictModel):
     face_exposure_plan: str | None = None
     narration_style: str | None = None
     target_duration_sec: int | None = Field(default=None, ge=1)
+    upload_platforms: list[str] = Field(default_factory=list)
+    shoot_planned: bool | None = None
+    shoot_environment: str | None = None
     must_include_phrases: list[str] = Field(default_factory=list)
     avoid_phrases: list[str] = Field(default_factory=list)
 
@@ -129,6 +132,8 @@ class PlanningBriefDraft(_StrictModel):
     target_audience: str = Field(min_length=1)
     core_message: str = Field(min_length=1)
     hook_direction: str | None = None
+    story_direction: str | None = None
+    target_reaction: str | None = None
     tone_direction: str | None = None
     cta_direction: str | None = None
     editing_direction: str | None = None
@@ -289,6 +294,7 @@ class PlanningAgentOutput(_StrictModel):
     candidate_angles: list[PlanningCandidateAngle] = Field(default_factory=list)
     decision_cards: list[PlanningDecisionCard] = Field(default_factory=list)
     clarifying_questions: list[PlanningClarifyingQuestion] = Field(default_factory=list)
+    canonical_slot_state: dict[str, Any] = Field(default_factory=dict)
     updated_brief_draft: PlanningBriefDraft
     updated_adaptation_rules: PlanningAdaptationRules
     updated_risk_report: PlanningRiskReport
@@ -306,6 +312,7 @@ def build_planning_state_payload(state: Mapping[str, Any]) -> dict[str, Any]:
         "planning_output_payload": output_payload,
         "planning_status": output_payload["planning_status"],
         "clarifying_questions": output_payload["clarifying_questions"],
+        "canonical_slot_state": output_payload["canonical_slot_state"],
         "updated_adaptation_rules": output_payload["updated_adaptation_rules"],
         "updated_risk_report": output_payload["updated_risk_report"],
         "planning_artifacts": output_payload["planning_artifacts"],

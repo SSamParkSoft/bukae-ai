@@ -320,6 +320,25 @@ class InterviewerNodeTest(unittest.TestCase):
         self.assertEqual(mode, "phase1_batch")
         self.assertEqual(slots, ["target_audience", "target_duration_sec"])
 
+    def test_determine_dialogue_step_skips_slot_after_two_questions(self):
+        mode, slots = _determine_dialogue_step(
+            video_type="개인브랜딩",
+            required_slots=["hook_point", "story_direction", "core_message"],
+            filled_slots={},
+            decision_cards=[{"slot": "hook_point", "status": "open"}],
+            open_decisions=[{"slot": "hook_point"}, {"slot": "story_direction"}],
+            creative_brief={},
+            brief_review_done=False,
+            claim_safety_report={},
+            trace_log=[
+                {"event_type": "INTERVIEW_QUESTION", "target_slots": ["hook_point"]},
+                {"event_type": "INTERVIEW_QUESTION", "target_slots": ["hook_point"]},
+            ],
+        )
+
+        self.assertEqual(mode, "phase2_content")
+        self.assertEqual(slots, ["story_direction"])
+
     def test_determine_dialogue_step_prioritizes_claim_safety(self):
         mode, slots = _determine_dialogue_step(
             video_type="상품홍보",

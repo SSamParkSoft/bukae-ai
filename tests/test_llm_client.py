@@ -1,4 +1,5 @@
 import json
+import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -61,6 +62,44 @@ class GeminiClientTest(unittest.TestCase):
         self.assertGreater(diagnostics["position"], 0)
         self.assertIn("\\n", diagnostics["near_error"])
         self.assertIn("\"b\"", diagnostics["near_error"])
+
+    def test_parse_json_response_text_salvages_trailing_commas_and_missing_closers(self):
+        parsed = GeminiClient._parse_json_response_text(
+            """
+            ```json
+            {
+              "answer": "ok",
+              "items": [1, 2,],
+            """
+        )
+
+        self.assertEqual(parsed["answer"], "ok")
+        self.assertEqual(parsed["items"], [1, 2])
+
+    def test_generate_json_structured_async_times_out(self):
+        client = GeminiClient(model_name="gemini-test")
+
+        def slow_generate(**kwargs):
+            time.sleep(0.05)
+            return SimpleNamespace(text="{\"answer\": \"ok\"}")
+
+        with patch.object(client, "_generate_content_sync", side_effect=slow_generate), \
+             patch.object(settings, "gemini_api_key", "test-key"), \
+             patch.object(settings, "vertex_ai_enabled", False), \
+             patch.object(settings, "gemini_request_timeout_seconds", 0.01):
+            with self.assertRaises(TimeoutError):
+                self._run(
+                    client.generate_json_structured_async(
+                        system_instruction="system",
+                        prompt="prompt",
+                        schema={
+                            "type": "object",
+                            "properties": {"answer": {"type": "string"}},
+                            "required": ["answer"],
+                        },
+                        prompt_name="timeout_prompt",
+                    )
+                )
 
     @staticmethod
     def _run(coro):

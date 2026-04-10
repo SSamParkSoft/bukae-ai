@@ -88,15 +88,18 @@ class ProjectRuntimeLogicTest(unittest.TestCase):
         self.assertIn("filming_guide_blueprint", result["projectBrief"])
         self.assertIn(result["planningStatus"], {"WAITING_FOR_USER", "READY_FOR_APPROVAL"})
         self.assertIn("assistantMessage", result)
+        self.assertIn("canonicalSlotState", result)
         self.assertIn("planningSurface", result)
         self.assertIn("evaluation_summary", result["planningSurface"])
         self.assertIn("selection_profile", result["planningSurface"])
+        self.assertIn("canonical_slot_state", result["planningSurface"])
         self.assertIn("categoryProfile", result)
         self.assertIn("evaluationTrace", result)
         self.assertEqual(result["evaluationTrace"]["stage"], "planning")
         self.assertEqual(result["evaluationTrace"]["planningMode"], "initial")
         self.assertIn("evaluationSummary", result["evaluationTrace"])
         self.assertEqual(result["categoryProfile"]["category"], "PRODUCT_PROMOTION")
+        self.assertIn("hook_point", result["canonicalSlotState"]["required_slots"])
         self.assertIsInstance(result["readyForApproval"], bool)
 
     def test_build_planning_result_applies_category_required_slots(self):
@@ -129,6 +132,44 @@ class ProjectRuntimeLogicTest(unittest.TestCase):
         self.assertEqual(result["categoryProfile"]["category"], "REVIEW")
         self.assertIn("credibility", result["categoryProfile"]["qa_focus"])
         self.assertIn(result["planningStatus"], {"WAITING_FOR_USER", "READY_FOR_APPROVAL"})
+
+    def test_build_planning_result_surfaces_revision_target_slots(self):
+        result = build_planning_result(
+            {
+                "projectId": "project-revise",
+                "planningSessionId": "session-revise",
+                "category": "PRODUCT_PROMOTION",
+                "currentStep": "PLANNING",
+                "productFactSheet": {
+                    "product_name": "테스트 상품",
+                    "target_customer": "1인가구",
+                    "one_line_intro": "가볍게 꺼내 바로 쓰는 경험",
+                    "cta_goal": "상세페이지 클릭",
+                    "proof_points": ["초경량 설계"],
+                },
+                "latestBrief": {
+                    "project_brief": {
+                        "hook_direction": "문제 제기형",
+                        "story_direction": "결과 먼저",
+                        "core_message": "가볍게 꺼내 바로 쓰는 경험",
+                        "target_reaction": "신뢰",
+                        "cta_direction": "상세페이지 클릭",
+                    }
+                },
+                "messages": [
+                    {
+                        "role": "user",
+                        "message_type": "revision_note",
+                        "content": "CTA를 더 직접적으로 바꿔줘",
+                    }
+                ],
+            },
+            planning_mode="revise",
+            force_ready=False,
+        )
+
+        self.assertIn("cta_goal", result["canonicalSlotState"]["reopened_slots"])
+        self.assertEqual(result["canonicalSlotState"]["priority_slots"][0], "cta_goal")
 
     def test_build_planning_result_async_applies_llm_artifacts(self):
         llm_updates = {
@@ -475,6 +516,13 @@ class ProjectRuntimeLogicTest(unittest.TestCase):
             {
                 "projectId": "project-1",
                 "category": "PRODUCT_PROMOTION",
+                "canonicalSlotState": {
+                    "reopened_slots": ["hook_point", "cta_goal"],
+                    "priority_slots": ["cta_goal", "hook_point"],
+                    "revision_target_slots": ["cta_goal", "hook_point"],
+                    "requested_values": {"cta_goal": "더 직접적인 클릭 유도"},
+                    "revision_summary": "CTA와 후킹을 더 직접적으로 수정",
+                },
                 "projectBrief": {
                     "hook_direction": "문제 제기형",
                     "core_message": "가볍게 꺼내 바로 쓰는 경험",
@@ -567,6 +615,9 @@ class ProjectRuntimeLogicTest(unittest.TestCase):
         self.assertIn("output_audit_report", result["guideContent"])
         self.assertIn("production_surface", result["guideContent"])
         self.assertIn("evaluation_trace", result["guideContent"])
+        self.assertEqual(result["guideContent"]["generation_strategy_context"]["revision_hints"]["reopened_slots"], ["hook_point", "cta_goal"])
+        self.assertEqual(result["productionSurface"]["revision_focus"]["reopened_slots"], ["hook_point", "cta_goal"])
+        self.assertGreaterEqual(len(result["productionSurface"]["revision_focus"]["scene_rewrite_targets"]), 2)
         self.assertIn("qaSurface", result)
         self.assertEqual(result["evaluationTrace"]["stage"], "generation")
         self.assertIn("evaluationSummary", result["evaluationTrace"])
@@ -574,6 +625,7 @@ class ProjectRuntimeLogicTest(unittest.TestCase):
         self.assertEqual(result["categoryProfile"]["category"], "PRODUCT_PROMOTION")
         self.assertIn("evaluation_summary", result["qaSurface"])
         self.assertIn("scorecard_preview", result["qaSurface"])
+        self.assertEqual(result["qaSurface"]["revision_focus"]["reopened_slot_count"], 2)
         self.assertEqual(result["guideContent"]["script_payload"]["scene_count"], 3)
         self.assertEqual(result["guideContent"]["filming_guide"]["scenes"][0]["subject"], "무거운 청소기를 드는 답답한 순간")
         self.assertTrue(result["scriptContent"].startswith("| 타임라인 |"))

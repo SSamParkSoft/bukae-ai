@@ -8,6 +8,7 @@ import json
 import yaml
 import asyncio
 import time
+import re
 from typing import Any, Dict, Optional, Literal
 
 # 최신 google-genai (>=1.0) SDK
@@ -91,23 +92,81 @@ class GeminiClient:
                 return candidate
         return None
 
+    @staticmethod
+    def _repair_json_candidate(text: str) -> str | None:
+        candidate = str(text or "").strip()
+        if not candidate:
+            return None
+
+        for marker in ("```json", "```JSON", "```"):
+            candidate = candidate.replace(marker, "")
+        candidate = candidate.strip()
+
+        first_object = candidate.find("{")
+        first_array = candidate.find("[")
+        start_candidates = [index for index in (first_object, first_array) if index != -1]
+        if start_candidates:
+            candidate = candidate[min(start_candidates):].strip()
+
+        candidate = re.sub(r",(\s*[}\]])", r"\1", candidate)
+
+        stack: list[str] = []
+        for char in candidate:
+            if char == "{":
+                stack.append("}")
+            elif char == "[":
+                stack.append("]")
+            elif char in ("}", "]"):
+                if stack and stack[-1] == char:
+                    stack.pop()
+                else:
+                    return None
+
+        if stack:
+            candidate = candidate + "".join(reversed(stack))
+        candidate = re.sub(r",(\s*[}\]])", r"\1", candidate)
+        return candidate
+
+    @classmethod
+    def _candidate_json_variants(cls, text: str) -> list[str]:
+        variants: list[str] = []
+
+        def add(value: str | None) -> None:
+            normalized = str(value or "").strip()
+            if normalized and normalized not in variants:
+                variants.append(normalized)
+
+        raw_text = str(text or "").strip()
+        extracted = cls._extract_json_payload(raw_text)
+
+        add(raw_text)
+        add(extracted)
+        add(cls._repair_json_candidate(raw_text))
+        add(cls._repair_json_candidate(extracted or ""))
+
+        return variants
+
     @classmethod
     def _parse_json_response_text(cls, text: str) -> Dict[str, Any]:
         raw_text = str(text or "").strip()
         if not raw_text:
             raise json.JSONDecodeError("Empty JSON response", raw_text, 0)
 
-        try:
-            parsed = json.loads(raw_text)
-        except json.JSONDecodeError:
-            extracted = cls._extract_json_payload(raw_text)
-            if not extracted or extracted == raw_text:
-                raise
-            parsed = json.loads(extracted)
+        last_error: json.JSONDecodeError | None = None
+        for candidate in cls._candidate_json_variants(raw_text):
+            try:
+                parsed = json.loads(candidate)
+            except json.JSONDecodeError as exc:
+                last_error = exc
+                continue
 
-        if not isinstance(parsed, dict):
-            raise json.JSONDecodeError("Structured JSON response must be an object", raw_text, 0)
-        return parsed
+            if not isinstance(parsed, dict):
+                raise json.JSONDecodeError("Structured JSON response must be an object", raw_text, 0)
+            return parsed
+
+        if last_error is not None:
+            raise last_error
+        raise json.JSONDecodeError("Structured JSON response must be an object", raw_text, 0)
 
     @staticmethod
     def _preview_text(text: str, *, max_length: int = 600) -> str:
@@ -163,6 +222,37 @@ class GeminiClient:
         finally:
             self._close_client(client)
 
+    async def _generate_content_async(self, *, contents, config, model_name: str, prompt_name: str | None = None):
+        timeout_seconds = float(settings.gemini_request_timeout_seconds or 90.0)
+        try:
+            return await asyncio.wait_for(
+                asyncio.to_thread(
+                    self._generate_content_sync,
+                    contents=contents,
+                    config=config,
+                    model_name=model_name,
+                ),
+                timeout=timeout_seconds,
+            )
+        except asyncio.TimeoutError as exc:
+            logger.error(
+                f"[GeminiClient] Gemini 응답 시간 초과 "
+                f"prompt={prompt_name or 'unknown'} model={model_name} timeout_seconds={timeout_seconds}"
+            )
+            raise TimeoutError(
+                f"Gemini 응답이 {timeout_seconds:.1f}초 안에 도착하지 않았습니다."
+            ) from exc
+
+    @staticmethod
+    def _log_slow_call(*, model_name: str, prompt_name: str | None, started_at: float) -> None:
+        elapsed_ms = int((time.perf_counter() - started_at) * 1000)
+        if elapsed_ms >= int(settings.gemini_slow_call_threshold_ms or 20000):
+            logger.warning(
+                f"[GeminiClient] 느린 Gemini 호출 감지 "
+                f"prompt={prompt_name or 'unknown'} model={model_name} elapsed_ms={elapsed_ms} "
+                f"threshold_ms={int(settings.gemini_slow_call_threshold_ms or 20000)}"
+            )
+
     def load_prompt(self, prompt_name: str) -> Dict[str, str]:
         """
         주어진 prompt_name 의 yaml 파일을 읽어와 파싱합니다.
@@ -211,6 +301,7 @@ class GeminiClient:
     ) -> str:
         """가장 기본적인 텍스트(Markdown) 기반의 응답 생성 (비동기)"""
         resolved_model_name = self._resolve_model_name(route=route, model_name=model_name)
+        started_at = time.perf_counter()
         logger.info(f"[GeminiClient] {resolved_model_name} 추론 시작 (일반 텍스트 모드 Async)")
         system_instruction, prompt = protect_prompt(
             system_instruction=system_instruction,
@@ -223,12 +314,12 @@ class GeminiClient:
             temperature=0.7 # 약간의 창의성 허용
         )
         
-        response = await asyncio.to_thread(
-            self._generate_content_sync,
+        response = await self._generate_content_async(
             contents=prompt,
             config=config,
             model_name=resolved_model_name,
         )
+        self._log_slow_call(model_name=resolved_model_name, prompt_name=None, started_at=started_at)
         return response.text
 
     async def generate_json_structured_async(
@@ -270,13 +361,14 @@ class GeminiClient:
         )
         
         try:
-            response = await asyncio.to_thread(
-                self._generate_content_sync,
+            response = await self._generate_content_async(
                 contents=prompt,
                 config=config,
                 model_name=resolved_model_name,
+                prompt_name=prompt_name,
             )
             parsed = self._parse_json_response_text(response.text)
+            self._log_slow_call(model_name=resolved_model_name, prompt_name=prompt_name, started_at=started_at)
             logger.info(
                 f"[GeminiClient] {resolved_model_name} 추론 완료 "
                 f"prompt={prompt_name or 'unknown'} elapsed_ms={int((time.perf_counter() - started_at) * 1000)} "
@@ -305,13 +397,14 @@ class GeminiClient:
                 response_schema=schema
             )
             try:
-                retry_response = await asyncio.to_thread(
-                    self._generate_content_sync,
+                retry_response = await self._generate_content_async(
                     contents=prompt,
                     config=retry_config,
                     model_name=resolved_model_name,
+                    prompt_name=prompt_name,
                 )
                 parsed = self._parse_json_response_text(retry_response.text)
+                self._log_slow_call(model_name=resolved_model_name, prompt_name=prompt_name, started_at=started_at)
                 logger.info(
                     f"[GeminiClient] {resolved_model_name} 저온 재시도 성공 "
                     f"prompt={prompt_name or 'unknown'} elapsed_ms={int((time.perf_counter() - started_at) * 1000)} "
@@ -376,15 +469,17 @@ class GeminiClient:
         )
 
         try:
-            response = await asyncio.to_thread(
-                self._generate_content_sync,
+            started_at = time.perf_counter()
+            response = await self._generate_content_async(
                 contents=prompt,
                 config=config,
                 model_name=resolved_model_name,
             )
-            return json.loads(response.text)
+            parsed = self._parse_json_response_text(response.text)
+            self._log_slow_call(model_name=resolved_model_name, prompt_name="grounded_structured", started_at=started_at)
+            return parsed
         except json.JSONDecodeError as je:
-            logger.error(f"[GeminiClient] Grounded JSON 응답 파싱 실패: {response.text}")
+            logger.error(f"[GeminiClient] Grounded JSON 응답 파싱 실패: {getattr(locals().get('response'), 'text', '')}")
             raise je
         except Exception as e:
             logger.error(f"[GeminiClient] Grounded Structured API 오류: {str(e)}")
@@ -515,13 +610,19 @@ class GeminiClient:
         )
 
         try:
-            response = await asyncio.to_thread(
-                self._generate_content_sync,
+            started_at = time.perf_counter()
+            response = await self._generate_content_async(
                 contents=contents,
                 config=config,
                 model_name=resolved_model_name,
+                prompt_name="vision_deep_dive",
             )
-            result = json.loads(response.text)
+            result = self._parse_json_response_text(response.text)
+            self._log_slow_call(
+                model_name=resolved_model_name,
+                prompt_name="vision_deep_dive",
+                started_at=started_at,
+            )
             logger.info(
                 f"[GeminiClient] Vision 분석 완료 → "
                 f"콘텐츠: {result.get('detected_content_type', '미상')}, "
@@ -558,13 +659,19 @@ class GeminiClient:
         )
 
         try:
-            response = await asyncio.to_thread(
-                self._generate_content_sync,
+            started_at = time.perf_counter()
+            response = await self._generate_content_async(
                 contents=prompt,
                 config=config,
                 model_name=resolved_model_name,
+                prompt_name="grounded_content",
             )
             result_text = response.text
+            self._log_slow_call(
+                model_name=resolved_model_name,
+                prompt_name="grounded_content",
+                started_at=started_at,
+            )
             logger.info(
                 f"[GeminiClient] Grounding 검색 완료 "
                 f"(응답 길이: {len(result_text)}자)"

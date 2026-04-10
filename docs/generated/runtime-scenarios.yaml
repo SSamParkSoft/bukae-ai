@@ -1,0 +1,158 @@
+scenarios:
+  - id: reference-analysis-happy-path
+    source: benchmark
+    mode: fixture
+    input:
+      benchmark_url: fixture://product-hook-proof-fastcut
+    expect:
+      workflow_step: BENCHMARK
+      persistence: reference_analysis_saved
+      ui_surface: analysis
+
+  - id: fixed-input-to-slot-interview
+    source: planning
+    mode: signal
+    input:
+      prerequisite:
+        - benchmark_complete
+        - reference_selected
+        - category_selected
+        - intake_submitted
+      fixed_inputs:
+        category: string
+        faceExposurePlan: string
+        targetDurationSec: number
+        uploadPlatforms:
+          - YOUTUBE
+        shootPlanned: boolean
+        shootEnvironment: string
+      signal:
+        name: submitPlanningMessage
+        payload_shape:
+          projectId: uuid
+          planningSessionId: uuid
+          messageType: free_text
+          message: string
+    expect:
+      workflow_step: PLANNING
+      persistence: planning_saved
+      ui_surface: chat
+      slot_status:
+        - hook_point_pending
+        - story_direction_pending
+      question_contract:
+        evidence_grounded: true
+        option_first: true
+
+  - id: conditional-shoot-environment-follow-up
+    source: planning
+    mode: fixture
+    input:
+      prerequisite:
+        - intake_submitted
+      fixed_inputs:
+        uploadPlatforms:
+          - YOUTUBE
+        shootPlanned: true
+        shootEnvironment: ""
+    expect:
+      workflow_step: PLANNING
+      persistence: planning_saved
+      ui_surface: chat
+      slot_status:
+        - shoot_environment_pending
+
+  - id: category-priority-product-promotion
+    source: planning
+    mode: fixture
+    input:
+      prerequisite:
+        - intake_submitted
+      fixed_inputs:
+        category: PRODUCT_PROMOTION
+    expect:
+      workflow_step: PLANNING
+      persistence: planning_saved
+      ui_surface: chat
+      first_priority_slots:
+        - core_message
+        - target_reaction
+        - cta_goal
+
+  - id: planning-refresh-as-message
+    source: planning
+    mode: signal
+    input:
+      prerequisite:
+        - planning_question_rendered
+      signal:
+        name: submitPlanningMessage
+        payload_shape:
+          projectId: uuid
+          planningSessionId: uuid
+          messageType: refresh_request
+          message: string
+    expect:
+      workflow_step: PLANNING
+      persistence: planning_saved
+      ui_surface: chat
+
+  - id: planning-tail-question
+    source: planning
+    mode: fixture
+    input:
+      prerequisite:
+        - hook_point_answer_too_vague
+    expect:
+      workflow_step: PLANNING
+      persistence: planning_saved
+      ui_surface: chat
+      slot_status:
+        - hook_point_follow_up_required
+      retry_limit_per_slot: 2
+
+  - id: planning-ready-when-required-slots-filled
+    source: planning
+    mode: fixture
+    input:
+      prerequisite:
+        - hook_point_answered
+        - story_direction_answered
+        - core_message_answered
+        - target_reaction_answered
+        - cta_goal_answered
+    expect:
+      workflow_step: PLANNING
+      persistence: planning_saved
+      ui_surface: chat
+      ready_for_approval: true
+
+  - id: generation-approved-plan-happy-path
+    source: generation
+    mode: signal
+    input:
+      prerequisite:
+        - brief_approved
+      signal:
+        name: requestGeneration
+        payload_shape:
+          projectId: uuid
+          generationRequestId: uuid
+          briefVersionId: uuid
+          generationMode: single
+          variantCount: 1
+    expect:
+      workflow_step: GENERATION
+      persistence: generation_saved
+      ui_surface: guide
+
+  - id: ocr-fallback-analysis
+    source: benchmark
+    mode: failure
+    input:
+      injected_error: ocr_unavailable
+    expect:
+      failure_surface: benchmark
+      retryable: true
+      ui_surface: analysis
+      fallback_mode: visual_audio

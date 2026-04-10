@@ -2,11 +2,16 @@ from __future__ import annotations
 
 from typing import Any
 
-from src.platform.category_profiles import planning_required_slots_for_category, video_type_label_from_category
+from src.agent.interview_slots import analyze_brief_review_feedback
+from src.platform.category_profiles import (
+    planning_priority_slots_for_category,
+    planning_required_slots_for_category,
+    video_type_label_from_category,
+)
 from src.platform.generation_context import (
+    build_generation_creative_brief_payload,
     to_claim_safety_report,
     to_generation_product_facts,
-    to_legacy_creative_brief,
 )
 
 
@@ -41,18 +46,33 @@ def build_planning_bridge_state(
     style_preference = _string_value(benchmark_profile.get("profile_summary"), "")
 
     project_brief = dict(latest_brief.get("project_brief") or {})
+    canonical_slot_state = _build_canonical_slot_state(
+        category=_string_value(context.get("category"), "PRODUCT_PROMOTION"),
+        fact_sheet=fact_sheet,
+        project_brief=project_brief,
+        benchmark_profile=benchmark_profile,
+        benchmark_dna=benchmark_dna,
+        force_ready=force_ready,
+    )
     filled_slots = {
         "product_name": product_name,
         "target_audience": target_audience or _string_value(project_brief.get("target_audience"), ""),
+        "hook_point": _string_value(canonical_slot_state["filled_slots"].get("hook_point"), ""),
+        "story_direction": _string_value(canonical_slot_state["filled_slots"].get("story_direction"), ""),
         "core_message": core_message or _string_value(project_brief.get("core_message"), ""),
+        "target_reaction": _string_value(canonical_slot_state["filled_slots"].get("target_reaction"), ""),
         "product_problem": product_problem,
         "product_proof": product_proof,
         "cta_intent": cta_intent or _string_value(project_brief.get("cta_direction"), ""),
+        "cta_goal": _string_value(canonical_slot_state["filled_slots"].get("cta_goal"), cta_intent or _string_value(project_brief.get("cta_direction"), "")),
         "style_preference": style_preference or _string_value(project_brief.get("tone_direction"), ""),
         "face_plan": _string_value(fact_sheet.get("face_exposure_plan"), ""),
         "narration_type": _string_value(fact_sheet.get("narration_style"), ""),
         "target_duration_sec": fact_sheet.get("target_duration_sec"),
         "product_url": _string_value(fact_sheet.get("product_url"), ""),
+        "upload_platforms": ", ".join(_normalize_string_list(fact_sheet.get("upload_platforms"))),
+        "shoot_planned": fact_sheet.get("shoot_planned"),
+        "shoot_environment": _string_value(fact_sheet.get("shoot_environment"), ""),
     }
     filled_slots = {key: value for key, value in filled_slots.items() if value not in (None, "")}
 
@@ -68,13 +88,38 @@ def build_planning_bridge_state(
 
     category = _string_value(context.get("category"), "PRODUCT_PROMOTION")
     required_slots = planning_required_slots_for_category(category, force_ready=force_ready)
-    missing_slots = [slot for slot in required_slots if not filled_slots.get(slot)]
-    open_decisions = [] if force_ready else _build_open_decisions(missing_slots)
+    missing_slots = [slot for slot in required_slots if not _has_slot_value(filled_slots.get(slot))]
+    missing_slots = _merge_conditional_missing_slots(missing_slots, filled_slots)
+    revision_target_slots = _normalize_string_list(revision_focus.get("targeted_slots"))
+    priority_slots = _build_priority_slots(
+        category=category,
+        missing_slots=missing_slots,
+        revision_target_slots=revision_target_slots if planning_mode in {"revise", "refresh"} else [],
+    )
+    open_decisions = [] if force_ready else _build_open_decisions(
+        priority_slots,
+        reopened_slots=revision_target_slots,
+    )
+
+    slot_status = dict(canonical_slot_state.get("slot_status") or {})
+    for slot in revision_target_slots:
+        if slot in slot_status:
+            slot_status[slot] = "reopened"
+    canonical_slot_state = {
+        **canonical_slot_state,
+        "slot_status": slot_status,
+        "priority_slots": priority_slots,
+        "reopened_slots": revision_target_slots,
+        "revision_target_slots": revision_target_slots,
+        "revision_target_canonical_slots": _normalize_string_list(revision_focus.get("targeted_canonical_slots")),
+        "requested_values": dict(revision_focus.get("requested_values") or {}),
+        "revision_summary": _string_value(revision_focus.get("summary"), ""),
+    }
 
     if planning_mode in {"revise", "refresh"} and _string_value(revision_focus.get("combined_note"), ""):
         project_brief["revision_note"] = _string_value(revision_focus.get("combined_note"), "")
 
-    creative_brief = to_legacy_creative_brief(project_brief, fact_sheet)
+    creative_brief = build_generation_creative_brief_payload(project_brief, fact_sheet)
     product_info = {
         "category": category,
         "client_request": _string_value(intake_context.get("raw_input_summary"), core_message or product_problem),
@@ -128,8 +173,9 @@ def build_planning_bridge_state(
         "candidate_angles": candidate_angles,
         "decision_cards": _build_decision_cards(open_decisions),
         "open_decisions": open_decisions,
-        "current_question": None,
+        "current_question": open_decisions[0]["question"] if open_decisions else None,
         "current_target_slots": [open_decisions[0]["slot"]] if open_decisions else [],
+        "canonical_slot_state": canonical_slot_state,
         "chat_history": messages,
         "ready_for_approval": force_ready and not missing_slots,
         "planning_status": "READY_FOR_APPROVAL" if force_ready and not missing_slots else None,
@@ -263,21 +309,40 @@ def _build_candidate_angle_summaries(
     return _dedupe(candidates)[:4]
 
 
-def _build_open_decisions(missing_slots: list[str]) -> list[dict[str, Any]]:
+def _build_open_decisions(missing_slots: list[str], *, reopened_slots: list[str] | None = None) -> list[dict[str, Any]]:
+    reopened_slot_set = set(reopened_slots or [])
     question_map = {
         "product_name": "상품명을 확정해야 훅과 자막을 실제 제품 기준으로 재작성할 수 있습니다.",
         "target_audience": "누구에게 꽂히는 영상인지 정해야 훅과 소구점이 선명해집니다.",
+        "hook_point": "레퍼런스의 시작 방식 중 어떤 포인트를 가져갈지 정해야 초반 2초 훅을 설계할 수 있습니다.",
+        "story_direction": "결과 먼저, 과정 먼저, 반전 중심 중 어떤 전개로 갈지 정해야 전체 흐름을 설계할 수 있습니다.",
         "core_message": "영상 끝에 시청자가 기억해야 할 핵심 메시지가 필요합니다.",
+        "target_reaction": "부러움, 공감, 신뢰, 정보 납득 등 어떤 반응을 노릴지 정해야 톤과 장면 구성이 선명해집니다.",
+        "cta_goal": "댓글, 팔로우, 구매, 다음 편 중 어떤 행동을 만들지 정해야 마지막 장면과 CTA가 또렷해집니다.",
+        "target_duration_sec": "목표 길이를 정해야 씬 수와 대사 밀도, 컷 템포를 맞출 수 있습니다.",
+        "face_plan": "얼굴 노출 여부를 알아야 인물 중심으로 갈지 제품/손 위주로 갈지 정할 수 있습니다.",
+        "upload_platforms": "업로드 플랫폼이 있어야 비율, 템포, CTA 톤을 맞춰 설계할 수 있습니다.",
+        "shoot_environment": "촬영 환경이 있어야 현실적으로 가능한 장면과 구도를 고를 수 있습니다.",
         "cta_intent": "영상 마지막 행동 유도 방향을 정해야 CTA가 또렷해집니다.",
         "product_problem": "상품이 해결하는 핵심 불편이 있어야 공감형 훅을 설계할 수 있습니다.",
         "product_proof": "숫자, 기능, 후기 같은 근거가 있어야 데모와 proof 컷이 살아납니다.",
+        "style_preference": "레퍼런스에서 무엇을 살리고 무엇을 바꿀지 정해야 기획 톤이 안정됩니다.",
     }
     return [
         {
             "slot": slot,
-            "question": question_map.get(slot, f"{slot} 결정을 내려야 합니다."),
-            "reason": question_map.get(slot, f"{slot} 결정을 내려야 합니다."),
+            "question": (
+                f"수정 요청이 들어온 {slot} 방향을 다시 맞춰야 합니다. {question_map.get(slot, f'{slot} 결정을 내려야 합니다.')}"
+                if slot in reopened_slot_set
+                else question_map.get(slot, f"{slot} 결정을 내려야 합니다.")
+            ),
+            "reason": (
+                f"기존 값이 있지만 수정 요청이 들어와 {slot} 방향을 다시 확인해야 합니다."
+                if slot in reopened_slot_set
+                else question_map.get(slot, f"{slot} 결정을 내려야 합니다.")
+            ),
             "priority": index + 1,
+            "reopened": slot in reopened_slot_set,
         }
         for index, slot in enumerate(missing_slots)
     ]
@@ -371,6 +436,25 @@ def _build_revision_focus(
     risk_flags = _normalize_string_list(generation_quality_review.get("risk_flags"))
     reviewer_verdict = _string_value(generation_quality_review.get("verdict"), "")
     selected_variant_focus = _string_value(selected_variant_summary.get("focus"), "")
+    revision_analysis = analyze_brief_review_feedback(
+        " ".join(
+            item for item in [
+                user_revision_note or "",
+                reviewer_verdict,
+                *corrective_actions,
+                *risk_flags,
+            ] if item
+        )
+    )
+    targeted_slots = _normalize_string_list(revision_analysis.get("reopened_slots"))
+    targeted_canonical_slots = _dedupe(
+        [
+            canonical_slot
+            for slot in targeted_slots
+            for canonical_slot in [_canonical_slot_for_revision_target(slot)]
+            if canonical_slot
+        ]
+    )
     carryover_targets = _dedupe(
         [
             *corrective_actions[:4],
@@ -401,6 +485,9 @@ def _build_revision_focus(
         "selected_variant_focus": selected_variant_focus,
         "variant_scorecard": list(latest_generation_feedback.get("variant_scorecard") or []),
         "carryover_targets": carryover_targets,
+        "targeted_slots": targeted_slots,
+        "targeted_canonical_slots": targeted_canonical_slots,
+        "requested_values": dict(revision_analysis.get("requested_values") or {}),
         "revision_goal": revision_goal,
         "summary": combined_note or reviewer_verdict or user_revision_note or "",
         "combined_note": combined_note or user_revision_note or reviewer_verdict or "",
@@ -495,6 +582,8 @@ def summarize_revision_focus_for_planning(revision_focus: dict[str, Any]) -> dic
         "reviewer_verdict": _string_value(revision_focus.get("reviewer_verdict"), ""),
         "selected_variant_focus": _string_value(revision_focus.get("selected_variant_focus"), ""),
         "carryover_targets": _normalize_string_list(revision_focus.get("carryover_targets"))[:3],
+        "targeted_slots": _normalize_string_list(revision_focus.get("targeted_slots"))[:5],
+        "targeted_canonical_slots": _normalize_string_list(revision_focus.get("targeted_canonical_slots"))[:5],
         "revision_goal": _string_value(revision_focus.get("revision_goal"), ""),
     }
 
@@ -531,6 +620,28 @@ def _normalize_string_list(value: Any) -> list[str]:
     return _dedupe([str(item).strip() for item in value if item is not None and str(item).strip()])
 
 
+def _build_priority_slots(*, category: str, missing_slots: list[str], revision_target_slots: list[str]) -> list[str]:
+    prioritized_revision_slots = _order_slot_priority(revision_target_slots, category=category)
+    prioritized_missing_slots = _order_slot_priority(
+        [slot for slot in missing_slots if slot not in prioritized_revision_slots],
+        category=category,
+    )
+    return _dedupe([*prioritized_revision_slots, *prioritized_missing_slots])
+
+
+def _canonical_slot_for_revision_target(slot: str) -> str | None:
+    mapping = {
+        "hook_point": "hook_point",
+        "story_direction": "story_direction",
+        "core_message": "core_message",
+        "target_reaction": "target_reaction",
+        "cta_goal": "cta_goal",
+        "cta_intent": "cta_goal",
+    }
+    normalized = str(slot or "").strip()
+    return mapping.get(normalized)
+
+
 def _normalize_strength_label(value: Any) -> str:
     normalized = str(value or "").strip().lower()
     if normalized in {"soft", "light", "low"}:
@@ -555,6 +666,102 @@ def _string_value(value: Any, fallback: str) -> str:
         return fallback
     normalized = str(value).strip()
     return normalized or fallback
+
+
+def _build_canonical_slot_state(
+    *,
+    category: str,
+    fact_sheet: dict[str, Any],
+    project_brief: dict[str, Any],
+    benchmark_profile: dict[str, Any],
+    benchmark_dna: dict[str, Any],
+    force_ready: bool,
+) -> dict[str, Any]:
+    required_slots = [] if force_ready else ["hook_point", "story_direction", "core_message", "target_reaction", "cta_goal"]
+    supporting_slots = [] if force_ready else ["target_audience", "target_duration_sec", "face_plan", "upload_platforms"]
+    if category in {"PRODUCT_PROMOTION", "REVIEW", "EVENT_PROMOTION", "VENUE_PROMOTION"}:
+        supporting_slots.append("product_name")
+
+    filled_slots = {
+        "product_name": _string_value(fact_sheet.get("product_name"), ""),
+        "target_audience": _string_value(project_brief.get("target_audience"), fact_sheet.get("target_customer") or ""),
+        "hook_point": _string_value(project_brief.get("hook_direction"), ""),
+        "story_direction": _string_value(project_brief.get("story_direction"), _string_value(project_brief.get("editing_direction"), "")),
+        "core_message": _string_value(project_brief.get("core_message"), fact_sheet.get("one_line_intro") or ""),
+        "target_reaction": _string_value(project_brief.get("target_reaction"), ""),
+        "cta_goal": _string_value(project_brief.get("cta_direction"), fact_sheet.get("cta_goal") or ""),
+        "target_duration_sec": fact_sheet.get("target_duration_sec"),
+        "face_plan": _string_value(fact_sheet.get("face_exposure_plan"), ""),
+        "upload_platforms": ", ".join(_normalize_string_list(fact_sheet.get("upload_platforms"))),
+    }
+    filled_slots = {key: value for key, value in filled_slots.items() if _has_slot_value(value)}
+
+    missing_required_slots = [slot for slot in required_slots if not _has_slot_value(filled_slots.get(slot))]
+    missing_supporting_slots = [slot for slot in supporting_slots if not _has_slot_value(filled_slots.get(slot))]
+    slot_status = {
+        slot: {
+            "status": "filled" if _has_slot_value(filled_slots.get(slot)) else "pending",
+            "value": filled_slots.get(slot),
+        }
+        for slot in [*required_slots, *supporting_slots]
+    }
+    return {
+        "required_slots": required_slots,
+        "supporting_slots": supporting_slots,
+        "filled_slots": filled_slots,
+        "missing_slots": missing_required_slots,
+        "missing_supporting_slots": missing_supporting_slots,
+        "slot_status": slot_status,
+    }
+
+
+def _merge_conditional_missing_slots(missing_slots: list[str], filled_slots: dict[str, Any]) -> list[str]:
+    merged = list(missing_slots)
+    if _has_slot_value(filled_slots.get("shoot_planned")) and bool(filled_slots.get("shoot_planned")) and not _has_slot_value(filled_slots.get("shoot_environment")):
+        merged.append("shoot_environment")
+    return _dedupe(merged)
+
+
+def _order_slot_priority(slots: list[str], *, category: str) -> list[str]:
+    fallback_priority = [
+        "hook_point",
+        "story_direction",
+        "core_message",
+        "target_reaction",
+        "cta_goal",
+        "target_audience",
+        "product_name",
+        "target_duration_sec",
+        "face_plan",
+        "upload_platforms",
+        "shoot_environment",
+        "style_preference",
+        "product_problem",
+        "product_proof",
+        "narration_type",
+        "cta_intent",
+    ]
+    category_priority = planning_priority_slots_for_category(category, force_ready=False)
+    ordered_priority = category_priority + [slot for slot in fallback_priority if slot not in category_priority]
+    priority_order = {slot: index for index, slot in enumerate(ordered_priority)}
+    deduped = _dedupe([str(slot or "").strip() for slot in slots if str(slot or "").strip()])
+    return sorted(deduped, key=lambda slot: (priority_order.get(slot, 999), slot))
+
+
+def _has_slot_value(value: Any) -> bool:
+    if value is None:
+        return False
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, list):
+        return any(str(item).strip() for item in value if item is not None)
+    return True
+
+
+def _normalize_string_list(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [str(item).strip() for item in value if item is not None and str(item).strip()]
 
 
 def _safe_int(value: Any, *, default: int | None) -> int | None:

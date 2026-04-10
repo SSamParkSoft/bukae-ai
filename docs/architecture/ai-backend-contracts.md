@@ -1,0 +1,62 @@
+# AI Backend Contracts
+
+## 역할 분리
+
+- backend
+  - 프로젝트 생성과 단계별 입력 API를 제공한다.
+  - workflow start / signal을 보낸다.
+  - `project-persistence` worker를 통해 projection을 갱신한다.
+  - 사용자에게 노출되는 DTO surface를 책임진다.
+- ai
+  - 멀티모달 분석, 슬롯 인터뷰 판단, 기획안 생성, 산출물 생성 activity를 실행한다.
+  - fallback 분석과 failure 분류를 수행한다.
+  - persistence payload를 조립한다.
+
+## 공통 도메인 언어
+
+- `reference analysis`
+  - 레퍼런스 영상에서 추출한 구조화 근거.
+- `fixed inputs`
+  - 카테고리, 길이, 촬영 제약, 플랫폼 같은 초기 제약조건.
+- `slot interview`
+  - 기획 완성에 필요한 필수 슬롯을 채우기 위한 질문 흐름.
+- `plan`
+  - 한 줄 기획 요약, 메시지 방향, 훅, 전체 흐름, CTA 방향을 포함한 기획안.
+- `generation outputs`
+  - Scene별 대본, 자막 스타일, 촬영 가이드, 바이럴 포인트, 근거.
+
+## 운영 토폴로지
+
+- AWS `api-server`가 Temporal client와 `project-persistence` worker를 함께 실행한다.
+- GPU 서버의 `bukae-ai` worker가 `project-lifecycle` queue를 소비한다.
+- 배포 환경에서는 `APP_TEMPORAL_ENABLED=true`가 전제이며, 꺼져 있으면 backend는 fail-fast로 거절한다.
+
+## 현재 핵심 계약
+
+- workflow name: `ProjectWorkflow`
+- workflow id: `project-{project_id}`
+- workflow task queue: `project-lifecycle`
+- persistence task queue: `project-persistence`
+- planning refresh API는 별도 signal이 아니라 `refresh_request` 타입의 planning message로 변환된다.
+- intake payload에는 공통 고정 입력이 포함된다.
+  - `uploadPlatforms: string[]`
+  - `shootPlanned: boolean | null`
+  - `shootEnvironment: string`
+- planning bridge는 이를 `filled_slots`, `product_facts`, generation context로 전달한다.
+- `shootPlanned=true`이면서 `shootEnvironment`가 비어 있으면 planning open decision에 조건부로 다시 올린다.
+- planning response는 `canonicalSlotState`를 함께 노출한다.
+  - 표준 슬롯: `hook_point`, `story_direction`, `core_message`, `target_reaction`, `cta_goal`
+  - supporting slot: `target_audience`, `target_duration_sec`, `face_plan`, `upload_platforms`
+  - 수정 요청이 들어오면 `reopened_slots`, `priority_slots`, `revision_target_slots`, `requested_values`를 함께 노출해 어떤 슬롯을 다시 확인 중인지 드러낸다.
+- generation execution context는 planning 단계의 `canonicalSlotState`를 함께 전달할 수 있다.
+- generation strategy / production surface는 `revision_hints`를 함께 노출한다.
+  - `reopened_slots`
+  - `scene_rewrite_targets`
+  - `script_rewrite_targets`
+
+## 문서 수정 시 함께 갱신할 곳
+
+- `docs/generated/workflow-signals.md`
+- `docs/generated/api-shapes.md`
+- backend 저장소의 같은 이름 문서
+- `TEMPORAL_WORKFLOW_SPEC.md`

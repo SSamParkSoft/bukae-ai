@@ -1,10 +1,9 @@
 """
 Benchmark breakdown assembly helpers.
 
-This module used to own the legacy RabbitMQ analysis orchestration path.
-That runtime is no longer part of the active project/Temporal system, so the
-module now only keeps the breakdown-building helpers that are still reused by
-the benchmark runtime.
+This module previously included orchestration responsibilities.
+The active project runtime now reuses only the breakdown-building helpers that
+remain relevant to the benchmark pipeline.
 """
 
 from __future__ import annotations

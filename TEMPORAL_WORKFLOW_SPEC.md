@@ -128,7 +128,7 @@
 {
   "projectId": "uuid",
   "planningSessionId": "uuid",
-  "messageType": "free_text | refresh_request | revision_note",
+  "messageType": "free_text | refresh_request | revision_note | angle_selection",
   "message": "..."
 }
 ```
@@ -136,6 +136,7 @@
 현재 규칙:
 
 - planning refresh는 별도 signal이 아니라 `refresh_request`로 수렴한다.
+- planning 첫 진입에서 사용자가 후보 기획안을 고르는 동작은 `angle_selection` message로 들어올 수 있다.
 - revision planning에서는 최신 generation feedback이 planning context에 함께 실린다.
 
 ### `approveBrief`

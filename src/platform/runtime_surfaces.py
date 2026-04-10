@@ -17,6 +17,7 @@ def build_planning_surface(
     planning_artifacts: dict[str, Any],
     planning_summary: str,
     ready_for_approval: bool,
+    canonical_slot_state: dict[str, Any],
 ) -> dict[str, Any]:
     selection_policy = dict(
         planning_artifacts.get("selection_policy")
@@ -46,6 +47,7 @@ def build_planning_surface(
             "quality_scores": dict(planning_artifacts.get("quality_scores") or {}),
             "approval_blockers": list(planning_artifacts.get("approval_blockers") or []),
         },
+        "canonical_slot_state": canonical_slot_state,
         "planning_trace": dict(planning_artifacts.get("planning_trace") or {}),
     }
 
@@ -54,6 +56,7 @@ def build_generation_production_surface(candidate: dict[str, Any]) -> dict[str, 
     guide_content = dict(candidate.get("guide_content") or {})
     guide = dict(guide_content.get("filming_guide") or {})
     strategy_context = dict(guide_content.get("generation_strategy_context") or {})
+    revision_hints = dict(strategy_context.get("revision_hints") or {})
     quality_review = dict(candidate.get("quality_review") or {})
     audit_report = dict(guide_content.get("output_audit_report") or {})
     scorecard = build_variant_scorecard({**candidate, "guide_content": guide_content})
@@ -81,6 +84,12 @@ def build_generation_production_surface(candidate: dict[str, Any]) -> dict[str, 
             "visual_motif": _string_value((guide.get("delivery_strategy") or {}).get("visual_motif"), ""),
             "retention_devices": list((guide.get("delivery_strategy") or {}).get("retention_devices") or []),
             "execution_guardrails": list((guide.get("delivery_strategy") or {}).get("execution_guardrails") or []),
+        },
+        "revision_focus": {
+            "summary": _string_value(revision_hints.get("revision_summary"), ""),
+            "reopened_slots": list(revision_hints.get("reopened_slots") or []),
+            "scene_rewrite_targets": list(revision_hints.get("scene_rewrite_targets") or []),
+            "script_rewrite_targets": list(revision_hints.get("script_rewrite_targets") or []),
         },
         "scorecard_preview": {
             "audit_score": scorecard.get("audit_score"),
@@ -197,6 +206,7 @@ def build_generation_qa_surface(
     quality_review = dict(primary_candidate.get("quality_review") or {})
     scorecard = build_variant_scorecard(primary_candidate)
     variant_bundle = dict(guide_content.get("variant_bundle") or {})
+    revision_hints = dict((guide_content.get("generation_strategy_context") or {}).get("revision_hints") or {})
     return {
         "category_profile": build_category_profile(category),
         "evaluation_summary": build_generation_evaluation_summary(
@@ -222,6 +232,11 @@ def build_generation_qa_surface(
         "variant_overview": {
             "selected_variant_id": variant_bundle.get("selected_variant_id") or primary_candidate.get("variant_id"),
             "variant_count": max(1, len(ranked_candidates)),
+        },
+        "revision_focus": {
+            "reopened_slot_count": len(list(revision_hints.get("reopened_slots") or [])),
+            "scene_target_count": len(list(revision_hints.get("scene_rewrite_targets") or [])),
+            "script_target_count": len(list(revision_hints.get("script_rewrite_targets") or [])),
         },
     }
 
