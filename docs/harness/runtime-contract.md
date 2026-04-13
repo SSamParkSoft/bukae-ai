@@ -46,7 +46,29 @@
 - hard failure
   - 다운로드 또는 핵심 분석 파이프라인이 중단돼 benchmark surface를 채우지 못함
 
-### 2. 슬롯 인터뷰
+### 2. 고정 입력 수집
+
+- 입력
+  - analysis summary surface
+  - category
+  - face exposure mode
+  - target duration bucket
+  - upload platforms
+  - shoot environment
+  - initial idea seed
+- observable
+  - `fixed_inputs`
+  - `missing_fields`
+  - `input_quality`
+  - `raw_input_summary`
+- contract
+  - 사용자는 분석 요약을 다시 본 뒤 고정 입력을 잠가야 한다.
+  - category / face exposure / duration / platform / shoot plan은 선택형-first로 수집한다.
+  - 촬영 여부는 별도로 묻지 않고 `shootEnvironment`로 촬영 / 제작 환경을 받는다.
+  - `shootEnvironment`가 비어 있으면 follow-up slot으로 남긴다.
+  - 사용자가 이미 가진 아이디어는 `oneLineIntro` 기반 planning seed로 전달한다.
+
+### 3. 슬롯 인터뷰
 
 - 입력
   - `filled_slots`
@@ -60,7 +82,7 @@
   - `planning_status`
   - `ready_for_approval`
 
-### 3. 기획안 생성
+### 4. 기획안 생성
 
 - 입력
   - 분석 근거
@@ -72,7 +94,7 @@
   - `planning_summary`
   - `approval_blockers`
 
-### 4. 산출물 생성
+### 5. 산출물 생성
 
 - 입력
   - 승인된 기획안

@@ -15,8 +15,6 @@ scenarios:
     input:
       prerequisite:
         - benchmark_complete
-        - reference_selected
-        - category_selected
         - intake_submitted
       fixed_inputs:
         category: string
@@ -24,8 +22,9 @@ scenarios:
         targetDurationSec: number
         uploadPlatforms:
           - YOUTUBE
-        shootPlanned: boolean
+        shootPlanned: null
         shootEnvironment: string
+        oneLineIntro: string
       signal:
         name: submitPlanningMessage
         payload_shape:
@@ -44,7 +43,7 @@ scenarios:
         evidence_grounded: true
         option_first: true
 
-  - id: conditional-shoot-environment-follow-up
+  - id: missing-shoot-environment-follow-up
     source: planning
     mode: fixture
     input:
@@ -53,7 +52,7 @@ scenarios:
       fixed_inputs:
         uploadPlatforms:
           - YOUTUBE
-        shootPlanned: true
+        shootPlanned: null
         shootEnvironment: ""
     expect:
       workflow_step: PLANNING

@@ -678,7 +678,7 @@ def _build_canonical_slot_state(
     force_ready: bool,
 ) -> dict[str, Any]:
     required_slots = [] if force_ready else ["hook_point", "story_direction", "core_message", "target_reaction", "cta_goal"]
-    supporting_slots = [] if force_ready else ["target_audience", "target_duration_sec", "face_plan", "upload_platforms"]
+    supporting_slots = [] if force_ready else ["target_audience", "target_duration_sec", "face_plan", "upload_platforms", "shoot_environment"]
     if category in {"PRODUCT_PROMOTION", "REVIEW", "EVENT_PROMOTION", "VENUE_PROMOTION"}:
         supporting_slots.append("product_name")
 
@@ -693,6 +693,7 @@ def _build_canonical_slot_state(
         "target_duration_sec": fact_sheet.get("target_duration_sec"),
         "face_plan": _string_value(fact_sheet.get("face_exposure_plan"), ""),
         "upload_platforms": ", ".join(_normalize_string_list(fact_sheet.get("upload_platforms"))),
+        "shoot_environment": _string_value(fact_sheet.get("shoot_environment"), ""),
     }
     filled_slots = {key: value for key, value in filled_slots.items() if _has_slot_value(value)}
 
@@ -717,7 +718,7 @@ def _build_canonical_slot_state(
 
 def _merge_conditional_missing_slots(missing_slots: list[str], filled_slots: dict[str, Any]) -> list[str]:
     merged = list(missing_slots)
-    if _has_slot_value(filled_slots.get("shoot_planned")) and bool(filled_slots.get("shoot_planned")) and not _has_slot_value(filled_slots.get("shoot_environment")):
+    if not _has_slot_value(filled_slots.get("shoot_environment")):
         merged.append("shoot_environment")
     return _dedupe(merged)
 

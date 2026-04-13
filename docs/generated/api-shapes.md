@@ -7,7 +7,16 @@
 - reference analysis payload
   - 훅, 스토리 구조, CTA, 자막 밀도, 컷 리듬, 얼굴 노출, 제품 노출 방식, fallback 상태를 담는다.
 - fixed input payload
-  - 카테고리, 얼굴 노출 여부, 길이, 촬영 여부, 촬영 환경, 플랫폼을 담는다.
+  - 카테고리, 얼굴 노출 여부, 길이, 촬영 / 제작 환경, 플랫폼을 담는다.
+  - `fixed_inputs`
+    - `face_exposure_plan`, `target_duration_sec`, `upload_platforms`, `shoot_environment`
+    - `shoot_planned`는 legacy nullable field로 남을 수 있다.
+  - `missing_fields`
+    - planning에서 다시 확인해야 할 전략적 빈값
+  - `input_quality`
+    - completeness와 follow-up slot을 담는다.
+  - `oneLineIntro`
+    - 초기 아이디어 / 만들고 싶은 이야기 seed로 해석한다.
 - planning response
   - 질문, 선택지, 채워진 슬롯, 부족한 슬롯, 기획 방향 제안, 기획안 요약을 담는다.
   - `canonicalSlotState`

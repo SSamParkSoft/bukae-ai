@@ -39,11 +39,25 @@
 - persistence task queue: `project-persistence`
 - planning refresh API는 별도 signal이 아니라 `refresh_request` 타입의 planning message로 변환된다.
 - intake payload에는 공통 고정 입력이 포함된다.
+  - `faceExposurePlan: string`
+    - canonical value: `face-cam | part-shot | voiceover | no-face`
+  - `targetDurationSec: number`
+    - UI는 bucket 선택형으로 받고 backend에는 대표 초 값으로 보낸다.
   - `uploadPlatforms: string[]`
   - `shootPlanned: boolean | null`
+    - legacy nullable field
+    - UI에서는 더 이상 별도 질문으로 받지 않는다.
   - `shootEnvironment: string`
+    - 촬영 여부 대신 직접 받는 제작 환경 / 사용 가능 소스 조건
+  - `oneLineIntro: string`
+    - 현재 UI에서는 초기 아이디어 / 만들고 싶은 이야기 seed로 사용한다.
+- backend canonical category enum은 `PRODUCT_PROMOTION`, `REVIEW`, `TUTORIAL`, `VLOG`, `PERSONAL_BRANDING`, `VENUE_PROMOTION`, `ENTERTAINMENT`다.
+- AI runtime은 category profile을 위해 legacy alias를 아래처럼 정규화한다.
+  - `TUTORIAL` -> `INFORMATION_TUTORIAL`
+  - `VLOG` -> `DAILY_VLOG`
+  - `VENUE_PROMOTION` -> `EVENT_PROMOTION`
 - planning bridge는 이를 `filled_slots`, `product_facts`, generation context로 전달한다.
-- `shootPlanned=true`이면서 `shootEnvironment`가 비어 있으면 planning open decision에 조건부로 다시 올린다.
+- `shootEnvironment`가 비어 있으면 fixed input completeness에서 follow-up 대상으로 남긴다.
 - planning response는 `canonicalSlotState`를 함께 노출한다.
   - 표준 슬롯: `hook_point`, `story_direction`, `core_message`, `target_reaction`, `cta_goal`
   - supporting slot: `target_audience`, `target_duration_sec`, `face_plan`, `upload_platforms`

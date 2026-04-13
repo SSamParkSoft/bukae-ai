@@ -10,7 +10,7 @@ planning은 자유대화가 아니라 슬롯 충족형 인터뷰를 통해 기�
 - 카테고리
 - 얼굴 노출 방식
 - 목표 길이 구간
-- 촬영 여부와 촬영 환경
+- 촬영 / 제작 환경
 - 업로드 플랫폼
 - 사용자 인터뷰 응답
 - 최신 산출물 피드백
@@ -18,14 +18,18 @@ planning은 자유대화가 아니라 슬롯 충족형 인터뷰를 통해 기�
 ## planning 전에 고정할 입력
 
 - category
-  - 상품 홍보형
-  - 정보 전달형
-  - 후기/리뷰형
-  - 브이로그형
-  - 자기서사형
-  - 챌린지/밈 활용형
-  - 인터뷰/토크형
-  - 튜토리얼형
+  - backend canonical enum
+    - `PRODUCT_PROMOTION`
+    - `REVIEW`
+    - `TUTORIAL`
+    - `VLOG`
+    - `PERSONAL_BRANDING`
+    - `VENUE_PROMOTION`
+    - `ENTERTAINMENT`
+  - AI runtime alias normalization
+    - `TUTORIAL` -> `INFORMATION_TUTORIAL`
+    - `VLOG` -> `DAILY_VLOG`
+    - `VENUE_PROMOTION` -> `EVENT_PROMOTION`
 - face exposure mode
   - `face-cam`
   - `part-shot`
@@ -37,9 +41,10 @@ planning은 자유대화가 아니라 슬롯 충족형 인터뷰를 통해 기�
   - `30~45초`
   - `45~60초`
 - upload platforms
-- `shootPlanned`
 - `shootEnvironment`
-  - `shootPlanned=true`일 때만 입력
+  - 촬영 여부를 묻지 않고 사용 가능한 환경 / 소스 조건을 직접 받는다.
+- 고정 입력 단계는 분석 요약을 다시 보여준 뒤 선택형-first로 잠근다.
+- 사용자가 이미 가진 초기 아이디어가 있으면 planning seed로 함께 저장한다.
 
 ## 분석 결과 -> 질문 handoff
 

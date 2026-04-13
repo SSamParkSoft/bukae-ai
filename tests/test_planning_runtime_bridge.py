@@ -4,7 +4,7 @@ from src.platform.planning_runtime_bridge import build_planning_bridge_state
 
 
 class PlanningRuntimeBridgeTest(unittest.TestCase):
-    def test_build_bridge_state_carries_fixed_inputs_and_conditional_shoot_environment_gap(self):
+    def test_build_bridge_state_carries_fixed_inputs_and_shoot_environment_gap(self):
         context = {
             "projectId": "project-1",
             "planningSessionId": "planning-1",
@@ -19,7 +19,7 @@ class PlanningRuntimeBridgeTest(unittest.TestCase):
                 "face_exposure_plan": "face_off",
                 "target_duration_sec": 30,
                 "upload_platforms": ["YOUTUBE", "INSTAGRAM"],
-                "shoot_planned": True,
+                "shoot_planned": None,
                 "shoot_environment": "",
             },
             "benchmarkProfile": {
@@ -32,7 +32,7 @@ class PlanningRuntimeBridgeTest(unittest.TestCase):
         state = build_planning_bridge_state(context, planning_mode="draft", force_ready=False)
 
         self.assertEqual(state["filled_slots"]["upload_platforms"], "YOUTUBE, INSTAGRAM")
-        self.assertTrue(state["filled_slots"]["shoot_planned"])
+        self.assertNotIn("shoot_planned", state["filled_slots"])
         self.assertIn("upload_platforms", state["required_slots"])
         self.assertEqual(state["open_decisions"][0]["slot"], "target_reaction")
         self.assertEqual(state["canonical_slot_state"]["priority_slots"][:3], ["target_reaction", "hook_point", "story_direction"])

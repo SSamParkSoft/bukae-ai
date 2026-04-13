@@ -10,8 +10,9 @@
     - `faceExposurePlan`
     - `targetDurationSec`
     - `uploadPlatforms`
-    - `shootPlanned`
+    - `shootPlanned` legacy nullable
     - `shootEnvironment`
+    - `oneLineIntro`
 - planning message 제출
   - `free_text`
   - `refresh_request`
@@ -26,7 +27,7 @@
 - benchmark 제출
   - URL 입력 및 멀티모달 분석 시작
 - category / intake 제출
-  - 고정 입력 수집 완료
+  - 기획 설정과 초기 아이디어 seed 수집 완료
 - planning message 제출
   - 슬롯 인터뷰 응답 또는 기획 방향 재제안 요청
 - brief 승인 / revision
