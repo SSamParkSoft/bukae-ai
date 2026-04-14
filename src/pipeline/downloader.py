@@ -16,6 +16,9 @@ import os
 import subprocess
 import shutil
 import sys
+import json
+from dataclasses import dataclass, field
+from typing import Any
 from urllib.parse import urlparse
 
 from src.utils.settings import settings
@@ -24,6 +27,43 @@ from src.utils.status_logger import logger
 
 class DownloadAuthenticationRequiredError(RuntimeError):
     """Raised when a platform requires authenticated cookies to proceed."""
+
+
+@dataclass
+class SourceDownloadResult:
+    source_url: str
+    platform_type: str
+    local_video_path: str
+    title: str = ""
+    description: str = ""
+    uploader: str = ""
+    uploader_id: str = ""
+    duration_sec: float | None = None
+    thumbnail_url: str = ""
+    like_count: int | None = None
+    comment_count: int | None = None
+    view_count: int | None = None
+    extractor: str = ""
+    auth_mode: str = "anonymous"
+    raw_metadata_keys: list[str] = field(default_factory=list)
+
+    def to_public_dict(self) -> dict[str, Any]:
+        return {
+            "source_url": self.source_url,
+            "platform_type": self.platform_type,
+            "title": self.title,
+            "description": self.description,
+            "uploader": self.uploader,
+            "uploader_id": self.uploader_id,
+            "duration_sec": self.duration_sec,
+            "thumbnail_url": self.thumbnail_url,
+            "like_count": self.like_count,
+            "comment_count": self.comment_count,
+            "view_count": self.view_count,
+            "extractor": self.extractor,
+            "auth_mode": self.auth_mode,
+            "raw_metadata_keys": self.raw_metadata_keys,
+        }
 
 
 YTDLP_SAFE_YOUTUBE_FORMAT = (
@@ -55,6 +95,12 @@ def _resolve_youtube_cookies_file() -> str | None:
     if cookies_file and os.path.exists(cookies_file):
         return cookies_file
     return None
+
+
+def _resolve_metadata_cookies_file(platform: str) -> str | None:
+    if platform == "YouTube":
+        return _resolve_youtube_cookies_file()
+    return _resolve_gallery_dl_cookies_file(platform)
 
 
 def _is_authentication_block_error(message: str) -> bool:
@@ -99,6 +145,145 @@ def _platform_for_url(url: str) -> str:
     if "tiktok.com" in domain:
         return "TikTok"
     return "YouTube"
+
+
+def _best_thumbnail_url(metadata: dict[str, Any]) -> str:
+    direct_url = str(metadata.get("thumbnail") or "").strip()
+    if direct_url:
+        return direct_url
+
+    candidates = []
+    for item in metadata.get("thumbnails") or []:
+        if not isinstance(item, dict):
+            continue
+        url = str(item.get("url") or "").strip()
+        if not url:
+            continue
+        width = int(item.get("width") or 0)
+        height = int(item.get("height") or 0)
+        preference = int(item.get("preference") or 0)
+        candidates.append((width * height, preference, url))
+    if not candidates:
+        return ""
+    return max(candidates, key=lambda item: (item[0], item[1]))[2]
+
+
+def _optional_int(value: Any) -> int | None:
+    try:
+        if value is None:
+            return None
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _optional_float(value: Any) -> float | None:
+    try:
+        if value is None:
+            return None
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _build_ytdlp_metadata_command(url: str, platform: str) -> list[str]:
+    cmd = [
+        sys.executable,
+        "-m",
+        "yt_dlp",
+        "--dump-single-json",
+        "--skip-download",
+        "--no-warnings",
+        "--no-playlist",
+    ]
+    cookies_file = _resolve_metadata_cookies_file(platform)
+    if cookies_file:
+        cmd.extend(["--cookies", cookies_file])
+
+    node_path = shutil.which("node")
+    if platform == "YouTube" and node_path:
+        cmd.extend([
+            "--js-runtimes",
+            f"node:{node_path}",
+            "--remote-components",
+            "ejs:github",
+        ])
+
+    cmd.append(url)
+    return cmd
+
+
+def _extract_metadata_with_ytdlp(url: str, *, platform: str | None = None) -> dict[str, Any]:
+    detected_platform = platform or _platform_for_url(url)
+    cmd = _build_ytdlp_metadata_command(url, detected_platform)
+
+    try:
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=75,
+        )
+    except subprocess.TimeoutExpired:
+        logger.warning(f"[{detected_platform}] yt-dlp 메타데이터 추출 제한 시간 초과")
+        return {}
+
+    combined_output = "\n".join(part for part in (result.stdout, result.stderr) if part).strip()
+    if result.returncode != 0:
+        if _is_authentication_block_error(combined_output):
+            logger.warning(f"[{detected_platform}] yt-dlp 메타데이터 추출이 인증 요구로 차단되었습니다.")
+            return {}
+        logger.warning(
+            f"[{detected_platform}] yt-dlp 메타데이터 추출 실패 "
+            f"(returncode={result.returncode}): {combined_output[-300:] if combined_output else '오류 메시지 없음'}"
+        )
+        return {}
+
+    stdout = str(result.stdout or "").strip()
+    if not stdout:
+        return {}
+    try:
+        parsed = json.loads(stdout)
+    except json.JSONDecodeError:
+        json_start = stdout.find("{")
+        if json_start < 0:
+            logger.warning(f"[{detected_platform}] yt-dlp 메타데이터 JSON 파싱 실패")
+            return {}
+        try:
+            parsed = json.loads(stdout[json_start:])
+        except json.JSONDecodeError:
+            logger.warning(f"[{detected_platform}] yt-dlp 메타데이터 JSON 파싱 실패")
+            return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _source_download_result_from_metadata(
+    *,
+    url: str,
+    platform: str,
+    output_path: str,
+    metadata: dict[str, Any],
+) -> SourceDownloadResult:
+    auth_mode = "cookies" if _resolve_metadata_cookies_file(platform) else "anonymous"
+    return SourceDownloadResult(
+        source_url=url,
+        platform_type=platform,
+        local_video_path=output_path,
+        title=str(metadata.get("title") or "").strip(),
+        description=str(metadata.get("description") or "").strip(),
+        uploader=str(metadata.get("uploader") or metadata.get("channel") or "").strip(),
+        uploader_id=str(metadata.get("uploader_id") or metadata.get("channel_id") or "").strip(),
+        duration_sec=_optional_float(metadata.get("duration")),
+        thumbnail_url=_best_thumbnail_url(metadata),
+        like_count=_optional_int(metadata.get("like_count")),
+        comment_count=_optional_int(metadata.get("comment_count")),
+        view_count=_optional_int(metadata.get("view_count")),
+        extractor=str(metadata.get("extractor") or metadata.get("extractor_key") or "").strip(),
+        auth_mode=auth_mode,
+        raw_metadata_keys=sorted(str(key) for key in metadata.keys())[:80],
+    )
 
 
 def _handle_gallery_dl(url: str, output_path: str, platform: str) -> None:
@@ -330,3 +515,21 @@ def download_video(url: str, output_path: str) -> str:
         if os.path.exists(output_path):
             os.remove(output_path)
         raise e
+
+
+def download_video_with_metadata(url: str, output_path: str) -> SourceDownloadResult:
+    """
+    영상을 다운로드하면서 프론트 표시용 소스 메타데이터를 함께 수집합니다.
+
+    메타데이터 추출 실패는 분석 전체를 막지 않습니다. 다운로드 자체가 성공하면
+    썸네일/조회수 등은 빈 값으로 두고 이후 파이프라인이 graceful fallback 합니다.
+    """
+    platform = _platform_for_url(url)
+    metadata = _extract_metadata_with_ytdlp(url, platform=platform)
+    final_path = download_video(url, output_path)
+    return _source_download_result_from_metadata(
+        url=url,
+        platform=platform,
+        output_path=final_path,
+        metadata=metadata,
+    )

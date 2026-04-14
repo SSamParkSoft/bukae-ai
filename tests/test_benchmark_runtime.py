@@ -5,10 +5,12 @@ try:
     from src.platform.benchmark_runtime import (
         _build_benchmark_result_payload,
         _maybe_run_clip_classification,
+        _resolve_platform_type,
     )
 except ModuleNotFoundError:
     _build_benchmark_result_payload = None
     _maybe_run_clip_classification = None
+    _resolve_platform_type = None
 
 
 @unittest.skipIf(
@@ -37,6 +39,11 @@ class BenchmarkRuntimeTest(unittest.TestCase):
         )
 
         self.assertEqual(result["riskReport"]["claim_risk_level"], "high")
+
+    def test_resolve_platform_type_uses_detected_platform_when_context_is_missing(self):
+        self.assertEqual(_resolve_platform_type("", "Instagram"), "INSTAGRAM")
+        self.assertEqual(_resolve_platform_type("OTHER", "TikTok"), "TIKTOK")
+        self.assertEqual(_resolve_platform_type("YOUTUBE", "Instagram"), "YOUTUBE")
 
     def test_maybe_run_clip_classification_logs_warning_on_failure(self):
         fake_pool = Mock()

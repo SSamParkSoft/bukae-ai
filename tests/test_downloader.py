@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+import json
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -78,6 +79,56 @@ class DownloaderTest(unittest.TestCase):
         self.assertIn("--format", cmd)
         self.assertIn(downloader.YTDLP_SAFE_YOUTUBE_FORMAT, cmd)
         self.assertIn("https://www.youtube.com/watch?v=demo", cmd)
+
+    def test_extract_metadata_with_ytdlp_parses_source_metadata(self):
+        completed = Mock(
+            returncode=0,
+            stdout=json.dumps(
+                {
+                    "title": "Demo reel",
+                    "uploader": "creator",
+                    "duration": 28.7,
+                    "thumbnail": "https://cdn.example/thumb.jpg",
+                    "like_count": 10,
+                    "comment_count": 3,
+                    "view_count": 99,
+                    "extractor": "Instagram",
+                }
+            ),
+            stderr="",
+        )
+
+        with patch("src.pipeline.downloader.subprocess.run", return_value=completed), \
+             patch("src.pipeline.downloader.shutil.which", return_value=None):
+            metadata = downloader._extract_metadata_with_ytdlp(
+                "https://www.instagram.com/reel/demo",
+                platform="Instagram",
+            )
+            result = downloader._source_download_result_from_metadata(
+                url="https://www.instagram.com/reel/demo",
+                platform="Instagram",
+                output_path="/tmp/demo.mp4",
+                metadata=metadata,
+            )
+
+        self.assertEqual(result.title, "Demo reel")
+        self.assertEqual(result.thumbnail_url, "https://cdn.example/thumb.jpg")
+        self.assertEqual(result.comment_count, 3)
+
+    def test_download_video_with_metadata_keeps_download_success_when_metadata_is_empty(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output_path = str(Path(temp_dir) / "video.mp4")
+            with patch("src.pipeline.downloader._extract_metadata_with_ytdlp", return_value={}), \
+                 patch("src.pipeline.downloader.download_video") as download_mock:
+                def fake_download(url, path):
+                    Path(path).write_bytes(b"video")
+                    return path
+
+                download_mock.side_effect = fake_download
+                result = downloader.download_video_with_metadata("https://www.youtube.com/watch?v=demo", output_path)
+
+        self.assertEqual(result.local_video_path, output_path)
+        self.assertEqual(result.title, "")
 
     def test_download_with_ytdlp_applies_cookiefile_when_available(self):
         completed = Mock(returncode=0, stdout="", stderr="")

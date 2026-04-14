@@ -30,6 +30,13 @@ class BenchmarkBreakdownTest(unittest.TestCase):
             },
             benchmark_profile={"tempo_style": "fast_cut"},
             voice_style_metrics={"pace_label": "fast"},
+            scene_captures=[
+                {
+                    "scene_number": 1,
+                    "status": "published",
+                    "public_url": "https://cdn.example/scene-1.jpg",
+                }
+            ],
         )
 
         self.assertEqual(len(breakdown["scenes"]), 2)
@@ -41,6 +48,8 @@ class BenchmarkBreakdownTest(unittest.TestCase):
         self.assertIn("성과를 보여드리겠습니다", breakdown["scenes"][1]["subtitle_summary"])
         self.assertIn("viral_elements", breakdown["overview"])
         self.assertEqual(breakdown["overview"]["estimated_audience"], "40대 이상")
+        self.assertEqual(breakdown["scenes"][0]["capture"]["public_url"], "https://cdn.example/scene-1.jpg")
+        self.assertEqual(breakdown["scene_evidence"][0]["capture"]["public_url"], "https://cdn.example/scene-1.jpg")
 
 
 if __name__ == "__main__":

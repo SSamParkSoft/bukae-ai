@@ -59,6 +59,14 @@ class Settings(BaseSettings):
     tiktok_cookies_file: str = ""
     youtube_cookies_file: str = ""
 
+    # Benchmark analysis media publication
+    enable_benchmark_source_video_publication: bool = True
+    enable_benchmark_thumbnail_publication: bool = True
+    enable_benchmark_thumbnail_analysis: bool = True
+    enable_benchmark_scene_capture_publication: bool = True
+    enable_benchmark_comment_body_analysis: bool = False
+    benchmark_scene_capture_max_count: int = 24
+
     # Gemini API
     vertex_ai_enabled: bool = False
     google_cloud_project: str = ""

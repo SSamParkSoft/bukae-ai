@@ -27,7 +27,10 @@ from src.pipeline.analysis_quality import (
     infer_face_presence,
     summarize_analysis_evidence,
 )
-from src.pipeline.downloader import download_video
+from src.pipeline.benchmark_analysis_tabs import build_normalized_analysis_tabs
+from src.pipeline.benchmark_media_assets import publish_source_video_asset, publish_thumbnail_asset
+from src.pipeline.downloader import download_video_with_metadata
+from src.pipeline.scene_capture import capture_scene_images
 from src.pipeline.sourcing_task import build_local_source_video_path
 from src.utils.artifact_validation import build_generation_validation_context
 from src.utils.json_safety import make_json_safe
@@ -51,12 +54,23 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
         result["evaluationTrace"] = build_benchmark_evaluation_trace(context=context, result=result)
         return make_json_safe(result)
 
-    platform_type = _string_value(context.get("platformType"), "OTHER")
+    platform_type = _string_value(context.get("platformType"), "")
     requested_points = list(context.get("requestedReferencePoints") or [])
     local_video_path = build_local_source_video_path(benchmark_submission_id)
 
     try:
-        download_video(source_url, local_video_path)
+        source_download = download_video_with_metadata(source_url, local_video_path)
+        platform_type = _resolve_platform_type(platform_type, source_download.platform_type)
+        source_metadata_payload = source_download.to_public_dict()
+        source_asset = _maybe_publish_source_video_asset(
+            benchmark_submission_id,
+            source_download.local_video_path,
+        )
+        thumbnail_asset = _maybe_publish_thumbnail_asset(
+            benchmark_submission_id=benchmark_submission_id,
+            local_video_path=source_download.local_video_path,
+            thumbnail_url=source_download.thumbnail_url,
+        )
         _ensure_ray_initialized()
 
         from src.engine.vision.content_classifier import classify_content_category
@@ -107,6 +121,11 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             voice_type=str(audio_ocr_results.get("voice_type", "unknown")),
         )
         windowed_hook_metrics = build_windowed_hook_metrics(cuts, speech_intervals, detected_texts)
+        scene_captures = _maybe_capture_scene_images(
+            benchmark_submission_id=benchmark_submission_id,
+            local_video_path=source_download.local_video_path,
+            cuts=cuts,
+        )
 
         benchmark_profile = build_benchmark_profile(
             content_classification,
@@ -138,6 +157,26 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             gemini_vision_result=gemini_vision_analysis,
             benchmark_profile=benchmark_profile,
             voice_style_metrics=voice_style_metrics,
+            scene_captures=scene_captures,
+        )
+        normalized_analysis_tabs = build_normalized_analysis_tabs(
+            source_metadata=source_download,
+            source_asset=source_asset,
+            thumbnail_asset=thumbnail_asset,
+            benchmark_breakdown=benchmark_breakdown,
+            benchmark_profile=benchmark_profile,
+            benchmark_dna=benchmark_dna,
+            content_classification=content_classification,
+            text_rhythm_metrics=text_rhythm_metrics,
+            voice_style_metrics=voice_style_metrics,
+            hook_signal_metrics=hook_signal_metrics,
+            scene_pacing_metrics=scene_pacing_metrics,
+            face_presence={
+                **face_presence,
+                "face_appears_in_video": face_appears_in_video,
+            },
+            text_events=list(audio_ocr_results.get("text_events", []) or []),
+            transcript_segments=list(audio_ocr_results.get("transcript_segments", []) or []),
         )
 
         skeleton_data = {
@@ -159,6 +198,11 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             },
             "gemini_vision_analysis": gemini_vision_analysis,
             "clip_classification": clip_result,
+            "source_metadata": source_metadata_payload,
+            "source_asset": source_asset,
+            "thumbnail_asset": thumbnail_asset,
+            "scene_captures": scene_captures,
+            "normalized_analysis_tabs": normalized_analysis_tabs,
             "total_cuts": len(cuts),
         }
         analysis_evidence_summary = summarize_analysis_evidence(skeleton_data)
@@ -174,6 +218,11 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             "source_url": source_url,
             "normalized_source_url": source_url,
             "platform_type": platform_type,
+            "source_metadata": source_metadata_payload,
+            "source_asset": source_asset,
+            "thumbnail_asset": thumbnail_asset,
+            "scene_captures": scene_captures,
+            "normalized_analysis_tabs": normalized_analysis_tabs,
             "requested_reference_points": requested_points,
             "content_classification": content_classification,
             "analysis_evidence_summary": analysis_evidence_summary,
@@ -216,6 +265,63 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
 def _ensure_ray_initialized() -> None:
     if not ray.is_initialized():
         ray.init(ignore_reinit_error=True, num_gpus=settings.ray_num_gpus or None)
+
+
+def _resolve_platform_type(raw_platform_type: str, detected_platform: str) -> str:
+    normalized = _string_value(raw_platform_type, "").upper()
+    if normalized and normalized != "OTHER":
+        return normalized
+    detected = _string_value(detected_platform, "OTHER").upper()
+    mapping = {
+        "INSTAGRAM": "INSTAGRAM",
+        "TIKTOK": "TIKTOK",
+        "YOUTUBE": "YOUTUBE",
+    }
+    return mapping.get(detected, "OTHER")
+
+
+def _maybe_publish_source_video_asset(job_id: str, local_video_path: str) -> dict[str, Any]:
+    if not bool(settings.enable_benchmark_source_video_publication):
+        return {"status": "disabled", "storage_key": "", "public_url": ""}
+    return publish_source_video_asset(job_id, local_video_path)
+
+
+def _maybe_publish_thumbnail_asset(
+    *,
+    benchmark_submission_id: str,
+    local_video_path: str,
+    thumbnail_url: str,
+) -> dict[str, Any]:
+    if not bool(settings.enable_benchmark_thumbnail_publication):
+        return {
+            "status": "disabled",
+            "source": "disabled",
+            "storage_key": "",
+            "public_url": "",
+            "original_url": thumbnail_url,
+            "dominant_colors": [],
+        }
+    return publish_thumbnail_asset(
+        job_id=benchmark_submission_id,
+        local_video_path=local_video_path,
+        thumbnail_url=thumbnail_url,
+    )
+
+
+def _maybe_capture_scene_images(
+    *,
+    benchmark_submission_id: str,
+    local_video_path: str,
+    cuts: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    if not bool(settings.enable_benchmark_scene_capture_publication):
+        return []
+    return capture_scene_images(
+        job_id=benchmark_submission_id,
+        video_path=local_video_path,
+        cuts=cuts,
+        max_count=int(settings.benchmark_scene_capture_max_count or 0),
+    )
 
 
 def _maybe_run_clip_classification(job_id: str, video_path: str) -> dict[str, Any]:

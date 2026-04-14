@@ -175,8 +175,13 @@ def _build_scene_evidence(
     cuts: list[dict[str, Any]],
     transcript_segments: list[dict[str, Any]],
     text_events: list[dict[str, Any]],
+    scene_captures: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     evidence_items: list[dict[str, Any]] = []
+    capture_by_scene = {
+        int(capture.get("scene_number", 0) or 0): capture
+        for capture in scene_captures or []
+    }
     for index, cut in enumerate(cuts or []):
         start_sec = float(cut.get("start_time_sec", 0.0))
         end_sec = float(cut.get("end_time_sec", 0.0))
@@ -218,6 +223,7 @@ def _build_scene_evidence(
                 "ocr_events": overlapping_texts[:5],
                 "speech_density": round(min(1.0, len(overlapping_segments) / max(duration_sec, 1.0)), 3),
                 "text_density": round(min(1.0, len(overlapping_texts) / max(duration_sec, 1.0)), 3),
+                "capture": dict(capture_by_scene.get(index + 1) or {}),
             }
         )
     return evidence_items
@@ -262,14 +268,20 @@ def build_benchmark_breakdown(
     gemini_vision_result: dict[str, Any],
     benchmark_profile: dict[str, Any],
     voice_style_metrics: dict[str, Any],
+    scene_captures: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     scene_evidence = _build_scene_evidence(
         cuts=cuts,
         transcript_segments=transcript_segments,
         text_events=text_events,
+        scene_captures=scene_captures,
     )
     scenes_payload: list[dict[str, Any]] = []
     total_scenes = len(cuts or [])
+    capture_by_scene = {
+        int(capture.get("scene_number", 0) or 0): capture
+        for capture in scene_captures or []
+    }
 
     for index, cut in enumerate(cuts or []):
         start_sec = float(cut.get("start_time_sec", 0.0))
@@ -318,6 +330,7 @@ def build_benchmark_breakdown(
                     if role == "proof_or_demo"
                     else "행동 유도 또는 결론을 고정하는 역할"
                 ),
+                "capture": dict(capture_by_scene.get(index + 1) or {}),
                 "confidence": confidence,
             }
         )
