@@ -8,6 +8,7 @@ RUN_DIR="${WORKER_RUN_DIR:-$ROOT_DIR/run}"
 LOG_FILE="${WORKER_LOG_FILE:-$LOG_DIR/bukae-ai-temporal.log}"
 PID_FILE="${WORKER_PID_FILE:-$RUN_DIR/bukae-ai-temporal.pid}"
 RUN_SCRIPT="${ROOT_DIR}/scripts/run_temporal_worker.sh"
+ENV_FILE="${ROOT_DIR}/.env"
 
 mkdir -p "$LOG_DIR" "$RUN_DIR"
 
@@ -42,6 +43,15 @@ process_command() {
   ps -p "$pid" -o command= 2>/dev/null
 }
 
+load_env_defaults() {
+  if [[ -f "$ENV_FILE" ]]; then
+    set -a
+    # shellcheck disable=SC1090
+    source "$ENV_FILE"
+    set +a
+  fi
+}
+
 recover_worker_pidfile() {
   mapfile -t pids < <(worker_process_pids)
 
@@ -68,6 +78,8 @@ current_pid() {
 }
 
 start_worker() {
+  load_env_defaults
+
   if [[ -f "$PID_FILE" ]] && pid_is_running "$(current_pid)"; then
     log_info "already running (PID $(current_pid))"
     return 0
@@ -84,10 +96,11 @@ start_worker() {
   fi
 
   cd "$ROOT_DIR"
+  local effective_cuda_visible_devices="${CUDA_VISIBLE_DEVICES:-${AI_GPU_IDS:-}}"
   log_info "starting Temporal worker"
   log_info "root_dir=$ROOT_DIR log_file=$LOG_FILE pid_file=$PID_FILE"
-  log_info "run_script=$RUN_SCRIPT conda_env=${CONDA_ENV_NAME:-bukae-ai} cuda_visible_devices=${CUDA_VISIBLE_DEVICES:-0,1}"
-  CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0,1}" \
+  log_info "run_script=$RUN_SCRIPT conda_env=${CONDA_ENV_NAME:-bukae-ai} cuda_visible_devices=${effective_cuda_visible_devices:-unset}"
+  CUDA_VISIBLE_DEVICES="${effective_cuda_visible_devices:-}" \
   CONDA_ENV_NAME="${CONDA_ENV_NAME:-bukae-ai}" \
   PYTHONUNBUFFERED="${PYTHONUNBUFFERED:-1}" \
   nohup /bin/bash "$RUN_SCRIPT" </dev/null >"$LOG_FILE" 2>&1 &

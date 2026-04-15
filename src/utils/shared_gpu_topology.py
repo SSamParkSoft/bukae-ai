@@ -87,8 +87,11 @@ def _dedupe(ids: list[int]) -> list[int]:
 
 
 def build_analysis_topology(env: Mapping[str, Any]) -> dict[str, Any]:
-    production_gpu_ids = parse_gpu_ids(env.get("AI_GPU_IDS"), default=[0, 1, 2])
-    experiment_gpu_ids = parse_gpu_ids(env.get("AI_EXPERIMENT_GPU_IDS"), default=[3])
+    raw_production_gpu_ids = env.get("AI_GPU_IDS")
+    raw_experiment_gpu_ids = env.get("AI_EXPERIMENT_GPU_IDS")
+    production_gpu_ids = parse_gpu_ids(raw_production_gpu_ids, default=[0, 1, 2])
+    experiment_default = [3] if raw_experiment_gpu_ids is None else []
+    experiment_gpu_ids = parse_gpu_ids(raw_experiment_gpu_ids, default=experiment_default)
     worker_mode = str(env.get("ANALYSIS_WORKER_MODE") or "production").strip().lower()
     reserve_requested = max(0, parse_int(env.get("ANALYSIS_GPU_RESERVE_COUNT"), default=0))
 
