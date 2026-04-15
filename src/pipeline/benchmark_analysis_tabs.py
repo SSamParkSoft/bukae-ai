@@ -21,6 +21,7 @@ def build_normalized_analysis_tabs(
     face_presence: dict[str, Any],
     text_events: list[dict[str, Any]],
     transcript_segments: list[dict[str, Any]],
+    thumbnail_analysis: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     scenes = list(benchmark_breakdown.get("scenes") or [])
     first_scene = scenes[0] if scenes else {}
@@ -35,6 +36,7 @@ def build_normalized_analysis_tabs(
         },
         "thumbnail": _build_thumbnail_tab(
             thumbnail_asset=thumbnail_asset,
+            thumbnail_analysis=thumbnail_analysis or {},
             benchmark_profile=benchmark_profile,
             text_rhythm_metrics=text_rhythm_metrics,
             face_presence=face_presence,
@@ -68,30 +70,42 @@ def build_normalized_analysis_tabs(
 def _build_thumbnail_tab(
     *,
     thumbnail_asset: dict[str, Any],
+    thumbnail_analysis: dict[str, Any],
     benchmark_profile: dict[str, Any],
     text_rhythm_metrics: dict[str, Any],
     face_presence: dict[str, Any],
     text_events: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    primary_text = _first_text(text_events)
-    text_ratio = _text_ratio_estimate(text_rhythm_metrics)
-    face_appears = bool(face_presence.get("face_appears_in_video"))
+    primary_text = _string(thumbnail_analysis.get("mainText")) or _first_text(text_events)
+    text_ratio = _float_or_default(
+        thumbnail_analysis.get("textRatio"),
+        _text_ratio_estimate(text_rhythm_metrics),
+    )
+    face_label = _string(thumbnail_analysis.get("facePresence"))
+    face_appears = face_label in {"있음", "부분"} if face_label else bool(face_presence.get("face_appears_in_video"))
     colors = list(thumbnail_asset.get("dominant_colors") or [])
     hook_summary = _string(benchmark_profile.get("hook_summary"))
+    status = _string(thumbnail_analysis.get("status"))
 
     return {
-        "status": "ready" if thumbnail_asset.get("public_url") else "fallback",
+        "status": status or ("ready" if thumbnail_asset.get("public_url") else "fallback"),
         "imageUrl": _string(thumbnail_asset.get("public_url") or thumbnail_asset.get("original_url")),
+        "source": _string(thumbnail_asset.get("source") or thumbnail_analysis.get("source")),
+        "attemptedSources": list(thumbnail_asset.get("attempted_sources") or []),
+        "fallbackUsed": bool(thumbnail_asset.get("fallback_used")),
         "mainText": primary_text,
         "textRatio": text_ratio,
-        "layoutComposition": _layout_composition(text_rhythm_metrics),
-        "ctrGrade": _ctr_grade(text_ratio=text_ratio, has_text=bool(primary_text), has_face=face_appears),
+        "layoutComposition": _string(thumbnail_analysis.get("layoutComposition")) or _layout_composition(text_rhythm_metrics),
+        "ctrGrade": _string(thumbnail_analysis.get("ctrGrade")) or _ctr_grade(text_ratio=text_ratio, has_text=bool(primary_text), has_face=face_appears),
         "colors": colors,
-        "facePresence": "있음" if face_appears else "없음",
-        "numberEmphasis": _has_number(primary_text),
-        "emotionTrigger": _emotion_from_hook(hook_summary),
-        "coreAnalysis": _thumbnail_core_analysis(primary_text, text_ratio, hook_summary),
-        "evidence": _thumbnail_evidence(thumbnail_asset, primary_text, text_rhythm_metrics),
+        "facePresence": face_label or ("있음" if face_appears else "없음"),
+        "numberEmphasis": bool(thumbnail_analysis.get("numberEmphasis")) or _has_number(primary_text),
+        "emotionTrigger": _string(thumbnail_analysis.get("emotionTrigger")) or _emotion_from_hook(hook_summary),
+        "coreAnalysis": _string(thumbnail_analysis.get("coreAnalysis")) or _thumbnail_core_analysis(primary_text, text_ratio, hook_summary),
+        "evidence": list(thumbnail_analysis.get("evidence") or [])
+        or _thumbnail_evidence(thumbnail_asset, primary_text, text_rhythm_metrics),
+        "visualElements": list(thumbnail_analysis.get("visualElements") or []),
+        "imageSize": dict(thumbnail_analysis.get("imageSize") or {}),
         "crossValidation": {
             "match": False,
             "evidence": "댓글 본문 수집은 준비 중이라 썸네일-댓글 교차 검증은 아직 비활성화되어 있습니다.",
@@ -197,6 +211,13 @@ def _build_structure_tab(
 
 def _string(value: Any) -> str:
     return str(value or "").strip()
+
+
+def _float_or_default(value: Any, default: float) -> float:
+    try:
+        return round(max(0.0, min(1.0, float(value))), 3)
+    except (TypeError, ValueError):
+        return default
 
 
 def _first_text(text_events: list[dict[str, Any]]) -> str:

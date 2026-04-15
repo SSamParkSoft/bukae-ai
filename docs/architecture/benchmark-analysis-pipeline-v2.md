@@ -91,6 +91,7 @@ class SourceDownloadResult(TypedDict):
     uploader: str | None
     duration_sec: float | None
     thumbnail_url: str | None
+    thumbnail_candidates: list[dict[str, Any]]
     like_count: int | None
     comment_count: int | None
     view_count: int | None
@@ -153,17 +154,24 @@ def build_source_metadata_storage_key(job_id: str) -> str:
 
 데이터 소스 우선순위:
 
-1. `SourceDownloadResult.thumbnail_url`
-2. `yt-dlp` metadata의 `thumbnail`
-3. `yt-dlp` metadata의 `thumbnails[]` 중 최고 품질
-4. 원본 영상 첫 프레임 캡처 fallback
+1. `yt-dlp` metadata의 `thumbnail`
+2. `yt-dlp` metadata의 `thumbnails[]` 후보 전체를 품질순으로 재시도
+3. `yt-dlp --write-thumbnail --write-all-thumbnails --convert-thumbnails jpg`로 받은 로컬 썸네일
+4. Instagram/TikTok의 `gallery-dl --dump-json`에서 발견한 이미지 URL 후보
+5. 페이지 HTML의 `og:image`, `og:image:secure_url`, `twitter:image`, `twitter:image:src`, `link[rel=image_src]`
+6. 원본 영상 첫 프레임 캡처 fallback
 
 썸네일 파일 처리:
 
-- remote thumbnail URL을 임시 파일로 다운로드한다.
+- `thumbnail_candidates`를 만들고 우선순위대로 다운로드/정규화한다.
+- 각 후보가 실패하면 다음 후보로 넘어간다.
+- 모든 플랫폼/메타 후보가 실패한 경우에만 첫 프레임을 fallback으로 사용한다.
 - JPG로 정규화한다.
 - Supabase에 업로드한다.
+- `enable_benchmark_thumbnail_analysis=true`이면 정규화된 로컬 JPG를 분석 완료 전까지 보존한다.
 - 분석 payload에는 uploaded public URL을 우선 제공한다.
+- 썸네일 이미지가 있으면 반드시 `Gemini Vision`에 해당 JPG bytes를 넣어 `thumbnail_analysis`를 생성한다.
+- Gemini 분석 실패 시에도 이미지 크기/주요 색상 기반 fallback을 남기고 파이프라인은 계속 진행한다.
 
 썸네일 분석 필드:
 
@@ -174,6 +182,8 @@ def build_source_metadata_storage_key(job_id: str) -> str:
     "imageUrl": "",
     "storageKey": "",
     "source": "ytdlp_metadata | extracted_frame | unavailable",
+    "attemptedSources": [],
+    "fallbackUsed": false,
     "mainText": "",
     "textRatio": 0.0,
     "layoutComposition": "",
@@ -198,8 +208,9 @@ def build_source_metadata_storage_key(job_id: str) -> str:
 
 분석 방법:
 
-- 1차: 기존 OCR / Vision 결과를 활용해 fallback 생성.
-- 2차: `Gemini Vision`에 썸네일 이미지 1장을 넣어 card fields를 생성.
+- 1차: `Gemini Vision`에 썸네일 이미지 1장을 넣어 card fields를 생성.
+- 2차: Gemini 실패 시 이미지 크기/주요 색상 기반 fallback 생성.
+- 이전처럼 영상 OCR / Vision 결과를 썸네일 분석값으로 우선 사용하지 않는다. 썸네일 탭은 `thumbnail_analysis`를 우선하고, 값이 없을 때만 기존 영상 OCR 추정치를 보조 fallback으로 쓴다.
 - `ctrGrade`는 실제 CTR이 아니라 "클릭 유도력 추정"으로 고정 표기한다.
 
 ### 4. Scene capture service
@@ -461,7 +472,8 @@ v2 흐름:
 ```python
 download_result = download_video_with_metadata(source_url, local_video_path)
 source_video_asset = publish_source_video(download_result.normalized_video_path)
-thumbnail_asset = publish_thumbnail(download_result.thumbnail_url)
+thumbnail_asset = publish_thumbnail(download_result.thumbnail_candidates)
+thumbnail_analysis = analyze_thumbnail_image(thumbnail_asset.local_path)
 
 vision_results, audio_ocr_results = run_analysis_tasks(...)
 scene_captures = capture_and_publish_scenes(local_video_path, cuts)
@@ -476,6 +488,7 @@ benchmark_breakdown = build_benchmark_breakdown(
 normalized_tabs = build_normalized_analysis_tabs(
     source_asset=source_video_asset,
     thumbnail_asset=thumbnail_asset,
+    thumbnail_analysis=thumbnail_analysis,
     source_metadata=download_result,
     benchmark_breakdown=benchmark_breakdown,
     analysis_metrics=...,
@@ -485,6 +498,7 @@ analysis_raw_payload = {
     ...,
     "source_asset": source_video_asset,
     "thumbnail_asset": thumbnail_asset,
+    "thumbnail_analysis": thumbnail_analysis,
     "scene_captures": scene_captures,
     "normalized_analysis_tabs": normalized_tabs,
 }
@@ -497,6 +511,7 @@ analysis_raw_payload = {
 - `analysisRawPayload.normalized_analysis_tabs`
 - `analysisRawPayload.source_asset`
 - `analysisRawPayload.thumbnail_asset`
+- `analysisRawPayload.thumbnail_analysis`
 - `analysisRawPayload.scene_captures`
 
 중기:

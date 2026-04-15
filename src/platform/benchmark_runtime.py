@@ -29,6 +29,7 @@ from src.pipeline.analysis_quality import (
 )
 from src.pipeline.benchmark_analysis_tabs import build_normalized_analysis_tabs
 from src.pipeline.benchmark_media_assets import publish_source_video_asset, publish_thumbnail_asset
+from src.pipeline.thumbnail_analysis import analyze_thumbnail_image, build_unavailable_thumbnail_analysis
 from src.pipeline.downloader import download_video_with_metadata
 from src.pipeline.scene_capture import capture_scene_images
 from src.pipeline.sourcing_task import build_local_source_video_path
@@ -57,6 +58,8 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
     platform_type = _string_value(context.get("platformType"), "")
     requested_points = list(context.get("requestedReferencePoints") or [])
     local_video_path = build_local_source_video_path(benchmark_submission_id)
+    thumbnail_asset: dict[str, Any] = {}
+    local_thumbnail_path = ""
 
     try:
         source_download = download_video_with_metadata(source_url, local_video_path)
@@ -70,7 +73,15 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             benchmark_submission_id=benchmark_submission_id,
             local_video_path=source_download.local_video_path,
             thumbnail_url=source_download.thumbnail_url,
+            thumbnail_candidates=source_download.thumbnail_candidates,
         )
+        local_thumbnail_path = str(thumbnail_asset.get("local_path") or "").strip()
+        thumbnail_analysis = await _maybe_analyze_thumbnail_asset(
+            benchmark_submission_id=benchmark_submission_id,
+            thumbnail_asset=thumbnail_asset,
+            source_metadata=source_download,
+        )
+        thumbnail_asset = _without_local_path(thumbnail_asset)
         _ensure_ray_initialized()
 
         from src.engine.vision.content_classifier import classify_content_category
@@ -163,6 +174,7 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             source_metadata=source_download,
             source_asset=source_asset,
             thumbnail_asset=thumbnail_asset,
+            thumbnail_analysis=thumbnail_analysis,
             benchmark_breakdown=benchmark_breakdown,
             benchmark_profile=benchmark_profile,
             benchmark_dna=benchmark_dna,
@@ -201,6 +213,7 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             "source_metadata": source_metadata_payload,
             "source_asset": source_asset,
             "thumbnail_asset": thumbnail_asset,
+            "thumbnail_analysis": thumbnail_analysis,
             "scene_captures": scene_captures,
             "normalized_analysis_tabs": normalized_analysis_tabs,
             "total_cuts": len(cuts),
@@ -221,6 +234,7 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             "source_metadata": source_metadata_payload,
             "source_asset": source_asset,
             "thumbnail_asset": thumbnail_asset,
+            "thumbnail_analysis": thumbnail_analysis,
             "scene_captures": scene_captures,
             "normalized_analysis_tabs": normalized_analysis_tabs,
             "requested_reference_points": requested_points,
@@ -260,6 +274,11 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
                 os.remove(local_video_path)
             except OSError:
                 pass
+        if local_thumbnail_path and os.path.exists(local_thumbnail_path):
+            try:
+                os.remove(local_thumbnail_path)
+            except OSError:
+                pass
 
 
 def _ensure_ray_initialized() -> None:
@@ -291,6 +310,7 @@ def _maybe_publish_thumbnail_asset(
     benchmark_submission_id: str,
     local_video_path: str,
     thumbnail_url: str,
+    thumbnail_candidates: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     if not bool(settings.enable_benchmark_thumbnail_publication):
         return {
@@ -300,11 +320,39 @@ def _maybe_publish_thumbnail_asset(
             "public_url": "",
             "original_url": thumbnail_url,
             "dominant_colors": [],
+            "local_path": "",
+            "attempted_sources": [],
+            "fallback_used": False,
         }
     return publish_thumbnail_asset(
         job_id=benchmark_submission_id,
         local_video_path=local_video_path,
         thumbnail_url=thumbnail_url,
+        thumbnail_candidates=thumbnail_candidates,
+        preserve_local_copy=bool(settings.enable_benchmark_thumbnail_analysis),
+    )
+
+
+def _without_local_path(asset: dict[str, Any]) -> dict[str, Any]:
+    public_asset = dict(asset or {})
+    public_asset.pop("local_path", None)
+    return public_asset
+
+
+async def _maybe_analyze_thumbnail_asset(
+    *,
+    benchmark_submission_id: str,
+    thumbnail_asset: dict[str, Any],
+    source_metadata,
+) -> dict[str, Any]:
+    if not bool(settings.enable_benchmark_thumbnail_analysis):
+        return build_unavailable_thumbnail_analysis("썸네일 이미지 분석이 설정에서 비활성화되어 있습니다.")
+    if not thumbnail_asset.get("local_path"):
+        return build_unavailable_thumbnail_analysis("분석 가능한 로컬 썸네일 이미지가 없어 분석을 건너뜁니다.")
+    return await analyze_thumbnail_image(
+        job_id=benchmark_submission_id,
+        thumbnail_asset=thumbnail_asset,
+        source_metadata=source_metadata,
     )
 
 

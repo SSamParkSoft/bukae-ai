@@ -1,14 +1,16 @@
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 try:
     from src.platform.benchmark_runtime import (
         _build_benchmark_result_payload,
+        _maybe_analyze_thumbnail_asset,
         _maybe_run_clip_classification,
         _resolve_platform_type,
     )
 except ModuleNotFoundError:
     _build_benchmark_result_payload = None
+    _maybe_analyze_thumbnail_asset = None
     _maybe_run_clip_classification = None
     _resolve_platform_type = None
 
@@ -55,6 +57,20 @@ class BenchmarkRuntimeTest(unittest.TestCase):
 
         self.assertEqual(result, {})
         warning_mock.assert_called_once()
+
+    def test_maybe_analyze_thumbnail_asset_uses_local_path_without_public_url(self):
+        with patch("src.platform.benchmark_runtime.settings.enable_benchmark_thumbnail_analysis", True), \
+             patch("src.platform.benchmark_runtime.analyze_thumbnail_image", new=AsyncMock(return_value={"status": "ready"})) as analyze_mock:
+            result = __import__("asyncio").run(
+                _maybe_analyze_thumbnail_asset(
+                    benchmark_submission_id="job-1",
+                    thumbnail_asset={"local_path": "/tmp/thumbnail.jpg", "public_url": ""},
+                    source_metadata=Mock(),
+                )
+            )
+
+        self.assertEqual(result["status"], "ready")
+        analyze_mock.assert_awaited_once()
 
 
 if __name__ == "__main__":

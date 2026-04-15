@@ -21,6 +21,11 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlparse
 
+from src.pipeline.thumbnail_resolver import (
+    extract_ytdlp_thumbnail_candidates,
+    resolve_thumbnail_candidates,
+    thumbnail_candidates_to_dicts,
+)
 from src.utils.settings import settings
 from src.utils.status_logger import logger
 
@@ -40,6 +45,7 @@ class SourceDownloadResult:
     uploader_id: str = ""
     duration_sec: float | None = None
     thumbnail_url: str = ""
+    thumbnail_candidates: list[dict[str, Any]] = field(default_factory=list)
     like_count: int | None = None
     comment_count: int | None = None
     view_count: int | None = None
@@ -57,6 +63,11 @@ class SourceDownloadResult:
             "uploader_id": self.uploader_id,
             "duration_sec": self.duration_sec,
             "thumbnail_url": self.thumbnail_url,
+            "thumbnail_candidates": [
+                {key: value for key, value in candidate.items() if key != "local_path"}
+                for candidate in self.thumbnail_candidates
+                if isinstance(candidate, dict)
+            ],
             "like_count": self.like_count,
             "comment_count": self.comment_count,
             "view_count": self.view_count,
@@ -148,24 +159,10 @@ def _platform_for_url(url: str) -> str:
 
 
 def _best_thumbnail_url(metadata: dict[str, Any]) -> str:
-    direct_url = str(metadata.get("thumbnail") or "").strip()
-    if direct_url:
-        return direct_url
-
-    candidates = []
-    for item in metadata.get("thumbnails") or []:
-        if not isinstance(item, dict):
-            continue
-        url = str(item.get("url") or "").strip()
-        if not url:
-            continue
-        width = int(item.get("width") or 0)
-        height = int(item.get("height") or 0)
-        preference = int(item.get("preference") or 0)
-        candidates.append((width * height, preference, url))
+    candidates = extract_ytdlp_thumbnail_candidates(metadata, platform="")
     if not candidates:
         return ""
-    return max(candidates, key=lambda item: (item[0], item[1]))[2]
+    return candidates[0].url
 
 
 def _optional_int(value: Any) -> int | None:
@@ -277,6 +274,9 @@ def _source_download_result_from_metadata(
         uploader_id=str(metadata.get("uploader_id") or metadata.get("channel_id") or "").strip(),
         duration_sec=_optional_float(metadata.get("duration")),
         thumbnail_url=_best_thumbnail_url(metadata),
+        thumbnail_candidates=thumbnail_candidates_to_dicts(
+            extract_ytdlp_thumbnail_candidates(metadata, platform=platform)
+        ),
         like_count=_optional_int(metadata.get("like_count")),
         comment_count=_optional_int(metadata.get("comment_count")),
         view_count=_optional_int(metadata.get("view_count")),
@@ -527,9 +527,20 @@ def download_video_with_metadata(url: str, output_path: str) -> SourceDownloadRe
     platform = _platform_for_url(url)
     metadata = _extract_metadata_with_ytdlp(url, platform=platform)
     final_path = download_video(url, output_path)
-    return _source_download_result_from_metadata(
+    result = _source_download_result_from_metadata(
         url=url,
         platform=platform,
         output_path=final_path,
         metadata=metadata,
     )
+    work_dir = os.path.join(settings.temp_dir, "thumbnail_candidates", os.path.splitext(os.path.basename(output_path))[0])
+    resolved_candidates = resolve_thumbnail_candidates(
+        source_url=url,
+        platform=platform,
+        metadata=metadata,
+        work_dir=work_dir,
+    )
+    result.thumbnail_candidates = resolved_candidates
+    if resolved_candidates:
+        result.thumbnail_url = str(resolved_candidates[0].get("url") or result.thumbnail_url or "").strip()
+    return result

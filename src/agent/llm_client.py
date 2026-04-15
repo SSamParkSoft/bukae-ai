@@ -636,6 +636,129 @@ class GeminiClient:
             logger.error(f"[GeminiClient] Vision API 오류: {e}")
             raise e
 
+    async def generate_thumbnail_analysis_async(
+        self,
+        *,
+        image_bytes: bytes,
+        source_url: str = "",
+        platform_type: str = "",
+        dominant_colors: list[str] | None = None,
+        route: Literal["fast", "quality", "review"] | None = "fast",
+        model_name: str | None = None,
+    ) -> dict:
+        """
+        벤치마크 썸네일 이미지 1장을 직접 보고 프론트 분석 카드용 결과를 생성합니다.
+        영상 OCR 추정치가 아니라 썸네일 JPEG 자체를 멀티모달 입력으로 사용합니다.
+        """
+        resolved_model_name = self._resolve_model_name(route=route, model_name=model_name)
+        colors = list(dominant_colors or [])
+        logger.info(f"[GeminiClient] {resolved_model_name} Thumbnail Vision 분석 시작")
+
+        schema = {
+            "type": "object",
+            "properties": {
+                "mainText": {
+                    "type": "string",
+                    "description": "썸네일 이미지 안에서 가장 강한 메인 문구. 없으면 빈 문자열.",
+                },
+                "textRatio": {
+                    "type": "number",
+                    "description": "썸네일 면적에서 텍스트가 차지하는 추정 비율. 0.0~1.0.",
+                },
+                "layoutComposition": {
+                    "type": "string",
+                    "description": "인물/상품/텍스트/배경의 배치 구조를 한 문장으로 설명.",
+                },
+                "ctrGrade": {
+                    "type": "string",
+                    "description": "클릭 유도력 추정 등급. A, B, C 중 하나.",
+                },
+                "facePresence": {
+                    "type": "string",
+                    "description": "얼굴 노출 상태. 있음, 부분, 없음, 불명 중 하나.",
+                },
+                "numberEmphasis": {
+                    "type": "boolean",
+                    "description": "숫자/가격/기간/순위가 시선 유도 요소로 강조되는지.",
+                },
+                "emotionTrigger": {
+                    "type": "string",
+                    "description": "호기심, 놀람, 불안, 성취감, 신뢰 등 썸네일이 유도하는 핵심 감정.",
+                },
+                "coreAnalysis": {
+                    "type": "string",
+                    "description": "썸네일이 왜 시선을 끄는지, 또는 약한지에 대한 핵심 분석.",
+                },
+                "evidence": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "이미지에서 직접 관찰한 근거 2~5개.",
+                },
+                "visualElements": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "눈에 띄는 시각 요소 목록.",
+                },
+            },
+            "required": [
+                "mainText",
+                "textRatio",
+                "layoutComposition",
+                "ctrGrade",
+                "facePresence",
+                "numberEmphasis",
+                "emotionTrigger",
+                "coreAnalysis",
+                "evidence",
+                "visualElements",
+            ],
+        }
+
+        context = (
+            f"[source_url]\n{source_url or 'unknown'}\n\n"
+            f"[platform]\n{platform_type or 'unknown'}\n\n"
+            f"[precomputed_dominant_colors]\n{', '.join(colors) or 'none'}\n\n"
+            "이 이미지는 숏폼/쇼츠/릴스 벤치마크의 썸네일 또는 첫 프레임 fallback입니다. "
+            "반드시 이미지 자체에서 보이는 정보만 근거로 썸네일 분석 카드를 채워줘. "
+            "실제 CTR 수치가 아니라 클릭 유도력 추정 등급만 산정하고, 모르는 값은 과장하지 마."
+        )
+
+        contents = [
+            context,
+            types.Part.from_bytes(data=image_bytes, mime_type="image/jpeg"),
+        ]
+        config = types.GenerateContentConfig(
+            system_instruction=(
+                "너는 숏폼 썸네일/첫 화면을 분석하는 크리에이티브 디렉터야. "
+                "반드시 지정된 JSON 형식으로만 응답해."
+            ),
+            temperature=0.1,
+            response_mime_type="application/json",
+            response_schema=schema,
+        )
+
+        try:
+            started_at = time.perf_counter()
+            response = await self._generate_content_async(
+                contents=contents,
+                config=config,
+                model_name=resolved_model_name,
+                prompt_name="thumbnail_image_analysis",
+            )
+            result = self._parse_json_response_text(response.text)
+            self._log_slow_call(
+                model_name=resolved_model_name,
+                prompt_name="thumbnail_image_analysis",
+                started_at=started_at,
+            )
+            return result
+        except json.JSONDecodeError as je:
+            logger.error(f"[GeminiClient] Thumbnail Vision 응답 JSON 파싱 실패: {je}")
+            raise je
+        except Exception as e:
+            logger.error(f"[GeminiClient] Thumbnail Vision API 오류: {e}")
+            raise e
+
     async def generate_grounded_content_async(
         self,
         prompt: str,

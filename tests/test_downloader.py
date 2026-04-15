@@ -113,12 +113,14 @@ class DownloaderTest(unittest.TestCase):
 
         self.assertEqual(result.title, "Demo reel")
         self.assertEqual(result.thumbnail_url, "https://cdn.example/thumb.jpg")
+        self.assertEqual(result.thumbnail_candidates[0]["source"], "ytdlp_thumbnail")
         self.assertEqual(result.comment_count, 3)
 
     def test_download_video_with_metadata_keeps_download_success_when_metadata_is_empty(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             output_path = str(Path(temp_dir) / "video.mp4")
             with patch("src.pipeline.downloader._extract_metadata_with_ytdlp", return_value={}), \
+                 patch("src.pipeline.downloader.resolve_thumbnail_candidates", return_value=[]), \
                  patch("src.pipeline.downloader.download_video") as download_mock:
                 def fake_download(url, path):
                     Path(path).write_bytes(b"video")
@@ -129,6 +131,24 @@ class DownloaderTest(unittest.TestCase):
 
         self.assertEqual(result.local_video_path, output_path)
         self.assertEqual(result.title, "")
+
+    def test_source_download_result_public_dict_omits_thumbnail_candidate_local_paths(self):
+        result = downloader.SourceDownloadResult(
+            source_url="https://example.com/video",
+            platform_type="YouTube",
+            local_video_path="/tmp/video.mp4",
+            thumbnail_candidates=[
+                {
+                    "source": "ytdlp_written_thumbnail",
+                    "local_path": "/tmp/private-thumb.jpg",
+                    "priority": 45,
+                }
+            ],
+        )
+
+        public = result.to_public_dict()
+
+        self.assertNotIn("local_path", public["thumbnail_candidates"][0])
 
     def test_download_with_ytdlp_applies_cookiefile_when_available(self):
         completed = Mock(returncode=0, stdout="", stderr="")

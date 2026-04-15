@@ -22,6 +22,21 @@ class BenchmarkAnalysisTabsTest(unittest.TestCase):
                 "source": "metadata_thumbnail",
                 "public_url": "https://cdn.example/thumb.jpg",
                 "dominant_colors": ["#111111", "#eeeeee"],
+                "attempted_sources": ["ytdlp_thumbnail", "opengraph_image"],
+                "fallback_used": False,
+            },
+            thumbnail_analysis={
+                "status": "ready",
+                "mainText": "썸네일 메인 카피",
+                "textRatio": 0.31,
+                "layoutComposition": "좌측 인물, 우측 큰 텍스트",
+                "ctrGrade": "A",
+                "facePresence": "있음",
+                "numberEmphasis": False,
+                "emotionTrigger": "호기심",
+                "coreAnalysis": "썸네일 이미지 자체의 텍스트와 인물 대비가 강합니다.",
+                "evidence": ["이미지에서 큰 흰색 텍스트가 보임"],
+                "visualElements": ["인물", "큰 텍스트"],
             },
             benchmark_breakdown={
                 "overview": {
@@ -58,6 +73,12 @@ class BenchmarkAnalysisTabsTest(unittest.TestCase):
 
         self.assertEqual(tabs["version"], "benchmark_analysis_tabs.v1")
         self.assertEqual(tabs["thumbnail"]["imageUrl"], "https://cdn.example/thumb.jpg")
+        self.assertEqual(tabs["thumbnail"]["mainText"], "썸네일 메인 카피")
+        self.assertEqual(tabs["thumbnail"]["textRatio"], 0.31)
+        self.assertEqual(tabs["thumbnail"]["facePresence"], "있음")
+        self.assertEqual(tabs["thumbnail"]["source"], "metadata_thumbnail")
+        self.assertEqual(tabs["thumbnail"]["attemptedSources"], ["ytdlp_thumbnail", "opengraph_image"])
+        self.assertFalse(tabs["thumbnail"]["fallbackUsed"])
         self.assertEqual(tabs["hook"]["coreCard"]["openingType"], "문제 제기형 훅")
         self.assertEqual(tabs["comment"]["status"], "preparing")
         self.assertEqual(tabs["comment"]["availableMetrics"]["commentCount"], 12)
