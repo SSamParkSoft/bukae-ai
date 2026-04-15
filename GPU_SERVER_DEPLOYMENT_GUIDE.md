@@ -146,6 +146,12 @@ AI_GPU_IDS=0,1
 AI_EXPERIMENT_GPU_IDS=2
 AI_GPU_TOPOLOGY_PROFILE=balanced
 ANALYSIS_WORKER_MODE=production
+ANALYSIS_GPU_RESERVE_COUNT=1
+FRAMEBANK_ENABLED=true
+CLIP_MODEL_NAME=openai/clip-vit-base-patch32
+CLIP_BATCH_SIZE=8
+LOCAL_VLM_ENABLED=false
+LOCAL_VLM_MODEL_NAME=
 ```
 
 Vertex AI를 쓰는 경우:
@@ -176,6 +182,30 @@ CUDA_VISIBLE_DEVICES=0,1
 AI_GPU_IDS=0,1
 AI_EXPERIMENT_GPU_IDS=
 ```
+
+### 5.1 `bukae-backend/worker`와 shared GPU를 나눠 쓰는 경우
+
+같은 서버에서 `bukae-ai` 분석과 `bukae-backend/worker` NVENC 인코딩이 함께 돌면, 가장 먼저 맞춰야 하는 것은 GPU 분리 정책이다.
+
+권장 기본 분리:
+
+- `bukae-ai` production lane: `AI_GPU_IDS=0,1,2,3,4,5,6,7`
+- `bukae-ai` reserve: `ANALYSIS_GPU_RESERVE_COUNT=1`
+- `bukae-backend/worker`: `GPU_ALLOWED_IDS=7`
+- `bukae-backend/worker`: `SCENE_CONCURRENCY=1`
+- `bukae-backend/worker`: `WORKER_CONCURRENCY=1`
+
+이때 `bukae-ai`는 `0~6`만 schedulable GPU로 보고, `7`은 reserve로 남긴다. backend worker는 `GPU_ALLOWED_IDS=7`로 고정해 reserve GPU만 사용한다.
+
+운영 전 점검:
+
+```bash
+cd /home/bukae/bukae-ai
+./venv/bin/python scripts/check_shared_gpu_topology.py
+./venv/bin/python scripts/inspect_analysis_lane_pool.py
+```
+
+첫 스크립트는 `bukae-ai/.env`와 형제 레포 `../bukae-backend/worker/.env`를 함께 읽어 overlap을 점검하고, 두 번째 스크립트는 실제 Ray actor가 reserve GPU를 침범했는지 확인한다.
 
 ## 6. 추천 실행 순서
 

@@ -56,8 +56,9 @@ def _collect_scene_texts(start_sec: float, end_sec: float, text_events: list[dic
     texts: list[str] = []
     seen = set()
     for event in text_events or []:
-        time_sec = float(event.get("time_sec", 0.0))
-        if time_sec < start_sec or time_sec > end_sec:
+        event_start = float(event.get("start_time_sec", event.get("time_sec", 0.0)) or 0.0)
+        event_end = float(event.get("end_time_sec", event.get("time_sec", event_start)) or event_start)
+        if event_end < start_sec or event_start > end_sec:
             continue
         text = " ".join(str(event.get("text", "")).split())
         if not text or text in seen:
@@ -175,6 +176,7 @@ def _build_scene_evidence(
     cuts: list[dict[str, Any]],
     transcript_segments: list[dict[str, Any]],
     text_events: list[dict[str, Any]],
+    object_timeline: list[dict[str, Any]],
     scene_captures: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     evidence_items: list[dict[str, Any]] = []
@@ -201,14 +203,42 @@ def _build_scene_evidence(
 
         overlapping_texts = []
         for event in text_events or []:
-            time_sec = float(event.get("time_sec", 0.0))
-            if time_sec < start_sec or time_sec > end_sec:
+            event_start = float(event.get("start_time_sec", event.get("time_sec", 0.0)) or 0.0)
+            event_end = float(event.get("end_time_sec", event.get("time_sec", event_start)) or event_start)
+            if event_end < start_sec or event_start > end_sec:
                 continue
             overlapping_texts.append(
                 {
-                    "time_sec": round(time_sec, 3),
+                    "time_sec": round(float(event.get("time_sec", event_start) or event_start), 3),
+                    "start_time_sec": round(event_start, 3),
+                    "end_time_sec": round(event_end, 3),
+                    "duration_sec": round(float(event.get("duration_sec", max(event_end - event_start, 0.0)) or 0.0), 3),
                     "text": " ".join(str(event.get("text", "")).split()),
                     "zone": str(event.get("zone", "")).strip(),
+                    "emphasis": str(event.get("emphasis", "")).strip(),
+                    "area_ratio_max": round(float(event.get("area_ratio_max", 0.0) or 0.0), 5),
+                    "area_ratio_avg": round(float(event.get("area_ratio_avg", 0.0) or 0.0), 5),
+                    "text_height_ratio_max": round(float(event.get("text_height_ratio_max", 0.0) or 0.0), 5),
+                    "large_text": bool(event.get("large_text")),
+                    "has_number": bool(event.get("has_number")),
+                    "number_tokens": list(event.get("number_tokens") or [])[:8],
+                }
+            )
+
+        overlapping_objects = []
+        for event in object_timeline or []:
+            timestamp_sec = float(event.get("timestamp_sec", 0.0) or 0.0)
+            if timestamp_sec < start_sec or timestamp_sec > end_sec:
+                continue
+            overlapping_objects.append(
+                {
+                    "timestamp_sec": round(timestamp_sec, 3),
+                    "person_ratio": round(float(event.get("person_ratio", 0.0) or 0.0), 4),
+                    "product_ratio": round(float(event.get("product_ratio", 0.0) or 0.0), 4),
+                    "person_present": bool(event.get("person_present")),
+                    "product_present": bool(event.get("product_present")),
+                    "detected_labels": list(event.get("detected_labels") or []),
+                    "track_ids": list(event.get("track_ids") or []),
                 }
             )
 
@@ -221,12 +251,61 @@ def _build_scene_evidence(
                 "duration_sec": round(duration_sec, 3),
                 "transcript_segments": overlapping_segments[:5],
                 "ocr_events": overlapping_texts[:5],
+                "object_events": overlapping_objects[:6],
+                "object_summary": _summarize_scene_objects(overlapping_objects),
                 "speech_density": round(min(1.0, len(overlapping_segments) / max(duration_sec, 1.0)), 3),
                 "text_density": round(min(1.0, len(overlapping_texts) / max(duration_sec, 1.0)), 3),
                 "capture": dict(capture_by_scene.get(index + 1) or {}),
             }
         )
     return evidence_items
+
+
+def _clip_scene_summary_map(clip_classification: dict[str, Any]) -> dict[int, dict[str, Any]]:
+    clip_summary = dict((clip_classification or {}).get("clip_evidence_summary") or {})
+    scene_summaries = list(clip_summary.get("scene_label_summaries") or [])
+    return {
+        int(item.get("scene_number", 0) or 0): dict(item)
+        for item in scene_summaries
+        if int(item.get("scene_number", 0) or 0) > 0
+    }
+
+
+def _clip_motif_for_scene(scene_number: int, clip_classification: dict[str, Any]) -> str:
+    clip_summary = dict((clip_classification or {}).get("clip_evidence_summary") or {})
+    motif_clusters = list(clip_summary.get("visual_motif_clusters") or [])
+    for cluster in motif_clusters:
+        scene_numbers = [int(value) for value in list(cluster.get("scene_numbers") or []) if str(value).strip()]
+        if scene_number in scene_numbers:
+            return str(cluster.get("summary_line") or "").strip()
+    return ""
+
+
+def _local_vlm_scene_map(local_vlm_payload: dict[str, Any]) -> dict[int, dict[str, Any]]:
+    return {
+        int(item.get("sceneNumber", 0) or 0): dict(item)
+        for item in list((local_vlm_payload or {}).get("sceneVisualSummaries") or [])
+        if int(item.get("sceneNumber", 0) or 0) > 0
+    }
+
+
+def _summarize_scene_objects(object_events: list[dict[str, Any]]) -> str:
+    if not object_events:
+        return "오브젝트 근거가 아직 충분하지 않습니다."
+    person_frames = sum(1 for event in object_events if event.get("person_present"))
+    product_frames = sum(1 for event in object_events if event.get("product_present"))
+    max_person_ratio = max(float(event.get("person_ratio", 0.0) or 0.0) for event in object_events)
+    max_product_ratio = max(float(event.get("product_ratio", 0.0) or 0.0) for event in object_events)
+    parts: list[str] = []
+    if person_frames:
+        parts.append(f"인물은 {person_frames}개 프레임에서 보이고 최대 화면 비중은 {round(max_person_ratio, 4)}입니다.")
+    if product_frames:
+        parts.append(
+            f"제품/핸드헬드 오브젝트는 {product_frames}개 프레임에서 보이고 최대 비중은 {round(max_product_ratio, 4)}입니다."
+        )
+    if not parts:
+        return "인물/제품 오브젝트 신호는 약합니다."
+    return " ".join(parts)
 
 
 def _scene_point_for_role(role: str, duration_sec: float, transcript: str, subtitles: list[str]) -> str:
@@ -265,15 +344,19 @@ def build_benchmark_breakdown(
     cuts: list[dict[str, Any]],
     transcript_segments: list[dict[str, Any]],
     text_events: list[dict[str, Any]],
+    vision_metrics: dict[str, Any],
     gemini_vision_result: dict[str, Any],
     benchmark_profile: dict[str, Any],
     voice_style_metrics: dict[str, Any],
+    clip_classification: dict[str, Any] | None = None,
+    local_vlm_payload: dict[str, Any] | None = None,
     scene_captures: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     scene_evidence = _build_scene_evidence(
         cuts=cuts,
         transcript_segments=transcript_segments,
         text_events=text_events,
+        object_timeline=list((vision_metrics or {}).get("object_timeline") or []),
         scene_captures=scene_captures,
     )
     scenes_payload: list[dict[str, Any]] = []
@@ -282,6 +365,8 @@ def build_benchmark_breakdown(
         int(capture.get("scene_number", 0) or 0): capture
         for capture in scene_captures or []
     }
+    clip_scene_map = _clip_scene_summary_map(clip_classification or {})
+    local_vlm_scene_summaries = _local_vlm_scene_map(local_vlm_payload or {})
 
     for index, cut in enumerate(cuts or []):
         start_sec = float(cut.get("start_time_sec", 0.0))
@@ -301,6 +386,9 @@ def build_benchmark_breakdown(
             ),
             2,
         )
+        clip_scene_summary = dict(clip_scene_map.get(index + 1) or {})
+        clip_scene_motif = _clip_motif_for_scene(index + 1, clip_classification or {})
+        local_vlm_scene = dict(local_vlm_scene_summaries.get(index + 1) or {})
         scenes_payload.append(
             {
                 "scene_number": index + 1,
@@ -318,6 +406,7 @@ def build_benchmark_breakdown(
                 "subtitle_summary": _summarize_text(" / ".join(subtitles), 100) if subtitles else "",
                 "narration_excerpt": transcript,
                 "narration_summary": transcript or "뚜렷한 대사 힌트 없음",
+                "object_summary": str(scene_evidence[index].get("object_summary") or ""),
                 "scene_point": _scene_point_for_role(role, duration_sec, transcript, subtitles),
                 "why_it_works": _infer_why_it_works(role, subtitles, transcript, duration_sec),
                 "transfer_note": _infer_transfer_note(role),
@@ -330,6 +419,16 @@ def build_benchmark_breakdown(
                     if role == "proof_or_demo"
                     else "행동 유도 또는 결론을 고정하는 역할"
                 ),
+                "clip_scene_label": str(clip_scene_summary.get("dominant_label") or "").strip(),
+                "clip_scene_summary": str(clip_scene_summary.get("summary_line") or "").strip(),
+                "clip_scene_motif": clip_scene_motif,
+                "local_vlm_summary": str(local_vlm_scene.get("summary") or "").strip(),
+                "local_vlm_hook_contribution": str(local_vlm_scene.get("hookContribution") or "").strip(),
+                "local_vlm_visible_frame_ids": [
+                    str(value).strip()
+                    for value in list(local_vlm_scene.get("visibleEvidenceFrameIds") or [])
+                    if str(value).strip()
+                ][:3],
                 "capture": dict(capture_by_scene.get(index + 1) or {}),
                 "confidence": confidence,
             }

@@ -11,6 +11,7 @@ Audio & NLP Pipeline: Analysis Task (Ray Actor)
 - @ray.remote(num_gpus=1): 이 함수 호출 시 사용할 GPU를 할당. (Vision Task와 동시 수행 가능성 보장)
 """
 import os
+import socket
 import ray
 import tempfile
 from typing import Dict, Any
@@ -21,7 +22,7 @@ from src.utils.settings import settings
 from src.engine.audio.stt_analyzer import analyze_speech, preload_whisper_model
 from src.engine.audio.vad_analyzer import analyze_silence, preload_vad_model
 from src.engine.audio.voice_classifier import classify_voice_type
-from src.engine.nlp.ocr_analyzer import analyze_text_layout
+from src.engine.nlp.ocr_analyzer import analyze_text_layout, analyze_text_layout_from_frame_bank, preload_ocr_reader
 
 
 def execute_audio_ocr_analysis(job_id: str, video_path: str) -> Dict[str, Any]:
@@ -52,8 +53,13 @@ def execute_audio_ocr_analysis(job_id: str, video_path: str) -> Dict[str, Any]:
                      logger.info(f"[{job_id}] 🎧 3. Silero-VAD 분석 시작...")
                      silence_data = analyze_silence(audio_path=audio_path, threshold=0.5)
 
-            logger.info(f"[{job_id}] 📝 4. EasyOCR 레이아웃 분석 시작...")
-            ocr_data = analyze_text_layout(video_path=video_path, sample_fps=settings.ocr_sample_fps)
+            use_frame_bank_ocr = bool(settings.framebank_enabled)
+            if use_frame_bank_ocr:
+                logger.info(f"[{job_id}] 📝 FrameBank 활성화 상태라 legacy low-fps OCR 분석은 생략합니다.")
+                ocr_data = {}
+            else:
+                logger.info(f"[{job_id}] 📝 4. EasyOCR 레이아웃 분석 시작...")
+                ocr_data = analyze_text_layout(video_path=video_path, sample_fps=settings.ocr_sample_fps)
             
             voice_result = classify_voice_type(
                 silence_ratio=silence_data.get("silence_ratio", 1.0),
@@ -78,6 +84,18 @@ def execute_audio_ocr_analysis(job_id: str, video_path: str) -> Dict[str, Any]:
                  "detected_texts": ocr_data.get("detected_texts", []),
                  "text_events": ocr_data.get("text_events", []),
                  "unique_detected_text_count": ocr_data.get("unique_detected_text_count", 0),
+                 "text_emphasis_counts": ocr_data.get("text_emphasis_counts", {"hook": 0, "body": 0, "cta": 0}),
+                 "hook_text_event_count": ocr_data.get("hook_text_event_count", 0),
+                 "body_text_event_count": ocr_data.get("body_text_event_count", 0),
+                 "cta_text_event_count": ocr_data.get("cta_text_event_count", 0),
+                 "max_text_area_ratio": ocr_data.get("max_text_area_ratio", 0.0),
+                 "avg_text_area_ratio": ocr_data.get("avg_text_area_ratio", 0.0),
+                 "large_text_event_count": ocr_data.get("large_text_event_count", 0),
+                 "number_emphasis_count": ocr_data.get("number_emphasis_count", 0),
+                 "number_tokens": ocr_data.get("number_tokens", []),
+                 "ocr_engine": ocr_data.get("ocr_engine", "none" if use_frame_bank_ocr else "easyocr"),
+                 "ocr_engine_requested": ocr_data.get("ocr_engine_requested", settings.ocr_engine),
+                 "ocr_engine_fallback_reason": ocr_data.get("ocr_engine_fallback_reason", ""),
                  "transcript_preview": speech_data.get("transcript_preview", ""),
                  "detected_language": speech_data.get("detected_language", ""),
                  "language_probability": speech_data.get("language_probability", 0.0),
@@ -88,7 +106,9 @@ def execute_audio_ocr_analysis(job_id: str, video_path: str) -> Dict[str, Any]:
             }
             
             logger.info(f"[{job_id}] 🎧 Audio & NLP Analysis 완료 -> CPS: {audio_nlp_metrics['cps']}, "
-                        f"Silence: {audio_nlp_metrics['silence_ratio']}, Text(Top): {audio_nlp_metrics['text_top_ratio']}")
+                        f"Silence: {audio_nlp_metrics['silence_ratio']}, Text(Top): {audio_nlp_metrics['text_top_ratio']}, "
+                        f"legacy_ocr={'skip' if use_frame_bank_ocr else 'run'}, "
+                        f"ocr_engine={audio_nlp_metrics['ocr_engine']}")
                         
             return audio_nlp_metrics
         
@@ -110,12 +130,31 @@ def run_audio_ocr_analysis(job_id: str, video_path: str) -> Dict[str, Any]:
 
 @ray.remote(num_gpus=1, max_restarts=1, max_task_retries=1)
 class AudioOcrAnalysisActor:
-    def __init__(self):
+    def __init__(self, actor_slot: int = 0, preferred_gpu_id: int | None = None):
+        self._actor_slot = int(actor_slot or 0)
+        self._preferred_gpu_id = preferred_gpu_id
         preload_whisper_model()
         preload_vad_model()
+        preload_ocr_reader()
 
-    def warmup(self) -> bool:
-        return True
+    def warmup(self) -> Dict[str, Any]:
+        return self.describe()
 
     def analyze(self, job_id: str, video_path: str) -> Dict[str, Any]:
         return execute_audio_ocr_analysis(job_id, video_path)
+
+    def analyze_ocr_from_frame_bank(self, job_id: str, frame_bank: dict[str, Any]) -> Dict[str, Any]:
+        logger.info(f"[{job_id}] 📝 Audio/OCR Actor에서 FrameBank 기반 OCR 분석 시작")
+        return analyze_text_layout_from_frame_bank(frame_bank)
+
+    def describe(self) -> Dict[str, Any]:
+        gpu_ids = list(ray.get_runtime_context().get_accelerator_ids().get("GPU", []))
+        return {
+            "lane_type": "audio",
+            "actor_slot": self._actor_slot,
+            "preferred_gpu_id": self._preferred_gpu_id,
+            "assigned_gpu_ids": gpu_ids,
+            "cuda_visible_devices": os.environ.get("CUDA_VISIBLE_DEVICES", ""),
+            "hostname": socket.gethostname(),
+            "pid": os.getpid(),
+        }

@@ -134,6 +134,43 @@ class AnalysisQualityHelpersTest(unittest.TestCase):
         self.assertEqual(metrics["text_density_level"], "medium")
         self.assertGreater(metrics["avg_text_length"], 0.0)
 
+    def test_build_text_rhythm_metrics_uses_event_density_and_screen_pressure(self):
+        metrics = build_text_rhythm_metrics(
+            ["짧은 문구"],
+            top_ratio=0.0,
+            mid_ratio=1.0,
+            bottom_ratio=0.0,
+            total_detected_texts=1,
+            text_events=[
+                {
+                    "text": "50% 할인",
+                    "time_sec": 0.2,
+                    "end_time_sec": 0.7,
+                    "duration_sec": 0.5,
+                    "area_ratio_max": 0.18,
+                    "area_ratio_avg": 0.14,
+                    "large_text": True,
+                    "has_number": True,
+                },
+                {
+                    "text": "오늘만",
+                    "time_sec": 1.0,
+                    "end_time_sec": 1.4,
+                    "duration_sec": 0.4,
+                    "area_ratio_max": 0.12,
+                    "area_ratio_avg": 0.1,
+                    "large_text": True,
+                },
+            ],
+        )
+
+        self.assertEqual(metrics["text_density_level"], "high")
+        self.assertEqual(metrics["text_event_count"], 2)
+        self.assertGreater(metrics["text_event_density_per_10_sec"], 4.0)
+        self.assertEqual(metrics["max_text_area_ratio"], 0.18)
+        self.assertEqual(metrics["large_text_event_ratio"], 1.0)
+        self.assertEqual(metrics["number_emphasis_ratio"], 0.5)
+
     def test_build_voice_style_metrics_returns_rhythm_summary(self):
         metrics = build_voice_style_metrics(
             [{"start": 0.2, "end": 1.1}, {"start": 1.4, "end": 2.6}],
@@ -209,11 +246,53 @@ class AnalysisQualityHelpersTest(unittest.TestCase):
                 "text_rhythm_metrics": {"text_density_level": "high"},
                 "voice_style_metrics": {"speech_rhythm_type": "dense"},
                 "content_classification": {"content_category": "게임"},
+                "clip_classification": {
+                    "clip_category": "게임",
+                    "clip_confidence": 0.8123,
+                    "clip_evidence_summary": {
+                        "summary_line": "대표 프레임 6장 중 4장이 '게임'으로 수렴했습니다.",
+                    },
+                },
+                "benchmark_breakdown": {
+                    "scene_evidence": [
+                        {
+                            "scene_number": 1,
+                            "object_summary": "인물은 1개 프레임에서 보이고 최대 화면 비중은 0.25입니다.",
+                        }
+                    ]
+                },
+                "audio_metrics": {
+                    "text_events": [
+                        {
+                            "text": "지금 확인",
+                            "emphasis": "hook",
+                            "area_ratio_max": 0.12,
+                            "large_text": True,
+                        },
+                        {"text": "핵심 설명", "emphasis": "body"},
+                        {
+                            "text": "지금 30% 구매",
+                            "emphasis": "cta",
+                            "has_number": True,
+                            "number_tokens": ["30%"],
+                        },
+                    ]
+                },
             }
         )
 
         self.assertEqual(summary["headline"], "게임 기반 빠른 훅 영상")
         self.assertIn("콘텐츠 카테고리: 게임", summary["summary_lines"])
+        self.assertIn("시각 프레임 분류: 게임 (0.8123)", summary["summary_lines"])
+        self.assertIn("초반 훅 자막 이벤트: 1개", summary["summary_lines"])
+        self.assertTrue(any("대형 자막 이벤트: 1개" in line for line in summary["summary_lines"]))
+        self.assertTrue(any("숫자 강조 자막 이벤트: 1개" in line for line in summary["summary_lines"]))
+        self.assertTrue(any("오브젝트 타임라인 근거: 1번 씬: 인물은 1개 프레임" in line for line in summary["summary_lines"]))
+        self.assertIn("대표 훅 자막은 '지금 확인'입니다.", summary["key_points"])
+        self.assertEqual(summary["visual_summary"], "대표 프레임 6장 중 4장이 '게임'으로 수렴했습니다.")
+        self.assertIn("인물은 1개 프레임", summary["object_summary"])
+        self.assertEqual(summary["text_area_summary"]["number_tokens"], ["30%"])
+        self.assertIn("지금 30% 구매", summary["cta_summary"])
 
 
 if __name__ == "__main__":

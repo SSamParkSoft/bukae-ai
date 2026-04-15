@@ -1,0 +1,317 @@
+from __future__ import annotations
+
+from typing import Any
+
+from src.utils.settings import settings
+from src.utils.status_logger import logger
+
+
+def build_scene_keyframe_packs(
+    *,
+    frame_bank: dict[str, Any],
+    cuts: list[dict[str, Any]],
+    max_keyframes_per_scene: int | None = None,
+) -> dict[str, Any]:
+    frames = list(frame_bank.get("frames") or [])
+    if not frames or not cuts:
+        return {
+            "status": "empty",
+            "max_keyframes_per_scene": int(max_keyframes_per_scene or settings.local_vlm_max_keyframes_per_scene or 6),
+            "sceneKeyframePacks": [],
+        }
+
+    limit = max(1, int(max_keyframes_per_scene or settings.local_vlm_max_keyframes_per_scene or 6))
+    scene_packs: list[dict[str, Any]] = []
+    for index, cut in enumerate(cuts or []):
+        scene_number = index + 1
+        start_sec = float(cut.get("start_time_sec", 0.0) or 0.0)
+        end_sec = float(cut.get("end_time_sec", start_sec) or start_sec)
+        scene_frames = [
+            dict(frame)
+            for frame in frames
+            if int(frame.get("scene_number", 0) or 0) == scene_number
+            or (start_sec <= float(frame.get("timestamp_sec", 0.0) or 0.0) <= end_sec)
+        ]
+        selected_frames = _select_scene_keyframes(scene_frames, limit)
+        scene_packs.append(
+            {
+                "sceneNumber": scene_number,
+                "startSec": round(start_sec, 3),
+                "endSec": round(end_sec, 3),
+                "durationSec": round(float(cut.get("duration_sec", max(end_sec - start_sec, 0.0)) or 0.0), 3),
+                "frameCount": len(selected_frames),
+                "frameIds": [str(frame.get("frame_id") or "").strip() for frame in selected_frames if str(frame.get("frame_id") or "").strip()],
+                "keyframes": [
+                    {
+                        "frameId": str(frame.get("frame_id") or "").strip(),
+                        "timestampSec": round(float(frame.get("timestamp_sec", 0.0) or 0.0), 3),
+                        "samplingReasons": list(frame.get("sampling_reasons") or []),
+                        "qualityScore": round(float(frame.get("quality_score", 0.0) or 0.0), 4),
+                        "qualityGrade": str(frame.get("quality_grade", "") or "").strip(),
+                    }
+                    for frame in selected_frames
+                ],
+            }
+        )
+
+    return {
+        "status": "ready",
+        "max_keyframes_per_scene": limit,
+        "sceneKeyframePacks": scene_packs,
+    }
+
+
+def summarize_scenes_with_local_vlm(
+    *,
+    scene_keyframe_packs: dict[str, Any],
+    cuts: list[dict[str, Any]],
+    text_events: list[dict[str, Any]],
+    object_timeline: list[dict[str, Any]],
+    clip_classification: dict[str, Any],
+) -> dict[str, Any]:
+    requested_model = str(settings.local_vlm_model_name or "").strip()
+    if not bool(settings.local_vlm_enabled):
+        return _disabled_payload("disabled", scene_keyframe_packs, requested_model)
+
+    packs = list(scene_keyframe_packs.get("sceneKeyframePacks") or [])
+    if not packs:
+        return _disabled_payload("empty", scene_keyframe_packs, requested_model)
+
+    try:
+        # The first implementation keeps the lane optional and safe:
+        # we try to initialize a local VLM stack only when configured,
+        # otherwise we immediately fall back to a heuristic scene summarizer.
+        if not requested_model:
+            raise RuntimeError("local_vlm_model_not_configured")
+        _maybe_preload_local_vlm_backend(requested_model)
+        return _heuristic_scene_payload(
+            scene_keyframe_packs=scene_keyframe_packs,
+            cuts=cuts,
+            text_events=text_events,
+            object_timeline=object_timeline,
+            clip_classification=clip_classification,
+            requested_model=requested_model,
+            status="backend_ready_heuristic",
+            fallback_reason="backend_stub_active",
+        )
+    except RuntimeError as exc:
+        message = str(exc).lower()
+        if "out of memory" in message or "oom" in message or "cuda" in message:
+            logger.warning(f"[LocalVLM] OOM fallback activated: {exc}")
+            return _heuristic_scene_payload(
+                scene_keyframe_packs=scene_keyframe_packs,
+                cuts=cuts,
+                text_events=text_events,
+                object_timeline=object_timeline,
+                clip_classification=clip_classification,
+                requested_model=requested_model,
+                status="oom_fallback",
+                fallback_reason=str(exc),
+            )
+        logger.info(f"[LocalVLM] backend unavailable, using heuristic payload: {exc}")
+        return _heuristic_scene_payload(
+            scene_keyframe_packs=scene_keyframe_packs,
+            cuts=cuts,
+            text_events=text_events,
+            object_timeline=object_timeline,
+            clip_classification=clip_classification,
+            requested_model=requested_model,
+            status="fallback_heuristic",
+            fallback_reason=str(exc),
+        )
+    except Exception as exc:
+        logger.warning(f"[LocalVLM] unexpected fallback: {exc}")
+        return _heuristic_scene_payload(
+            scene_keyframe_packs=scene_keyframe_packs,
+            cuts=cuts,
+            text_events=text_events,
+            object_timeline=object_timeline,
+            clip_classification=clip_classification,
+            requested_model=requested_model,
+            status="fallback_heuristic",
+            fallback_reason=str(exc),
+        )
+
+
+def _select_scene_keyframes(scene_frames: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
+    if len(scene_frames) <= limit:
+        return sorted(scene_frames, key=lambda frame: float(frame.get("timestamp_sec", 0.0) or 0.0))
+
+    def priority(frame: dict[str, Any]) -> tuple[int, float, float]:
+        reasons = {str(reason).strip() for reason in list(frame.get("sampling_reasons") or [])}
+        score = 0
+        if reasons.intersection({"hook_dense", "transition_dense"}):
+            score += 4
+        if "cta_candidate" in reasons:
+            score += 3
+        if "cut_boundary" in reasons:
+            score += 2
+        if "body_regular" in reasons:
+            score += 1
+        quality = float(frame.get("quality_score", 0.0) or 0.0)
+        timestamp = -float(frame.get("timestamp_sec", 0.0) or 0.0)
+        return (score, quality, timestamp)
+
+    selected = sorted(scene_frames, key=priority, reverse=True)[:limit]
+    return sorted(selected, key=lambda frame: float(frame.get("timestamp_sec", 0.0) or 0.0))
+
+
+def _maybe_preload_local_vlm_backend(model_name: str) -> None:
+    # The local VLM lane is intentionally optional.
+    # We only verify that the runtime has the basic import surface for a future backend.
+    try:
+        import transformers  # noqa: F401
+        import torch  # noqa: F401
+    except Exception as exc:  # pragma: no cover - environment dependent
+        raise RuntimeError(f"local_vlm_backend_unavailable:{exc}") from exc
+    if not model_name:
+        raise RuntimeError("local_vlm_model_not_configured")
+
+
+def _disabled_payload(reason: str, scene_keyframe_packs: dict[str, Any], requested_model: str) -> dict[str, Any]:
+    return {
+        "status": reason,
+        "enabled": bool(settings.local_vlm_enabled),
+        "modelRequested": requested_model,
+        "modelUsed": "",
+        "sceneVisualSummaries": [],
+        "sceneKeyframePacks": list(scene_keyframe_packs.get("sceneKeyframePacks") or []),
+        "fallbackReason": reason,
+    }
+
+
+def _heuristic_scene_payload(
+    *,
+    scene_keyframe_packs: dict[str, Any],
+    cuts: list[dict[str, Any]],
+    text_events: list[dict[str, Any]],
+    object_timeline: list[dict[str, Any]],
+    clip_classification: dict[str, Any],
+    requested_model: str,
+    status: str,
+    fallback_reason: str,
+) -> dict[str, Any]:
+    clip_summary = dict((clip_classification or {}).get("clip_evidence_summary") or {})
+    clip_scene_map = {
+        int(item.get("scene_number", 0) or 0): dict(item)
+        for item in list(clip_summary.get("scene_label_summaries") or [])
+        if int(item.get("scene_number", 0) or 0) > 0
+    }
+
+    scene_visual_summaries: list[dict[str, Any]] = []
+    for pack in list(scene_keyframe_packs.get("sceneKeyframePacks") or []):
+        scene_number = int(pack.get("sceneNumber", 0) or 0)
+        start_sec = float(pack.get("startSec", 0.0) or 0.0)
+        end_sec = float(pack.get("endSec", start_sec) or start_sec)
+        keyframes = list(pack.get("keyframes") or [])
+        cue_text = _first_scene_text(text_events, start_sec, end_sec)
+        object_hint = _scene_object_hint(object_timeline, start_sec, end_sec)
+        clip_scene = dict(clip_scene_map.get(scene_number) or {})
+        dominant_label = str(clip_scene.get("dominant_label") or (clip_classification or {}).get("clip_category") or "").strip()
+        quality_hint = _scene_quality_hint(keyframes)
+        summary = _compose_scene_summary(
+            scene_number=scene_number,
+            cue_text=cue_text,
+            dominant_label=dominant_label,
+            object_hint=object_hint,
+            quality_hint=quality_hint,
+        )
+        hook_contribution = _hook_contribution(scene_number, cuts, cue_text, dominant_label)
+        scene_visual_summaries.append(
+            {
+                "sceneNumber": scene_number,
+                "summary": summary,
+                "hookContribution": hook_contribution,
+                "visibleEvidenceFrameIds": [str(frame.get("frameId") or "").strip() for frame in keyframes if str(frame.get("frameId") or "").strip()][:3],
+                "dominantVisualLabel": dominant_label,
+                "summarySource": "heuristic_fallback",
+            }
+        )
+
+    return {
+        "status": status,
+        "enabled": True,
+        "modelRequested": requested_model,
+        "modelUsed": "",
+        "sceneVisualSummaries": scene_visual_summaries,
+        "sceneKeyframePacks": list(scene_keyframe_packs.get("sceneKeyframePacks") or []),
+        "fallbackReason": fallback_reason,
+    }
+
+
+def _first_scene_text(text_events: list[dict[str, Any]], start_sec: float, end_sec: float) -> str:
+    for event in text_events or []:
+        event_start = float(event.get("start_time_sec", event.get("time_sec", 0.0)) or 0.0)
+        event_end = float(event.get("end_time_sec", event_start) or event_start)
+        if event_end < start_sec or event_start > end_sec:
+            continue
+        text = " ".join(str(event.get("text", "")).split())
+        if text:
+            return text
+    return ""
+
+
+def _scene_object_hint(object_timeline: list[dict[str, Any]], start_sec: float, end_sec: float) -> str:
+    overlapping = [
+        event for event in object_timeline or []
+        if start_sec <= float(event.get("timestamp_sec", 0.0) or 0.0) <= end_sec
+    ]
+    if not overlapping:
+        return ""
+    person_frames = sum(1 for event in overlapping if event.get("person_present"))
+    product_frames = sum(1 for event in overlapping if event.get("product_present"))
+    if product_frames and person_frames:
+        return "인물과 제품이 함께 반복 노출됩니다."
+    if product_frames:
+        return "제품/핸드헬드 오브젝트가 반복 노출됩니다."
+    if person_frames:
+        return "인물 노출이 중심입니다."
+    return ""
+
+
+def _scene_quality_hint(keyframes: list[dict[str, Any]]) -> str:
+    if not keyframes:
+        return ""
+    avg_quality = sum(float(frame.get("qualityScore", 0.0) or 0.0) for frame in keyframes) / max(len(keyframes), 1)
+    if avg_quality >= 0.75:
+        return "선명한 keyframe 위주로 묶였습니다."
+    if avg_quality >= 0.55:
+        return "중간 이상 품질의 keyframe 위주로 묶였습니다."
+    return "품질이 고르지 않은 keyframe도 일부 포함됩니다."
+
+
+def _compose_scene_summary(
+    *,
+    scene_number: int,
+    cue_text: str,
+    dominant_label: str,
+    object_hint: str,
+    quality_hint: str,
+) -> str:
+    parts: list[str] = []
+    if cue_text:
+        parts.append(f"{scene_number}번 씬은 '{cue_text}' 문구를 전면에 두고")
+    else:
+        parts.append(f"{scene_number}번 씬은")
+    if dominant_label and dominant_label != "미분류":
+        parts.append(f"'{dominant_label}' 시각 문법으로 읽힙니다.")
+    else:
+        parts.append("핵심 화면 요소를 반복해 읽히는 장면입니다.")
+    if object_hint:
+        parts.append(object_hint)
+    if quality_hint:
+        parts.append(quality_hint)
+    return " ".join(parts).strip()
+
+
+def _hook_contribution(scene_number: int, cuts: list[dict[str, Any]], cue_text: str, dominant_label: str) -> str:
+    total = len(cuts or [])
+    if scene_number == 1:
+        if cue_text:
+            return f"첫 장면에서 '{cue_text}'를 바로 보여줘 시청자 이탈을 막는 역할을 합니다."
+        if dominant_label:
+            return f"첫 장면에서 '{dominant_label}' 문법을 먼저 확정해 훅 기여도가 높습니다."
+        return "첫 장면이라 훅 기여도가 높습니다."
+    if total and scene_number == total:
+        return "마지막 장면으로서 앞선 메시지를 정리하고 CTA를 받쳐주는 역할을 합니다."
+    return "중간 전개 장면으로서 이해를 이어 주는 역할을 합니다."

@@ -31,6 +31,7 @@ from src.pipeline.benchmark_analysis_tabs import build_normalized_analysis_tabs
 from src.pipeline.benchmark_media_assets import publish_source_video_asset, publish_thumbnail_asset
 from src.pipeline.thumbnail_analysis import analyze_thumbnail_image, build_unavailable_thumbnail_analysis
 from src.pipeline.downloader import download_video_with_metadata
+from src.pipeline.framebank import build_frame_bank, cleanup_frame_bank, summarize_frame_bank_for_payload
 from src.pipeline.scene_capture import capture_scene_images
 from src.pipeline.sourcing_task import build_local_source_video_path
 from src.utils.artifact_validation import build_generation_validation_context
@@ -88,6 +89,7 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
         from src.pipeline.analysis_audio_ocr_task import run_audio_ocr_analysis
         from src.pipeline.benchmark_breakdown import build_benchmark_breakdown
         from src.pipeline.analysis_vision_task import run_vision_analysis
+        from src.pipeline.local_vlm import build_scene_keyframe_packs, summarize_scenes_with_local_vlm
 
         vision_results, audio_ocr_results = run_analysis_tasks(
             benchmark_submission_id,
@@ -96,24 +98,26 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             run_audio_ocr_analysis,
         )
 
-        clip_result = _maybe_run_clip_classification(benchmark_submission_id, local_video_path)
-        content_classification = classify_content_category(
-            transcript_preview=str(audio_ocr_results.get("transcript_preview", "")),
-            ocr_texts=list(audio_ocr_results.get("detected_texts", []) or []),
-            clip_category=str(clip_result.get("clip_category", "미분류")),
-            clip_confidence=float(clip_result.get("clip_confidence", 0.0) or 0.0),
-        )
-
-        gemini_vision_analysis = _build_gemini_fallback(
-            content_classification=content_classification,
-            platform_type=platform_type,
-            requested_points=requested_points,
-        )
-
         cuts = list(vision_results.get("cuts", []) or [])
         speech_intervals = list(audio_ocr_results.get("speech_intervals", []) or [])
+        frame_bank = _maybe_build_frame_bank(
+            benchmark_submission_id=benchmark_submission_id,
+            local_video_path=source_download.local_video_path,
+            cuts=cuts,
+        )
+        enhanced_objects = _maybe_run_object_detection_from_frame_bank(
+            benchmark_submission_id=benchmark_submission_id,
+            frame_bank=frame_bank,
+        )
+        if enhanced_objects:
+            vision_results.update(enhanced_objects)
+        enhanced_ocr = _maybe_run_ocr_from_frame_bank(
+            benchmark_submission_id=benchmark_submission_id,
+            frame_bank=frame_bank,
+        )
+        if enhanced_ocr:
+            audio_ocr_results.update(enhanced_ocr)
         detected_texts = list(audio_ocr_results.get("detected_texts", []) or [])
-        face_appears_in_video, face_presence = infer_face_presence(vision_results)
         scene_pacing_metrics = build_scene_pacing_metrics(cuts)
         sequence_pattern_metrics = build_sequence_pattern_metrics(cuts)
         hook_signal_metrics = build_hook_signal_metrics(cuts, speech_intervals)
@@ -123,6 +127,7 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             mid_ratio=float(audio_ocr_results.get("text_mid_ratio", 0.0) or 0.0),
             bottom_ratio=float(audio_ocr_results.get("text_bottom_ratio", 0.0) or 0.0),
             total_detected_texts=int(audio_ocr_results.get("unique_detected_text_count", 0) or 0),
+            text_events=list(audio_ocr_results.get("text_events", []) or []),
         )
         voice_style_metrics = build_voice_style_metrics(
             speech_intervals,
@@ -132,10 +137,44 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             voice_type=str(audio_ocr_results.get("voice_type", "unknown")),
         )
         windowed_hook_metrics = build_windowed_hook_metrics(cuts, speech_intervals, detected_texts)
-        scene_captures = _maybe_capture_scene_images(
-            benchmark_submission_id=benchmark_submission_id,
-            local_video_path=source_download.local_video_path,
+        clip_result = _maybe_run_clip_classification(
+            benchmark_submission_id,
+            local_video_path,
+            frame_bank=frame_bank,
+        )
+        content_classification = classify_content_category(
+            transcript_preview=str(audio_ocr_results.get("transcript_preview", "")),
+            ocr_texts=detected_texts,
+            clip_category=str(clip_result.get("clip_category", "미분류")),
+            clip_confidence=float(clip_result.get("clip_confidence", 0.0) or 0.0),
+        )
+
+        gemini_vision_analysis = _build_gemini_fallback(
+            content_classification=content_classification,
+            platform_type=platform_type,
+            requested_points=requested_points,
+        )
+        frame_bank_summary = summarize_frame_bank_for_payload(frame_bank)
+        scene_keyframe_packs = build_scene_keyframe_packs(
+            frame_bank=frame_bank,
             cuts=cuts,
+        )
+        face_appears_in_video, face_presence = infer_face_presence(vision_results)
+        try:
+            scene_captures = _maybe_capture_scene_images(
+                benchmark_submission_id=benchmark_submission_id,
+                local_video_path=source_download.local_video_path,
+                cuts=cuts,
+                frame_bank=frame_bank,
+            )
+        finally:
+            cleanup_frame_bank(frame_bank)
+        local_vlm_payload = summarize_scenes_with_local_vlm(
+            scene_keyframe_packs=scene_keyframe_packs,
+            cuts=cuts,
+            text_events=list(audio_ocr_results.get("text_events", []) or []),
+            object_timeline=list(vision_results.get("object_timeline", []) or []),
+            clip_classification=clip_result,
         )
 
         benchmark_profile = build_benchmark_profile(
@@ -165,9 +204,12 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             cuts=cuts,
             transcript_segments=list(audio_ocr_results.get("transcript_segments", []) or []),
             text_events=list(audio_ocr_results.get("text_events", []) or []),
+            vision_metrics=vision_results,
             gemini_vision_result=gemini_vision_analysis,
             benchmark_profile=benchmark_profile,
             voice_style_metrics=voice_style_metrics,
+            clip_classification=clip_result,
+            local_vlm_payload=local_vlm_payload,
             scene_captures=scene_captures,
         )
         normalized_analysis_tabs = build_normalized_analysis_tabs(
@@ -178,6 +220,7 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             benchmark_breakdown=benchmark_breakdown,
             benchmark_profile=benchmark_profile,
             benchmark_dna=benchmark_dna,
+            clip_classification=clip_result,
             content_classification=content_classification,
             text_rhythm_metrics=text_rhythm_metrics,
             voice_style_metrics=voice_style_metrics,
@@ -210,11 +253,14 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             },
             "gemini_vision_analysis": gemini_vision_analysis,
             "clip_classification": clip_result,
+            "local_vlm_payload": local_vlm_payload,
             "source_metadata": source_metadata_payload,
             "source_asset": source_asset,
             "thumbnail_asset": thumbnail_asset,
             "thumbnail_analysis": thumbnail_analysis,
             "scene_captures": scene_captures,
+            "frame_bank_summary": frame_bank_summary,
+            "scene_keyframe_packs": scene_keyframe_packs,
             "normalized_analysis_tabs": normalized_analysis_tabs,
             "total_cuts": len(cuts),
         }
@@ -236,11 +282,14 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             "thumbnail_asset": thumbnail_asset,
             "thumbnail_analysis": thumbnail_analysis,
             "scene_captures": scene_captures,
+            "frame_bank_summary": frame_bank_summary,
+            "scene_keyframe_packs": scene_keyframe_packs,
             "normalized_analysis_tabs": normalized_analysis_tabs,
             "requested_reference_points": requested_points,
             "content_classification": content_classification,
             "analysis_evidence_summary": analysis_evidence_summary,
             "benchmark_breakdown": benchmark_breakdown,
+            "local_vlm_payload": local_vlm_payload,
             "generation_validation_context": generation_validation_context,
             "skeleton_data": skeleton_data,
         }
@@ -251,6 +300,7 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             benchmark_profile=benchmark_profile,
             benchmark_breakdown=benchmark_breakdown,
             content_classification=content_classification,
+            clip_classification=clip_result,
             analysis_evidence_summary=analysis_evidence_summary,
             transcript_segments=list(audio_ocr_results.get("transcript_segments", []) or []),
             text_events=list(audio_ocr_results.get("text_events", []) or []),
@@ -361,6 +411,7 @@ def _maybe_capture_scene_images(
     benchmark_submission_id: str,
     local_video_path: str,
     cuts: list[dict[str, Any]],
+    frame_bank: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     if not bool(settings.enable_benchmark_scene_capture_publication):
         return []
@@ -369,18 +420,93 @@ def _maybe_capture_scene_images(
         video_path=local_video_path,
         cuts=cuts,
         max_count=int(settings.benchmark_scene_capture_max_count or 0),
+        frame_bank=frame_bank,
     )
 
 
-def _maybe_run_clip_classification(job_id: str, video_path: str) -> dict[str, Any]:
+def _maybe_build_frame_bank(
+    *,
+    benchmark_submission_id: str,
+    local_video_path: str,
+    cuts: list[dict[str, Any]],
+) -> dict[str, Any]:
+    try:
+        return build_frame_bank(
+            job_id=benchmark_submission_id,
+            video_path=local_video_path,
+            cuts=cuts,
+        )
+    except Exception as exc:
+        logger.warning(f"[{benchmark_submission_id}] FrameBank skipped after unexpected failure: {exc}")
+        return {}
+
+
+def _maybe_run_clip_classification(
+    job_id: str,
+    video_path: str,
+    *,
+    frame_bank: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     try:
         from src.pipeline.analysis_lane_pool import get_analysis_lane_pool
 
         pool = get_analysis_lane_pool()
+        if (
+            bool(settings.framebank_enabled)
+            and isinstance(frame_bank, dict)
+            and bool(frame_bank.get("enabled"))
+            and frame_bank.get("status") == "ready"
+        ):
+            return dict(
+                pool.run_clip_classification_from_frame_bank(
+                    job_id,
+                    frame_bank,
+                    settings.gemini_vision_max_frames,
+                )
+                or {}
+            )
         return dict(pool.run_clip_classification(job_id, video_path, settings.gemini_vision_max_frames) or {})
     except Exception as exc:
         logger.warning(
             f"[{job_id}] CLIP classification failed; continuing without clip hints: {exc}"
+        )
+        return {}
+
+
+def _maybe_run_object_detection_from_frame_bank(
+    *,
+    benchmark_submission_id: str,
+    frame_bank: dict[str, Any],
+) -> dict[str, Any]:
+    if not bool(frame_bank.get("enabled")) or frame_bank.get("status") != "ready":
+        return {}
+    try:
+        from src.pipeline.analysis_lane_pool import get_analysis_lane_pool
+
+        pool = get_analysis_lane_pool()
+        return dict(pool.run_object_detection_from_frame_bank(benchmark_submission_id, frame_bank) or {})
+    except Exception as exc:
+        logger.warning(
+            f"[{benchmark_submission_id}] FrameBank object detection failed; keeping original vision metrics: {exc}"
+        )
+        return {}
+
+
+def _maybe_run_ocr_from_frame_bank(
+    *,
+    benchmark_submission_id: str,
+    frame_bank: dict[str, Any],
+) -> dict[str, Any]:
+    if not bool(frame_bank.get("enabled")) or frame_bank.get("status") != "ready":
+        return {}
+    try:
+        from src.pipeline.analysis_lane_pool import get_analysis_lane_pool
+
+        pool = get_analysis_lane_pool()
+        return dict(pool.run_ocr_from_frame_bank(benchmark_submission_id, frame_bank) or {})
+    except Exception as exc:
+        logger.warning(
+            f"[{benchmark_submission_id}] FrameBank OCR failed; keeping original OCR metrics: {exc}"
         )
         return {}
 

@@ -116,8 +116,12 @@ def build_text_rhythm_metrics(
     mid_ratio: float = 0.0,
     bottom_ratio: float = 0.0,
     total_detected_texts: int = 0,
+    text_events: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    normalized_texts = [text.strip() for text in detected_texts if text and text.strip()]
+    text_events = list(text_events or [])
+    event_texts = [str(event.get("text", "")).strip() for event in text_events if str(event.get("text", "")).strip()]
+    normalized_texts = [text.strip() for text in [*detected_texts, *event_texts] if text and text.strip()]
+    event_metrics = _build_text_event_density_metrics(text_events)
     if not normalized_texts:
         return {
             "avg_text_length": 0.0,
@@ -125,17 +129,23 @@ def build_text_rhythm_metrics(
             "text_density_level": "low",
             "dominant_text_zone": "unknown",
             "unique_text_ratio": 0.0,
+            **event_metrics,
         }
 
-    lengths = [len(text.replace(" ", "")) for text in normalized_texts]
+    unique_normalized_texts = list(dict.fromkeys(normalized_texts))
+    lengths = [len(text.replace(" ", "")) for text in unique_normalized_texts]
     avg_length = sum(lengths) / len(lengths)
     max_length = max(lengths)
-    total_hits = max(total_detected_texts, len(normalized_texts))
-    unique_ratio = min(1.0, len(normalized_texts) / max(total_hits, 1))
+    total_hits = max(total_detected_texts, len(unique_normalized_texts), len(text_events))
+    unique_ratio = min(1.0, len(unique_normalized_texts) / max(total_hits, 1))
 
-    if avg_length >= 18 or total_hits >= 12:
+    event_density = float(event_metrics.get("text_event_density_per_10_sec", 0.0) or 0.0)
+    pressure_score = float(event_metrics.get("subtitle_screen_pressure_score", 0.0) or 0.0)
+    large_ratio = float(event_metrics.get("large_text_event_ratio", 0.0) or 0.0)
+
+    if avg_length >= 18 or total_hits >= 12 or event_density >= 4.0 or pressure_score >= 0.14:
         density_level = "high"
-    elif avg_length >= 8 or total_hits >= 6:
+    elif avg_length >= 8 or total_hits >= 6 or event_density >= 1.8 or pressure_score >= 0.05 or large_ratio >= 0.35:
         density_level = "medium"
     else:
         density_level = "low"
@@ -153,6 +163,51 @@ def build_text_rhythm_metrics(
         "text_density_level": density_level,
         "dominant_text_zone": dominant_zone,
         "unique_text_ratio": round(unique_ratio, 3),
+        **event_metrics,
+    }
+
+
+def _build_text_event_density_metrics(text_events: list[dict[str, Any]]) -> dict[str, Any]:
+    if not text_events:
+        return {
+            "text_event_count": 0,
+            "text_event_density_per_10_sec": 0.0,
+            "subtitle_screen_pressure_score": 0.0,
+            "max_text_area_ratio": 0.0,
+            "avg_text_area_ratio": 0.0,
+            "large_text_event_ratio": 0.0,
+            "number_emphasis_ratio": 0.0,
+        }
+
+    event_count = len(text_events)
+    end_sec = max(
+        float(event.get("end_time_sec", event.get("time_sec", 0.0)) or 0.0)
+        for event in text_events
+    )
+    duration_sec = max(end_sec, 1.0)
+    areas = [float(event.get("area_ratio_max", 0.0) or 0.0) for event in text_events]
+    avg_areas = [float(event.get("area_ratio_avg", event.get("area_ratio_max", 0.0)) or 0.0) for event in text_events]
+    pressure = 0.0
+    for event in text_events:
+        event_duration = float(event.get("duration_sec", 0.0) or 0.0)
+        event_duration = max(event_duration, 0.25)
+        event_area = float(event.get("area_ratio_avg", event.get("area_ratio_max", 0.0)) or 0.0)
+        pressure += event_area * event_duration
+
+    return {
+        "text_event_count": event_count,
+        "text_event_density_per_10_sec": round((event_count / duration_sec) * 10.0, 3),
+        "subtitle_screen_pressure_score": round(min(1.0, pressure / duration_sec), 5),
+        "max_text_area_ratio": round(max(areas, default=0.0), 5),
+        "avg_text_area_ratio": round(sum(avg_areas) / max(len(avg_areas), 1), 5),
+        "large_text_event_ratio": round(
+            sum(1 for event in text_events if event.get("large_text")) / event_count,
+            3,
+        ),
+        "number_emphasis_ratio": round(
+            sum(1 for event in text_events if event.get("has_number")) / event_count,
+            3,
+        ),
     }
 
 
@@ -475,20 +530,151 @@ def summarize_analysis_evidence(skeleton_data: dict[str, Any]) -> dict[str, Any]
     voice_style_metrics = skeleton_data.get("voice_style_metrics", {})
     hook_signal_metrics = skeleton_data.get("hook_signal_metrics", {})
     content_classification = skeleton_data.get("content_classification", {})
+    audio_metrics = skeleton_data.get("audio_metrics", {})
+    clip_classification = skeleton_data.get("clip_classification", {})
+    benchmark_breakdown = skeleton_data.get("benchmark_breakdown", {})
+    text_events = list(audio_metrics.get("text_events", []) or [])
+    clip_summary = dict(clip_classification.get("clip_evidence_summary") or {})
+    clip_summary_line = " ".join(str(clip_summary.get("summary_line", "")).split()).strip()
+    clip_category = str(clip_classification.get("clip_category", "미분류") or "미분류")
+    clip_confidence = round(float(clip_classification.get("clip_confidence", 0.0) or 0.0), 4)
+    object_summary_line = _analysis_object_summary_line(benchmark_breakdown)
+
+    hook_text_count = sum(1 for event in text_events if str(event.get("emphasis", "")).strip().lower() == "hook")
+    body_text_count = sum(1 for event in text_events if str(event.get("emphasis", "")).strip().lower() == "body")
+    cta_text_count = sum(1 for event in text_events if str(event.get("emphasis", "")).strip().lower() == "cta")
+    large_text_count = sum(1 for event in text_events if event.get("large_text"))
+    number_text_count = sum(1 for event in text_events if event.get("has_number"))
+    max_text_area_ratio = max((float(event.get("area_ratio_max", 0.0) or 0.0) for event in text_events), default=0.0)
+    number_tokens = _collect_number_tokens(text_events)
+    hook_text = _first_event_text(text_events, "hook")
+    cta_text = _last_event_text(text_events, "cta")
 
     summary_lines = [
         f"콘텐츠 카테고리: {content_classification.get('content_category', '미분류')}",
         f"벤치마크 클러스터: {benchmark_profile.get('benchmark_cluster', 'unknown')}",
         f"초반 훅 컷 수: {hook_signal_metrics.get('hook_cut_count', 0)}",
-        f"텍스트 밀도: {text_rhythm_metrics.get('text_density_level', 'unknown')}",
+        (
+            f"텍스트 밀도: {text_rhythm_metrics.get('text_density_level', 'unknown')} "
+            f"(10초당 이벤트 {text_rhythm_metrics.get('text_event_density_per_10_sec', 0.0)}, "
+            f"화면 압박도 {text_rhythm_metrics.get('subtitle_screen_pressure_score', 0.0)})"
+        ),
         f"보이스 리듬: {voice_style_metrics.get('speech_rhythm_type', 'unknown')}",
     ]
+    if audio_metrics.get("ocr_engine"):
+        summary_lines.append(
+            f"OCR 엔진: {audio_metrics.get('ocr_engine')} (요청: {audio_metrics.get('ocr_engine_requested', audio_metrics.get('ocr_engine'))})"
+        )
+    if clip_category and clip_category != "미분류":
+        summary_lines.append(f"시각 프레임 분류: {clip_category} ({clip_confidence})")
+    if hook_text_count:
+        summary_lines.append(f"초반 훅 자막 이벤트: {hook_text_count}개")
+    if cta_text_count:
+        summary_lines.append(f"마지막 CTA 자막 이벤트: {cta_text_count}개")
+    if large_text_count:
+        summary_lines.append(f"대형 자막 이벤트: {large_text_count}개, 최대 화면 점유율: {round(max_text_area_ratio, 5)}")
+    if number_text_count:
+        summary_lines.append(f"숫자 강조 자막 이벤트: {number_text_count}개 ({', '.join(number_tokens[:5])})")
+    if clip_summary_line:
+        summary_lines.append(clip_summary_line)
+    if object_summary_line:
+        summary_lines.append(object_summary_line)
+
+    key_points = [
+        f"초반 {hook_signal_metrics.get('hook_cut_count', 0)}컷 안에 주제를 고정합니다.",
+        (
+            f"자막 밀도는 {text_rhythm_metrics.get('text_density_level', 'unknown')} 수준이며 "
+            f"10초당 이벤트는 {text_rhythm_metrics.get('text_event_density_per_10_sec', 0.0)}개입니다."
+        ),
+        f"보이스 리듬은 {voice_style_metrics.get('speech_rhythm_type', 'unknown')} 유형입니다.",
+    ]
+    if hook_text:
+        key_points.append(f"대표 훅 자막은 '{hook_text}'입니다.")
+    if body_text_count:
+        key_points.append(f"중반 설명/근거 자막 이벤트가 {body_text_count}개 이어집니다.")
+    if cta_text:
+        key_points.append(f"마지막 CTA 자막은 '{cta_text}'입니다.")
+    if large_text_count:
+        key_points.append(f"가장 큰 자막은 화면의 약 {round(max_text_area_ratio * 100, 1)}%를 차지합니다.")
+    if number_text_count:
+        key_points.append(f"숫자 강조 토큰은 {', '.join(number_tokens[:5])}입니다.")
+    if clip_summary_line:
+        key_points.append(clip_summary_line)
+    if object_summary_line:
+        key_points.append(object_summary_line)
 
     return {
         "headline": benchmark_profile.get("profile_summary", "분석 근거 요약 없음"),
         "summary_lines": summary_lines,
         "focus_points": benchmark_profile.get("recommended_focus_points", []),
+        "key_points": key_points[:6],
+        "visual_summary": clip_summary_line,
+        "object_summary": object_summary_line,
+        "text_area_summary": {
+            "max_text_area_ratio": round(max_text_area_ratio, 5),
+            "large_text_event_count": large_text_count,
+            "number_emphasis_count": number_text_count,
+            "number_tokens": number_tokens[:12],
+        },
+        "hook_summary": (
+            f"초반 훅 컷 {hook_signal_metrics.get('hook_cut_count', 0)}개와 "
+            f"자막 이벤트 {hook_text_count}개로 첫 메시지를 고정합니다."
+        ),
+        "proof_summary": (
+            f"중반 설명/근거 자막 이벤트 {body_text_count}개와 "
+            f"{voice_style_metrics.get('speech_rhythm_type', 'unknown')} 보이스 리듬으로 이해를 밀어줍니다."
+        ),
+        "cta_summary": (
+            f"마지막 CTA 자막 이벤트 {cta_text_count}개"
+            + (f", 대표 문구는 '{cta_text}'입니다." if cta_text else "가 감지됐습니다.")
+        ),
     }
+
+
+def _analysis_object_summary_line(benchmark_breakdown: dict[str, Any]) -> str:
+    scene_evidence = list((benchmark_breakdown or {}).get("scene_evidence") or [])
+    scenes = list((benchmark_breakdown or {}).get("scenes") or [])
+    candidates = scene_evidence or scenes
+    usable_summaries = []
+    for index, scene in enumerate(candidates):
+        summary = " ".join(str((scene or {}).get("object_summary") or "").split()).strip()
+        if not summary or "아직 충분하지" in summary or "신호는 약합니다" in summary:
+            continue
+        scene_number = int((scene or {}).get("scene_number", index + 1) or index + 1)
+        usable_summaries.append(f"{scene_number}번 씬: {summary}")
+    if not usable_summaries:
+        return ""
+    return "오브젝트 타임라인 근거: " + " / ".join(usable_summaries[:3])
+
+
+def _collect_number_tokens(text_events: list[dict[str, Any]]) -> list[str]:
+    tokens: list[str] = []
+    for event in text_events or []:
+        for token in list(event.get("number_tokens") or []):
+            text = str(token).strip()
+            if text and text not in tokens:
+                tokens.append(text)
+    return tokens
+
+
+def _first_event_text(text_events: list[dict[str, Any]], emphasis: str) -> str:
+    for event in text_events or []:
+        if str(event.get("emphasis", "")).strip().lower() != emphasis:
+            continue
+        text = str(event.get("text", "")).strip()
+        if text:
+            return text
+    return ""
+
+
+def _last_event_text(text_events: list[dict[str, Any]], emphasis: str) -> str:
+    for event in reversed(text_events or []):
+        if str(event.get("emphasis", "")).strip().lower() != emphasis:
+            continue
+        text = str(event.get("text", "")).strip()
+        if text:
+            return text
+    return ""
 
 
 def _infer_persuasion_structure(gemini_vision_analysis: dict[str, Any]) -> list[str]:

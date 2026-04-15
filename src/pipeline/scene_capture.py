@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 from typing import Any
 
 from src.pipeline.storage import upload_to_supabase
@@ -15,6 +16,7 @@ def capture_scene_images(
     video_path: str,
     cuts: list[dict[str, Any]],
     max_count: int,
+    frame_bank: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     if not cuts:
         return []
@@ -30,7 +32,17 @@ def capture_scene_images(
         storage_key = build_scene_capture_storage_key(job_id, scene_number)
 
         try:
-            _extract_frame(video_path, capture_time_sec, local_path)
+            capture_source = "video_capture"
+            frame_bank_frame = _select_frame_bank_frame(
+                capture_time_sec=capture_time_sec,
+                scene_number=scene_number,
+                frame_bank=frame_bank or {},
+            )
+            if frame_bank_frame:
+                shutil.copy2(frame_bank_frame["local_path"], local_path)
+                capture_source = "framebank"
+            else:
+                _extract_frame(video_path, capture_time_sec, local_path)
             public_url = upload_to_supabase(local_path, storage_key)
             captures.append(
                 {
@@ -39,6 +51,8 @@ def capture_scene_images(
                     "capture_time_sec": round(capture_time_sec, 3),
                     "storage_key": storage_key,
                     "public_url": public_url,
+                    "capture_source": capture_source,
+                    "frame_id": str(frame_bank_frame.get("frame_id", "")) if frame_bank_frame else "",
                 }
             )
         except Exception as exc:
@@ -50,6 +64,8 @@ def capture_scene_images(
                     "capture_time_sec": round(capture_time_sec, 3),
                     "storage_key": storage_key,
                     "public_url": "",
+                    "capture_source": "failed",
+                    "frame_id": "",
                     "error": str(exc),
                 }
             )
@@ -61,6 +77,35 @@ def capture_scene_images(
                 pass
 
     return captures
+
+
+def _select_frame_bank_frame(
+    *,
+    capture_time_sec: float,
+    scene_number: int,
+    frame_bank: dict[str, Any],
+) -> dict[str, Any] | None:
+    frames = list(frame_bank.get("frames") or [])
+    if not frames:
+        return None
+
+    same_scene_frames = [
+        frame
+        for frame in frames
+        if int(frame.get("scene_number", 0) or 0) == scene_number and os.path.exists(str(frame.get("local_path") or ""))
+    ]
+    candidates = same_scene_frames or [
+        frame for frame in frames if os.path.exists(str(frame.get("local_path") or ""))
+    ]
+    if not candidates:
+        return None
+
+    def sort_key(frame: dict[str, Any]) -> tuple[float, float]:
+        timestamp_sec = float(frame.get("timestamp_sec", 0.0) or 0.0)
+        is_exact_reason = "cut_boundary" in list(frame.get("sampling_reasons") or [])
+        return (abs(timestamp_sec - capture_time_sec), 0.0 if is_exact_reason else 1.0)
+
+    return min(candidates, key=sort_key)
 
 
 def _capture_time_for_cut(cut: dict[str, Any]) -> float:

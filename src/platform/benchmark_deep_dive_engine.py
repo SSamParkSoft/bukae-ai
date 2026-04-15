@@ -21,6 +21,7 @@ async def build_grounded_deep_dive_analysis(
     benchmark_profile: dict[str, Any],
     benchmark_breakdown: dict[str, Any],
     content_classification: dict[str, Any],
+    clip_classification: dict[str, Any],
     analysis_evidence_summary: dict[str, Any],
     transcript_segments: list[dict[str, Any]],
     text_events: list[dict[str, Any]],
@@ -55,15 +56,19 @@ async def build_grounded_deep_dive_analysis(
         cached["cache_status"] = "HIT"
         return cached
 
+    object_evidence_summary = _summarize_object_evidence(benchmark_breakdown)
     prompt = prompt_data.get("prompt_template", "").format(
         source_url=source_url,
         platform_type=platform_type,
         benchmark_profile_dump=_dump(benchmark_profile),
         benchmark_breakdown_dump=_dump(benchmark_breakdown),
         content_classification_dump=_dump(content_classification),
+        clip_evidence_summary_dump=_dump(_summarize_clip_evidence(clip_classification)),
+        object_evidence_summary_dump=_dump(object_evidence_summary),
         analysis_evidence_dump=_dump(analysis_evidence_summary),
         transcript_dump=_dump((transcript_segments or [])[:12]),
         text_events_dump=_dump((text_events or [])[:20]),
+        ocr_timeline_summary_dump=_dump(_summarize_ocr_timeline(text_events)),
         grounding_query_hints_dump=_dump(query_hints),
     )
 
@@ -92,6 +97,8 @@ async def build_grounded_deep_dive_analysis(
             prompt_version=prompt_version,
             source_url=source_url,
             benchmark_breakdown=benchmark_breakdown,
+            text_events=text_events,
+            clip_classification=clip_classification,
         )
         payload["status"] = "COMPLETED"
         payload["prompt_version"] = prompt_version
@@ -118,11 +125,193 @@ async def build_grounded_deep_dive_analysis(
             error=error,
             source_url=source_url,
             benchmark_breakdown=benchmark_breakdown,
+            text_events=text_events,
+            clip_classification=clip_classification,
         )
 
 
 def _dump(value: Any) -> str:
     return json.dumps(make_json_safe(value), ensure_ascii=False, indent=2)
+
+
+def _summarize_ocr_timeline(text_events: list[dict[str, Any]]) -> dict[str, Any]:
+    hook_events = [event for event in text_events or [] if str(event.get("emphasis", "")).strip().lower() == "hook"]
+    body_events = [event for event in text_events or [] if str(event.get("emphasis", "")).strip().lower() == "body"]
+    cta_events = [event for event in text_events or [] if str(event.get("emphasis", "")).strip().lower() == "cta"]
+    all_events = list(text_events or [])
+    max_area = max((float(event.get("area_ratio_max", 0.0) or 0.0) for event in all_events), default=0.0)
+    large_events = [event for event in all_events if event.get("large_text")]
+    number_events = [event for event in all_events if event.get("has_number")]
+    return {
+        "hook_event_count": len(hook_events),
+        "body_event_count": len(body_events),
+        "cta_event_count": len(cta_events),
+        "large_text_event_count": len(large_events),
+        "number_emphasis_count": len(number_events),
+        "max_text_area_ratio": round(max_area, 5),
+        "number_tokens": _collect_number_tokens(all_events)[:12],
+        "hook_lead_text": _event_text(hook_events[0] if hook_events else {}),
+        "cta_lead_text": _event_text(cta_events[-1] if cta_events else {}),
+        "hook_duration_total_sec": round(sum(float(event.get("duration_sec", 0.0) or 0.0) for event in hook_events), 3),
+        "cta_duration_total_sec": round(sum(float(event.get("duration_sec", 0.0) or 0.0) for event in cta_events), 3),
+        "representative_events": [
+            {
+                "text": _event_text(event),
+                "emphasis": str(event.get("emphasis", "")).strip(),
+                "start_time_sec": round(float(event.get("start_time_sec", event.get("time_sec", 0.0)) or 0.0), 3),
+                "end_time_sec": round(float(event.get("end_time_sec", event.get("time_sec", 0.0)) or 0.0), 3),
+                "duration_sec": round(float(event.get("duration_sec", 0.0) or 0.0), 3),
+                "occurrence_count": int(event.get("occurrence_count", 1) or 1),
+                "area_ratio_max": round(float(event.get("area_ratio_max", 0.0) or 0.0), 5),
+                "large_text": bool(event.get("large_text")),
+                "has_number": bool(event.get("has_number")),
+                "number_tokens": list(event.get("number_tokens") or [])[:8],
+            }
+            for event in (hook_events[:2] + body_events[:2] + cta_events[-2:])[:6]
+            if _event_text(event)
+        ],
+    }
+
+
+def _summarize_clip_evidence(clip_classification: dict[str, Any]) -> dict[str, Any]:
+    clip_summary = dict((clip_classification or {}).get("clip_evidence_summary") or {})
+    clip_frame_evidence = list((clip_classification or {}).get("clip_frame_evidence") or [])
+    representative_frames = list(clip_summary.get("representative_frames") or [])
+    if not representative_frames:
+        representative_frames = [
+            {
+                "timestamp_sec": round(float(frame.get("timestamp_sec", 0.0) or 0.0), 3),
+                "top_label": str(frame.get("top_label") or "").strip(),
+                "top_confidence": round(float(frame.get("top_confidence", 0.0) or 0.0), 4),
+                "sampling_reasons": list(frame.get("sampling_reasons") or []),
+            }
+            for frame in clip_frame_evidence[:4]
+            if str(frame.get("top_label") or "").strip()
+        ]
+    return {
+        "clip_category": str((clip_classification or {}).get("clip_category", "미분류") or "미분류"),
+        "clip_confidence": round(float((clip_classification or {}).get("clip_confidence", 0.0) or 0.0), 4),
+        "clip_model_name": str((clip_classification or {}).get("clip_model_name", "") or ""),
+        "clip_model_family": str((clip_classification or {}).get("clip_model_family", "") or ""),
+        "clip_frame_source": str((clip_classification or {}).get("clip_frame_source", "") or ""),
+        "clip_frame_count": int((clip_classification or {}).get("clip_frame_count", 0) or 0),
+        "dominant_label": str(clip_summary.get("dominant_label", "") or ""),
+        "dominant_frame_count": int(clip_summary.get("dominant_frame_count", 0) or 0),
+        "dominant_frame_ratio": round(float(clip_summary.get("dominant_frame_ratio", 0.0) or 0.0), 3),
+        "hook_frame_count": int(clip_summary.get("hook_frame_count", 0) or 0),
+        "cta_frame_count": int(clip_summary.get("cta_frame_count", 0) or 0),
+        "secondary_labels": [str(item).strip() for item in list(clip_summary.get("secondary_labels") or []) if str(item).strip()],
+        "scene_label_summaries": [
+            {
+                "scene_number": int(item.get("scene_number", 0) or 0),
+                "stage_bucket": str(item.get("stage_bucket", "") or ""),
+                "scene_label": str(item.get("scene_label", "") or ""),
+                "dominant_label": str(item.get("dominant_label", "") or ""),
+                "frame_count": int(item.get("frame_count", 0) or 0),
+                "dominant_frame_ratio": round(float(item.get("dominant_frame_ratio", 0.0) or 0.0), 3),
+                "summary_line": " ".join(str(item.get("summary_line", "")).split()).strip(),
+            }
+            for item in list(clip_summary.get("scene_label_summaries") or [])[:8]
+        ],
+        "visual_motif_clusters": [
+            {
+                "label": str(item.get("label", "") or ""),
+                "frame_count": int(item.get("frame_count", 0) or 0),
+                "frame_ratio": round(float(item.get("frame_ratio", 0.0) or 0.0), 3),
+                "scene_numbers": [int(value) for value in list(item.get("scene_numbers") or []) if str(value).strip()],
+                "summary_line": " ".join(str(item.get("summary_line", "")).split()).strip(),
+            }
+            for item in list(clip_summary.get("visual_motif_clusters") or [])[:6]
+        ],
+        "representative_frames": representative_frames[:4],
+        "summary_line": " ".join(str(clip_summary.get("summary_line", "")).split()).strip(),
+    }
+
+
+def _summarize_object_evidence(benchmark_breakdown: dict[str, Any]) -> dict[str, Any]:
+    scenes = list((benchmark_breakdown or {}).get("scenes") or [])
+    scene_evidence = list((benchmark_breakdown or {}).get("scene_evidence") or [])
+    max_len = max(len(scenes), len(scene_evidence))
+    summaries: list[dict[str, Any]] = []
+    total_person_frames = 0
+    total_product_frames = 0
+    max_person_ratio = 0.0
+    max_product_ratio = 0.0
+
+    for index in range(max_len):
+        scene = dict(scenes[index] if index < len(scenes) else {})
+        evidence = dict(scene_evidence[index] if index < len(scene_evidence) else {})
+        object_events = list(evidence.get("object_events") or scene.get("object_events") or [])
+        summary = str(scene.get("object_summary") or evidence.get("object_summary") or "").strip()
+        person_frames = sum(1 for event in object_events if event.get("person_present"))
+        product_frames = sum(1 for event in object_events if event.get("product_present"))
+
+        if object_events:
+            max_person_ratio = max(
+                max_person_ratio,
+                max(float(event.get("person_ratio", 0.0) or 0.0) for event in object_events),
+            )
+            max_product_ratio = max(
+                max_product_ratio,
+                max(float(event.get("product_ratio", 0.0) or 0.0) for event in object_events),
+            )
+
+        total_person_frames += person_frames
+        total_product_frames += product_frames
+        if not _is_object_summary_usable(summary) and not person_frames and not product_frames:
+            continue
+
+        summaries.append(
+            {
+                "scene_number": int(scene.get("scene_number") or evidence.get("scene_number") or index + 1),
+                "scene_role": str(scene.get("scene_role") or ""),
+                "time_range": str(scene.get("time_range") or ""),
+                "object_summary": summary or _object_counts_line(person_frames, product_frames),
+                "person_frame_count": person_frames,
+                "product_frame_count": product_frames,
+                "max_person_ratio": round(
+                    max((float(event.get("person_ratio", 0.0) or 0.0) for event in object_events), default=0.0),
+                    4,
+                ),
+                "max_product_ratio": round(
+                    max((float(event.get("product_ratio", 0.0) or 0.0) for event in object_events), default=0.0),
+                    4,
+                ),
+            }
+        )
+
+    summary_line = ""
+    if summaries:
+        lead = summaries[0]
+        summary_line = (
+            f"오브젝트 타임라인 기준 {len(summaries)}개 씬에서 인물/제품 신호가 확인됩니다. "
+            f"대표 씬은 {lead['scene_number']}번이며, {lead['object_summary']}"
+        )
+
+    return {
+        "scene_count": max_len,
+        "scenes_with_object_signal": len(summaries),
+        "person_frame_count": total_person_frames,
+        "product_frame_count": total_product_frames,
+        "max_person_ratio": round(max_person_ratio, 4),
+        "max_product_ratio": round(max_product_ratio, 4),
+        "scene_object_summaries": summaries[:6],
+        "summary_line": summary_line,
+    }
+
+
+def _event_text(event: dict[str, Any]) -> str:
+    return str(event.get("text", "")).strip()
+
+
+def _collect_number_tokens(text_events: list[dict[str, Any]]) -> list[str]:
+    tokens: list[str] = []
+    for event in text_events or []:
+        for token in list(event.get("number_tokens") or []):
+            text = str(token).strip()
+            if text and text not in tokens:
+                tokens.append(text)
+    return tokens
 
 
 def _disabled_payload(reason: str) -> dict[str, Any]:
@@ -148,8 +337,15 @@ def _failed_payload(
     error: Exception,
     source_url: str,
     benchmark_breakdown: dict[str, Any],
+    text_events: list[dict[str, Any]],
+    clip_classification: dict[str, Any],
 ) -> dict[str, Any]:
-    fallback = _fallback_from_intrinsic(benchmark_breakdown=benchmark_breakdown, source_url=source_url)
+    fallback = _fallback_from_intrinsic(
+        benchmark_breakdown=benchmark_breakdown,
+        source_url=source_url,
+        text_events=text_events,
+        clip_classification=clip_classification,
+    )
     return {
         "schema_version": "2026.04.deep-dive.v2",
         "status": "FAILED",
@@ -206,10 +402,17 @@ def _normalize_deep_dive_payload(
     prompt_version: str,
     source_url: str,
     benchmark_breakdown: dict[str, Any],
+    text_events: list[dict[str, Any]],
+    clip_classification: dict[str, Any],
 ) -> dict[str, Any]:
     normalized = dict(payload or {})
     normalized.setdefault("schema_version", "2026.04.deep-dive.v2")
-    fallback = _fallback_from_intrinsic(benchmark_breakdown=benchmark_breakdown, source_url=source_url)
+    fallback = _fallback_from_intrinsic(
+        benchmark_breakdown=benchmark_breakdown,
+        source_url=source_url,
+        text_events=text_events,
+        clip_classification=clip_classification,
+    )
     normalized["intrinsic_analysis"] = {
         **_empty_intrinsic(),
         **dict(normalized.get("intrinsic_analysis") or {}),
@@ -221,6 +424,9 @@ def _normalize_deep_dive_payload(
         intrinsic["viral_point_breakdown"] = fallback["intrinsic_analysis"]["viral_point_breakdown"]
     if not str(intrinsic.get("audience_and_viral_breakdown") or "").strip():
         intrinsic["audience_and_viral_breakdown"] = fallback["intrinsic_analysis"]["audience_and_viral_breakdown"]
+    _enrich_intrinsic_with_ocr_timeline(intrinsic, text_events)
+    _enrich_intrinsic_with_clip_evidence(intrinsic, clip_classification)
+    _enrich_intrinsic_with_object_evidence(intrinsic, benchmark_breakdown)
     normalized["trend_overlay"] = {
         **_empty_trend_overlay(),
         **dict(normalized.get("trend_overlay") or {}),
@@ -243,6 +449,9 @@ def _normalize_deep_dive_payload(
         final_deep_dive["benchmark_deep_dive_long"] = fallback["final_deep_dive"]["benchmark_deep_dive_long"]
     if not list(final_deep_dive.get("applied_takeaways") or []):
         final_deep_dive["applied_takeaways"] = fallback["final_deep_dive"]["applied_takeaways"]
+    _enrich_final_deep_dive_with_ocr_timeline(final_deep_dive, text_events)
+    _enrich_final_deep_dive_with_clip_evidence(final_deep_dive, clip_classification)
+    _enrich_final_deep_dive_with_object_evidence(final_deep_dive, benchmark_breakdown)
     normalized["final_deep_dive"] = final_deep_dive
     normalized["prompt_version"] = prompt_version
     return normalized
@@ -306,7 +515,13 @@ def _normalize_grounding_claims(value: Any, sources: list[dict[str, Any]]) -> li
     return normalized[:8]
 
 
-def _fallback_from_intrinsic(*, benchmark_breakdown: dict[str, Any], source_url: str) -> dict[str, Any]:
+def _fallback_from_intrinsic(
+    *,
+    benchmark_breakdown: dict[str, Any],
+    source_url: str,
+    text_events: list[dict[str, Any]],
+    clip_classification: dict[str, Any],
+) -> dict[str, Any]:
     overview = dict(benchmark_breakdown.get("overview") or {})
     scenes = list(benchmark_breakdown.get("scenes") or [])
     scene_narratives = []
@@ -343,6 +558,9 @@ def _fallback_from_intrinsic(*, benchmark_breakdown: dict[str, Any], source_url:
             intrinsic["viral_point_breakdown"],
         ] if item
     ).strip()
+    _enrich_intrinsic_with_ocr_timeline(intrinsic, text_events)
+    _enrich_intrinsic_with_clip_evidence(intrinsic, clip_classification)
+    _enrich_intrinsic_with_object_evidence(intrinsic, benchmark_breakdown)
     final_deep_dive = {
         "analysis_summary_long": intrinsic["analysis_summary_long"],
         "benchmark_deep_dive_long": " ".join(
@@ -355,6 +573,9 @@ def _fallback_from_intrinsic(*, benchmark_breakdown: dict[str, Any], source_url:
         ).strip(),
         "applied_takeaways": takeaways[:5],
     }
+    _enrich_final_deep_dive_with_ocr_timeline(final_deep_dive, text_events)
+    _enrich_final_deep_dive_with_clip_evidence(final_deep_dive, clip_classification)
+    _enrich_final_deep_dive_with_object_evidence(final_deep_dive, benchmark_breakdown)
     return {
         "intrinsic_analysis": intrinsic,
         "final_deep_dive": final_deep_dive,
@@ -387,6 +608,264 @@ def _build_fallback_viral_breakdown(overview: dict[str, Any], scenes: list[dict[
         if cta_line:
             parts.append(f"마무리에서는 '{cta_line}' 같은 문장으로 행동 유도를 붙입니다.")
     return " ".join(parts).strip()
+
+
+def _enrich_intrinsic_with_ocr_timeline(intrinsic: dict[str, Any], text_events: list[dict[str, Any]]) -> None:
+    ocr_summary = _summarize_ocr_timeline(text_events)
+    hook_hint = _build_hook_ocr_hint(ocr_summary)
+    cta_hint = _build_cta_ocr_hint(ocr_summary)
+    editing_hint = _build_editing_ocr_hint(ocr_summary)
+
+    if hook_hint:
+        intrinsic["hook_breakdown"] = _append_if_missing(str(intrinsic.get("hook_breakdown") or ""), hook_hint)
+    if editing_hint:
+        intrinsic["editing_breakdown"] = _append_if_missing(str(intrinsic.get("editing_breakdown") or ""), editing_hint)
+    if cta_hint:
+        intrinsic["viral_point_breakdown"] = _append_if_missing(str(intrinsic.get("viral_point_breakdown") or ""), cta_hint)
+        intrinsic["audience_and_viral_breakdown"] = _append_if_missing(
+            str(intrinsic.get("audience_and_viral_breakdown") or ""),
+            cta_hint,
+        )
+
+
+def _enrich_intrinsic_with_clip_evidence(intrinsic: dict[str, Any], clip_classification: dict[str, Any]) -> None:
+    clip_summary = _summarize_clip_evidence(clip_classification)
+    visual_hint = _build_clip_visual_hint(clip_summary)
+    if not visual_hint:
+        return
+    intrinsic["editing_breakdown"] = _append_if_missing(str(intrinsic.get("editing_breakdown") or ""), visual_hint)
+    intrinsic["viral_point_breakdown"] = _append_if_missing(str(intrinsic.get("viral_point_breakdown") or ""), visual_hint)
+    intrinsic["audience_and_viral_breakdown"] = _append_if_missing(
+        str(intrinsic.get("audience_and_viral_breakdown") or ""),
+        visual_hint,
+    )
+
+
+def _enrich_intrinsic_with_object_evidence(intrinsic: dict[str, Any], benchmark_breakdown: dict[str, Any]) -> None:
+    object_hint = _build_object_visual_hint(_summarize_object_evidence(benchmark_breakdown))
+    if not object_hint:
+        return
+    intrinsic["editing_breakdown"] = _append_if_missing(str(intrinsic.get("editing_breakdown") or ""), object_hint)
+    intrinsic["viral_point_breakdown"] = _append_if_missing(str(intrinsic.get("viral_point_breakdown") or ""), object_hint)
+    intrinsic["audience_and_viral_breakdown"] = _append_if_missing(
+        str(intrinsic.get("audience_and_viral_breakdown") or ""),
+        object_hint,
+    )
+    hook_summary = _first_object_scene_hint(_summarize_object_evidence(benchmark_breakdown), role="hook")
+    if hook_summary:
+        intrinsic["hook_breakdown"] = _append_if_missing(str(intrinsic.get("hook_breakdown") or ""), hook_summary)
+
+
+def _enrich_final_deep_dive_with_ocr_timeline(final_deep_dive: dict[str, Any], text_events: list[dict[str, Any]]) -> None:
+    ocr_summary = _summarize_ocr_timeline(text_events)
+    hook_hint = _build_hook_ocr_hint(ocr_summary)
+    cta_hint = _build_cta_ocr_hint(ocr_summary)
+    summary_hint = _join_non_empty([hook_hint, cta_hint]).strip()
+    if summary_hint:
+        final_deep_dive["analysis_summary_long"] = _append_if_missing(
+            str(final_deep_dive.get("analysis_summary_long") or ""),
+            summary_hint,
+        )
+        final_deep_dive["benchmark_deep_dive_long"] = _append_if_missing(
+            str(final_deep_dive.get("benchmark_deep_dive_long") or ""),
+            summary_hint,
+        )
+
+
+def _enrich_final_deep_dive_with_clip_evidence(final_deep_dive: dict[str, Any], clip_classification: dict[str, Any]) -> None:
+    visual_hint = _build_clip_visual_hint(_summarize_clip_evidence(clip_classification))
+    if not visual_hint:
+        return
+    final_deep_dive["analysis_summary_long"] = _append_if_missing(
+        str(final_deep_dive.get("analysis_summary_long") or ""),
+        visual_hint,
+    )
+    final_deep_dive["benchmark_deep_dive_long"] = _append_if_missing(
+        str(final_deep_dive.get("benchmark_deep_dive_long") or ""),
+        visual_hint,
+    )
+
+
+def _enrich_final_deep_dive_with_object_evidence(final_deep_dive: dict[str, Any], benchmark_breakdown: dict[str, Any]) -> None:
+    object_hint = _build_object_visual_hint(_summarize_object_evidence(benchmark_breakdown))
+    if not object_hint:
+        return
+    final_deep_dive["analysis_summary_long"] = _append_if_missing(
+        str(final_deep_dive.get("analysis_summary_long") or ""),
+        object_hint,
+    )
+    final_deep_dive["benchmark_deep_dive_long"] = _append_if_missing(
+        str(final_deep_dive.get("benchmark_deep_dive_long") or ""),
+        object_hint,
+    )
+
+
+def _build_hook_ocr_hint(ocr_summary: dict[str, Any]) -> str:
+    hook_count = int(ocr_summary.get("hook_event_count", 0) or 0)
+    hook_text = str(ocr_summary.get("hook_lead_text", "")).strip()
+    hook_duration = float(ocr_summary.get("hook_duration_total_sec", 0.0) or 0.0)
+    visual_weight = _build_text_visual_weight_hint(ocr_summary)
+    if not hook_count:
+        return ""
+    if hook_text:
+        return (
+            f"초반 자막도 강하게 개입합니다. '{hook_text}' 같은 훅 자막이 {hook_count}개 포착됐고 "
+            f"총 {round(hook_duration, 3)}초 동안 초반 메시지를 고정합니다. {visual_weight}".strip()
+        )
+    return f"초반 훅 자막 이벤트 {hook_count}개가 포착돼 첫 메시지를 화면에서도 반복 고정합니다. {visual_weight}".strip()
+
+
+def _build_cta_ocr_hint(ocr_summary: dict[str, Any]) -> str:
+    cta_count = int(ocr_summary.get("cta_event_count", 0) or 0)
+    cta_text = str(ocr_summary.get("cta_lead_text", "")).strip()
+    cta_duration = float(ocr_summary.get("cta_duration_total_sec", 0.0) or 0.0)
+    if not cta_count:
+        return ""
+    if cta_text:
+        return (
+            f"마지막에는 '{cta_text}' 같은 CTA 자막이 {cta_count}개 포착됐고 "
+            f"총 {round(cta_duration, 3)}초 동안 행동 방향을 다시 고정합니다."
+        )
+    return f"마지막 CTA 자막 이벤트 {cta_count}개가 포착돼 행동 유도를 한 번 더 화면에 고정합니다."
+
+
+def _build_editing_ocr_hint(ocr_summary: dict[str, Any]) -> str:
+    body_count = int(ocr_summary.get("body_event_count", 0) or 0)
+    visual_weight = _build_text_visual_weight_hint(ocr_summary)
+    if not body_count and not visual_weight:
+        return ""
+    if not body_count:
+        return visual_weight
+    return f"중반 설명 자막 이벤트 {body_count}개가 이어져 장면 이해를 자막으로 계속 밀어주는 편집입니다. {visual_weight}".strip()
+
+
+def _build_text_visual_weight_hint(ocr_summary: dict[str, Any]) -> str:
+    large_count = int(ocr_summary.get("large_text_event_count", 0) or 0)
+    number_count = int(ocr_summary.get("number_emphasis_count", 0) or 0)
+    max_area = float(ocr_summary.get("max_text_area_ratio", 0.0) or 0.0)
+    tokens = [str(token).strip() for token in list(ocr_summary.get("number_tokens") or []) if str(token).strip()]
+    parts: list[str] = []
+    if large_count:
+        parts.append(f"대형 자막 이벤트 {large_count}개가 있고 최대 화면 점유율은 약 {round(max_area * 100, 1)}%입니다.")
+    if number_count:
+        token_hint = f"({', '.join(tokens[:5])})" if tokens else ""
+        parts.append(f"숫자 강조 자막 이벤트 {number_count}개가 포착됩니다{token_hint}.")
+    return " ".join(parts).strip()
+
+
+def _build_clip_visual_hint(clip_summary: dict[str, Any]) -> str:
+    dominant_label = str(clip_summary.get("dominant_label", "") or clip_summary.get("clip_category", "")).strip()
+    if not dominant_label or dominant_label == "미분류":
+        return ""
+    dominant_frame_count = int(clip_summary.get("dominant_frame_count", 0) or 0)
+    total_frames = int(clip_summary.get("clip_frame_count", 0) or 0)
+    hook_frame_count = int(clip_summary.get("hook_frame_count", 0) or 0)
+    cta_frame_count = int(clip_summary.get("cta_frame_count", 0) or 0)
+    representative_frames = list(clip_summary.get("representative_frames") or [])
+    scene_label_summaries = list(clip_summary.get("scene_label_summaries") or [])
+    visual_motif_clusters = list(clip_summary.get("visual_motif_clusters") or [])
+    lead_hint = ""
+    if representative_frames:
+        lead = representative_frames[0]
+        lead_hint = (
+            f"가장 강한 프레임은 {round(float(lead.get('timestamp_sec', 0.0) or 0.0), 3)}초 지점에서 "
+            f"{str(lead.get('top_label') or dominant_label).strip()}로 읽힙니다."
+        )
+
+    parts = []
+    if total_frames and dominant_frame_count:
+        parts.append(
+            f"시각 프레임 기준으로는 '{dominant_label}' 문법이 우세합니다. "
+            f"대표 프레임 {total_frames}장 중 {dominant_frame_count}장이 같은 라벨로 수렴합니다."
+        )
+    else:
+        parts.append(f"시각 프레임 기준으로는 '{dominant_label}' 문법이 우세합니다.")
+    if hook_frame_count:
+        parts.append(f"초반/전환 구간 프레임 {hook_frame_count}장에서도 이 문법이 반복됩니다.")
+    if cta_frame_count:
+        parts.append(f"마지막 CTA 후보 프레임 {cta_frame_count}장까지 같은 인상이 이어집니다.")
+    if scene_label_summaries:
+        lead_scene = scene_label_summaries[0]
+        parts.append(
+            f"씬 단위로도 {len(scene_label_summaries)}개 구간 라벨이 정리되며 "
+            f"첫 구간은 '{str(lead_scene.get('dominant_label') or dominant_label).strip()}'로 읽힙니다."
+        )
+    if visual_motif_clusters:
+        lead_motif = visual_motif_clusters[0]
+        parts.append(
+            f"가장 반복된 시각 모티프는 '{str(lead_motif.get('label') or dominant_label).strip()}' 계열이며 "
+            f"{int(lead_motif.get('frame_count', 0) or 0)}개 프레임에서 반복됩니다."
+        )
+    model_name = str(clip_summary.get("clip_model_name", "") or "").strip()
+    model_family = str(clip_summary.get("clip_model_family", "") or "").strip()
+    if model_name:
+        family_hint = f" ({model_family})" if model_family else ""
+        parts.append(f"사용된 vision encoder는 {model_name}{family_hint}입니다.")
+    if lead_hint:
+        parts.append(lead_hint)
+    return " ".join(parts).strip()
+
+
+def _build_object_visual_hint(object_summary: dict[str, Any]) -> str:
+    scene_summaries = list(object_summary.get("scene_object_summaries") or [])
+    if not scene_summaries:
+        return ""
+    scene_count = int(object_summary.get("scenes_with_object_signal", 0) or len(scene_summaries))
+    person_count = int(object_summary.get("person_frame_count", 0) or 0)
+    product_count = int(object_summary.get("product_frame_count", 0) or 0)
+    lead = scene_summaries[0]
+    parts = [
+        f"오브젝트 타임라인 기준으로는 {scene_count}개 씬에서 인물/제품 신호가 확인됩니다.",
+        f"대표 씬은 {int(lead.get('scene_number', 1) or 1)}번이며, {str(lead.get('object_summary') or '').strip()}",
+    ]
+    if person_count or product_count:
+        parts.append(f"누적 프레임 신호는 인물 {person_count}개, 제품/핸드헬드 오브젝트 {product_count}개입니다.")
+    return " ".join(part for part in parts if part.strip()).strip()
+
+
+def _first_object_scene_hint(object_summary: dict[str, Any], *, role: str) -> str:
+    target_role = role.strip().lower()
+    for scene in list(object_summary.get("scene_object_summaries") or []):
+        scene_role = str(scene.get("scene_role") or "").strip().lower()
+        if scene_role != target_role:
+            continue
+        summary = str(scene.get("object_summary") or "").strip()
+        if summary:
+            return f"초반 훅 오브젝트 근거도 있습니다. {summary}"
+    return ""
+
+
+def _is_object_summary_usable(summary: str) -> bool:
+    text = " ".join(str(summary or "").split()).strip()
+    if not text:
+        return False
+    weak_markers = ("아직 충분하지", "신호는 약합니다", "감지 없음")
+    return not any(marker in text for marker in weak_markers)
+
+
+def _object_counts_line(person_frames: int, product_frames: int) -> str:
+    parts: list[str] = []
+    if person_frames:
+        parts.append(f"인물 {person_frames}개 프레임")
+    if product_frames:
+        parts.append(f"제품/핸드헬드 오브젝트 {product_frames}개 프레임")
+    return ", ".join(parts)
+
+
+def _append_if_missing(base: str, addition: str) -> str:
+    base_text = " ".join(str(base or "").split()).strip()
+    addition_text = " ".join(str(addition or "").split()).strip()
+    if not addition_text:
+        return base_text
+    if addition_text in base_text:
+        return base_text
+    if not base_text:
+        return addition_text
+    return f"{base_text} {addition_text}"
+
+
+def _join_non_empty(parts: list[str]) -> str:
+    return " ".join(part.strip() for part in parts if str(part).strip())
 
 
 def _cache_dir() -> str:

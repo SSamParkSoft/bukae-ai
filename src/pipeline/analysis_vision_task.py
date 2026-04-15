@@ -12,13 +12,14 @@ PySceneDetect(컷 분석)과 YOLO(객체 점유율 분석) 엔진을 단일 Ray 
 - OOM 방지 및 VRAM 스케줄링 충돌을 프레임워크 레벨에서 차단하는 핵심 역할입니다.
 """
 import os
+import socket
 import ray
 from typing import Dict, Any
 
 from src.utils.status_logger import logger
 from src.utils.settings import settings
 from src.engine.vision.scene_analyzer import analyze_scenes
-from src.engine.vision.object_detector import analyze_objects, preload_yolo_model
+from src.engine.vision.object_detector import analyze_objects, analyze_objects_from_frame_bank, preload_yolo_model
 
 
 def execute_vision_analysis(job_id: str, video_path: str) -> Dict[str, Any]:
@@ -31,7 +32,14 @@ def execute_vision_analysis(job_id: str, video_path: str) -> Dict[str, Any]:
         
     try:
         scenes_data = analyze_scenes(video_path=video_path, threshold=settings.scene_detection_threshold)
-        objects_data = analyze_objects(video_path=video_path, sample_fps=settings.yolo_sample_fps)
+        use_frame_bank_objects = bool(settings.framebank_enabled)
+        if use_frame_bank_objects:
+            logger.info(
+                f"[{job_id}] 👁️ FrameBank 활성화 상태라 legacy video-sampling YOLO 분석은 생략합니다."
+            )
+            objects_data = {}
+        else:
+            objects_data = analyze_objects(video_path=video_path, sample_fps=settings.yolo_sample_fps)
         
         vision_metrics = {
             "cuts": scenes_data,
@@ -43,7 +51,8 @@ def execute_vision_analysis(job_id: str, video_path: str) -> Dict[str, Any]:
         }
         
         logger.info(f"[{job_id}] 👁️ Vision Analysis 완료 -> 총 {len(scenes_data)} 컷, "
-                    f"인물 비중: {vision_metrics['person_ratio']}, 사물 비중: {vision_metrics['product_ratio']}")
+                    f"인물 비중: {vision_metrics['person_ratio']}, 사물 비중: {vision_metrics['product_ratio']}, "
+                    f"legacy_yolo={'skip' if use_frame_bank_objects else 'run'}")
                     
         return vision_metrics
         
@@ -66,11 +75,32 @@ def run_vision_analysis(job_id: str, video_path: str) -> Dict[str, Any]:
 
 @ray.remote(num_gpus=1, max_restarts=1, max_task_retries=1)
 class VisionAnalysisActor:
-    def __init__(self):
+    def __init__(self, actor_slot: int = 0, preferred_gpu_id: int | None = None):
+        self._actor_slot = int(actor_slot or 0)
+        self._preferred_gpu_id = preferred_gpu_id
         preload_yolo_model()
 
-    def warmup(self) -> bool:
-        return True
+    def warmup(self) -> Dict[str, Any]:
+        return self.describe()
 
     def analyze(self, job_id: str, video_path: str) -> Dict[str, Any]:
         return execute_vision_analysis(job_id, video_path)
+
+    def analyze_objects_from_frame_bank(self, job_id: str, frame_bank: dict[str, Any]) -> Dict[str, Any]:
+        logger.info(f"[{job_id}] 👁️ Vision Actor에서 FrameBank 기반 객체 분석 시작")
+        return analyze_objects_from_frame_bank(
+            frame_bank=frame_bank,
+            batch_size=max(1, int(settings.yolo_batch_size or 1)),
+        )
+
+    def describe(self) -> Dict[str, Any]:
+        gpu_ids = list(ray.get_runtime_context().get_accelerator_ids().get("GPU", []))
+        return {
+            "lane_type": "vision",
+            "actor_slot": self._actor_slot,
+            "preferred_gpu_id": self._preferred_gpu_id,
+            "assigned_gpu_ids": gpu_ids,
+            "cuda_visible_devices": os.environ.get("CUDA_VISIBLE_DEVICES", ""),
+            "hostname": socket.gethostname(),
+            "pid": os.getpid(),
+        }

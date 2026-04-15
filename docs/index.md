@@ -6,7 +6,9 @@
 - `architecture/ai-backend-contracts.md`
 - `architecture/workflow-lifecycle.md`
 - `architecture/agent-test-runtime.md`
-- `architecture/benchmark-analysis-pipeline-v2.md`
+- `architecture/benchmark-analysis-runtime.md`
+- `architecture/gpu-video-analysis-advancement-plan.md`
+- `architecture/shared-gpu-operations.md`
 
 ## Harness
 

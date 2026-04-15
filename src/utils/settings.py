@@ -47,6 +47,10 @@ class Settings(BaseSettings):
     analysis_actor_pool_enabled: bool = True
     analysis_actor_warmup_enabled: bool = True
     analysis_worker_mode: str = "production"
+    analysis_gpu_reserve_count: int = 0
+    analysis_vision_actor_count_override: int = 0
+    analysis_audio_actor_count_override: int = 0
+    analysis_clip_actor_count_override: int = 0
     ai_gpu_ids: str = "0,1,2"
     ai_experiment_gpu_ids: str = "3"
     ai_gpu_topology_profile: str = "balanced"
@@ -99,8 +103,25 @@ class Settings(BaseSettings):
     scene_detection_threshold: float = 27.0
     yolo_model_name: str = "yolov8n.pt"
     yolo_sample_fps: int = 2
+    yolo_batch_size: int = 16
+    yolo_tracking_enabled: bool = False
+    yolo_tracker: str = "bytetrack.yaml"
+    ocr_engine: str = "easyocr"
     ocr_sample_fps: float = 1.0
+    clip_model_name: str = "openai/clip-vit-base-patch32"
+    clip_batch_size: int = 8
+    local_vlm_enabled: bool = False
+    local_vlm_model_name: str = ""
+    local_vlm_max_keyframes_per_scene: int = 6
     gemini_vision_max_frames: int = 10
+    framebank_enabled: bool = False
+    framebank_hook_fps: float = 8.0
+    framebank_transition_fps: float = 6.0
+    framebank_body_fps: float = 2.0
+    framebank_cta_fps: float = 4.0
+    framebank_max_frames: int = 180
+    framebank_jpeg_quality: int = 86
+    framebank_max_width: int = 720
 
     class Config:
         env_file = ".env"
@@ -137,6 +158,38 @@ class Settings(BaseSettings):
         if self.analysis_worker_mode == "production":
             return self.production_gpu_ids
         return self.visible_gpu_ids
+
+    @property
+    def effective_analysis_gpu_reserve_count(self) -> int:
+        requested = max(0, int(self.analysis_gpu_reserve_count or 0))
+        visible_count = len(self.worker_visible_gpu_ids)
+        if self.analysis_worker_mode != "production":
+            return 0
+        if visible_count <= 1:
+            return 0
+        return min(requested, max(0, visible_count - 1))
+
+    @property
+    def analysis_schedulable_gpu_count(self) -> int:
+        visible_count = len(self.worker_visible_gpu_ids)
+        reserve_count = self.effective_analysis_gpu_reserve_count
+        if visible_count <= 0:
+            return 0
+        return max(1, visible_count - reserve_count)
+
+    @property
+    def analysis_schedulable_gpu_ids(self) -> list[int]:
+        visible_ids = list(self.worker_visible_gpu_ids)
+        schedulable_count = self.analysis_schedulable_gpu_count
+        if schedulable_count <= 0:
+            return []
+        return visible_ids[:schedulable_count]
+
+    @property
+    def analysis_reserved_gpu_ids(self) -> list[int]:
+        visible_ids = list(self.worker_visible_gpu_ids)
+        schedulable_ids = set(self.analysis_schedulable_gpu_ids)
+        return [gpu_id for gpu_id in visible_ids if gpu_id not in schedulable_ids]
 
     @property
     def ray_visible_gpu_csv(self) -> str:

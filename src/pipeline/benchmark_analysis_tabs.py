@@ -13,6 +13,7 @@ def build_normalized_analysis_tabs(
     benchmark_breakdown: dict[str, Any],
     benchmark_profile: dict[str, Any],
     benchmark_dna: dict[str, Any],
+    clip_classification: dict[str, Any],
     content_classification: dict[str, Any],
     text_rhythm_metrics: dict[str, Any],
     voice_style_metrics: dict[str, Any],
@@ -46,23 +47,24 @@ def build_normalized_analysis_tabs(
             first_scene=first_scene,
             benchmark_profile=benchmark_profile,
             benchmark_dna=benchmark_dna,
+            clip_classification=clip_classification,
             hook_signal_metrics=hook_signal_metrics,
             scene_pacing_metrics=scene_pacing_metrics,
             transcript_segments=transcript_segments,
             text_events=text_events,
-        ),
-        "comment": _build_comment_tab(
-            source_metadata=source_metadata,
-            benchmark_profile=benchmark_profile,
         ),
         "structure": _build_structure_tab(
             overview=overview,
             scenes=scenes,
             benchmark_profile=benchmark_profile,
             benchmark_dna=benchmark_dna,
+            clip_classification=clip_classification,
             content_classification=content_classification,
+            text_rhythm_metrics=text_rhythm_metrics,
             scene_pacing_metrics=scene_pacing_metrics,
             voice_style_metrics=voice_style_metrics,
+            face_presence=face_presence,
+            text_events=text_events,
         ),
     }
 
@@ -106,10 +108,6 @@ def _build_thumbnail_tab(
         or _thumbnail_evidence(thumbnail_asset, primary_text, text_rhythm_metrics),
         "visualElements": list(thumbnail_analysis.get("visualElements") or []),
         "imageSize": dict(thumbnail_analysis.get("imageSize") or {}),
-        "crossValidation": {
-            "match": False,
-            "evidence": "댓글 본문 수집은 준비 중이라 썸네일-댓글 교차 검증은 아직 비활성화되어 있습니다.",
-        },
     }
 
 
@@ -118,6 +116,7 @@ def _build_hook_tab(
     first_scene: dict[str, Any],
     benchmark_profile: dict[str, Any],
     benchmark_dna: dict[str, Any],
+    clip_classification: dict[str, Any],
     hook_signal_metrics: dict[str, Any],
     scene_pacing_metrics: dict[str, Any],
     transcript_segments: list[dict[str, Any]],
@@ -127,6 +126,10 @@ def _build_hook_tab(
     first_sentence = _first_transcript(transcript_segments)
     visual_hook = _string(first_scene.get("visual_summary") or first_scene.get("scene_point"))
     opening_type = _string(benchmark_dna.get("hook_model") or benchmark_profile.get("hook_summary"))
+    hook_text_hint = _hook_text_signal_summary(text_events)
+    clip_hint = _clip_hook_signal_summary(clip_classification)
+    object_hint = _scene_object_summary(first_scene)
+    object_evidence = f"초반 오브젝트 신호: {object_hint}" if object_hint else ""
 
     return {
         "status": "ready",
@@ -142,47 +145,25 @@ def _build_hook_tab(
             "firstSentence": first_sentence,
         },
         "coreAnalysis": (
-            visual_hook
-            or _string(benchmark_profile.get("hook_summary"))
-            or "초반 3초 안에 컷, 자막, 대사 중 하나로 시청 이유를 먼저 고정하는 구조입니다."
+            _join_non_empty(
+                [
+                    visual_hook or _string(benchmark_profile.get("hook_summary")),
+                    hook_text_hint,
+                    clip_hint,
+                    object_hint,
+                ],
+                fallback="초반 3초 안에 컷, 자막, 대사 중 하나로 시청 이유를 먼저 고정하는 구조입니다.",
+            )
         ),
         "evidence": [
             f"초반 훅 컷 수: {hook_signal_metrics.get('hook_cut_count', 0)}",
             f"초반 평균 컷 길이: {hook_signal_metrics.get('hook_avg_cut_duration_sec', 0.0)}초",
             f"전체 컷 밀도: {scene_pacing_metrics.get('cut_density_per_10_sec', 0.0)} cuts/10s",
             f"첫 자막: {_first_text(text_events) or '감지 없음'}",
-        ],
-        "crossValidation": {
-            "match": False,
-            "evidence": "댓글 본문 수집은 준비 중이라 훅-댓글 반응 교차 검증은 아직 비활성화되어 있습니다.",
-        },
-    }
-
-
-def _build_comment_tab(
-    *,
-    source_metadata: SourceDownloadResult,
-    benchmark_profile: dict[str, Any],
-) -> dict[str, Any]:
-    return {
-        "status": "preparing",
-        "targetAudienceSignal": _string(benchmark_profile.get("target_audience_guess") or "댓글 본문 수집 준비 중"),
-        "sentimentRatio": {"positive": 0.0, "negative": 0.0, "neutral": 1.0},
-        "conversionComments": 0,
-        "topThemes": [],
-        "keywords": [],
-        "requestPatterns": [],
-        "confusionPoints": [],
-        "availableMetrics": {
-            "commentCount": source_metadata.comment_count,
-            "likeCount": source_metadata.like_count,
-            "viewCount": source_metadata.view_count,
-        },
-        "coreAnalysis": "댓글 본문 수집은 플랫폼별 인증/정책 차이가 커서 현재 UI에는 준비 중으로 표시합니다.",
-        "evidence": [
-            "현재 단계에서는 영상 메타데이터의 댓글 수/좋아요 수/조회수만 보조 지표로 사용합니다.",
-            "댓글 원문 기반 감성/전환/요청 패턴 분석은 별도 수집 경로가 확정된 뒤 활성화합니다.",
-        ],
+            f"초반 자막 이벤트: {_hook_text_event_count(text_events)}개",
+            f"초반 시각 문법: {_clip_hook_evidence_label(clip_classification)}",
+        ]
+        + ([object_evidence] if object_evidence else []),
     }
 
 
@@ -192,19 +173,81 @@ def _build_structure_tab(
     scenes: list[dict[str, Any]],
     benchmark_profile: dict[str, Any],
     benchmark_dna: dict[str, Any],
+    clip_classification: dict[str, Any],
     content_classification: dict[str, Any],
+    text_rhythm_metrics: dict[str, Any],
     scene_pacing_metrics: dict[str, Any],
     voice_style_metrics: dict[str, Any],
+    face_presence: dict[str, Any],
+    text_events: list[dict[str, Any]],
 ) -> dict[str, Any]:
+    category = _category_label(
+        content_classification.get("content_category")
+        or benchmark_profile.get("content_category")
+        or benchmark_profile.get("video_type_guess")
+    )
+    pace = _pace_label(benchmark_profile.get("edit_pace") or scene_pacing_metrics.get("pacing_type"))
+    subtitle_density = _density_label(
+        text_rhythm_metrics.get("text_density_level")
+        or benchmark_profile.get("subtitle_density")
+    )
+    narration = _voice_rhythm_label(voice_style_metrics.get("speech_rhythm_type") or benchmark_profile.get("narration_pattern"))
+    face = "얼굴 노출이 확인됩니다" if face_presence.get("face_appears_in_video") else "얼굴 노출은 제한적이거나 감지되지 않았습니다"
+    story_structure = _story_structure_text(overview.get("story_structure") or benchmark_dna.get("story_arc"))
+    object_flow_hint = _object_flow_summary(scenes)
     return {
         "status": "ready",
-        "overview": _string(overview.get("core_summary") or benchmark_profile.get("profile_summary")),
-        "storyStructure": _string(overview.get("story_structure") or benchmark_dna.get("story_arc")),
-        "editingPoints": _editing_points(overview, scene_pacing_metrics, voice_style_metrics),
-        "targetAudience": _string(overview.get("estimated_audience") or benchmark_profile.get("target_audience_guess")),
-        "viralPoints": list(overview.get("viral_elements") or []),
-        "trendContext": _trend_context(content_classification, benchmark_profile),
-        "ctaStrategy": _string(benchmark_dna.get("cta_style") or "soft_engagement"),
+        "overview": _structure_overview(
+            overview=overview,
+            benchmark_profile=benchmark_profile,
+            category=category,
+            pace=pace,
+            subtitle_density=subtitle_density,
+            narration=narration,
+            face=face,
+            clip_classification=clip_classification,
+            text_events=text_events,
+            object_flow_hint=object_flow_hint,
+        ),
+        "storyStructure": story_structure,
+        "editingPoints": _editing_points(
+            overview,
+            scene_pacing_metrics,
+            voice_style_metrics,
+            subtitle_density=subtitle_density,
+            narration=narration,
+            clip_classification=clip_classification,
+            text_events=text_events,
+            object_flow_hint=object_flow_hint,
+        ),
+        "targetAudience": _target_audience_text(
+            overview=overview,
+            benchmark_profile=benchmark_profile,
+            category=category,
+            story_structure=story_structure,
+            subtitle_density=subtitle_density,
+        ),
+        "viralPoints": _viral_point_details(
+            overview,
+            benchmark_profile,
+            scene_pacing_metrics,
+            text_rhythm_metrics,
+            clip_classification=clip_classification,
+            object_flow_hint=object_flow_hint,
+        ),
+        "trendContext": _trend_context(
+            content_classification=content_classification,
+            benchmark_profile=benchmark_profile,
+            pace=pace,
+            subtitle_density=subtitle_density,
+            clip_classification=clip_classification,
+            text_events=text_events,
+            object_flow_hint=object_flow_hint,
+        ),
+        "ctaStrategy": _cta_strategy_text(
+            benchmark_dna.get("cta_style") or benchmark_profile.get("cta_style"),
+            text_events=text_events,
+        ),
         "scenes": scenes,
     }
 
@@ -237,6 +280,9 @@ def _first_transcript(transcript_segments: list[dict[str, Any]]) -> str:
 
 
 def _text_ratio_estimate(text_rhythm_metrics: dict[str, Any]) -> float:
+    max_area = _round_float(text_rhythm_metrics.get("max_text_area_ratio"), 0.0)
+    if max_area > 0:
+        return round(max(0.0, min(1.0, max_area)), 3)
     density = _string(text_rhythm_metrics.get("text_density_level"))
     if density == "high":
         return 0.68
@@ -312,21 +358,552 @@ def _editing_points(
     overview: dict[str, Any],
     scene_pacing_metrics: dict[str, Any],
     voice_style_metrics: dict[str, Any],
+    *,
+    subtitle_density: str,
+    narration: str,
+    clip_classification: dict[str, Any],
+    text_events: list[dict[str, Any]],
+    object_flow_hint: str,
 ) -> str:
     explicit = overview.get("editing_style")
+    explicit_text = ""
     if explicit:
         if isinstance(explicit, list):
-            return " / ".join(str(item) for item in explicit if item)
-        return _string(explicit)
-    return (
-        f"평균 컷 {scene_pacing_metrics.get('avg_cut_duration_sec', 0.0)}초, "
-        f"10초당 컷 밀도 {scene_pacing_metrics.get('cut_density_per_10_sec', 0.0)}, "
-        f"보이스 리듬 {voice_style_metrics.get('speech_rhythm_type', 'unknown')}"
+            explicit_text = " / ".join(str(item) for item in explicit if item)
+        else:
+            explicit_text = _string(explicit)
+    avg_cut = _round_float(scene_pacing_metrics.get("avg_cut_duration_sec"), 0.0)
+    cut_density = _round_float(scene_pacing_metrics.get("cut_density_per_10_sec"), 0.0)
+    speed_hint = (
+        "빠른 장면 전환으로 시청자가 이탈하기 전에 근거를 계속 공급합니다"
+        if cut_density >= 5
+        else "컷 전환을 과도하게 몰아치기보다 핵심 장면을 이해할 시간을 남깁니다"
+        if cut_density >= 2
+        else "장면을 길게 유지해 분위기와 맥락을 천천히 설득하는 편입니다"
+    )
+    base = (
+        f"평균 컷 길이는 약 {avg_cut}초, 10초당 컷 밀도는 약 {cut_density}회입니다. "
+        f"{speed_hint}. 자막은 {subtitle_density}이고, 내레이션은 {narration}이라 화면 정보와 음성 정보가 함께 리듬을 만듭니다."
+    )
+    density_metric_hint = _subtitle_density_metric_hint(text_events=text_events, text_rhythm_metrics={})
+    emphasis_hint = _structure_text_flow_hint(text_events)
+    clip_hint = _clip_visual_summary(clip_classification)
+    if explicit_text:
+        return _join_non_empty([f"{explicit_text}.", base, emphasis_hint, density_metric_hint, clip_hint, object_flow_hint], fallback=base)
+    return _join_non_empty([base, emphasis_hint, density_metric_hint, clip_hint, object_flow_hint], fallback=base)
+
+
+def _trend_context(
+    *,
+    content_classification: dict[str, Any],
+    benchmark_profile: dict[str, Any],
+    pace: str,
+    subtitle_density: str,
+    clip_classification: dict[str, Any],
+    text_events: list[dict[str, Any]],
+    object_flow_hint: str,
+) -> str:
+    category = _string(content_classification.get("content_category") or benchmark_profile.get("content_category"))
+    category_label = _category_label(category)
+    return _join_non_empty(
+        [
+            (
+        f"{category_label} 레퍼런스에서는 초반 이해 속도가 중요합니다. "
+        f"이 영상은 {pace}와 {subtitle_density}을 조합해 음소거 시청자도 내용을 따라가게 만들고, "
+        "짧은 시간 안에 문제 인식, 해결 기대, 행동 유도까지 압축하는 숏폼 문법을 사용합니다."
+            ),
+            _structure_text_flow_hint(text_events),
+            _clip_visual_summary(clip_classification),
+            object_flow_hint,
+        ]
     )
 
 
-def _trend_context(content_classification: dict[str, Any], benchmark_profile: dict[str, Any]) -> str:
-    category = _string(content_classification.get("content_category") or benchmark_profile.get("content_category"))
-    pace = _string(benchmark_profile.get("edit_pace"))
-    subtitle_density = _string(benchmark_profile.get("subtitle_density"))
-    return f"{category or '숏폼'} 카테고리에서 {pace or 'balanced'} 템포와 {subtitle_density or 'medium'} 자막 밀도를 활용한 레퍼런스입니다."
+def _structure_overview(
+    *,
+    overview: dict[str, Any],
+    benchmark_profile: dict[str, Any],
+    category: str,
+    pace: str,
+    subtitle_density: str,
+    narration: str,
+    face: str,
+    clip_classification: dict[str, Any],
+    text_events: list[dict[str, Any]],
+    object_flow_hint: str,
+) -> str:
+    summary = _string(overview.get("core_summary") or benchmark_profile.get("profile_summary"))
+    if summary and len(summary) >= 80:
+        return summary
+    prefix = f"{summary}. " if summary else ""
+    return _join_non_empty(
+        [
+            (
+        f"{prefix}{category} 성격의 레퍼런스로, {pace}, {subtitle_density}, {narration}을 함께 사용합니다. "
+        f"{face}. 사용자는 초반에 이 영상이 어떤 문제를 해결하거나 어떤 결과를 보여줄지 빠르게 이해하고, "
+        "중반부에서는 장면 증거를 통해 신뢰를 쌓은 뒤 마지막 CTA로 이동하도록 설계된 구조입니다."
+            ),
+            _structure_text_flow_hint(text_events),
+            _clip_visual_summary(clip_classification),
+            object_flow_hint,
+        ]
+    )
+
+
+def _story_structure_text(value: Any) -> str:
+    raw_items: list[str]
+    if isinstance(value, list):
+        raw_items = [_string(item) for item in value if _string(item)]
+    else:
+        raw = _string(value)
+        raw_items = [part.strip() for part in raw.replace("→", ">").split(">") if part.strip()]
+    if not raw_items:
+        raw_items = ["hook", "problem", "demo", "proof", "cta"]
+
+    labels = [_story_step_label(item) for item in raw_items]
+    explanation = _story_step_explanation(labels)
+    return f"{' → '.join(labels)}. {explanation}"
+
+
+def _story_step_label(value: str) -> str:
+    normalized = value.lower().replace("_", "-").replace(" ", "-")
+    mapping = {
+        "hook": "훅",
+        "problem": "문제 제기",
+        "problem-setup": "문제 제기",
+        "solution": "해결 제안",
+        "demo": "사용 장면/데모",
+        "proof": "근거 제시",
+        "proof-or-demo": "근거/데모",
+        "cta": "행동 유도",
+        "climax": "결정적 장면",
+        "resolution": "마무리",
+        "story": "서사 전개",
+    }
+    return mapping.get(normalized, _string(value))
+
+
+def _story_step_explanation(labels: list[str]) -> str:
+    if "문제 제기" in labels and any(label in labels for label in ("사용 장면/데모", "근거/데모")):
+        return "처음에는 시청자가 겪을 법한 문제를 바로 고정하고, 이어서 실제 장면이나 데모로 해결 가능성을 보여준 뒤 근거와 행동 유도로 닫는 흐름입니다."
+    if "훅" in labels and "근거 제시" in labels:
+        return "초반 시선 확보 후 근거를 빠르게 쌓아 신뢰를 만드는 설득형 흐름입니다."
+    return "각 구간이 시청자의 이해, 몰입, 행동을 순서대로 밀어주는 구조입니다."
+
+
+def _target_audience_text(
+    *,
+    overview: dict[str, Any],
+    benchmark_profile: dict[str, Any],
+    category: str,
+    story_structure: str,
+    subtitle_density: str,
+) -> str:
+    explicit = _string(overview.get("estimated_audience") or benchmark_profile.get("target_audience_guess"))
+    if explicit and "아직" not in explicit:
+        return (
+            f"{explicit}를 핵심 시청자로 봅니다. "
+            f"{subtitle_density}과 {story_structure.split('.')[0]} 구조가 결합되어, 긴 설명보다 빠른 문제 인식과 장면 증거에 반응하는 사람들에게 잘 맞습니다."
+        )
+    return (
+        f"{category}에 관심이 있고, 스크롤 중 짧은 시간 안에 효용이나 결과를 확인하려는 시청자가 핵심 타겟입니다. "
+        f"{subtitle_density} 때문에 소리 없이 보는 사용자도 메시지를 따라가기 쉽고, 문제 제기형 전개에 반응하는 실용 지향 시청자에게 특히 맞습니다."
+    )
+
+
+def _viral_point_details(
+    overview: dict[str, Any],
+    benchmark_profile: dict[str, Any],
+    scene_pacing_metrics: dict[str, Any],
+    text_rhythm_metrics: dict[str, Any],
+    *,
+    clip_classification: dict[str, Any],
+    object_flow_hint: str,
+) -> list[str]:
+    raw_points = [str(item).strip() for item in list(overview.get("viral_elements") or []) if str(item).strip()]
+    if not raw_points:
+        raw_points = ["초반 문제 제기", "짧은 자막 강조", "장면 근거 압축"]
+
+    details: list[str] = []
+    cut_density = _round_float(scene_pacing_metrics.get("cut_density_per_10_sec"), 0.0)
+    text_density = _density_label(text_rhythm_metrics.get("text_density_level") or benchmark_profile.get("subtitle_density"))
+    for point in raw_points[:5]:
+        lowered = point.lower()
+        if any(token in lowered for token in ("컷", "전환", "cut")):
+            details.append(f"{point}: 10초당 약 {cut_density}회의 컷 변화가 있어 화면 정체감을 줄이고 다음 장면을 계속 기대하게 만듭니다.")
+        elif any(token in lowered for token in ("자막", "텍스트", "subtitle")):
+            details.append(f"{point}: {text_density}으로 핵심 문장을 화면에 고정해 음소거 시청자도 즉시 이해하게 만듭니다.")
+        elif any(token in lowered for token in ("문제", "hook", "훅")):
+            details.append(f"{point}: 시작하자마자 해결해야 할 상황을 던져 시청자가 그냥 넘기기 전에 이유를 제공합니다.")
+        else:
+            details.append(f"{point}: 단순 장식이 아니라 시청자가 '왜 계속 봐야 하는지'를 보강하는 반응 유도 장치로 작동합니다.")
+    clip_hint = _clip_visual_summary(clip_classification)
+    if clip_hint:
+        details.append(f"시각 문법 반복: {clip_hint}")
+    if object_flow_hint:
+        details.append(f"오브젝트 반복: {object_flow_hint}")
+    return details
+
+
+def _clip_visual_summary(clip_classification: dict[str, Any]) -> str:
+    clip_summary = dict(clip_classification.get("clip_evidence_summary") or {})
+    dominant_label = _string(clip_summary.get("dominant_label") or clip_classification.get("clip_category"))
+    if not dominant_label or dominant_label == "미분류":
+        return ""
+    dominant_frame_count = int(clip_summary.get("dominant_frame_count", 0) or 0)
+    frame_count = int(clip_classification.get("clip_frame_count", 0) or 0)
+    representative_frames = list(clip_summary.get("representative_frames") or [])
+    lead = representative_frames[0] if representative_frames else {}
+    lead_time = _round_float(lead.get("timestamp_sec"), -1.0)
+    lead_text = (
+        f"가장 강한 장면은 {lead_time}초 부근입니다."
+        if lead_time >= 0.0
+        else ""
+    )
+    scene_label_summaries = list(clip_summary.get("scene_label_summaries") or [])
+    motif_clusters = list(clip_summary.get("visual_motif_clusters") or [])
+    scene_hint = ""
+    if scene_label_summaries:
+        lead_scene = scene_label_summaries[0]
+        scene_hint = (
+            f"씬 단위로는 {len(scene_label_summaries)}개 구간 라벨이 정리되며 "
+            f"첫 구간은 '{_string(lead_scene.get('dominant_label'))}'로 읽힙니다."
+        )
+    motif_hint = ""
+    if motif_clusters:
+        lead_motif = motif_clusters[0]
+        motif_hint = (
+            f"반복 모티프는 '{_string(lead_motif.get('label'))}' 계열로 "
+            f"{int(lead_motif.get('frame_count', 0) or 0)}개 프레임에서 이어집니다."
+        )
+    if frame_count and dominant_frame_count:
+        return _join_non_empty(
+            [
+                f"시각 프레임 기준으로는 '{dominant_label}' 문법이 우세합니다.",
+                f"대표 프레임 {frame_count}장 중 {dominant_frame_count}장이 같은 방향으로 수렴합니다.",
+                lead_text,
+                scene_hint,
+                motif_hint,
+            ]
+        )
+    return _join_non_empty(
+        [f"시각 프레임 기준으로는 '{dominant_label}' 문법이 우세합니다.", lead_text, scene_hint, motif_hint]
+    )
+
+
+def _clip_hook_signal_summary(clip_classification: dict[str, Any]) -> str:
+    clip_summary = dict(clip_classification.get("clip_evidence_summary") or {})
+    hook_frame_count = int(clip_summary.get("hook_frame_count", 0) or 0)
+    dominant_label = _string(clip_summary.get("dominant_label") or clip_classification.get("clip_category"))
+    if not hook_frame_count or not dominant_label or dominant_label == "미분류":
+        return ""
+    return f"초반/전환 프레임 {hook_frame_count}장도 '{dominant_label}' 문법으로 반복되어 첫인상을 더 강하게 고정합니다."
+
+
+def _clip_hook_evidence_label(clip_classification: dict[str, Any]) -> str:
+    clip_summary = dict(clip_classification.get("clip_evidence_summary") or {})
+    dominant_label = _string(clip_summary.get("dominant_label") or clip_classification.get("clip_category"))
+    hook_frame_count = int(clip_summary.get("hook_frame_count", 0) or 0)
+    if not dominant_label or dominant_label == "미분류":
+        return "미분류"
+    if hook_frame_count:
+        return f"{dominant_label} 반복 ({hook_frame_count}장)"
+    return dominant_label
+
+
+def _scene_object_summary(scene: dict[str, Any]) -> str:
+    summary = _string(scene.get("object_summary"))
+    if summary and "아직 충분하지" not in summary:
+        return summary
+
+    evidence = dict(scene.get("evidence") or {})
+    object_events = list(scene.get("object_events") or evidence.get("object_events") or [])
+    if not object_events:
+        return ""
+
+    person_frames = sum(1 for event in object_events if event.get("person_present"))
+    product_frames = sum(1 for event in object_events if event.get("product_present"))
+    max_person_ratio = max((float(event.get("person_ratio", 0.0) or 0.0) for event in object_events), default=0.0)
+    max_product_ratio = max((float(event.get("product_ratio", 0.0) or 0.0) for event in object_events), default=0.0)
+    parts: list[str] = []
+    if person_frames:
+        parts.append(f"인물 {person_frames}프레임, 최대 화면 비중 {round(max_person_ratio, 4)}")
+    if product_frames:
+        parts.append(f"제품/핸드헬드 오브젝트 {product_frames}프레임, 최대 화면 비중 {round(max_product_ratio, 4)}")
+    if parts:
+        return "오브젝트 타임라인에서 " + " / ".join(parts) + "가 확인됩니다."
+    return ""
+
+
+def _object_flow_summary(scenes: list[dict[str, Any]]) -> str:
+    scene_summaries: list[str] = []
+    for scene in scenes or []:
+        summary = _scene_object_summary(scene)
+        if not summary:
+            continue
+        scene_number = int(scene.get("scene_number", len(scene_summaries) + 1) or len(scene_summaries) + 1)
+        role = _story_step_label(_string(scene.get("scene_role") or "scene"))
+        scene_summaries.append(f"{scene_number}번 {role}: {summary}")
+
+    if not scene_summaries:
+        return ""
+    return "오브젝트 타임라인 기준 " + " / ".join(scene_summaries[:4])
+
+
+def _cta_strategy_text(value: Any, *, text_events: list[dict[str, Any]]) -> str:
+    raw = _string(value)
+    label = _cta_label(raw)
+    cta_hint = _cta_text_signal_summary(text_events)
+    if label == "클릭/상세 이동 유도":
+        return _join_non_empty(
+            [
+                "마지막에는 시청자가 더 알아보거나 구매/신청 페이지로 이동하도록 클릭 행동을 만드는 구조입니다. CTA 문구는 짧고 직접적일수록 좋습니다.",
+                cta_hint,
+            ]
+        )
+    if label == "저장/공유 유도":
+        return _join_non_empty(
+            [
+                "정보를 나중에 다시 보거나 주변에 공유하게 만드는 CTA가 어울립니다. 체크리스트, 비교표, 핵심 요약처럼 저장 이유를 남기는 방식이 효과적입니다.",
+                cta_hint,
+            ]
+        )
+    if label == "댓글 참여 유도":
+        return _join_non_empty(
+            [
+                "시청자의 경험이나 의견을 묻는 방식으로 댓글을 유도하는 구조입니다. 논쟁보다 자기 상황을 남기기 쉬운 질문이 더 안전합니다.",
+                cta_hint,
+            ]
+        )
+    if label == "팔로우 유도":
+        return _join_non_empty(
+            [
+                "이번 영상에서 끝내지 않고 다음 정보나 후속 사례를 기대하게 만들어 팔로우로 연결하는 CTA가 적합합니다.",
+                cta_hint,
+            ]
+        )
+    return _join_non_empty(
+        [
+            f"{label} 중심의 행동 유도입니다. 영상 마지막 장면에서 시청자가 바로 할 수 있는 단일 행동으로 좁히는 것이 좋습니다.",
+            cta_hint,
+        ]
+    )
+
+
+def _category_label(value: Any) -> str:
+    raw = _string(value)
+    normalized = raw.lower().replace("_", "-").replace(" ", "-")
+    mapping = {
+        "product-promo": "상품 홍보형",
+        "product-promotion": "상품 홍보형",
+        "information": "정보 전달형",
+        "review": "후기/리뷰형",
+        "vlog": "브이로그형",
+        "self-narrative": "자기서사형",
+        "challenge-meme": "챌린지/밈 활용형",
+        "interview-talk": "인터뷰/토크형",
+        "tutorial": "튜토리얼형",
+    }
+    return mapping.get(normalized, raw or "숏폼")
+
+
+def _pace_label(value: Any) -> str:
+    normalized = _string(value).lower().replace("-", "_")
+    if normalized in {"fast", "fast_pacing", "rapid", "high"}:
+        return "빠른 템포"
+    if normalized in {"slow", "slow_pacing", "low"}:
+        return "느린 템포"
+    if normalized in {"balanced", "balanced_pacing", "medium", "moderate"}:
+        return "균형형 템포"
+    return "균형형 템포"
+
+
+def _density_label(value: Any) -> str:
+    normalized = _string(value).lower().replace("-", "_")
+    if normalized in {"high", "dense", "text_driven"}:
+        return "높은 자막 밀도"
+    if normalized in {"low", "sparse"}:
+        return "낮은 자막 밀도"
+    if normalized in {"medium", "balanced"}:
+        return "중간 자막 밀도"
+    return "중간 자막 밀도"
+
+
+def _voice_rhythm_label(value: Any) -> str:
+    normalized = _string(value).lower().replace("-", "_")
+    if normalized in {"dense", "dense_voiceover", "fast_voiceover"}:
+        return "고밀도 보이스오버"
+    if normalized in {"dialogue", "conversational"}:
+        return "대화형 내레이션"
+    if normalized in {"silent", "none"}:
+        return "무음/자막 중심 진행"
+    if normalized in {"slow", "calm"}:
+        return "차분한 내레이션"
+    return "정보 전달형 내레이션"
+
+
+def _cta_label(value: str) -> str:
+    normalized = _string(value).lower().replace("-", "_")
+    mapping = {
+        "click_through": "클릭/상세 이동 유도",
+        "purchase": "구매 유도",
+        "buy": "구매 유도",
+        "save_share": "저장/공유 유도",
+        "share": "저장/공유 유도",
+        "comment": "댓글 참여 유도",
+        "follow": "팔로우 유도",
+        "soft_engagement": "가벼운 반응 유도",
+        "next_episode": "다음 편 기대 유도",
+    }
+    return mapping.get(normalized, _string(value) or "가벼운 반응 유도")
+
+
+def _round_float(value: Any, default: float) -> float:
+    try:
+        return round(float(value), 3)
+    except (TypeError, ValueError):
+        return default
+
+
+def _join_non_empty(parts: list[str], fallback: str = "") -> str:
+    values = [str(part).strip() for part in parts if str(part).strip()]
+    if values:
+        return " ".join(values)
+    return fallback
+
+
+def _hook_text_event_count(text_events: list[dict[str, Any]]) -> int:
+    return sum(1 for event in text_events or [] if _text_event_emphasis(event) == "hook")
+
+
+def _cta_text_event_count(text_events: list[dict[str, Any]]) -> int:
+    return sum(1 for event in text_events or [] if _text_event_emphasis(event) == "cta")
+
+
+def _body_text_event_count(text_events: list[dict[str, Any]]) -> int:
+    return sum(1 for event in text_events or [] if _text_event_emphasis(event) == "body")
+
+
+def _hook_text_signal_summary(text_events: list[dict[str, Any]]) -> str:
+    hook_events = [event for event in text_events or [] if _text_event_emphasis(event) == "hook"]
+    if not hook_events:
+        return ""
+    lead = hook_events[0]
+    lead_text = _string(lead.get("text"))
+    lead_duration = _round_float(lead.get("duration_sec"), 0.0)
+    if len(hook_events) >= 2:
+        return (
+            f"초반 자막도 강하게 개입합니다. 훅 구간 자막 이벤트가 {len(hook_events)}개 잡히고, "
+            f"대표 문구는 '{lead_text or '감지된 첫 자막'}'이며 화면에 약 {lead_duration}초 이상 유지됩니다."
+            f"{_text_visual_weight_sentence(lead)}"
+        )
+    return (
+        f"초반 자막이 단독 훅 보조 역할을 합니다. 대표 문구는 '{lead_text or '감지된 첫 자막'}'이고 "
+        f"약 {lead_duration}초 동안 시선을 붙잡습니다.{_text_visual_weight_sentence(lead)}"
+    )
+
+
+def _cta_text_signal_summary(text_events: list[dict[str, Any]]) -> str:
+    cta_events = [event for event in text_events or [] if _text_event_emphasis(event) == "cta"]
+    if not cta_events:
+        return ""
+    lead = cta_events[-1]
+    lead_text = _string(lead.get("text"))
+    occurrence_count = int(lead.get("occurrence_count", 1) or 1)
+    duration = _round_float(lead.get("duration_sec"), 0.0)
+    return (
+        f"마지막 자막도 CTA를 받쳐줍니다. '{lead_text or '행동 유도 자막'}' 문구가 "
+        f"{occurrence_count}회 포착됐고 약 {duration}초 동안 남아 행동 방향을 고정합니다."
+        f"{_text_visual_weight_sentence(lead)}"
+    )
+
+
+def _structure_text_flow_hint(text_events: list[dict[str, Any]]) -> str:
+    hook_count = _hook_text_event_count(text_events)
+    body_count = _body_text_event_count(text_events)
+    cta_count = _cta_text_event_count(text_events)
+    hints: list[str] = []
+    if hook_count:
+        hints.append(f"초반에는 훅 자막 이벤트 {hook_count}개로 메시지를 빠르게 박습니다.")
+    if body_count:
+        hints.append(f"중반에는 설명/근거 자막 이벤트 {body_count}개로 이해를 밀어줍니다.")
+    if cta_count:
+        hints.append(f"마지막에는 CTA 자막 이벤트 {cta_count}개로 행동 유도를 다시 고정합니다.")
+    large_count = sum(1 for event in text_events or [] if event.get("large_text"))
+    number_count = sum(1 for event in text_events or [] if event.get("has_number"))
+    if large_count:
+        max_area = max((float(event.get("area_ratio_max", 0.0) or 0.0) for event in text_events or []), default=0.0)
+        hints.append(f"대형 자막 이벤트 {large_count}개가 있고 최대 화면 점유율은 약 {round(max_area * 100, 1)}%입니다.")
+    if number_count:
+        tokens = _collect_text_number_tokens(text_events)
+        token_hint = f" ({', '.join(tokens[:4])})" if tokens else ""
+        hints.append(f"숫자 강조 자막 이벤트 {number_count}개가 포착됩니다{token_hint}.")
+    return " ".join(hints)
+
+
+def _subtitle_density_metric_hint(
+    *,
+    text_events: list[dict[str, Any]],
+    text_rhythm_metrics: dict[str, Any],
+) -> str:
+    event_density = _round_float(text_rhythm_metrics.get("text_event_density_per_10_sec"), -1.0)
+    pressure_score = _round_float(text_rhythm_metrics.get("subtitle_screen_pressure_score"), -1.0)
+    if event_density < 0:
+        max_end = max(
+            (
+                float(event.get("end_time_sec", event.get("time_sec", 0.0)) or 0.0)
+                for event in text_events or []
+            ),
+            default=0.0,
+        )
+        if max_end > 0:
+            event_density = round((len(text_events or []) / max(max_end, 1.0)) * 10.0, 3)
+    if pressure_score < 0:
+        pressure = 0.0
+        max_end = max(
+            (
+                float(event.get("end_time_sec", event.get("time_sec", 0.0)) or 0.0)
+                for event in text_events or []
+            ),
+            default=0.0,
+        )
+        for event in text_events or []:
+            event_duration = max(float(event.get("duration_sec", 0.0) or 0.0), 0.25)
+            event_area = float(event.get("area_ratio_avg", event.get("area_ratio_max", 0.0)) or 0.0)
+            pressure += event_duration * event_area
+        if max_end > 0:
+            pressure_score = round(min(1.0, pressure / max(max_end, 1.0)), 5)
+    if event_density < 0 and pressure_score < 0:
+        return ""
+    return (
+        f"자막 밀도 지표는 10초당 약 {max(event_density, 0.0)}개 이벤트, "
+        f"화면 압박도 {max(pressure_score, 0.0)}로 계산됩니다."
+    )
+
+
+def _text_event_emphasis(event: dict[str, Any]) -> str:
+    return _string(event.get("emphasis")).lower()
+
+
+def _text_visual_weight_sentence(event: dict[str, Any]) -> str:
+    hints: list[str] = []
+    area_ratio = _round_float(event.get("area_ratio_max"), 0.0)
+    if area_ratio > 0:
+        hints.append(f" 화면 점유율은 최대 약 {round(area_ratio * 100, 1)}%입니다.")
+    if event.get("large_text"):
+        hints.append(" 대형 자막으로 분류됩니다.")
+    if event.get("has_number"):
+        tokens = [str(token).strip() for token in list(event.get("number_tokens") or []) if str(token).strip()]
+        token_hint = f"({', '.join(tokens[:4])})" if tokens else ""
+        hints.append(f" 숫자 강조가 포함됩니다{token_hint}.")
+    return "".join(hints)
+
+
+def _collect_text_number_tokens(text_events: list[dict[str, Any]]) -> list[str]:
+    tokens: list[str] = []
+    for event in text_events or []:
+        for token in list(event.get("number_tokens") or []):
+            text = str(token).strip()
+            if text and text not in tokens:
+                tokens.append(text)
+    return tokens

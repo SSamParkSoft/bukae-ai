@@ -16,6 +16,7 @@ class BenchmarkDeepDiveEngineTest(unittest.TestCase):
                     benchmark_profile={},
                     benchmark_breakdown={},
                     content_classification={},
+                    clip_classification={},
                     analysis_evidence_summary={},
                     transcript_segments=[],
                     text_events=[],
@@ -79,7 +80,7 @@ class BenchmarkDeepDiveEngineTest(unittest.TestCase):
              patch("src.platform.benchmark_deep_dive_engine.llm_client.resolve_prompt_version", return_value="2026.04.deep-dive.v2"), \
              patch("src.platform.benchmark_deep_dive_engine.llm_client.load_prompt", return_value={
                  "system_instruction": "system",
-                 "prompt_template": "source={source_url}\nqueries={grounding_query_hints_dump}",
+                 "prompt_template": "source={source_url}\nclip={clip_evidence_summary_dump}\nobjects={object_evidence_summary_dump}\nocr={ocr_timeline_summary_dump}\nqueries={grounding_query_hints_dump}",
              }), \
              patch("src.platform.benchmark_deep_dive_engine.llm_client.generate_grounded_json_structured_async", new=AsyncMock(return_value=mock_result)) as mocked_call:
             result = asyncio.run(
@@ -88,11 +89,81 @@ class BenchmarkDeepDiveEngineTest(unittest.TestCase):
                     source_url="https://www.youtube.com/shorts/abcd1234",
                     platform_type="YOUTUBE",
                     benchmark_profile={"hook_summary": "문제 제기형 훅"},
-                    benchmark_breakdown={"overview": {"hook_strategy": "문제 제기형 훅"}, "scenes": []},
+                    benchmark_breakdown={
+                        "overview": {"hook_strategy": "문제 제기형 훅"},
+                        "scenes": [
+                            {
+                                "scene_number": 1,
+                                "scene_role": "hook",
+                                "object_summary": "제품/핸드헬드 오브젝트는 1개 프레임에서 보이고 최대 비중은 0.24입니다.",
+                            }
+                        ],
+                        "scene_evidence": [
+                            {
+                                "scene_number": 1,
+                                "object_events": [
+                                    {
+                                        "timestamp_sec": 0.6,
+                                        "person_present": False,
+                                        "product_present": True,
+                                        "person_ratio": 0.0,
+                                        "product_ratio": 0.24,
+                                    }
+                                ],
+                            }
+                        ],
+                    },
                     content_classification={"content_category": "상품홍보"},
+                    clip_classification={
+                        "clip_category": "상품홍보",
+                        "clip_confidence": 0.88,
+                        "clip_frame_count": 6,
+                        "clip_evidence_summary": {
+                            "dominant_label": "상품홍보",
+                            "dominant_frame_count": 4,
+                            "hook_frame_count": 2,
+                            "cta_frame_count": 1,
+                            "scene_label_summaries": [
+                                {
+                                    "scene_number": 1,
+                                    "dominant_label": "상품홍보",
+                                    "summary_line": "1번 씬은 대표 프레임 2장 중 2장이 '상품홍보'로 읽힙니다.",
+                                }
+                            ],
+                            "visual_motif_clusters": [
+                                {
+                                    "label": "상품홍보",
+                                    "frame_count": 4,
+                                    "scene_numbers": [1],
+                                    "summary_line": "'상품홍보' 모티프가 4개 프레임에서 반복되며 1개 구간에 걸쳐 이어집니다.",
+                                }
+                            ],
+                            "representative_frames": [
+                                {"timestamp_sec": 0.6, "top_label": "상품홍보", "top_confidence": 0.91},
+                            ],
+                            "summary_line": "대표 프레임 6장 중 4장이 '상품홍보'로 수렴했습니다.",
+                        },
+                    },
                     analysis_evidence_summary={"retention_hint": "첫 3초 시선 정지"},
                     transcript_segments=[],
-                    text_events=[],
+                    text_events=[
+                        {
+                            "text": "먼저 문제부터",
+                            "emphasis": "hook",
+                            "duration_sec": 0.7,
+                            "area_ratio_max": 0.13,
+                            "large_text": True,
+                        },
+                        {
+                            "text": "지금 30% 할인 확인",
+                            "emphasis": "cta",
+                            "duration_sec": 0.9,
+                            "area_ratio_max": 0.1,
+                            "large_text": True,
+                            "has_number": True,
+                            "number_tokens": ["30%"],
+                        },
+                    ],
                 )
             )
 
@@ -102,6 +173,21 @@ class BenchmarkDeepDiveEngineTest(unittest.TestCase):
         self.assertEqual(result["cache_status"], "MISS")
         self.assertEqual(result["intrinsic_analysis"]["target_audience_profile"], "청소를 자주 하는 40~50대 주부")
         mocked_call.assert_awaited_once()
+        prompt = mocked_call.await_args.kwargs["prompt"]
+        self.assertIn("\"hook_event_count\": 1", prompt)
+        self.assertIn("\"dominant_label\": \"상품홍보\"", prompt)
+        self.assertIn("\"scene_object_summaries\"", prompt)
+        self.assertIn("\"max_text_area_ratio\": 0.13", prompt)
+        self.assertIn("\"number_tokens\"", prompt)
+        self.assertIn("\"scene_label_summaries\"", prompt)
+        self.assertIn("제품/핸드헬드 오브젝트는 1개 프레임", prompt)
+        self.assertIn("지금 30% 할인 확인", prompt)
+        self.assertIn("초반 자막도 강하게 개입합니다.", result["intrinsic_analysis"]["hook_breakdown"])
+        self.assertIn("대형 자막 이벤트", result["intrinsic_analysis"]["hook_breakdown"])
+        self.assertIn("시각 프레임 기준으로는 '상품홍보' 문법이 우세합니다.", result["intrinsic_analysis"]["editing_breakdown"])
+        self.assertIn("씬 단위로도 1개 구간 라벨이 정리되며", result["intrinsic_analysis"]["editing_breakdown"])
+        self.assertIn("오브젝트 타임라인 기준으로는", result["intrinsic_analysis"]["editing_breakdown"])
+        self.assertIn("마지막에는 '지금 30% 할인 확인'", result["final_deep_dive"]["analysis_summary_long"])
 
     def test_returns_failed_payload_with_intrinsic_fallback(self):
         with patch("src.platform.benchmark_deep_dive_engine.settings.benchmark_deep_dive_llm_enabled", True), \
@@ -136,13 +222,73 @@ class BenchmarkDeepDiveEngineTest(unittest.TestCase):
                                 "transfer_note": "첫 컷 안에 문제를 넣기",
                                 "subtitle_texts": ["문제 제기"],
                                 "narration_excerpt": "이거 아직도 불편하세요?",
+                                "object_summary": "인물은 1개 프레임에서 보이고 최대 화면 비중은 0.31입니다.",
+                            }
+                        ],
+                        "scene_evidence": [
+                            {
+                                "scene_number": 1,
+                                "object_events": [
+                                    {
+                                        "timestamp_sec": 0.8,
+                                        "person_present": True,
+                                        "product_present": False,
+                                        "person_ratio": 0.31,
+                                        "product_ratio": 0.0,
+                                    }
+                                ],
                             }
                         ],
                     },
                     content_classification={"content_category": "상품홍보"},
+                    clip_classification={
+                        "clip_category": "상품홍보",
+                        "clip_confidence": 0.77,
+                        "clip_frame_count": 5,
+                        "clip_evidence_summary": {
+                            "dominant_label": "상품홍보",
+                            "dominant_frame_count": 3,
+                            "hook_frame_count": 1,
+                            "cta_frame_count": 1,
+                            "scene_label_summaries": [
+                                {
+                                    "scene_number": 1,
+                                    "dominant_label": "상품홍보",
+                                    "summary_line": "1번 씬은 대표 프레임 1장 중 1장이 '상품홍보'로 읽힙니다.",
+                                }
+                            ],
+                            "visual_motif_clusters": [
+                                {
+                                    "label": "상품홍보",
+                                    "frame_count": 3,
+                                    "scene_numbers": [1],
+                                    "summary_line": "'상품홍보' 모티프가 3개 프레임에서 반복되며 1개 구간에 걸쳐 이어집니다.",
+                                }
+                            ],
+                            "representative_frames": [
+                                {"timestamp_sec": 0.8, "top_label": "상품홍보", "top_confidence": 0.88},
+                            ],
+                            "summary_line": "대표 프레임 5장 중 3장이 '상품홍보'로 수렴했습니다.",
+                        },
+                    },
                     analysis_evidence_summary={"retention_hint": "첫 3초 시선 정지"},
                     transcript_segments=[],
-                    text_events=[],
+                    text_events=[
+                        {
+                            "text": "문제부터 짚어볼게요",
+                            "emphasis": "hook",
+                            "duration_sec": 0.8,
+                            "area_ratio_max": 0.09,
+                            "large_text": True,
+                        },
+                        {
+                            "text": "지금 바로 15초 확인",
+                            "emphasis": "cta",
+                            "duration_sec": 1.1,
+                            "has_number": True,
+                            "number_tokens": ["15초"],
+                        },
+                    ],
                 )
             )
 
@@ -151,6 +297,13 @@ class BenchmarkDeepDiveEngineTest(unittest.TestCase):
         self.assertTrue(result["final_deep_dive"]["applied_takeaways"])
         self.assertEqual(result["intrinsic_analysis"]["target_audience_profile"], "")
         self.assertIn("반응 포인트", result["intrinsic_analysis"]["viral_point_breakdown"])
+        self.assertIn("초반 자막도 강하게 개입합니다.", result["intrinsic_analysis"]["hook_breakdown"])
+        self.assertIn("초반 훅 오브젝트 근거", result["intrinsic_analysis"]["hook_breakdown"])
+        self.assertIn("시각 프레임 기준으로는 '상품홍보' 문법이 우세합니다.", result["final_deep_dive"]["benchmark_deep_dive_long"])
+        self.assertIn("씬 단위로도 1개 구간 라벨이 정리되며", result["final_deep_dive"]["benchmark_deep_dive_long"])
+        self.assertIn("오브젝트 타임라인 기준으로는", result["final_deep_dive"]["benchmark_deep_dive_long"])
+        self.assertIn("지금 바로 15초 확인", result["final_deep_dive"]["benchmark_deep_dive_long"])
+        self.assertIn("숫자 강조 자막 이벤트", result["final_deep_dive"]["benchmark_deep_dive_long"])
 
     def test_uses_cached_payload_when_available(self):
         cached_payload = {
@@ -200,6 +353,7 @@ class BenchmarkDeepDiveEngineTest(unittest.TestCase):
                     benchmark_profile={},
                     benchmark_breakdown={},
                     content_classification={},
+                    clip_classification={},
                     analysis_evidence_summary={},
                     transcript_segments=[],
                     text_events=[],
