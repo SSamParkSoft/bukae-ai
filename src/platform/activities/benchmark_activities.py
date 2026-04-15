@@ -18,6 +18,44 @@ def _payload_summary(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _nested_map(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _nested_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _benchmark_result_summary(result: dict[str, Any]) -> dict[str, Any]:
+    analysis_raw_payload = _nested_map(result.get("analysisRawPayload"))
+    normalized_tabs = _nested_map(analysis_raw_payload.get("normalized_analysis_tabs"))
+    benchmark_breakdown = _nested_map(analysis_raw_payload.get("benchmark_breakdown"))
+    frame_bank_summary = _nested_map(analysis_raw_payload.get("frame_bank_summary"))
+    deep_dive_analysis = _nested_map(analysis_raw_payload.get("deep_dive_analysis"))
+    evidence_summary = _nested_map(analysis_raw_payload.get("analysis_evidence_summary"))
+    skeleton_data = _nested_map(analysis_raw_payload.get("skeleton_data"))
+    audio_metrics = _nested_map(skeleton_data.get("audio_metrics"))
+    vision_metrics = _nested_map(skeleton_data.get("vision_metrics"))
+    clip_classification = _nested_map(skeleton_data.get("clip_classification"))
+
+    return {
+        "analysis_version": result.get("analysisVersion"),
+        "video_type_guess": result.get("videoTypeGuess"),
+        "raw_payload_keys": sorted(analysis_raw_payload.keys()),
+        "normalized_tabs": sorted(normalized_tabs.keys()),
+        "scene_count": len(_nested_list(benchmark_breakdown.get("scenes"))),
+        "scene_capture_count": len(_nested_list(analysis_raw_payload.get("scene_captures"))),
+        "frame_bank_frames": frame_bank_summary.get("frame_count", 0),
+        "ocr_text_event_count": len(_nested_list(audio_metrics.get("text_events"))),
+        "object_timeline_count": len(_nested_list(vision_metrics.get("object_timeline"))),
+        "clip_category": clip_classification.get("clip_category"),
+        "clip_frame_evidence_count": len(_nested_list(clip_classification.get("clip_frame_evidence"))),
+        "deep_dive_present": bool(deep_dive_analysis),
+        "deep_dive_sections": sorted(deep_dive_analysis.keys()),
+        "evidence_summary_keys": sorted(evidence_summary.keys()),
+    }
+
+
 @activity.defn
 async def handle_benchmark_submission(context: dict[str, Any]) -> dict[str, Any]:
     started_at = perf_counter()
@@ -42,6 +80,7 @@ async def handle_benchmark_submission(context: dict[str, Any]) -> dict[str, Any]
             **summary,
             "duration_ms": round((perf_counter() - started_at) * 1000, 2),
             "result_keys": sorted(result.keys()),
+            **_benchmark_result_summary(result),
         },
     )
     return make_json_safe(result)
