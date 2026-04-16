@@ -13,6 +13,32 @@
 
 ---
 
+## 2026-04-16 구현 상태 스냅샷
+
+이 문서는 현재 기준으로는 "앞으로 만들 기능 제안서"가 아니라, 이미 들어간 구현과 아직 남은 hardening 범위를 함께 설명하는 문서다.
+
+### 현재 구현된 범위
+
+- `benchmark_deep_dive_schema.py`, `benchmark_grounding_queries.py`, `benchmark_deep_dive_engine.py`, `benchmark_deep_dive_prompt.yaml`가 추가되어 있다.
+- `benchmark_runtime.py`가 benchmark 결과 조립 시 `deep_dive_analysis`를 생성해 `analysisRawPayload`에 저장한다.
+- deep dive 입력에는 `benchmark_breakdown`, OCR `text_events`, object timeline, CLIP frame evidence/scene summaries, grounding query/context가 함께 반영된다.
+- planning runtime bridge와 planning LLM prompts가 `deep_dive_analysis`를 읽어 다음 단계에서 재사용한다.
+- benchmark fixture path도 `deep_dive_analysis`를 포함한 payload를 유지한다.
+
+### 현재 확인된 범위
+
+- 실 benchmark 1회가 Temporal 경로에서 성공적으로 완료되며 `deep_dive_analysis`가 persistence까지 연결되는 것을 확인했다.
+- `api-server`는 `analysisRawPayload`를 그대로 `/benchmark-analysis` 응답에 노출하는 구조다.
+- benchmark AI activity 완료 로그, persistence 완료 로그, benchmark-analysis 조회 로그에 deep dive 존재 여부와 주요 key 요약이 남도록 보강됐다.
+
+### 아직 남은 범위
+
+- agent-test 화면에서 장문 deep dive 우선 렌더링이 실제 운영 QA 기준으로 충분히 검증되지는 않았다.
+- grounding source citation UI와 partial failure 시 화면 정책은 더 명확히 닫아야 한다.
+- 캐싱/timeout/refresh 정책은 설계돼 있지만, 운영 기준선과 회귀 테스트는 더 보강할 필요가 있다.
+
+---
+
 ## 핵심 원칙
 
 ### 1. 영상 내부 근거와 웹 기반 트렌드 근거를 분리한다
@@ -588,6 +614,8 @@ Grounding 실패 시:
 
 ### Phase 1. Backend Deep Dive Payload
 
+상태: `[완료]`
+
 목표:
 
 - `bukae-ai`에서 `deep_dive_analysis` 생성
@@ -600,6 +628,8 @@ Grounding 실패 시:
 
 ### Phase 2. API Exposure
 
+상태: `[완료]`
+
 목표:
 
 - `api-server`에서 payload 그대로 노출
@@ -610,15 +640,24 @@ Grounding 실패 시:
 
 ### Phase 3. UI Rendering
 
+상태: `[부분 완료]`
+
 목표:
 
 - `agent-test`에서 장문 딥다이브 우선 렌더
+
+현재 메모:
+
+- 로그인/토큰 주입 UX는 개선됐지만, 장문 deep dive 노출이 실제 QA 시나리오에서 충분히 검증되었다고 보기는 이르다.
+- 따라서 이 단계는 "기능 골격 존재"가 아니라 "실사용 기준 렌더/폴백 검증"까지 닫아야 완료로 본다.
 
 완료 기준:
 
 - Analysis Summary / Benchmark Deep Dive가 backend 장문 필드를 직접 사용
 
 ### Phase 4. Production Hardening
+
+상태: `[진행 중]`
 
 목표:
 
@@ -684,10 +723,8 @@ Grounding 실패 시:
 
 ## 바로 다음 실행 항목
 
-1. `benchmark_deep_dive_schema.py` 추가
-2. `benchmark_deep_dive_prompt.yaml` 작성
-3. `benchmark_grounding_queries.py` 작성
-4. `benchmark_deep_dive_engine.py` 작성
-5. `benchmark_runtime.py`에 deep dive 호출 삽입
-6. `BenchmarkAnalysisResponse` 노출 검증
-7. `agent-test-modern-ui.js`에서 장문 결과 우선 렌더
+1. 실 benchmark 다건 기준으로 deep dive latency / failure / grounding 품질 로그를 축적한다.
+2. `agent-test`에서 장문 deep dive 우선 렌더와 fallback 렌더를 시나리오별로 검증한다.
+3. grounding source citation 노출 정책과 partial failure UI 정책을 닫는다.
+4. 동일 benchmark 재조회 시 cache / refresh / timeout 동작을 운영 기준으로 정리한다.
+5. deep dive 관련 테스트를 runtime / API / UI 축으로 다시 보강한다.

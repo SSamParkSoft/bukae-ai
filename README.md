@@ -7,7 +7,7 @@
 
 ## 현재 상태 요약
 
-기준일: `2026-04-01`
+기준일: `2026-04-16`
 
 현재 `project` 플로우는 아래까지 구현돼 있다.
 
@@ -43,12 +43,37 @@ GPU QA 직전까지 닫은 범위는 아래다.
 3. `[완료]` legacy `src/agent/workflow.py` state / interview support 축 분리
 4. `[완료]` fixture 기반 eval set 코드화
 
-아직 남은 후속 작업은 아래다.
+현재 후속 작업 우선순위는 아래다.
 
-1. `[다음]` GPU 서버 통합 QA
-2. `[후속]` 실 benchmark 비교 로그 축적
-3. `[후속]` active 경로 기준 관측성 보강
-4. `[진행 중]` `agent-test` QA surface 정리
+1. `[최우선]` 실 benchmark 비교 로그 축적과 deep dive 품질 확인
+2. `[진행 중]` active 경로 기준 관측성 보강
+3. `[진행 중]` `agent-test` QA surface 정리
+4. `[후속]` deep dive cache / timeout / citation hardening
+5. `[보류]` shared GPU 부하 테스트와 운영 계측은 기능 개발 마감 후 진행
+
+### 2026-04-16 현재 판정
+
+| 영역 | 상태 | 메모 |
+| --- | --- | --- |
+| benchmark analysis advancement | 구현 대부분 완료 | FrameBank, OCR/YOLO/CLIP evidence, deep dive, shared GPU guardrail까지 반영됨 |
+| shared GPU 운영 | 구조 검증 완료 / 운영 검증 진행 중 | reserve GPU 분리, topology check, lane pool inspection, 실 benchmark 1회 성공 확인 |
+| Temporal benchmark E2E | 1차 통과 | API server 재기동 및 worker 설정 보정 후 실제 benchmark 완료 확인 |
+| observability | 진행 중 | AI worker 완료 로그, persistence 로그, benchmark-analysis 조회 로그를 보강함 |
+| agent-test QA surface | 진행 중 | Google login 진입, access token hydration, benchmark viewer 검증이 이어지는 상태 |
+| planning / generation 상위 구조 | 안정 | closed-loop와 core trace/evaluation 축은 이미 닫혀 있음 |
+
+### 지금 바로 봐야 할 문서
+
+1. [docs/architecture/gpu-video-analysis-advancement-plan.md](/Users/sehyeon/bukae/bukae-ai/docs/architecture/gpu-video-analysis-advancement-plan.md)
+   - 분석 고도화 구현 범위와 실서버 검증 잔여 항목
+2. [GROUNDED_DEEP_DIVE_ANALYSIS_SPEC.md](/Users/sehyeon/bukae/bukae-ai/GROUNDED_DEEP_DIVE_ANALYSIS_SPEC.md)
+   - deep dive 구현 상태와 hardening 잔여 항목
+3. [PROJECT_SERVICE_ONBOARDING.md](/Users/sehyeon/bukae/bukae-ai/PROJECT_SERVICE_ONBOARDING.md)
+   - 전체 workflow 운영 컨텍스트
+4. [TEMPORAL_WORKFLOW_SPEC.md](/Users/sehyeon/bukae/bukae-ai/TEMPORAL_WORKFLOW_SPEC.md)
+   - signal / activity / persistence 계약
+5. [FUNCTIONAL_ADVANCEMENT_PLAN.md](/Users/sehyeon/bukae/bukae-ai/FUNCTIONAL_ADVANCEMENT_PLAN.md)
+   - 상위 기능 우선순위
 
 ## 먼저 읽을 문서
 
@@ -64,9 +89,9 @@ GPU QA 직전까지 닫은 범위는 아래다.
    - planner canonical schema와 runtime extension 경계
 6. [FUNCTIONAL_ADVANCEMENT_PLAN.md](/Users/sehyeon/bukae/bukae-ai/FUNCTIONAL_ADVANCEMENT_PLAN.md)
    - 남은 작업 우선순위
-8. [DEVELOPMENT_WORKING_RULES.md](/Users/sehyeon/bukae/bukae-ai/DEVELOPMENT_WORKING_RULES.md)
+7. [DEVELOPMENT_WORKING_RULES.md](/Users/sehyeon/bukae/bukae-ai/DEVELOPMENT_WORKING_RULES.md)
    - 작업 규칙과 문서 갱신 기준
-9. [INSTAGRAM_COOKIES_GUIDE.md](/Users/sehyeon/bukae/bukae-ai/INSTAGRAM_COOKIES_GUIDE.md)
+8. [INSTAGRAM_COOKIES_GUIDE.md](/Users/sehyeon/bukae/bukae-ai/INSTAGRAM_COOKIES_GUIDE.md)
    - Instagram / YouTube 다운로드 인증 대응
 
 참고 이력 문서:

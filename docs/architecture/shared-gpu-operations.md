@@ -205,4 +205,4 @@ cd /home/bukae/bukae-ai
 
 - reserve GPU는 “비상시 비워두는 번호”가 아니라, backend worker가 실제로 점유하도록 `GPU_ALLOWED_IDS`까지 연결해야 의미가 있다.
 - Local VLM은 분석 품질 보조 lane이지, 인코딩 reserve를 침범해도 되는 기능이 아니다.
-- stress test 결과를 쌓기 전까지는 분석 throughput보다 생성 안정성을 우선한다.
+- 현재 기능 개발 단계에서는 분석 throughput 확장보다 생성 안정성과 reserve 분리를 우선한다.

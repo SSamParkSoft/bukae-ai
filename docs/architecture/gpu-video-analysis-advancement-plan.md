@@ -21,6 +21,29 @@
 
 ## 진행 상태
 
+### 2026-04-16 현재 판정
+
+현재 이 문서는 순수 설계서가 아니라, 구현 완료 범위와 실서버 검증 대기 범위가 함께 들어 있는 실행 기준 문서로 봐야 한다.
+
+| 축 | 현재 상태 | 판단 |
+| --- | --- | --- |
+| Phase 1 FrameBank | 완료 | FrameBank 생성, object/OCR/CLIP 연동, payload summary까지 코드 반영 완료 |
+| Phase 2 GPU actor pool | 구현 완료 / 기능 검증 단계 | reserve/schedulable 계산, lane routing, degraded fallback, topology 진단 스크립트까지 구현됐고 실서버 warmup도 통과했다. 현재는 기능 개발 우선이라 부하 테스트 대신 반복 benchmark 기능 검증을 먼저 본다. |
+| Phase 3 YOLO timeline/tracking | 완료 | object timeline, scene object summary, tracking flag, deep dive/tab 반영까지 연결 완료 |
+| Phase 4 OCR adaptive timeline | 완료 | text event 병합, emphasis, area ratio, number emphasis, subtitle density 반영 완료 |
+| Phase 5 Dense CLIP | 대부분 완료 | batch inference, frame evidence, scene label summary, visual motif clustering까지 구현됐다. 남은 일은 SigLIP/OpenCLIP 계열 비교 실험과 실제 품질 비교 기록이다. |
+| Phase 6 Local VLM | 부분 완료 | optional lane, keyframe packer, payload/fallback은 구현됐다. 아직 3B급 모델 실측과 운영 모드 검증은 남아 있다. |
+| Phase 7 Shared guardrail | 완료 | shared GPU topology check, runtime guardrail, 운영 runbook이 준비됐다. stress automation은 후속 운영 검증용으로만 남겨 둔다. |
+| Observability | 진행 중 | AI worker 완료 로그, persistence 로그, benchmark 조회 로그는 보강됐다. 이제 실 benchmark 누적 로그와 latency 표준화가 남아 있다. |
+
+### 최근 실서버 확인 메모
+
+- reserve 운영 예시는 `ANALYSIS_GPU_RESERVE_COUNT=1`, backend worker `GPU_ALLOWED_IDS=7` 조합으로 맞췄다.
+- `scripts/check_shared_gpu_topology.py` 기준으로 analysis reserve GPU와 backend worker GPU가 충돌하지 않는 상태를 확인했다.
+- `scripts/inspect_analysis_lane_pool.py` 기준으로 vision/audio/clip actor warmup이 성공했고, degraded mode 없이 lane routing metadata가 수집됐다.
+- 실제 benchmark 1회는 Temporal + API + AI worker 경로로 end-to-end 완료됐다.
+- 다만 현재 단계에서는 부하 테스트를 닫는 것보다 benchmark 기능 완성도와 결과 surface 검증이 우선이다.
+
 ### 2026-04-15 1차 구현
 
 - 완료
@@ -90,7 +113,7 @@
   - FrameBank object detection 단위 테스트 추가
 - 운영 안전 결정
   - `FRAMEBANK_ENABLED` 기본값은 `false`로 시작한다.
-  - production 서버에서는 Phase 0 측정 전까지 명시적으로 켜지 않는다.
+  - production 서버에서는 기능 검증 기준선이 닫히기 전까지 명시적으로 켜지 않는다.
   - YOLO / OCR은 `FRAMEBANK_ENABLED=true`일 때 legacy 저밀도 경로를 생략하고, runtime의 FrameBank 보강 경로를 단일 소스로 사용한다.
   - CLIP은 `FRAMEBANK_ENABLED=true`일 때 FrameBank local JPEG를 우선 사용하고, 꺼져 있거나 FrameBank가 준비되지 않았을 때만 legacy representative-frame 추출로 fallback한다.
   - 인코딩 reserve는 `ANALYSIS_GPU_RESERVE_COUNT`로 제어하고, production 모드에서만 실제 schedulable GPU 계산에 반영한다.
@@ -981,20 +1004,22 @@ SCENE_CONCURRENCY=2
 
 ## 실행 로드맵
 
-### Phase 0. 측정과 안전장치
+### Phase 0. 운영 계측과 부하 테스트
 
-목표는 현재 서버가 실제로 어디서 막히는지 숫자로 보는 것이다.
+현재 상태: `[보류]`
 
-- [ ] production 서버의 `nvidia-smi dmon` 또는 DCGM metric 수집
-- [ ] benchmark analysis 10개 샘플 latency 측정
-- [ ] backend encoding sample 10개 latency 측정
-- [ ] analysis + encoding 동시 실행 stress test
-- [ ] `AI_GPU_IDS`, `GPU_ALLOWED_IDS`, `SCENE_CONCURRENCY` 현재값 문서화
-- [ ] GPU reserve 운영 모드 결정
+이 단계는 기능 개발 마감 후에 진행한다. 현재 우선순위는 benchmark 분석 기능 완성도와 결과 surface 검증이다.
+
+- [보류] production 서버의 `nvidia-smi dmon` 또는 DCGM metric 수집
+- [보류] benchmark analysis 10개 샘플 latency 측정
+- [보류] backend encoding sample 10개 latency 측정
+- [보류] analysis + encoding 동시 실행 stress test
+- [x] `AI_GPU_IDS`, `GPU_ALLOWED_IDS`, `SCENE_CONCURRENCY` 현재값 문서화
+- [x] GPU reserve 운영 모드 결정
 
 완료 기준:
 
-- 분석 단독, 인코딩 단독, 동시 실행의 p50/p95 latency가 기록되어 있다.
+- 부하 테스트 재개 시 분석 단독, 인코딩 단독, 동시 실행의 p50/p95 latency가 기록되어 있다.
 - 어떤 GPU를 analysis와 encoding이 쓰는지 명확하다.
 
 ### Phase 1. FrameBank 도입
@@ -1022,17 +1047,18 @@ SCENE_CONCURRENCY=2
 - [x] Ray actor pool을 lane별 count 기반으로 생성
 - [x] GPU id routing 로그 추가
 - [x] actor warmup 실패 시 degraded mode 처리
-- [ ] 8GPU 서버에서 lane별 actor 분산 검증
+- [ ] 8GPU 서버에서 lane별 actor 분산과 반복 benchmark 기능 검증 기록
 
 완료 기준:
 
-- GPU 0~5가 분석 작업에 균형 있게 사용된다.
+- reserve GPU와 backend worker GPU가 충돌하지 않는다.
+- balanced profile 기준 expected actor 수와 lane routing metadata가 일관되다.
 - GPU 7 reserve 모드에서 backend encoding이 정상 실행된다.
 
 실행 준비 상태:
 
 - `scripts/inspect_analysis_lane_pool.py`로 현재 lane plan, preferred GPU, 실제 assigned GPU, reserve 충돌 여부를 한 번에 점검할 수 있다.
-- 아직 체크박스를 닫지 않은 이유는 실제 8GPU production 서버에서 warmup 및 동시 job 부하를 걸어 실측값을 남기지 않았기 때문이다.
+- 아직 체크박스를 닫지 않은 이유는 실제 8GPU production 서버에서 warmup 이후 반복 benchmark 실행 기록을 충분히 남기지 않았기 때문이다.
 
 실서버 검증 절차:
 
@@ -1053,21 +1079,17 @@ ANALYSIS_GPU_RESERVE_COUNT=1 \
 - `status.schedulable_gpu_ids`가 `[0,1,2,3,4,5,6]`인지
 - `status.reserved_gpu_ids`가 `[7]`인지
 - `checks.reserved_gpu_conflicts`가 빈 배열인지
-- `checks.schedulable_gpu_coverage_complete`가 `true`인지
+- `checks.assigned_actor_total`이 `status.lane_plan`의 합과 일치하는지
 - `checks.preferred_gpu_mismatches`가 비정상적으로 많지 않은지
 - `status.degraded_mode`가 `false`인지
 
-4. 이후 실제 benchmark job을 3~5개 연속으로 흘리면서 로그와 GPU 사용률을 함께 본다.
-
-```bash
-nvidia-smi dmon -s pucm
-```
+4. 이후 실제 benchmark job을 3~5개 연속으로 흘리면서 lane metadata와 benchmark 완료 로그를 함께 본다.
 
 판정 기준:
 
 - warmup 직후 reserve GPU가 actor assigned 목록에 나타나지 않는다.
-- 분석 job 수행 중 schedulable GPU 0~6이 lane metadata와 실제 GPU 사용률에서 모두 관측된다.
-- backend encoding worker가 GPU 7에서 NVENC 작업을 수행할 때 analysis actor warmup 또는 job latency가 급격히 흔들리지 않는다.
+- 분석 job 수행 중 lane metadata의 preferred/assigned GPU가 일관되다.
+- balanced profile에서 actor 수가 schedulable GPU 수보다 적을 수 있으므로, `schedulable_gpu_coverage_complete=false`만으로 실패 판정을 내리지 않는다.
 - degraded mode 없이 vision/audio lane이 유지된다.
 
 ### Phase 3. YOLO batch / tracking
@@ -1106,23 +1128,27 @@ nvidia-smi dmon -s pucm
 - [x] scene별 semantic label 생성
 - [x] visual motif clustering 추가
 - [ ] SigLIP/OpenCLIP 후보 모델 실험
+- [ ] 실제 benchmark 기준 scene semantic 품질 비교 로그 축적
 
 완료 기준:
 
 - 영상 전체 category뿐 아니라 scene별 visual semantic summary가 생성된다.
+- 기본 CLIP 기준선과 대체 모델 실험 결과가 비교 가능하게 남아 있다.
 
 참고:
 
 - `clip_frame_evidence`, `clip_evidence_summary`, `representative_frames`는 이미 구현되어 있다.
-- 다만 이 단계의 원래 목표인 batch inference, scene-level semantic labeling, motif clustering은 아직 남아 있다.
+- 이 단계의 핵심 구현인 batch inference, scene-level semantic labeling, motif clustering은 이미 반영됐다.
+- 남은 일은 모델 대체 실험과 실제 benchmark 품질 비교 기록이다.
 
 ### Phase 6. Local VLM 실험
 
 - [x] local VLM actor flag 추가
 - [x] scene keyframe packer 구현
-- [ ] 3B 모델로 VRAM/latency 측정
+- [ ] 3B 모델로 기능 기준 POC 검증
 - [x] VLM scene summary payload 추가
 - [x] OOM fallback 구현
+- [ ] shared GPU 모드에서 VLM on/off 비교 로그 축적
 
 완료 기준:
 
@@ -1153,7 +1179,7 @@ nvidia-smi dmon -s pucm
 ### Phase 7. Shared production guardrail
 
 - [x] backend worker GPU reserve env 문서화
-- [x] analysis/encoding 동시 stress test 자동화
+- [x] analysis/encoding 동시 stress test 자동화 골격 준비
 - [x] generation queue depth 기반 수동 runbook 작성
 - [x] VLM lane disable switch 운영 문서화
 - [x] temp/cache 용량 alert 추가
@@ -1213,9 +1239,9 @@ cd /home/bukae/bukae-ai
 
 ### 성능
 
-- 단일 benchmark p50/p95 latency
-- 3개 benchmark 동시 실행 latency
-- benchmark + encoding 동시 실행 latency
+- 단일 benchmark 반복 성공 여부
+- 3~5개 benchmark 연속 실행 시 기능 안정성
+- 결과 payload와 로그 surface 일관성
 - GPU memory peak
 - temp disk peak
 
