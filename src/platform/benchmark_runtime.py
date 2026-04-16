@@ -336,6 +336,46 @@ def _ensure_ray_initialized() -> None:
         ray.init(ignore_reinit_error=True, num_gpus=settings.ray_num_gpus or None)
 
 
+def prewarm_analysis_runtime() -> dict[str, Any]:
+    _ensure_ray_initialized()
+
+    if not bool(settings.analysis_actor_pool_enabled):
+        logger.info("[AnalysisRuntime] startup prewarm skip (analysis_actor_pool_enabled=false)")
+        return {
+            "prewarmed": False,
+            "reason": "actor_pool_disabled",
+            "ray_initialized": ray.is_initialized(),
+        }
+
+    if not bool(settings.analysis_actor_warmup_enabled):
+        logger.info("[AnalysisRuntime] startup prewarm skip (analysis_actor_warmup_enabled=false)")
+        return {
+            "prewarmed": False,
+            "reason": "actor_warmup_disabled",
+            "ray_initialized": ray.is_initialized(),
+        }
+
+    from src.pipeline.analysis_lane_pool import get_analysis_lane_pool
+
+    started_at = perf_counter()
+    pool = get_analysis_lane_pool()
+    snapshot = pool.status_snapshot()
+    duration_ms = round((perf_counter() - started_at) * 1000, 2)
+    logger.info(
+        "[AnalysisRuntime] startup prewarm 완료 "
+        f"(duration_ms={duration_ms}, degraded={snapshot.get('degraded_mode')}, "
+        f"vision={snapshot.get('vision_actor_count')}, audio={snapshot.get('audio_actor_count')}, "
+        f"clip={snapshot.get('clip_actor_count')}, schedulable_ids={snapshot.get('schedulable_gpu_ids')}, "
+        f"reserved_ids={snapshot.get('reserved_gpu_ids')})"
+    )
+    return {
+        "prewarmed": True,
+        "duration_ms": duration_ms,
+        "status": snapshot,
+        "ray_initialized": ray.is_initialized(),
+    }
+
+
 def _resolve_platform_type(raw_platform_type: str, detected_platform: str) -> str:
     normalized = _string_value(raw_platform_type, "").upper()
     if normalized and normalized != "OTHER":

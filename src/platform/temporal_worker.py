@@ -23,6 +23,7 @@ from src.platform.activities.planning_activities import (
     handle_intake_submission,
     handle_planning_message,
 )
+from src.platform.benchmark_runtime import prewarm_analysis_runtime
 from src.platform.workflows.project_workflow import ProjectWorkflow
 from src.platform.workflows.failure_classification import classify_project_failure
 from src.utils.settings import settings
@@ -73,6 +74,17 @@ async def run_temporal_worker() -> None:
         settings.temporal_target_host,
         settings.temporal_namespace,
     )
+
+    try:
+        prewarm_result = prewarm_analysis_runtime()
+        logger.info(
+            "Temporal worker startup analysis prewarm 상태: prewarmed=%s reason=%s ray_initialized=%s",
+            prewarm_result.get("prewarmed"),
+            prewarm_result.get("reason", "ready"),
+            prewarm_result.get("ray_initialized"),
+        )
+    except Exception as exc:
+        logger.warning("Temporal worker startup analysis prewarm 실패; lazy warmup으로 계속 진행: %s", exc)
 
     worker = Worker(
         client,
