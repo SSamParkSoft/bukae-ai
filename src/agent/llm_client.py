@@ -759,6 +759,94 @@ class GeminiClient:
             logger.error(f"[GeminiClient] Thumbnail Vision API 오류: {e}")
             raise e
 
+    async def generate_scene_visual_summary_async(
+        self,
+        *,
+        scene_number: int,
+        frame_bytes_list: list[bytes],
+        scene_prompt: str,
+        dominant_visual_label: str = "",
+        time_range: dict[str, Any] | None = None,
+        route: Literal["fast", "quality", "review"] | None = "fast",
+        model_name: str | None = None,
+    ) -> dict:
+        resolved_model_name = self._resolve_model_name(route=route, model_name=model_name)
+        logger.info(
+            f"[GeminiClient] {resolved_model_name} Scene Vision 분석 시작 "
+            f"(scene={scene_number}, frames={len(frame_bytes_list)})"
+        )
+
+        schema = {
+            "type": "object",
+            "properties": {
+                "summary": {
+                    "type": "string",
+                    "description": "장면의 핵심 시각 요소와 맥락을 1~2문장으로 요약.",
+                },
+                "hookContribution": {
+                    "type": "string",
+                    "description": "이 장면이 훅, 문제 제기, 데모, 증거, CTA 중 어떤 역할을 하는지 짧게 설명.",
+                },
+                "dominantVisualLabel": {
+                    "type": "string",
+                    "description": "장면을 가장 잘 설명하는 시각 라벨. 불확실하면 입력 힌트를 유지.",
+                },
+                "evidence": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "이미지에서 직접 관찰한 핵심 근거 2~4개.",
+                },
+            },
+            "required": ["summary", "hookContribution", "dominantVisualLabel", "evidence"],
+        }
+
+        time_range = dict(time_range or {})
+        context = (
+            f"[scene_number]\n{scene_number}\n\n"
+            f"[time_range]\n{time_range.get('startSec', 0.0)} - {time_range.get('endSec', 0.0)} sec\n\n"
+            f"[clip_dominant_label_hint]\n{dominant_visual_label or '미분류'}\n\n"
+            f"[scene_prompt]\n{scene_prompt}\n\n"
+            "이 장면은 벤치마크 분석용 scene summary를 만들기 위한 입력이다. "
+            "이미지에서 직접 확인 가능한 정보만 사용하고, 과장 없이 숏폼 기획자 관점에서 짧고 명확하게 요약해."
+        )
+
+        image_parts = [
+            types.Part.from_bytes(data=frame_bytes, mime_type="image/jpeg")
+            for frame_bytes in frame_bytes_list
+        ]
+        contents = [context, *image_parts]
+        config = types.GenerateContentConfig(
+            system_instruction=(
+                "너는 숏폼 벤치마크 분석가다. "
+                "제공된 장면 프레임만 보고 scene summary를 만들며 반드시 지정된 JSON 형식으로만 응답해."
+            ),
+            temperature=0.1,
+            response_mime_type="application/json",
+            response_schema=schema,
+        )
+
+        try:
+            started_at = time.perf_counter()
+            response = await self._generate_content_async(
+                contents=contents,
+                config=config,
+                model_name=resolved_model_name,
+                prompt_name="scene_visual_summary",
+            )
+            result = self._parse_json_response_text(response.text)
+            self._log_slow_call(
+                model_name=resolved_model_name,
+                prompt_name="scene_visual_summary",
+                started_at=started_at,
+            )
+            return result
+        except json.JSONDecodeError as je:
+            logger.error(f"[GeminiClient] Scene Vision 응답 JSON 파싱 실패: {je}")
+            raise je
+        except Exception as e:
+            logger.error(f"[GeminiClient] Scene Vision API 오류: {e}")
+            raise e
+
     async def generate_grounded_content_async(
         self,
         prompt: str,

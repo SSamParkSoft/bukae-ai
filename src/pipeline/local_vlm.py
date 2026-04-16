@@ -1,9 +1,15 @@
 from __future__ import annotations
 
+import asyncio
+import os
+from time import perf_counter
 from typing import Any
 
 from src.utils.settings import settings
 from src.utils.status_logger import logger
+
+LOCAL_VLM_PROMPT_VERSION = "2026-04-16.scene-summary.v1"
+LOCAL_VLM_CONTRACT_VERSION = "2026-04-16.local-vlm-contract.v1"
 
 
 def build_scene_keyframe_packs(
@@ -68,22 +74,83 @@ def summarize_scenes_with_local_vlm(
     text_events: list[dict[str, Any]],
     object_timeline: list[dict[str, Any]],
     clip_classification: dict[str, Any],
+    frame_bank: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    requested_model = str(settings.local_vlm_model_name or "").strip()
-    if not bool(settings.local_vlm_enabled):
-        return _disabled_payload("disabled", scene_keyframe_packs, requested_model)
+    return asyncio.run(
+        summarize_scenes_with_local_vlm_async(
+            scene_keyframe_packs=scene_keyframe_packs,
+            cuts=cuts,
+            text_events=text_events,
+            object_timeline=object_timeline,
+            clip_classification=clip_classification,
+            frame_bank=frame_bank,
+        )
+    )
 
+
+async def summarize_scenes_with_local_vlm_async(
+    *,
+    scene_keyframe_packs: dict[str, Any],
+    cuts: list[dict[str, Any]],
+    text_events: list[dict[str, Any]],
+    object_timeline: list[dict[str, Any]],
+    clip_classification: dict[str, Any],
+    frame_bank: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    started_at = perf_counter()
+    requested_model = str(settings.local_vlm_model_name or "").strip()
+    model_family = _resolve_local_vlm_model_family(requested_model)
+    frame_path_map = _frame_path_map(frame_bank)
+    scene_prompt_packets = _build_scene_prompt_packets(
+        scene_keyframe_packs=scene_keyframe_packs,
+        cuts=cuts,
+        text_events=text_events,
+        object_timeline=object_timeline,
+        clip_classification=clip_classification,
+        model_family=model_family,
+        frame_path_map=frame_path_map,
+    )
+    adapter_requests = build_local_vlm_adapter_requests(
+        scene_prompt_packets=scene_prompt_packets,
+        model_family=model_family,
+        requested_model=requested_model,
+    )
     packs = list(scene_keyframe_packs.get("sceneKeyframePacks") or [])
     if not packs:
-        return _disabled_payload("empty", scene_keyframe_packs, requested_model)
+        return _disabled_payload(
+            "empty",
+            scene_keyframe_packs,
+            requested_model,
+            model_family=model_family,
+            elapsed_ms=_elapsed_ms(started_at),
+            scene_prompt_packets=scene_prompt_packets,
+            adapter_requests=adapter_requests,
+            adapter_plan=_build_adapter_plan(
+                requested_model=requested_model,
+                model_family=model_family,
+                scene_prompt_packets=scene_prompt_packets,
+                backend_meta=_fallback_backend_meta(requested_model, model_family, attempted=False),
+            ),
+        )
 
-    try:
-        # The first implementation keeps the lane optional and safe:
-        # we try to initialize a local VLM stack only when configured,
-        # otherwise we immediately fall back to a heuristic scene summarizer.
-        if not requested_model:
-            raise RuntimeError("local_vlm_model_not_configured")
-        _maybe_preload_local_vlm_backend(requested_model)
+    if _gemini_scene_summary_enabled():
+        try:
+            return await _gemini_scene_payload(
+                scene_keyframe_packs=scene_keyframe_packs,
+                cuts=cuts,
+                text_events=text_events,
+                object_timeline=object_timeline,
+                clip_classification=clip_classification,
+                requested_model=requested_model,
+                model_family=model_family,
+                scene_prompt_packets=scene_prompt_packets,
+                adapter_requests=adapter_requests,
+                started_at=started_at,
+            )
+        except Exception as exc:
+            logger.warning(f"[LocalVLM] Gemini scene summary failed; falling back: {exc}")
+
+    if not bool(settings.local_vlm_enabled):
         return _heuristic_scene_payload(
             scene_keyframe_packs=scene_keyframe_packs,
             cuts=cuts,
@@ -91,8 +158,58 @@ def summarize_scenes_with_local_vlm(
             object_timeline=object_timeline,
             clip_classification=clip_classification,
             requested_model=requested_model,
+            model_family=model_family or "gemini_api",
+            status="fallback_heuristic",
+            fallback_reason="gemini_unavailable_and_local_vlm_disabled",
+            backend_meta={
+                "backendType": "heuristic",
+                "attemptedBackendLoad": False,
+                "modelFamily": model_family or "gemini_api",
+                "heuristicOnly": True,
+                "adapterType": "heuristic_messages",
+                "messageFormat": "none",
+                "supportsMultiImage": False,
+                "supportsVideoInputs": False,
+            },
+            adapter_plan=_build_adapter_plan(
+                requested_model=requested_model,
+                model_family=model_family,
+                scene_prompt_packets=scene_prompt_packets,
+                backend_meta=_fallback_backend_meta(requested_model, model_family, attempted=False),
+            ),
+            scene_prompt_packets=scene_prompt_packets,
+            adapter_requests=adapter_requests,
+            elapsed_ms=_elapsed_ms(started_at),
+        )
+
+    try:
+        # The first implementation keeps the lane optional and safe:
+        # we try to initialize a local VLM stack only when configured,
+        # otherwise we immediately fall back to a heuristic scene summarizer.
+        if not requested_model:
+            raise RuntimeError("local_vlm_model_not_configured")
+        backend_meta = _maybe_preload_local_vlm_backend(requested_model)
+        adapter_plan = _build_adapter_plan(
+            requested_model=requested_model,
+            model_family=model_family,
+            scene_prompt_packets=scene_prompt_packets,
+            backend_meta=backend_meta,
+        )
+        return _heuristic_scene_payload(
+            scene_keyframe_packs=scene_keyframe_packs,
+            cuts=cuts,
+            text_events=text_events,
+            object_timeline=object_timeline,
+            clip_classification=clip_classification,
+            requested_model=requested_model,
+            model_family=model_family,
             status="backend_ready_heuristic",
             fallback_reason="backend_stub_active",
+            backend_meta=backend_meta,
+            adapter_plan=adapter_plan,
+            scene_prompt_packets=scene_prompt_packets,
+            adapter_requests=adapter_requests,
+            elapsed_ms=_elapsed_ms(started_at),
         )
     except RuntimeError as exc:
         message = str(exc).lower()
@@ -105,8 +222,19 @@ def summarize_scenes_with_local_vlm(
                 object_timeline=object_timeline,
                 clip_classification=clip_classification,
                 requested_model=requested_model,
+                model_family=model_family,
                 status="oom_fallback",
                 fallback_reason=str(exc),
+                backend_meta=_fallback_backend_meta(requested_model, model_family, attempted=True),
+                adapter_plan=_build_adapter_plan(
+                    requested_model=requested_model,
+                    model_family=model_family,
+                    scene_prompt_packets=scene_prompt_packets,
+                    backend_meta=_fallback_backend_meta(requested_model, model_family, attempted=True),
+                ),
+                scene_prompt_packets=scene_prompt_packets,
+                adapter_requests=adapter_requests,
+                elapsed_ms=_elapsed_ms(started_at),
             )
         logger.info(f"[LocalVLM] backend unavailable, using heuristic payload: {exc}")
         return _heuristic_scene_payload(
@@ -116,8 +244,19 @@ def summarize_scenes_with_local_vlm(
             object_timeline=object_timeline,
             clip_classification=clip_classification,
             requested_model=requested_model,
+            model_family=model_family,
             status="fallback_heuristic",
             fallback_reason=str(exc),
+            backend_meta=_fallback_backend_meta(requested_model, model_family, attempted=True),
+            adapter_plan=_build_adapter_plan(
+                requested_model=requested_model,
+                model_family=model_family,
+                scene_prompt_packets=scene_prompt_packets,
+                backend_meta=_fallback_backend_meta(requested_model, model_family, attempted=True),
+            ),
+            scene_prompt_packets=scene_prompt_packets,
+            adapter_requests=adapter_requests,
+            elapsed_ms=_elapsed_ms(started_at),
         )
     except Exception as exc:
         logger.warning(f"[LocalVLM] unexpected fallback: {exc}")
@@ -128,9 +267,201 @@ def summarize_scenes_with_local_vlm(
             object_timeline=object_timeline,
             clip_classification=clip_classification,
             requested_model=requested_model,
+            model_family=model_family,
             status="fallback_heuristic",
             fallback_reason=str(exc),
+            backend_meta=_fallback_backend_meta(requested_model, model_family, attempted=True),
+            adapter_plan=_build_adapter_plan(
+                requested_model=requested_model,
+                model_family=model_family,
+                scene_prompt_packets=scene_prompt_packets,
+                backend_meta=_fallback_backend_meta(requested_model, model_family, attempted=True),
+            ),
+            scene_prompt_packets=scene_prompt_packets,
+            adapter_requests=adapter_requests,
+            elapsed_ms=_elapsed_ms(started_at),
         )
+
+
+async def _gemini_scene_payload(
+    *,
+    scene_keyframe_packs: dict[str, Any],
+    cuts: list[dict[str, Any]],
+    text_events: list[dict[str, Any]],
+    object_timeline: list[dict[str, Any]],
+    clip_classification: dict[str, Any],
+    requested_model: str,
+    model_family: str,
+    scene_prompt_packets: list[dict[str, Any]],
+    adapter_requests: list[dict[str, Any]],
+    started_at: float,
+) -> dict[str, Any]:
+    from src.agent.llm_client import llm_client
+
+    backend_meta = {
+        "backendType": "gemini_api",
+        "attemptedBackendLoad": True,
+        "modelFamily": "gemini_api",
+        "heuristicOnly": False,
+        "adapterType": "gemini_multimodal_json",
+        "messageFormat": "gemini_generate_content",
+        "supportsMultiImage": True,
+        "supportsVideoInputs": False,
+    }
+    scene_packs = list(scene_keyframe_packs.get("sceneKeyframePacks") or [])
+    clip_summary = dict((clip_classification or {}).get("clip_evidence_summary") or {})
+    clip_scene_map = {
+        int(item.get("scene_number", 0) or 0): dict(item)
+        for item in list(clip_summary.get("scene_label_summaries") or [])
+        if int(item.get("scene_number", 0) or 0) > 0
+    }
+
+    async def summarize_packet(packet: dict[str, Any]) -> dict[str, Any]:
+        scene_number = int(packet.get("sceneNumber", 0) or 0)
+        keyframes = list(packet.get("frames") or [])
+        image_bytes_list = _load_scene_image_bytes(keyframes)
+        if not image_bytes_list:
+            raise RuntimeError(f"scene_{scene_number}_no_images")
+        result = await llm_client.generate_scene_visual_summary_async(
+            scene_number=scene_number,
+            frame_bytes_list=image_bytes_list,
+            scene_prompt=str(packet.get("prompt") or "").strip(),
+            dominant_visual_label=str(packet.get("dominantVisualLabel") or "").strip(),
+            time_range=dict(packet.get("timeRange") or {}),
+        )
+        visible_ids = [
+            str(frame.get("frameId") or "").strip()
+            for frame in keyframes
+            if str(frame.get("frameId") or "").strip()
+        ][:3]
+        return {
+            "sceneNumber": scene_number,
+            "summary": str(result.get("summary") or "").strip(),
+            "hookContribution": str(result.get("hookContribution") or "").strip(),
+            "visibleEvidenceFrameIds": visible_ids,
+            "dominantVisualLabel": str(result.get("dominantVisualLabel") or packet.get("dominantVisualLabel") or "").strip(),
+            "summarySource": "gemini_scene_summary",
+            "evidence": [str(item).strip() for item in list(result.get("evidence") or []) if str(item).strip()][:4],
+        }
+
+    semaphore = asyncio.Semaphore(3)
+
+    async def run_with_guard(packet: dict[str, Any]) -> dict[str, Any]:
+        async with semaphore:
+            return await summarize_packet(packet)
+
+    tasks = [run_with_guard(packet) for packet in scene_prompt_packets]
+    results = await asyncio.gather(*tasks, return_exceptions=True)
+
+    scene_visual_summaries: list[dict[str, Any]] = []
+    fallback_count = 0
+    for packet, result in zip(scene_prompt_packets, results):
+        if isinstance(result, Exception):
+            fallback_count += 1
+            scene_number = int(packet.get("sceneNumber", 0) or 0)
+            start_sec = float(((packet.get("timeRange") or {}).get("startSec")) or 0.0)
+            end_sec = float(((packet.get("timeRange") or {}).get("endSec")) or start_sec)
+            cue_text = _first_scene_text(text_events, start_sec, end_sec)
+            object_hint = _scene_object_hint(object_timeline, start_sec, end_sec)
+            clip_scene = dict(clip_scene_map.get(scene_number) or {})
+            dominant_label = str(clip_scene.get("dominant_label") or packet.get("dominantVisualLabel") or (clip_classification or {}).get("clip_category") or "").strip()
+            quality_hint = _scene_quality_hint(list(packet.get("frames") or []))
+            scene_visual_summaries.append(
+                {
+                    "sceneNumber": scene_number,
+                    "summary": _compose_scene_summary(
+                        scene_number=scene_number,
+                        cue_text=cue_text,
+                        dominant_label=dominant_label,
+                        object_hint=object_hint,
+                        quality_hint=quality_hint,
+                    ),
+                    "hookContribution": _hook_contribution(scene_number, cuts, cue_text, dominant_label),
+                    "visibleEvidenceFrameIds": [
+                        str(frame.get("frameId") or "").strip()
+                        for frame in list(packet.get("frames") or [])
+                        if str(frame.get("frameId") or "").strip()
+                    ][:3],
+                    "dominantVisualLabel": dominant_label,
+                    "summarySource": "heuristic_fallback",
+                }
+            )
+        else:
+            scene_visual_summaries.append(result)
+
+    model_used = str(settings.gemini_fast_model_name or settings.gemini_model_name or "").strip()
+    return {
+        "status": "ready" if fallback_count == 0 else "partial_fallback",
+        "enabled": True,
+        "mode": "gemini_api",
+        "modelRequested": requested_model or model_used,
+        "modelUsed": model_used,
+        "modelFamily": "gemini_api",
+        "backendType": "gemini_api",
+        "attemptedBackendLoad": True,
+        "heuristicOnly": fallback_count == len(scene_prompt_packets),
+        "promptVersion": LOCAL_VLM_PROMPT_VERSION,
+        "contractVersion": LOCAL_VLM_CONTRACT_VERSION,
+        "sceneCount": len(scene_packs),
+        "keyframeCount": _count_scene_keyframes(scene_packs),
+        "summaryCount": len(scene_visual_summaries),
+        "latencyMs": _elapsed_ms(started_at),
+        "adapterPlan": {
+            "contractVersion": LOCAL_VLM_CONTRACT_VERSION,
+            "requestedModel": requested_model,
+            "modelFamily": "gemini_api",
+            "adapterType": "gemini_multimodal_json",
+            "messageFormat": "gemini_generate_content",
+            "supportsMultiImage": True,
+            "supportsVideoInputs": False,
+            "scenePromptCount": len(scene_prompt_packets),
+            "inputImageCount": sum(int(packet.get("inputImageCount", 0) or 0) for packet in scene_prompt_packets),
+            "inputTransportReady": True,
+        },
+        "scenePromptPackets": scene_prompt_packets,
+        "adapterRequests": adapter_requests,
+        "sceneVisualSummaries": scene_visual_summaries,
+        "sceneKeyframePacks": scene_packs,
+        "fallbackReason": "" if fallback_count == 0 else f"scene_gemini_partial_fallback:{fallback_count}",
+    }
+
+
+def build_local_vlm_adapter_requests(
+    *,
+    scene_prompt_packets: list[dict[str, Any]],
+    model_family: str,
+    requested_model: str,
+) -> list[dict[str, Any]]:
+    requests: list[dict[str, Any]] = []
+    for packet in scene_prompt_packets:
+        scene_number = int(packet.get("sceneNumber", 0) or 0)
+        prompt = str(packet.get("prompt") or "").strip()
+        image_urls = [
+            f"file://{path}"
+            for path in [
+                _frame_input_path(frame)
+                for frame in list(packet.get("frames") or [])
+            ]
+            if path
+        ]
+        requests.append(
+            {
+                "sceneNumber": scene_number,
+                "requestedModel": requested_model,
+                "modelFamily": model_family,
+                "adapterType": _adapter_meta_for_family(model_family).get("adapterType"),
+                "generationConfig": {
+                    "maxNewTokens": 96,
+                    "temperature": 0.0,
+                },
+                **_adapter_request_for_family(
+                    model_family=model_family,
+                    prompt=prompt,
+                    image_urls=image_urls,
+                ),
+            }
+        )
+    return requests
 
 
 def _select_scene_keyframes(scene_frames: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
@@ -156,7 +487,7 @@ def _select_scene_keyframes(scene_frames: list[dict[str, Any]], limit: int) -> l
     return sorted(selected, key=lambda frame: float(frame.get("timestamp_sec", 0.0) or 0.0))
 
 
-def _maybe_preload_local_vlm_backend(model_name: str) -> None:
+def _maybe_preload_local_vlm_backend(model_name: str) -> dict[str, Any]:
     # The local VLM lane is intentionally optional.
     # We only verify that the runtime has the basic import surface for a future backend.
     try:
@@ -166,16 +497,48 @@ def _maybe_preload_local_vlm_backend(model_name: str) -> None:
         raise RuntimeError(f"local_vlm_backend_unavailable:{exc}") from exc
     if not model_name:
         raise RuntimeError("local_vlm_model_not_configured")
+    return {
+        "backendType": "transformers_stub",
+        "attemptedBackendLoad": True,
+        "modelFamily": _resolve_local_vlm_model_family(model_name),
+        "heuristicOnly": True,
+        **_adapter_meta_for_family(_resolve_local_vlm_model_family(model_name)),
+    }
 
 
-def _disabled_payload(reason: str, scene_keyframe_packs: dict[str, Any], requested_model: str) -> dict[str, Any]:
+def _disabled_payload(
+    reason: str,
+    scene_keyframe_packs: dict[str, Any],
+    requested_model: str,
+    *,
+    model_family: str,
+    elapsed_ms: float,
+    scene_prompt_packets: list[dict[str, Any]],
+    adapter_requests: list[dict[str, Any]],
+    adapter_plan: dict[str, Any],
+) -> dict[str, Any]:
+    scene_packs = list(scene_keyframe_packs.get("sceneKeyframePacks") or [])
     return {
         "status": reason,
         "enabled": bool(settings.local_vlm_enabled),
+        "mode": "disabled",
         "modelRequested": requested_model,
         "modelUsed": "",
+        "modelFamily": model_family,
+        "backendType": "disabled",
+        "attemptedBackendLoad": False,
+        "heuristicOnly": True,
+        "promptVersion": LOCAL_VLM_PROMPT_VERSION,
+        "contractVersion": LOCAL_VLM_CONTRACT_VERSION,
+        "sceneCount": len(scene_packs),
+        "keyframeCount": _count_scene_keyframes(scene_packs),
+        "summaryCount": 0,
+        "latencyMs": elapsed_ms,
+        "adapterPlan": adapter_plan,
+        "scenePromptPackets": scene_prompt_packets,
+        "adapterRequests": adapter_requests,
         "sceneVisualSummaries": [],
-        "sceneKeyframePacks": list(scene_keyframe_packs.get("sceneKeyframePacks") or []),
+        "sceneKeyframePacks": scene_packs,
         "fallbackReason": reason,
     }
 
@@ -188,10 +551,17 @@ def _heuristic_scene_payload(
     object_timeline: list[dict[str, Any]],
     clip_classification: dict[str, Any],
     requested_model: str,
+    model_family: str,
     status: str,
     fallback_reason: str,
+    backend_meta: dict[str, Any],
+    adapter_plan: dict[str, Any],
+    scene_prompt_packets: list[dict[str, Any]],
+    adapter_requests: list[dict[str, Any]],
+    elapsed_ms: float,
 ) -> dict[str, Any]:
     clip_summary = dict((clip_classification or {}).get("clip_evidence_summary") or {})
+    scene_packs = list(scene_keyframe_packs.get("sceneKeyframePacks") or [])
     clip_scene_map = {
         int(item.get("scene_number", 0) or 0): dict(item)
         for item in list(clip_summary.get("scene_label_summaries") or [])
@@ -231,12 +601,319 @@ def _heuristic_scene_payload(
     return {
         "status": status,
         "enabled": True,
+        "mode": "heuristic_fallback" if status != "backend_ready_heuristic" else "backend_stub",
         "modelRequested": requested_model,
         "modelUsed": "",
+        "modelFamily": model_family,
+        "backendType": str(backend_meta.get("backendType") or "heuristic"),
+        "attemptedBackendLoad": bool(backend_meta.get("attemptedBackendLoad")),
+        "heuristicOnly": bool(backend_meta.get("heuristicOnly", True)),
+        "promptVersion": LOCAL_VLM_PROMPT_VERSION,
+        "contractVersion": LOCAL_VLM_CONTRACT_VERSION,
+        "sceneCount": len(scene_packs),
+        "keyframeCount": _count_scene_keyframes(scene_packs),
+        "summaryCount": len(scene_visual_summaries),
+        "latencyMs": elapsed_ms,
+        "adapterPlan": adapter_plan,
+        "scenePromptPackets": scene_prompt_packets,
+        "adapterRequests": adapter_requests,
         "sceneVisualSummaries": scene_visual_summaries,
-        "sceneKeyframePacks": list(scene_keyframe_packs.get("sceneKeyframePacks") or []),
+        "sceneKeyframePacks": scene_packs,
         "fallbackReason": fallback_reason,
     }
+
+
+def _resolve_local_vlm_model_family(model_name: str) -> str:
+    normalized = str(model_name or "").strip().lower()
+    if not normalized:
+        return ""
+    if "smolvlm" in normalized:
+        return "smolvlm"
+    if "qwen2.5-vl" in normalized or "qwen2_5_vl" in normalized or "qwen-vl" in normalized:
+        return "qwen2_5_vl"
+    if "internvl" in normalized:
+        return "internvl"
+    return "generic_vlm"
+
+
+def _fallback_backend_meta(model_name: str, model_family: str, *, attempted: bool) -> dict[str, Any]:
+    return {
+        "backendType": "heuristic",
+        "attemptedBackendLoad": bool(attempted),
+        "modelFamily": model_family or _resolve_local_vlm_model_family(model_name),
+        "heuristicOnly": True,
+        **_adapter_meta_for_family(model_family or _resolve_local_vlm_model_family(model_name)),
+    }
+
+
+def _elapsed_ms(started_at: float) -> float:
+    return round(max(0.0, (perf_counter() - started_at) * 1000.0), 2)
+
+
+def _count_scene_keyframes(scene_packs: list[dict[str, Any]]) -> int:
+    return sum(len(list(pack.get("keyframes") or [])) for pack in scene_packs or [])
+
+
+def _frame_path_map(frame_bank: dict[str, Any] | None) -> dict[str, str]:
+    frames = list((frame_bank or {}).get("frames") or [])
+    result: dict[str, str] = {}
+    for frame in frames:
+        frame_id = str(frame.get("frame_id") or "").strip()
+        local_path = str(frame.get("local_path") or "").strip()
+        if frame_id and local_path:
+            result[frame_id] = local_path
+    return result
+
+
+def _frame_input_path(frame: dict[str, Any]) -> str:
+    if not bool(frame.get("inputAvailable")):
+        return ""
+    return str(frame.get("localPath") or frame.get("path") or "").strip()
+
+
+def _load_scene_image_bytes(keyframes: list[dict[str, Any]], max_images: int = 4) -> list[bytes]:
+    image_bytes_list: list[bytes] = []
+    for frame in keyframes[:max_images]:
+        local_path = _frame_input_path(frame)
+        if not local_path or not os.path.exists(local_path):
+            continue
+        try:
+            with open(local_path, "rb") as image_file:
+                image_bytes_list.append(image_file.read())
+        except OSError as exc:
+            logger.warning(f"[LocalVLM] scene image read failed: {local_path} | {exc}")
+    return image_bytes_list
+
+
+def _build_scene_prompt_packets(
+    *,
+    scene_keyframe_packs: dict[str, Any],
+    cuts: list[dict[str, Any]],
+    text_events: list[dict[str, Any]],
+    object_timeline: list[dict[str, Any]],
+    clip_classification: dict[str, Any],
+    model_family: str,
+    frame_path_map: dict[str, str],
+) -> list[dict[str, Any]]:
+    packets: list[dict[str, Any]] = []
+    clip_summary = dict((clip_classification or {}).get("clip_evidence_summary") or {})
+    clip_scene_map = {
+        int(item.get("scene_number", 0) or 0): dict(item)
+        for item in list(clip_summary.get("scene_label_summaries") or [])
+        if int(item.get("scene_number", 0) or 0) > 0
+    }
+    for pack in list(scene_keyframe_packs.get("sceneKeyframePacks") or []):
+        scene_number = int(pack.get("sceneNumber", 0) or 0)
+        start_sec = float(pack.get("startSec", 0.0) or 0.0)
+        end_sec = float(pack.get("endSec", start_sec) or start_sec)
+        cue_text = _first_scene_text(text_events, start_sec, end_sec)
+        object_hint = _scene_object_hint(object_timeline, start_sec, end_sec)
+        clip_scene = dict(clip_scene_map.get(scene_number) or {})
+        dominant_label = str(clip_scene.get("dominant_label") or (clip_classification or {}).get("clip_category") or "").strip()
+        keyframes = []
+        for frame in list(pack.get("keyframes") or []):
+            frame_id = str(frame.get("frameId") or "").strip()
+            local_path = str(frame_path_map.get(frame_id) or "").strip()
+            keyframes.append(
+                {
+                    "frameId": frame_id,
+                    "timestampSec": round(float(frame.get("timestampSec", 0.0) or 0.0), 3),
+                    "samplingReasons": list(frame.get("samplingReasons") or []),
+                    "qualityScore": round(float(frame.get("qualityScore", 0.0) or 0.0), 4),
+                    "qualityGrade": str(frame.get("qualityGrade", "") or "").strip(),
+                    "inputAvailable": bool(local_path),
+                    "localPath": local_path,
+                }
+            )
+        packets.append(
+            {
+                "sceneNumber": scene_number,
+                "timeRange": {
+                    "startSec": round(start_sec, 3),
+                    "endSec": round(end_sec, 3),
+                },
+                "promptStyle": _prompt_style_for_family(model_family),
+                "prompt": _build_scene_prompt(
+                    scene_number=scene_number,
+                    cue_text=cue_text,
+                    object_hint=object_hint,
+                    dominant_label=dominant_label,
+                    cut=_cut_for_scene(cuts, scene_number),
+                ),
+                "dominantVisualLabel": dominant_label,
+                "inputImageCount": sum(1 for frame in keyframes if frame.get("inputAvailable")),
+                "frames": keyframes,
+            }
+        )
+    return packets
+
+
+def _build_adapter_plan(
+    *,
+    requested_model: str,
+    model_family: str,
+    scene_prompt_packets: list[dict[str, Any]],
+    backend_meta: dict[str, Any],
+) -> dict[str, Any]:
+    input_image_count = sum(int(packet.get("inputImageCount", 0) or 0) for packet in scene_prompt_packets)
+    return {
+        "contractVersion": LOCAL_VLM_CONTRACT_VERSION,
+        "requestedModel": requested_model,
+        "modelFamily": model_family,
+        "adapterType": str(backend_meta.get("adapterType") or "generic_messages"),
+        "messageFormat": str(backend_meta.get("messageFormat") or "chat_messages"),
+        "supportsMultiImage": bool(backend_meta.get("supportsMultiImage", False)),
+        "supportsVideoInputs": bool(backend_meta.get("supportsVideoInputs", False)),
+        "scenePromptCount": len(scene_prompt_packets),
+        "inputImageCount": input_image_count,
+        "inputTransportReady": input_image_count > 0,
+    }
+
+
+def _adapter_request_for_family(
+    *,
+    model_family: str,
+    prompt: str,
+    image_urls: list[str],
+) -> dict[str, Any]:
+    if model_family == "qwen2_5_vl":
+        content = [{"type": "image", "image": image_url} for image_url in image_urls]
+        content.append({"type": "text", "text": prompt})
+        return {
+            "executionMode": "processor_apply_chat_template",
+            "messages": [{"role": "user", "content": content}],
+            "processorInputs": {
+                "textTemplate": "processor.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)",
+                "images": image_urls,
+                "videos": [],
+                "requiresVisionInfoHelper": "qwen_vl_utils.process_vision_info",
+            },
+        }
+    if model_family == "smolvlm":
+        return {
+            "executionMode": "processor_chat_template_with_images",
+            "messages": [
+                {
+                    "role": "user",
+                    "content": ([{"type": "image"}] * len(image_urls)) + [{"type": "text", "text": prompt}],
+                }
+            ],
+            "processorInputs": {
+                "promptText": prompt,
+                "images": image_urls,
+                "videos": [],
+            },
+        }
+    if model_family == "internvl":
+        return {
+            "executionMode": "multimodal_messages",
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [{"type": "image", "image": image_url} for image_url in image_urls]
+                    + [{"type": "text", "text": prompt}],
+                }
+            ],
+            "processorInputs": {
+                "images": image_urls,
+                "videos": [],
+                "promptText": prompt,
+            },
+        }
+    return {
+        "executionMode": "generic_multimodal_messages",
+        "messages": [
+            {
+                "role": "user",
+                "content": [{"type": "image", "image": image_url} for image_url in image_urls]
+                + [{"type": "text", "text": prompt}],
+            }
+        ],
+        "processorInputs": {
+            "images": image_urls,
+            "videos": [],
+            "promptText": prompt,
+        },
+    }
+
+
+def _adapter_meta_for_family(model_family: str) -> dict[str, Any]:
+    normalized = str(model_family or "").strip()
+    if normalized == "smolvlm":
+        return {
+            "adapterType": "smolvlm_messages",
+            "messageFormat": "chat_messages",
+            "supportsMultiImage": True,
+            "supportsVideoInputs": False,
+        }
+    if normalized == "qwen2_5_vl":
+        return {
+            "adapterType": "qwen2_5_vl_messages",
+            "messageFormat": "multimodal_messages",
+            "supportsMultiImage": True,
+            "supportsVideoInputs": True,
+        }
+    if normalized == "internvl":
+        return {
+            "adapterType": "internvl_messages",
+            "messageFormat": "multimodal_messages",
+            "supportsMultiImage": True,
+            "supportsVideoInputs": False,
+        }
+    return {
+        "adapterType": "generic_messages",
+        "messageFormat": "chat_messages",
+        "supportsMultiImage": True,
+        "supportsVideoInputs": False,
+    }
+
+
+def _gemini_scene_summary_enabled() -> bool:
+    return bool(settings.vertex_ai_enabled or settings.gemini_api_key)
+
+
+def _prompt_style_for_family(model_family: str) -> str:
+    if model_family == "qwen2_5_vl":
+        return "qwen_scene_fact_extraction"
+    if model_family == "smolvlm":
+        return "smolvlm_scene_fact_extraction"
+    if model_family == "internvl":
+        return "internvl_scene_fact_extraction"
+    return "generic_scene_fact_extraction"
+
+
+def _build_scene_prompt(
+    *,
+    scene_number: int,
+    cue_text: str,
+    object_hint: str,
+    dominant_label: str,
+    cut: dict[str, Any],
+) -> str:
+    duration_sec = round(float((cut or {}).get("duration_sec", 0.0) or 0.0), 3)
+    parts = [
+        f"Scene {scene_number} visual fact extraction.",
+        f"Duration: {duration_sec}s.",
+    ]
+    if cue_text:
+        parts.append(f"Visible text or spoken cue: {cue_text}")
+    if dominant_label:
+        parts.append(f"CLIP dominant label hint: {dominant_label}")
+    if object_hint:
+        parts.append(f"Object hint: {object_hint}")
+    parts.append(
+        "Return only short factual observations about subject, setting, framing, repeated objects, text placement, and scene mood."
+    )
+    return " ".join(parts)
+
+
+def _cut_for_scene(cuts: list[dict[str, Any]], scene_number: int) -> dict[str, Any]:
+    if scene_number <= 0:
+        return {}
+    index = scene_number - 1
+    if index >= len(cuts):
+        return {}
+    return dict(cuts[index] or {})
 
 
 def _first_scene_text(text_events: list[dict[str, Any]], start_sec: float, end_sec: float) -> str:

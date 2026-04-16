@@ -4,6 +4,7 @@ from time import perf_counter
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
+from src.platform.latency_observability import attach_benchmark_latency_trace
 from src.platform.benchmark_runtime import build_benchmark_analysis_async
 from src.pipeline.downloader import DownloadAuthenticationRequiredError
 from src.utils.json_safety import make_json_safe
@@ -37,6 +38,8 @@ def _benchmark_result_summary(result: dict[str, Any]) -> dict[str, Any]:
     audio_metrics = _nested_map(skeleton_data.get("audio_metrics"))
     vision_metrics = _nested_map(skeleton_data.get("vision_metrics"))
     clip_classification = _nested_map(skeleton_data.get("clip_classification"))
+    latency_trace = _nested_map(analysis_raw_payload.get("latency_trace"))
+    benchmark_stage_timings = _nested_list(analysis_raw_payload.get("benchmark_stage_timings"))
 
     return {
         "analysis_version": result.get("analysisVersion"),
@@ -50,6 +53,8 @@ def _benchmark_result_summary(result: dict[str, Any]) -> dict[str, Any]:
         "object_timeline_count": len(_nested_list(vision_metrics.get("object_timeline"))),
         "clip_category": clip_classification.get("clip_category"),
         "clip_frame_evidence_count": len(_nested_list(clip_classification.get("clip_frame_evidence"))),
+        "benchmark_stage_count": len(benchmark_stage_timings),
+        "latency_segment_count": int(latency_trace.get("segment_count", 0) or 0),
         "deep_dive_present": bool(deep_dive_analysis),
         "deep_dive_sections": sorted(deep_dive_analysis.keys()),
         "evidence_summary_keys": sorted(evidence_summary.keys()),
@@ -74,11 +79,20 @@ async def handle_benchmark_submission(context: dict[str, Any]) -> dict[str, Any]
             non_retryable=True,
         ) from exc
     result["benchmarkSubmissionId"] = context["benchmarkSubmissionId"]
+    duration_ms = round((perf_counter() - started_at) * 1000, 2)
+    analysis_raw_payload = _nested_map(result.get("analysisRawPayload"))
+    benchmark_stage_timings = _nested_list(analysis_raw_payload.get("benchmark_stage_timings"))
+    attach_benchmark_latency_trace(
+        result,
+        total_latency_ms=duration_ms,
+        source="activity+runtime" if benchmark_stage_timings else "activity",
+        segments=benchmark_stage_timings,
+    )
     activity.logger.info(
         "benchmark AI activity 완료",
         extra={
             **summary,
-            "duration_ms": round((perf_counter() - started_at) * 1000, 2),
+            "duration_ms": duration_ms,
             "result_keys": sorted(result.keys()),
             **_benchmark_result_summary(result),
         },

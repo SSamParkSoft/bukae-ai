@@ -3,6 +3,7 @@ from time import perf_counter
 
 from temporalio import activity
 
+from src.platform.latency_observability import attach_planning_latency_trace
 from src.platform.runtime_logic import build_planning_result_async
 
 
@@ -36,11 +37,13 @@ async def handle_intake_submission(context: dict[str, Any]) -> dict[str, Any]:
     summary = _planning_context_summary(context)
     activity.logger.info("planning AI activity 시작(intake)", extra=summary)
     result = await build_planning_result_async(context, planning_mode="initial", force_ready=False)
+    duration_ms = round((perf_counter() - started_at) * 1000, 2)
+    attach_planning_latency_trace(result, total_latency_ms=duration_ms)
     activity.logger.info(
         "planning AI activity 완료(intake)",
         extra={
             **summary,
-            "duration_ms": round((perf_counter() - started_at) * 1000, 2),
+            "duration_ms": duration_ms,
             "result_keys": sorted(result.keys()),
             "ready_for_approval": result.get("readyForApproval"),
         },
@@ -61,11 +64,13 @@ async def handle_planning_message(context: dict[str, Any]) -> dict[str, Any]:
         planning_mode="revise" if message_type != "refresh_request" else "refresh",
         force_ready=False,
     )
+    duration_ms = round((perf_counter() - started_at) * 1000, 2)
+    attach_planning_latency_trace(result, total_latency_ms=duration_ms)
     activity.logger.info(
         "planning AI activity 완료(message)",
         extra={
             **summary,
-            "duration_ms": round((perf_counter() - started_at) * 1000, 2),
+            "duration_ms": duration_ms,
             "resolved_planning_mode": "revise" if message_type != "refresh_request" else "refresh",
             "result_keys": sorted(result.keys()),
             "ready_for_approval": result.get("readyForApproval"),
@@ -80,11 +85,13 @@ async def handle_brief_revision_request(context: dict[str, Any]) -> dict[str, An
     summary = _planning_context_summary(context)
     activity.logger.info("planning AI activity 시작(revision)", extra=summary)
     result = await build_planning_result_async(context, planning_mode="revise", force_ready=False)
+    duration_ms = round((perf_counter() - started_at) * 1000, 2)
+    attach_planning_latency_trace(result, total_latency_ms=duration_ms)
     activity.logger.info(
         "planning AI activity 완료(revision)",
         extra={
             **summary,
-            "duration_ms": round((perf_counter() - started_at) * 1000, 2),
+            "duration_ms": duration_ms,
             "result_keys": sorted(result.keys()),
             "ready_for_approval": result.get("readyForApproval"),
         },

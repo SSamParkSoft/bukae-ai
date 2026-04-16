@@ -205,6 +205,7 @@ def _finalize_generation_variant_candidates(
         primary_candidate=primary_candidate,
         ranked_candidates=ranked_candidates,
     )
+    guide_content["qa_surface"] = qa_surface
     guide_content["evaluation_trace"] = evaluation_trace
     return {
         "guideContent": guide_content,
@@ -311,6 +312,13 @@ def _render_single_generation_result(context: dict[str, Any]) -> dict[str, Any]:
         primary_candidate=balanced_candidate,
         ranked_candidates=[balanced_candidate],
     )
+    qa_surface = build_generation_qa_surface(
+        category=_string_value(context.get("category"), "PRODUCT_PROMOTION"),
+        guide_content=guide_content,
+        primary_candidate=balanced_candidate,
+        ranked_candidates=[],
+    )
+    guide_content["qa_surface"] = qa_surface
     guide_content["evaluation_trace"] = evaluation_trace
     return {
         "guideContent": guide_content,
@@ -319,12 +327,7 @@ def _render_single_generation_result(context: dict[str, Any]) -> dict[str, Any]:
         "generationScorecard": dict(guide_content.get("generation_scorecard") or {}),
         "variantBundle": {},
         "productionSurface": dict(guide_content.get("production_surface") or {}),
-        "qaSurface": build_generation_qa_surface(
-            category=_string_value(context.get("category"), "PRODUCT_PROMOTION"),
-            guide_content=guide_content,
-            primary_candidate=balanced_candidate,
-            ranked_candidates=[],
-        ),
+        "qaSurface": qa_surface,
         "categoryProfile": build_category_profile(_string_value(context.get("category"), "PRODUCT_PROMOTION")),
         "evaluationTrace": evaluation_trace,
     }

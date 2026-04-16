@@ -1,4 +1,7 @@
+import os
+import tempfile
 import unittest
+from unittest.mock import AsyncMock, patch
 
 from src.pipeline.local_vlm import build_scene_keyframe_packs, summarize_scenes_with_local_vlm
 from src.utils.settings import settings
@@ -76,15 +79,120 @@ class LocalVlmTest(unittest.TestCase):
                 text_events=[{"start_time_sec": 0.1, "end_time_sec": 1.0, "text": "문제부터 보여줍니다"}],
                 object_timeline=[{"timestamp_sec": 0.4, "product_present": True, "person_present": False}],
                 clip_classification={"clip_category": "상품홍보"},
+                frame_bank={
+                    "frames": [
+                        {
+                            "frame_id": "frame_000001",
+                            "local_path": "/tmp/frame_000001.jpg",
+                        }
+                    ]
+                },
             )
 
             self.assertIn(payload["status"], {"fallback_heuristic", "backend_ready_heuristic", "oom_fallback"})
             self.assertTrue(payload["sceneVisualSummaries"])
             self.assertIn("문제부터 보여줍니다", payload["sceneVisualSummaries"][0]["summary"])
             self.assertEqual(payload["sceneVisualSummaries"][0]["summarySource"], "heuristic_fallback")
+            self.assertIn(payload["mode"], {"heuristic_fallback", "backend_stub"})
+            self.assertEqual(payload["modelFamily"], "qwen2_5_vl")
+            self.assertEqual(payload["sceneCount"], 1)
+            self.assertEqual(payload["keyframeCount"], 1)
+            self.assertEqual(payload["summaryCount"], 1)
+            self.assertGreaterEqual(payload["latencyMs"], 0.0)
+            self.assertTrue(payload["heuristicOnly"])
+            self.assertEqual(payload["contractVersion"], "2026-04-16.local-vlm-contract.v1")
+            self.assertEqual(payload["adapterPlan"]["modelFamily"], "qwen2_5_vl")
+            self.assertEqual(payload["adapterPlan"]["scenePromptCount"], 1)
+            self.assertEqual(payload["adapterPlan"]["inputImageCount"], 1)
+            self.assertTrue(payload["adapterPlan"]["inputTransportReady"])
+            self.assertEqual(payload["scenePromptPackets"][0]["promptStyle"], "qwen_scene_fact_extraction")
+            self.assertEqual(payload["scenePromptPackets"][0]["inputImageCount"], 1)
+            self.assertIn("visual fact extraction", payload["scenePromptPackets"][0]["prompt"])
+            self.assertEqual(len(payload["adapterRequests"]), 1)
+            self.assertEqual(payload["adapterRequests"][0]["executionMode"], "processor_apply_chat_template")
+            self.assertEqual(payload["adapterRequests"][0]["processorInputs"]["images"], ["file:///tmp/frame_000001.jpg"])
+            self.assertEqual(
+                payload["adapterRequests"][0]["messages"][0]["content"][0],
+                {"type": "image", "image": "file:///tmp/frame_000001.jpg"},
+            )
+            self.assertEqual(payload["adapterRequests"][0]["messages"][0]["content"][-1]["type"], "text")
         finally:
             settings.local_vlm_enabled = original_enabled
             settings.local_vlm_model_name = original_model_name
+
+    def test_summarize_scenes_with_local_vlm_prefers_gemini_scene_summary(self):
+        original_enabled = settings.local_vlm_enabled
+        original_model_name = settings.local_vlm_model_name
+        original_gemini_api_key = settings.gemini_api_key
+        temp_image = tempfile.NamedTemporaryFile(suffix=".jpg", delete=False)
+        try:
+            temp_image.write(b"fake-image-bytes")
+            temp_image.close()
+            settings.local_vlm_enabled = False
+            settings.local_vlm_model_name = "Qwen/Qwen2.5-VL-3B-Instruct"
+            settings.gemini_api_key = "test-key"
+
+            with patch(
+                "src.agent.llm_client.llm_client.generate_scene_visual_summary_async",
+                new=AsyncMock(
+                    return_value={
+                        "summary": "제품과 자막이 동시에 보여지는 도입 장면입니다.",
+                        "hookContribution": "첫 장면에서 문제와 해결 대상을 즉시 보여줍니다.",
+                        "dominantVisualLabel": "상품홍보",
+                        "evidence": ["제품 클로즈업", "중앙 텍스트"],
+                    }
+                ),
+            ):
+                payload = summarize_scenes_with_local_vlm(
+                    scene_keyframe_packs={
+                        "sceneKeyframePacks": [
+                            {
+                                "sceneNumber": 1,
+                                "startSec": 0.0,
+                                "endSec": 1.5,
+                                "keyframes": [
+                                    {
+                                        "frameId": "frame_000001",
+                                        "timestampSec": 0.2,
+                                        "qualityScore": 0.88,
+                                        "qualityGrade": "high",
+                                    }
+                                ],
+                            }
+                        ]
+                    },
+                    cuts=[{"start_time_sec": 0.0, "end_time_sec": 1.5, "duration_sec": 1.5}],
+                    text_events=[{"start_time_sec": 0.1, "end_time_sec": 1.0, "text": "문제부터 보여줍니다"}],
+                    object_timeline=[{"timestamp_sec": 0.4, "product_present": True, "person_present": False}],
+                    clip_classification={"clip_category": "상품홍보"},
+                    frame_bank={
+                        "frames": [
+                            {
+                                "frame_id": "frame_000001",
+                                "local_path": temp_image.name,
+                            }
+                        ]
+                    },
+                )
+
+            self.assertEqual(payload["status"], "ready")
+            self.assertEqual(payload["mode"], "gemini_api")
+            self.assertEqual(payload["backendType"], "gemini_api")
+            self.assertEqual(payload["modelFamily"], "gemini_api")
+            self.assertEqual(payload["summaryCount"], 1)
+            self.assertGreaterEqual(payload["latencyMs"], 0.0)
+            self.assertEqual(payload["sceneVisualSummaries"][0]["summarySource"], "gemini_scene_summary")
+            self.assertEqual(payload["sceneVisualSummaries"][0]["dominantVisualLabel"], "상품홍보")
+            self.assertEqual(payload["sceneVisualSummaries"][0]["evidence"], ["제품 클로즈업", "중앙 텍스트"])
+            self.assertEqual(payload["adapterPlan"]["adapterType"], "gemini_multimodal_json")
+            self.assertTrue(payload["adapterPlan"]["inputTransportReady"])
+            self.assertEqual(payload["fallbackReason"], "")
+        finally:
+            settings.local_vlm_enabled = original_enabled
+            settings.local_vlm_model_name = original_model_name
+            settings.gemini_api_key = original_gemini_api_key
+            if os.path.exists(temp_image.name):
+                os.remove(temp_image.name)
 
 
 if __name__ == "__main__":

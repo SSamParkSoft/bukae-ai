@@ -3,6 +3,7 @@ from time import perf_counter
 
 from temporalio import activity
 
+from src.platform.latency_observability import attach_generation_latency_trace
 from src.platform.runtime_logic import build_generation_result_async
 
 
@@ -36,11 +37,13 @@ async def handle_generation_request(context: dict[str, Any]) -> dict[str, Any]:
     summary = _generation_context_summary(context)
     activity.logger.info("generation AI activity 시작", extra=summary)
     result = await build_generation_result_async(context)
+    duration_ms = round((perf_counter() - started_at) * 1000, 2)
+    attach_generation_latency_trace(result, total_latency_ms=duration_ms)
     activity.logger.info(
         "generation AI activity 완료",
         extra={
             **summary,
-            "duration_ms": round((perf_counter() - started_at) * 1000, 2),
+            "duration_ms": duration_ms,
             "result_keys": sorted(result.keys()),
             "artifact_count": len(list(result.get("artifacts") or [])),
             "has_scorecard": result.get("generationScorecard") is not None,

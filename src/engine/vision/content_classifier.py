@@ -5,7 +5,7 @@ STT 대사 텍스트(transcript_preview)와 OCR로 읽은 화면 텍스트를 �
 영상의 콘텐츠 카테고리를 자동으로 분류합니다.
 
 [분류 카테고리]
-게임 / 음식·먹방 / 스포츠·운동 / 여행·일상 / 상품홍보 / 뷰티·패션 / 교육·정보 / 미분류
+게임 / 음식·먹방 / 스포츠·운동 / 여행·일상 / 상품홍보 / 뷰티·패션 / 교육·정보 / 콘서트·공연 / 미분류
 
 [비즈니스 요구사항]
 - 유저가 아무 정보도 입력하지 않아도 LLM이 영상 소재를 인식할 수 있게 해줌.
@@ -77,7 +77,15 @@ _CATEGORY_KEYWORDS: List[Tuple[str, List[str]]] = [
         "투자", "주식", "부동산", "경제", "재테크", "정보", "방법",
         "튜토리얼", "tutorial", "how to", "팁", "tip",
     ]),
+    # 콘서트·공연 카테고리
+    ("콘서트·공연", [
+        "콘서트", "공연", "무대", "라이브", "생공연", "밴드", "가수",
+        "보컬", "댄서", "댄스", "춤", "떼창", "앵콜", "관객",
+        "페스티벌", "stage", "concert", "performance", "live", "festival",
+    ]),
 ]
+
+_CLIP_SCORE_MULTIPLIER = 2.5
 
 
 def classify_content_category(
@@ -129,6 +137,7 @@ def classify_content_category(
         "상품홍보": "상품홍보",
         "뷰티·패션": "뷰티·패션",
         "교육·정보": "교육·정보",
+        "콘서트·공연": "콘서트·공연",
     }
     normalized_clip_category = clip_to_category.get(clip_category, "미분류")
     clip_confidence = max(0.0, min(float(clip_confidence), 1.0))
@@ -149,7 +158,8 @@ def classify_content_category(
         score = float(len(matched))
         clip_boost = 0.0
         if normalized_clip_category == category:
-            clip_boost = round(clip_confidence * 2.0, 4)
+            # High-confidence CLIP should beat weak generic keywords such as "추천/링크".
+            clip_boost = round(clip_confidence * _CLIP_SCORE_MULTIPLIER, 4)
             score += clip_boost
 
         if score > best_score:

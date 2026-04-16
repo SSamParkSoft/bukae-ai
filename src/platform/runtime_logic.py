@@ -93,6 +93,8 @@ def _render_planning_result(
         ready_for_approval=ready_for_approval,
         canonical_slot_state=dict(output.get("canonical_slot_state") or {}),
     )
+    planning_artifacts["planning_surface"] = planning_surface
+    planning_artifacts["evaluation_trace"] = evaluation_trace
 
     return {
         "planningSessionId": context.get("planningSessionId"),

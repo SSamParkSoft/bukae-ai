@@ -42,10 +42,13 @@ _clip_processor = None
 _clip_device = "cpu"
 _clip_model_name = ""
 _clip_model_family = "clip"
+_CLIP_COMPARISON_VERSION = "2026-04-16.clip-comparison.v1"
 
 
 def _resolve_clip_model_family(model_name: str) -> str:
     normalized = str(model_name or "").strip().lower()
+    if "openclip" in normalized or "laion/clip" in normalized or "laion/" in normalized:
+        return "openclip"
     if "siglip" in normalized:
         return "siglip"
     return "clip"
@@ -372,6 +375,112 @@ def _build_clip_evidence_summary(
     }
 
 
+def _clip_comparison_candidates(model_name: str) -> List[Dict[str, str]]:
+    baseline_family = _resolve_clip_model_family(model_name)
+    candidates: List[Dict[str, str]] = []
+    seen: set[str] = set()
+
+    def add(name: str) -> None:
+        normalized = str(name or "").strip()
+        if not normalized or normalized == str(model_name or "").strip() or normalized in seen:
+            return
+        seen.add(normalized)
+        candidates.append(
+            {
+                "model_name": normalized,
+                "model_family": _resolve_clip_model_family(normalized),
+            }
+        )
+
+    if baseline_family == "clip":
+        add("google/siglip-base-patch16-224")
+        add("laion/CLIP-ViT-B-32-laion2B-s34B-b79K")
+    elif baseline_family == "siglip":
+        add("openai/clip-vit-base-patch32")
+        add("laion/CLIP-ViT-B-32-laion2B-s34B-b79K")
+    else:
+        add("openai/clip-vit-base-patch32")
+        add("google/siglip-base-patch16-224")
+    return candidates
+
+
+def _build_clip_comparison_plan(
+    *,
+    model_name: str,
+    frame_source: str,
+    frame_count: int,
+) -> Dict[str, Any]:
+    candidates = _clip_comparison_candidates(model_name)
+    return {
+        "contract_version": _CLIP_COMPARISON_VERSION,
+        "baseline": {
+            "model_name": str(model_name or "").strip(),
+            "model_family": _resolve_clip_model_family(model_name),
+        },
+        "candidates": candidates,
+        "frame_source": str(frame_source or "").strip(),
+        "frame_count": int(frame_count or 0),
+        "comparison_axes": [
+            "category_agreement",
+            "top1_confidence_delta",
+            "scene_label_overlap",
+            "motif_cluster_overlap",
+        ],
+        "recommended_run_order": [
+            str(model_name or "").strip(),
+            *[candidate["model_name"] for candidate in candidates],
+        ],
+    }
+
+
+def _build_clip_quality_log(
+    *,
+    clip_result: Dict[str, Any],
+    frame_source: str,
+    frame_count: int,
+) -> Dict[str, Any]:
+    clip_summary = dict((clip_result or {}).get("clip_evidence_summary") or {})
+    comparison_plan = dict((clip_result or {}).get("clip_comparison_plan") or {})
+    summary_line = " ".join(str(clip_summary.get("summary_line", "")).split()).strip()
+    dominant_label = str((clip_result or {}).get("clip_category", "미분류") or "미분류").strip()
+    dominant_confidence = round(float((clip_result or {}).get("clip_confidence", 0.0) or 0.0), 4)
+    return {
+        "contract_version": _CLIP_COMPARISON_VERSION,
+        "baseline_model_name": str((clip_result or {}).get("clip_model_name") or settings.clip_model_name or "openai/clip-vit-base-patch32").strip(),
+        "baseline_model_family": str((clip_result or {}).get("clip_model_family") or _resolve_clip_model_family(settings.clip_model_name)).strip(),
+        "frame_source": str(frame_source or "").strip(),
+        "frame_count": int(frame_count or 0),
+        "dominant_label": dominant_label,
+        "dominant_confidence": dominant_confidence,
+        "scene_label_count": len(list(clip_summary.get("scene_label_summaries") or [])),
+        "motif_cluster_count": len(list(clip_summary.get("visual_motif_clusters") or [])),
+        "comparison_candidate_count": len(list(comparison_plan.get("candidates") or [])),
+        "comparison_ready": bool(comparison_plan.get("candidates")),
+        "summary_line": summary_line,
+    }
+
+
+def _attach_clip_experiment_surfaces(
+    clip_result: Dict[str, Any],
+    *,
+    frame_source: str,
+    frame_count: int,
+) -> Dict[str, Any]:
+    result = dict(clip_result or {})
+    comparison_plan = _build_clip_comparison_plan(
+        model_name=str(result.get("clip_model_name") or settings.clip_model_name or "openai/clip-vit-base-patch32").strip(),
+        frame_source=frame_source,
+        frame_count=frame_count,
+    )
+    result["clip_comparison_plan"] = comparison_plan
+    result["clip_quality_log"] = _build_clip_quality_log(
+        clip_result={**result, "clip_comparison_plan": comparison_plan},
+        frame_source=frame_source,
+        frame_count=frame_count,
+    )
+    return result
+
+
 def _scene_bucket_key(frame: Dict[str, Any]) -> tuple[str, int | str]:
     scene_number = int(frame.get("scene_number", 0) or 0)
     if scene_number > 0:
@@ -653,7 +762,7 @@ def classify_video_with_clip(video_path: str, max_frames: int = 10) -> Dict[str,
         }
 
     if not frame_packets:
-        return {
+        return _attach_clip_experiment_surfaces({
             "clip_category": "미분류",
             "clip_confidence": 0.0,
             "clip_scores": {},
@@ -662,18 +771,18 @@ def classify_video_with_clip(video_path: str, max_frames: int = 10) -> Dict[str,
             "clip_evidence_summary": {},
             "clip_model_name": str(settings.clip_model_name or "openai/clip-vit-base-patch32").strip(),
             "clip_model_family": _resolve_clip_model_family(settings.clip_model_name),
-        }
+        }, frame_source="video_sampling", frame_count=0)
 
     result = _run_clip_classification(frame_packets)
     result["clip_frame_source"] = "video_sampling"
     result["clip_frame_count"] = len(frame_packets)
-    return result
+    return _attach_clip_experiment_surfaces(result, frame_source="video_sampling", frame_count=len(frame_packets))
 
 
 def classify_frame_bank_with_clip(frame_bank: Dict[str, Any], max_frames: int = 10) -> Dict[str, Any]:
     frame_packets = _load_frame_bank_packets(frame_bank, max_frames=max_frames)
     if not frame_packets:
-        return {
+        return _attach_clip_experiment_surfaces({
             "clip_category": "미분류",
             "clip_confidence": 0.0,
             "clip_scores": {},
@@ -682,12 +791,12 @@ def classify_frame_bank_with_clip(frame_bank: Dict[str, Any], max_frames: int = 
             "clip_evidence_summary": {},
             "clip_model_name": str(settings.clip_model_name or "openai/clip-vit-base-patch32").strip(),
             "clip_model_family": _resolve_clip_model_family(settings.clip_model_name),
-        }
+        }, frame_source="frame_bank", frame_count=0)
 
     result = _run_clip_classification(frame_packets)
     result["clip_frame_source"] = "frame_bank"
     result["clip_frame_count"] = len(frame_packets)
-    return result
+    return _attach_clip_experiment_surfaces(result, frame_source="frame_bank", frame_count=len(frame_packets))
 
 
 async def analyze_video_with_gemini_vision(

@@ -52,6 +52,18 @@ class AnalysisQualityHelpersTest(unittest.TestCase):
         self.assertIn("clip", result["signal_sources"])
         self.assertGreater(result["clip_boost"], 0.0)
 
+    def test_content_classifier_prefers_strong_concert_clip_over_generic_promo_keywords(self):
+        result = classify_content_category(
+            transcript_preview="추천 링크는 댓글 확인",
+            ocr_texts=[],
+            clip_category="콘서트·공연",
+            clip_confidence=0.93,
+        )
+
+        self.assertEqual(result["content_category"], "콘서트·공연")
+        self.assertIn("clip", result["signal_sources"])
+        self.assertGreater(result["clip_boost"], 2.0)
+
     def test_content_classifier_does_not_treat_short_ascii_substring_as_sports_signal(self):
         result = classify_content_category(
             transcript_preview="전직 대통령 연설 하이라이트와 supporters 반응",

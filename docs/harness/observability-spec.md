@@ -19,18 +19,41 @@
   - `hookSummary`
   - `benchmarkProfile`
   - `benchmarkDna`
+  - `latency_trace`
 - planning
   - `planningStatus`
   - `candidateAngles`
   - `decisionCards`
   - `clarifyingQuestions`
   - `readyForApproval`
+  - `planning_surface`
+  - `evaluation_trace`
+  - `latency_trace`
 - generation
   - `generationStatus`
   - `guidePreview`
   - `scriptPreview`
   - `generationQualityReview`
   - `variantBundle`
+  - `qa_surface`
+  - `evaluation_trace`
+  - `latency_trace`
+
+## latency_trace 표준
+
+- 모든 단계는 공통 `latency_trace` shape를 사용한다.
+- 필수 필드
+  - `trace_version`
+  - `stage`
+  - `source`
+  - `observed_at`
+  - `total_latency_ms`
+  - `segment_count`
+  - `segments`
+- `segments[]`는 최소 1개 이상이어야 하며, 기본 fallback은 `end_to_end` 1개 세그먼트다.
+- planning은 `planning_artifacts.latency_trace`와 `planning_surface.latency_trace`를 함께 유지한다.
+- generation은 `guide_preview.latency_trace`와 `guide_preview.qa_surface.latency_trace`를 함께 유지한다.
+- benchmark는 `analysisRawPayload.latency_trace`와 `evaluationTrace.latencyTrace`를 함께 유지한다.
 
 ## failure observability
 

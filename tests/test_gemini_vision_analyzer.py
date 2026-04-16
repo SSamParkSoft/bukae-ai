@@ -1,9 +1,16 @@
 import unittest
 
 try:
-    from src.engine.vision.gemini_vision_analyzer import _build_clip_evidence_summary, _resolve_clip_model_family
+    from src.engine.vision.gemini_vision_analyzer import (
+        _attach_clip_experiment_surfaces,
+        _build_clip_evidence_summary,
+        _clip_comparison_candidates,
+        _resolve_clip_model_family,
+    )
 except ModuleNotFoundError:  # pragma: no cover - local optional dependency
+    _attach_clip_experiment_surfaces = None
     _build_clip_evidence_summary = None
+    _clip_comparison_candidates = None
     _resolve_clip_model_family = None
 
 
@@ -12,7 +19,14 @@ class GeminiVisionAnalyzerTest(unittest.TestCase):
     def test_resolve_clip_model_family_supports_siglip_and_clip(self):
         self.assertEqual(_resolve_clip_model_family("google/siglip-base-patch16-224"), "siglip")
         self.assertEqual(_resolve_clip_model_family("openai/clip-vit-base-patch32"), "clip")
-        self.assertEqual(_resolve_clip_model_family("laion/CLIP-ViT-B-32-laion2B-s34B-b79K"), "clip")
+        self.assertEqual(_resolve_clip_model_family("laion/CLIP-ViT-B-32-laion2B-s34B-b79K"), "openclip")
+        self.assertEqual(_resolve_clip_model_family("hf-hub:timm/ViT-B-16-SigLIP"), "siglip")
+        self.assertEqual(_resolve_clip_model_family("laion/CLIP-ViT-H-14-laion2B-s32B-b79K"), "openclip")
+
+    def test_clip_comparison_candidates_prioritize_siglip_and_openclip(self):
+        candidates = _clip_comparison_candidates("openai/clip-vit-base-patch32")
+        self.assertEqual(candidates[0]["model_family"], "siglip")
+        self.assertEqual(candidates[1]["model_family"], "openclip")
 
     def test_build_clip_evidence_summary_returns_human_readable_consensus(self):
         summary = _build_clip_evidence_summary(
@@ -63,6 +77,31 @@ class GeminiVisionAnalyzerTest(unittest.TestCase):
         self.assertEqual(summary["model_family"], "clip")
         self.assertIn("초반/전환 구간 프레임 2장", summary["summary_line"])
         self.assertEqual(summary["representative_frames"][0]["timestamp_sec"], 0.4)
+
+    def test_attach_clip_experiment_surfaces_adds_plan_and_quality_log(self):
+        result = _attach_clip_experiment_surfaces(
+            {
+                "clip_category": "상품홍보",
+                "clip_confidence": 0.8456,
+                "clip_model_name": "openai/clip-vit-base-patch32",
+                "clip_model_family": "clip",
+                "clip_evidence_summary": {
+                    "summary_line": "대표 프레임 4장 중 3장이 상품홍보로 수렴했습니다.",
+                    "scene_label_summaries": [{"scene_number": 1, "dominant_label": "상품홍보"}],
+                    "visual_motif_clusters": [{"label": "상품홍보", "frame_count": 3}],
+                },
+            },
+            frame_source="frame_bank",
+            frame_count=12,
+        )
+
+        self.assertEqual(result["clip_comparison_plan"]["baseline"]["model_family"], "clip")
+        self.assertEqual(result["clip_comparison_plan"]["frame_source"], "frame_bank")
+        self.assertEqual(result["clip_comparison_plan"]["candidates"][0]["model_family"], "siglip")
+        self.assertTrue(result["clip_quality_log"]["comparison_ready"])
+        self.assertEqual(result["clip_quality_log"]["comparison_candidate_count"], 2)
+        self.assertEqual(result["clip_quality_log"]["scene_label_count"], 1)
+        self.assertEqual(result["clip_quality_log"]["motif_cluster_count"], 1)
 
 
 if __name__ == "__main__":

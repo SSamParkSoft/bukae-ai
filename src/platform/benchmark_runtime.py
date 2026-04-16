@@ -62,8 +62,10 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
     local_video_path = build_local_source_video_path(benchmark_submission_id)
     thumbnail_asset: dict[str, Any] = {}
     local_thumbnail_path = ""
+    benchmark_stage_timings: list[dict[str, Any]] = []
 
     try:
+        stage_started_at = perf_counter()
         source_download = download_video_with_metadata(source_url, local_video_path)
         platform_type = _resolve_platform_type(platform_type, source_download.platform_type)
         source_metadata_payload = source_download.to_public_dict()
@@ -78,46 +80,105 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             thumbnail_candidates=source_download.thumbnail_candidates,
         )
         local_thumbnail_path = str(thumbnail_asset.get("local_path") or "").strip()
+        _append_benchmark_stage_timing(
+            benchmark_stage_timings,
+            "download_and_publish",
+            stage_started_at,
+            platform_type=platform_type,
+            source_asset_status=_string_value(source_asset.get("status"), ""),
+            thumbnail_asset_status=_string_value(thumbnail_asset.get("status"), ""),
+        )
+
+        stage_started_at = perf_counter()
         thumbnail_analysis = await _maybe_analyze_thumbnail_asset(
             benchmark_submission_id=benchmark_submission_id,
             thumbnail_asset=thumbnail_asset,
             source_metadata=source_download,
         )
         thumbnail_asset = _without_local_path(thumbnail_asset)
+        _append_benchmark_stage_timing(
+            benchmark_stage_timings,
+            "thumbnail_analysis",
+            stage_started_at,
+            thumbnail_status=_string_value(thumbnail_analysis.get("status"), ""),
+        )
+
+        stage_started_at = perf_counter()
         _ensure_ray_initialized()
+        _append_benchmark_stage_timing(
+            benchmark_stage_timings,
+            "runtime_bootstrap",
+            stage_started_at,
+            ray_initialized=ray.is_initialized(),
+        )
 
         from src.engine.vision.content_classifier import classify_content_category
         from src.pipeline.analysis_audio_ocr_task import run_audio_ocr_analysis
         from src.pipeline.benchmark_breakdown import build_benchmark_breakdown
         from src.pipeline.analysis_vision_task import run_vision_analysis
-        from src.pipeline.local_vlm import build_scene_keyframe_packs, summarize_scenes_with_local_vlm
+        from src.pipeline.local_vlm import build_scene_keyframe_packs, summarize_scenes_with_local_vlm_async
 
+        stage_started_at = perf_counter()
         vision_results, audio_ocr_results = run_analysis_tasks(
             benchmark_submission_id,
             local_video_path,
             run_vision_analysis,
             run_audio_ocr_analysis,
         )
+        _append_benchmark_stage_timing(
+            benchmark_stage_timings,
+            "analysis_tasks",
+            stage_started_at,
+            cut_count=len(list(vision_results.get("cuts", []) or [])),
+            transcript_segment_count=len(list(audio_ocr_results.get("transcript_segments", []) or [])),
+            text_event_count=len(list(audio_ocr_results.get("text_events", []) or [])),
+        )
 
         cuts = list(vision_results.get("cuts", []) or [])
         speech_intervals = list(audio_ocr_results.get("speech_intervals", []) or [])
+        stage_started_at = perf_counter()
         frame_bank = _maybe_build_frame_bank(
             benchmark_submission_id=benchmark_submission_id,
             local_video_path=source_download.local_video_path,
             cuts=cuts,
         )
+        _append_benchmark_stage_timing(
+            benchmark_stage_timings,
+            "frame_bank",
+            stage_started_at,
+            frame_bank_status=_string_value(frame_bank.get("status"), ""),
+            frame_count=int(frame_bank.get("frame_count", 0) or 0),
+        )
+
+        stage_started_at = perf_counter()
         enhanced_objects = _maybe_run_object_detection_from_frame_bank(
             benchmark_submission_id=benchmark_submission_id,
             frame_bank=frame_bank,
         )
         if enhanced_objects:
             vision_results.update(enhanced_objects)
+        _append_benchmark_stage_timing(
+            benchmark_stage_timings,
+            "frame_bank_object_enhancement",
+            stage_started_at,
+            object_timeline_count=len(list(vision_results.get("object_timeline", []) or [])),
+        )
+
+        stage_started_at = perf_counter()
         enhanced_ocr = _maybe_run_ocr_from_frame_bank(
             benchmark_submission_id=benchmark_submission_id,
             frame_bank=frame_bank,
         )
         if enhanced_ocr:
             audio_ocr_results.update(enhanced_ocr)
+        _append_benchmark_stage_timing(
+            benchmark_stage_timings,
+            "frame_bank_ocr_enhancement",
+            stage_started_at,
+            text_event_count=len(list(audio_ocr_results.get("text_events", []) or [])),
+        )
+
+        stage_started_at = perf_counter()
         detected_texts = list(audio_ocr_results.get("detected_texts", []) or [])
         scene_pacing_metrics = build_scene_pacing_metrics(cuts)
         sequence_pattern_metrics = build_sequence_pattern_metrics(cuts)
@@ -138,11 +199,31 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             voice_type=str(audio_ocr_results.get("voice_type", "unknown")),
         )
         windowed_hook_metrics = build_windowed_hook_metrics(cuts, speech_intervals, detected_texts)
+        _append_benchmark_stage_timing(
+            benchmark_stage_timings,
+            "metrics",
+            stage_started_at,
+            detected_text_count=len(detected_texts),
+            speech_interval_count=len(speech_intervals),
+        )
+
+        stage_started_at = perf_counter()
         clip_result = _maybe_run_clip_classification(
             benchmark_submission_id,
             local_video_path,
             frame_bank=frame_bank,
         )
+        _append_benchmark_stage_timing(
+            benchmark_stage_timings,
+            "clip_classification",
+            stage_started_at,
+            clip_category=_string_value(clip_result.get("clip_category"), ""),
+            clip_frame_count=int(clip_result.get("clip_frame_count", 0) or 0),
+            clip_model_family=_string_value(clip_result.get("clip_model_family"), ""),
+            clip_comparison_candidate_count=len(list((clip_result.get("clip_comparison_plan") or {}).get("candidates") or [])),
+        )
+
+        stage_started_at = perf_counter()
         content_classification = classify_content_category(
             transcript_preview=str(audio_ocr_results.get("transcript_preview", "")),
             ocr_texts=detected_texts,
@@ -161,6 +242,45 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             cuts=cuts,
         )
         face_appears_in_video, face_presence = infer_face_presence(vision_results)
+        _append_benchmark_stage_timing(
+            benchmark_stage_timings,
+            "classification_and_packing",
+            stage_started_at,
+            content_category=_string_value(content_classification.get("content_category"), ""),
+            scene_pack_count=len(list(scene_keyframe_packs.get("sceneKeyframePacks") or [])),
+        )
+
+        stage_started_at = perf_counter()
+        local_vlm_payload = await summarize_scenes_with_local_vlm_async(
+            scene_keyframe_packs=scene_keyframe_packs,
+            cuts=cuts,
+            text_events=list(audio_ocr_results.get("text_events", []) or []),
+            object_timeline=list(vision_results.get("object_timeline", []) or []),
+            clip_classification=clip_result,
+            frame_bank=frame_bank,
+        )
+        _append_benchmark_stage_timing(
+            benchmark_stage_timings,
+            "local_vlm",
+            stage_started_at,
+            local_vlm_status=_string_value(local_vlm_payload.get("status"), ""),
+            local_vlm_mode=_string_value(local_vlm_payload.get("mode"), ""),
+            local_vlm_summary_count=int(local_vlm_payload.get("summaryCount", 0) or 0),
+            local_vlm_request_count=len(list(local_vlm_payload.get("adapterRequests") or [])),
+        )
+        logger.info(
+            "[BenchmarkLocalVLM] scene summary payload 준비 "
+            f"(status={local_vlm_payload.get('status')}, mode={local_vlm_payload.get('mode')}, "
+            f"model={local_vlm_payload.get('modelRequested')}, family={local_vlm_payload.get('modelFamily')}, "
+            f"adapter={((local_vlm_payload.get('adapterPlan') or {}).get('adapterType'))}, "
+            f"input_ready={((local_vlm_payload.get('adapterPlan') or {}).get('inputTransportReady'))}, "
+            f"request_count={len(list(local_vlm_payload.get('adapterRequests') or []))}, "
+            f"latency_ms={local_vlm_payload.get('latencyMs')}, scenes={local_vlm_payload.get('sceneCount')}, "
+            f"keyframes={local_vlm_payload.get('keyframeCount')}, summaries={local_vlm_payload.get('summaryCount')}, "
+            f"fallback={local_vlm_payload.get('fallbackReason')})"
+        )
+
+        stage_started_at = perf_counter()
         try:
             scene_captures = _maybe_capture_scene_images(
                 benchmark_submission_id=benchmark_submission_id,
@@ -170,14 +290,14 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             )
         finally:
             cleanup_frame_bank(frame_bank)
-        local_vlm_payload = summarize_scenes_with_local_vlm(
-            scene_keyframe_packs=scene_keyframe_packs,
-            cuts=cuts,
-            text_events=list(audio_ocr_results.get("text_events", []) or []),
-            object_timeline=list(vision_results.get("object_timeline", []) or []),
-            clip_classification=clip_result,
+        _append_benchmark_stage_timing(
+            benchmark_stage_timings,
+            "scene_capture_and_cleanup",
+            stage_started_at,
+            scene_capture_count=len(scene_captures),
         )
 
+        stage_started_at = perf_counter()
         benchmark_profile = build_benchmark_profile(
             content_classification,
             scene_pacing_metrics,
@@ -200,7 +320,14 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             benchmark_dna=benchmark_dna,
             gemini_vision_analysis=gemini_vision_analysis,
         )
+        _append_benchmark_stage_timing(
+            benchmark_stage_timings,
+            "profile_and_risk",
+            stage_started_at,
+            face_present=bool(face_appears_in_video),
+        )
 
+        stage_started_at = perf_counter()
         benchmark_breakdown = build_benchmark_breakdown(
             cuts=cuts,
             transcript_segments=list(audio_ocr_results.get("transcript_segments", []) or []),
@@ -234,6 +361,13 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             text_events=list(audio_ocr_results.get("text_events", []) or []),
             transcript_segments=list(audio_ocr_results.get("transcript_segments", []) or []),
         )
+        _append_benchmark_stage_timing(
+            benchmark_stage_timings,
+            "breakdown_and_tabs",
+            stage_started_at,
+            normalized_tab_count=len(list(normalized_analysis_tabs.keys())),
+            breakdown_scene_count=len(list(benchmark_breakdown.get("scenes") or [])),
+        )
 
         skeleton_data = {
             "vision_metrics": vision_results,
@@ -262,6 +396,7 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             "scene_captures": scene_captures,
             "frame_bank_summary": frame_bank_summary,
             "scene_keyframe_packs": scene_keyframe_packs,
+            "benchmark_stage_timings": benchmark_stage_timings,
             "normalized_analysis_tabs": normalized_analysis_tabs,
             "total_cuts": len(cuts),
         }
@@ -285,6 +420,7 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             "scene_captures": scene_captures,
             "frame_bank_summary": frame_bank_summary,
             "scene_keyframe_packs": scene_keyframe_packs,
+            "benchmark_stage_timings": benchmark_stage_timings,
             "normalized_analysis_tabs": normalized_analysis_tabs,
             "requested_reference_points": requested_points,
             "content_classification": content_classification,
@@ -294,6 +430,7 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             "generation_validation_context": generation_validation_context,
             "skeleton_data": skeleton_data,
         }
+        stage_started_at = perf_counter()
         deep_dive_analysis = await build_grounded_deep_dive_analysis(
             benchmark_submission_id=benchmark_submission_id,
             source_url=source_url,
@@ -307,7 +444,16 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             text_events=list(audio_ocr_results.get("text_events", []) or []),
             force_refresh=bool(context.get("forceDeepDiveRefresh")),
         )
+        _append_benchmark_stage_timing(
+            benchmark_stage_timings,
+            "deep_dive",
+            stage_started_at,
+            deep_dive_status=_string_value(deep_dive_analysis.get("status"), ""),
+            deep_dive_model=_string_value(deep_dive_analysis.get("model_name"), ""),
+        )
         analysis_raw_payload["deep_dive_analysis"] = deep_dive_analysis
+        analysis_raw_payload["benchmark_stage_timings"] = benchmark_stage_timings
+        stage_started_at = perf_counter()
         analysis_response = build_benchmark_analysis_response(
             job_id=benchmark_submission_id,
             benchmark_profile=benchmark_profile,
@@ -318,6 +464,13 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
         )
         result = _build_benchmark_result_payload(analysis_response)
         result["evaluationTrace"] = build_benchmark_evaluation_trace(context=context, result=result)
+        _append_benchmark_stage_timing(
+            benchmark_stage_timings,
+            "response_assembly",
+            stage_started_at,
+            raw_payload_key_count=len(list((result.get("analysisRawPayload") or {}).keys())),
+        )
+        result["analysisRawPayload"]["benchmark_stage_timings"] = benchmark_stage_timings
         return make_json_safe(result)
     finally:
         if local_video_path and os.path.exists(local_video_path):
@@ -597,6 +750,151 @@ def _build_gemini_fallback(
         "editing_points": requested_points,
         "viral_elements": ["빠른 컷 전환", "짧은 자막 강조"],
     }
+
+
+def _append_benchmark_stage_timing(
+    stage_timings: list[dict[str, Any]],
+    name: str,
+    started_at: float,
+    **details: Any,
+) -> None:
+    taxonomy = _benchmark_stage_taxonomy(name)
+    item: dict[str, Any] = {
+        "name": _string_value(name, "unknown_stage"),
+        "latency_ms": round(max(0.0, (perf_counter() - started_at) * 1000.0), 2),
+        "status": "completed",
+        **taxonomy,
+    }
+    for key, value in details.items():
+        if value is None:
+            continue
+        item[str(key)] = value
+    stage_timings.append(item)
+
+
+def _benchmark_stage_taxonomy(name: str) -> dict[str, Any]:
+    normalized = _string_value(name, "unknown_stage")
+    taxonomy_map: dict[str, dict[str, Any]] = {
+        "download_and_publish": {
+            "taxonomy_version": "2026-04-16.benchmark-stage.v1",
+            "phase": "ingest",
+            "capability": "source_io",
+            "comparison_axis": "ingest",
+            "comparison_lane": "shared",
+        },
+        "thumbnail_analysis": {
+            "taxonomy_version": "2026-04-16.benchmark-stage.v1",
+            "phase": "thumbnail",
+            "capability": "thumbnail_vision",
+            "comparison_axis": "thumbnail",
+            "comparison_lane": "shared",
+        },
+        "runtime_bootstrap": {
+            "taxonomy_version": "2026-04-16.benchmark-stage.v1",
+            "phase": "runtime",
+            "capability": "worker_bootstrap",
+            "comparison_axis": "runtime",
+            "comparison_lane": "shared",
+        },
+        "analysis_tasks": {
+            "taxonomy_version": "2026-04-16.benchmark-stage.v1",
+            "phase": "analysis_base",
+            "capability": "scene_and_audio_base",
+            "comparison_axis": "base_analysis",
+            "comparison_lane": "vision_audio",
+        },
+        "frame_bank": {
+            "taxonomy_version": "2026-04-16.benchmark-stage.v1",
+            "phase": "frame_bank",
+            "capability": "frame_sampling",
+            "comparison_axis": "frame_bank",
+            "comparison_lane": "vision",
+        },
+        "frame_bank_object_enhancement": {
+            "taxonomy_version": "2026-04-16.benchmark-stage.v1",
+            "phase": "frame_bank_enhancement",
+            "capability": "object_detection",
+            "comparison_axis": "object_detection",
+            "comparison_lane": "vision",
+        },
+        "frame_bank_ocr_enhancement": {
+            "taxonomy_version": "2026-04-16.benchmark-stage.v1",
+            "phase": "frame_bank_enhancement",
+            "capability": "ocr",
+            "comparison_axis": "ocr",
+            "comparison_lane": "audio_ocr",
+        },
+        "metrics": {
+            "taxonomy_version": "2026-04-16.benchmark-stage.v1",
+            "phase": "metrics",
+            "capability": "derived_metrics",
+            "comparison_axis": "metrics",
+            "comparison_lane": "shared",
+        },
+        "clip_classification": {
+            "taxonomy_version": "2026-04-16.benchmark-stage.v1",
+            "phase": "classification",
+            "capability": "clip",
+            "comparison_axis": "clip",
+            "comparison_lane": "clip",
+        },
+        "classification_and_packing": {
+            "taxonomy_version": "2026-04-16.benchmark-stage.v1",
+            "phase": "classification",
+            "capability": "packing",
+            "comparison_axis": "packing",
+            "comparison_lane": "shared",
+        },
+        "local_vlm": {
+            "taxonomy_version": "2026-04-16.benchmark-stage.v1",
+            "phase": "scene_semantics",
+            "capability": "local_vlm",
+            "comparison_axis": "local_vlm",
+            "comparison_lane": "local_vlm",
+        },
+        "scene_capture_and_cleanup": {
+            "taxonomy_version": "2026-04-16.benchmark-stage.v1",
+            "phase": "assetization",
+            "capability": "scene_capture",
+            "comparison_axis": "scene_capture",
+            "comparison_lane": "shared",
+        },
+        "profile_and_risk": {
+            "taxonomy_version": "2026-04-16.benchmark-stage.v1",
+            "phase": "synthesis",
+            "capability": "profile_risk",
+            "comparison_axis": "synthesis",
+            "comparison_lane": "shared",
+        },
+        "breakdown_and_tabs": {
+            "taxonomy_version": "2026-04-16.benchmark-stage.v1",
+            "phase": "surface",
+            "capability": "breakdown_tabs",
+            "comparison_axis": "surface",
+            "comparison_lane": "shared",
+        },
+        "deep_dive": {
+            "taxonomy_version": "2026-04-16.benchmark-stage.v1",
+            "phase": "deep_dive",
+            "capability": "grounded_llm",
+            "comparison_axis": "deep_dive",
+            "comparison_lane": "llm",
+        },
+        "response_assembly": {
+            "taxonomy_version": "2026-04-16.benchmark-stage.v1",
+            "phase": "response",
+            "capability": "response_assembly",
+            "comparison_axis": "response",
+            "comparison_lane": "shared",
+        },
+    }
+    return dict(taxonomy_map.get(normalized) or {
+        "taxonomy_version": "2026-04-16.benchmark-stage.v1",
+        "phase": "unknown",
+        "capability": normalized,
+        "comparison_axis": "unknown",
+        "comparison_lane": "shared",
+    })
 
 
 def _string_value(value: Any, fallback: str) -> str:

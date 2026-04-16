@@ -3,7 +3,9 @@ from unittest.mock import AsyncMock, Mock, patch
 
 try:
     from src.platform.benchmark_runtime import (
+        _append_benchmark_stage_timing,
         _build_benchmark_result_payload,
+        _benchmark_stage_taxonomy,
         _maybe_analyze_thumbnail_asset,
         _maybe_run_object_detection_from_frame_bank,
         _maybe_run_ocr_from_frame_bank,
@@ -11,7 +13,9 @@ try:
         _resolve_platform_type,
     )
 except ModuleNotFoundError:
+    _append_benchmark_stage_timing = None
     _build_benchmark_result_payload = None
+    _benchmark_stage_taxonomy = None
     _maybe_analyze_thumbnail_asset = None
     _maybe_run_object_detection_from_frame_bank = None
     _maybe_run_ocr_from_frame_bank = None
@@ -20,10 +24,19 @@ except ModuleNotFoundError:
 
 
 @unittest.skipIf(
-    _build_benchmark_result_payload is None or _maybe_run_clip_classification is None,
+    _build_benchmark_result_payload is None or _maybe_run_clip_classification is None or _benchmark_stage_taxonomy is None,
     "benchmark runtime dependencies are not installed in the local test environment",
 )
 class BenchmarkRuntimeTest(unittest.TestCase):
+    def test_benchmark_stage_taxonomy_standardizes_comparison_axes(self):
+        local_vlm = _benchmark_stage_taxonomy("local_vlm")
+        ocr = _benchmark_stage_taxonomy("frame_bank_ocr_enhancement")
+
+        self.assertEqual(local_vlm["comparison_axis"], "local_vlm")
+        self.assertEqual(local_vlm["comparison_lane"], "local_vlm")
+        self.assertEqual(ocr["comparison_axis"], "ocr")
+        self.assertEqual(ocr["capability"], "ocr")
+
     def test_build_benchmark_result_payload_preserves_claim_risk_level(self):
         result = _build_benchmark_result_payload(
             {
@@ -193,6 +206,23 @@ class BenchmarkRuntimeTest(unittest.TestCase):
         analyze_text_layout_mock.assert_not_called()
         self.assertEqual(result["text_top_ratio"], 0.0)
         self.assertEqual(result["cps"], 3.2)
+
+    def test_append_benchmark_stage_timing_attaches_taxonomy_fields(self):
+        timings = []
+
+        with patch("src.platform.benchmark_runtime.perf_counter", side_effect=[10.0, 10.25]):
+            _append_benchmark_stage_timing(
+                timings,
+                "clip_classification",
+                10.0,
+                clip_category="상품홍보",
+            )
+
+        self.assertEqual(len(timings), 1)
+        self.assertEqual(timings[0]["comparison_axis"], "clip")
+        self.assertEqual(timings[0]["comparison_lane"], "clip")
+        self.assertEqual(timings[0]["phase"], "classification")
+        self.assertEqual(timings[0]["clip_category"], "상품홍보")
 
 
 if __name__ == "__main__":
