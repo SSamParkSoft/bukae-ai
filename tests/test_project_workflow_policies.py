@@ -5,6 +5,7 @@ from src.platform.contracts import (
     SIGNAL_REQUEST_GENERATION,
     SIGNAL_SELECT_CATEGORY,
     SIGNAL_SUBMIT_BENCHMARK,
+    SIGNAL_SUBMIT_INTAKE,
 )
 from src.platform.workflows.policies import build_signal_rejection_reason, is_signal_allowed
 
@@ -15,6 +16,12 @@ class ProjectWorkflowPoliciesTest(unittest.TestCase):
 
     def test_select_category_is_rejected_before_reference_selection(self):
         self.assertFalse(is_signal_allowed("BENCHMARK_ANALYSIS", SIGNAL_SELECT_CATEGORY))
+        self.assertTrue(is_signal_allowed("REFERENCE_SELECTION", SIGNAL_SELECT_CATEGORY))
+
+    def test_submit_intake_can_skip_legacy_reference_selection_steps(self):
+        self.assertTrue(is_signal_allowed("REFERENCE_SELECTION", SIGNAL_SUBMIT_INTAKE))
+        self.assertTrue(is_signal_allowed("CATEGORY_SELECTION", SIGNAL_SUBMIT_INTAKE))
+        self.assertTrue(is_signal_allowed("INTAKE_FORM", SIGNAL_SUBMIT_INTAKE))
 
     def test_approve_brief_is_allowed_only_in_brief_review(self):
         self.assertTrue(is_signal_allowed("BRIEF_REVIEW", SIGNAL_APPROVE_BRIEF))
