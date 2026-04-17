@@ -1,6 +1,10 @@
 import unittest
 
-from src.pipeline.benchmark_analysis_tabs import build_normalized_analysis_tabs
+from src.pipeline.benchmark_analysis_tabs import (
+    build_normalized_analysis_tabs,
+    enrich_normalized_tabs_with_deep_dive_audience,
+    enrich_normalized_tabs_with_deep_dive_viral_points,
+)
 from src.pipeline.downloader import SourceDownloadResult
 
 
@@ -170,6 +174,9 @@ class BenchmarkAnalysisTabsTest(unittest.TestCase):
         self.assertIn("대표 프레임 6장 중 4장이 같은 방향으로 수렴합니다.", tabs["structure"]["editingPoints"])
         self.assertIn("반복 모티프는 '상품홍보' 계열", tabs["structure"]["editingPoints"])
         self.assertIn("제품/핸드헬드 오브젝트는 1개 프레임", tabs["structure"]["editingPoints"])
+        self.assertEqual([item["title"] for item in tabs["structure"]["editingDirections"]], ["컷", "그래픽", "BGM", "강조"])
+        self.assertEqual(tabs["structure"]["storySegments"][0]["label"], "HOOK")
+        self.assertIn("1인가구", tabs["structure"]["targetAudienceKeywords"])
         self.assertIn("마지막에는 CTA 자막 이벤트 1개", tabs["structure"]["trendContext"])
         self.assertTrue(any("시각 문법 반복" in point for point in tabs["structure"]["viralPoints"]))
         self.assertTrue(any("오브젝트 반복" in point for point in tabs["structure"]["viralPoints"]))
@@ -177,6 +184,109 @@ class BenchmarkAnalysisTabsTest(unittest.TestCase):
         self.assertIn("숫자 강조가 포함됩니다", tabs["structure"]["ctaStrategy"])
         self.assertNotIn("hook > problem > demo > cta", tabs["structure"]["storyStructure"])
         self.assertEqual(tabs["structure"]["scenes"][0]["capture"]["public_url"], "https://cdn.example/scene-1.jpg")
+
+    def test_structure_tab_compacts_repeated_scene_roles_for_frontend(self):
+        scenes = [
+            {"scene_role": "hook", "start_time_sec": 0.0, "end_time_sec": 2.0, "scene_point": "TOP2 메시지로 시선 고정"},
+            {"scene_role": "problem", "start_time_sec": 2.0, "end_time_sec": 4.0, "scene_point": "나팔바지 문제 제기"},
+            {"scene_role": "problem", "start_time_sec": 4.0, "end_time_sec": 6.0, "scene_point": "짧은 기장 문제 반복"},
+            {"scene_role": "problem", "start_time_sec": 6.0, "end_time_sec": 8.0, "scene_point": "과거 유행 회상"},
+            {"scene_role": "proof", "start_time_sec": 8.0, "end_time_sec": 12.0, "scene_point": "긴 기장 예시"},
+            {"scene_role": "proof", "start_time_sec": 12.0, "end_time_sec": 16.0, "scene_point": "넉넉한 핏 데모"},
+            {"scene_role": "payoff", "start_time_sec": 16.0, "end_time_sec": 20.0, "scene_point": "올해 트렌드 설명"},
+            {"scene_role": "cta", "start_time_sec": 20.0, "end_time_sec": 22.0, "scene_point": "청바지를 풀어 입으라는 행동 유도"},
+        ]
+        tabs = build_normalized_analysis_tabs(
+            source_metadata=SourceDownloadResult(
+                source_url="https://www.youtube.com/shorts/demo",
+                platform_type="YouTube",
+                local_video_path="/tmp/demo.mp4",
+            ),
+            source_asset={},
+            thumbnail_asset={},
+            thumbnail_analysis={},
+            benchmark_breakdown={
+                "overview": {"story_structure": "hook > problem > demo > proof > payoff > cta"},
+                "scenes": scenes,
+            },
+            benchmark_profile={"edit_pace": "fast", "subtitle_density": "high"},
+            benchmark_dna={},
+            clip_classification={},
+            content_classification={"content_category": "information"},
+            text_rhythm_metrics={"text_density_level": "high"},
+            voice_style_metrics={"speech_rhythm_type": "dense"},
+            hook_signal_metrics={},
+            scene_pacing_metrics={"avg_cut_duration_sec": 1.4, "cut_density_per_10_sec": 7.0},
+            face_presence={},
+            text_events=[],
+            transcript_segments=[],
+        )
+
+        segments = tabs["structure"]["storySegments"]
+        self.assertEqual([segment["label"] for segment in segments], ["HOOK", "PROBLEM", "PROOF", "PAYOFF", "CTA"])
+        self.assertEqual(segments[1]["sceneCount"], 3)
+        self.assertEqual(segments[1]["startSec"], 2.0)
+        self.assertEqual(segments[1]["endSec"], 8.0)
+        self.assertIn("3개 장면", segments[1]["summary"])
+        self.assertEqual(len(tabs["structure"]["scenes"]), len(scenes))
+        self.assertEqual([item["key"] for item in tabs["structure"]["editingDirections"]], ["cut", "graphic", "bgm", "emphasis"])
+
+    def test_enrich_normalized_tabs_uses_deep_dive_audience_for_structure_tab(self):
+        tabs = {
+            "version": "benchmark_analysis_tabs.v1",
+            "structure": {
+                "targetAudience": "기존 타겟 문장",
+                "targetAudienceKeywords": ["기존"],
+            },
+        }
+        enriched = enrich_normalized_tabs_with_deep_dive_audience(
+            tabs,
+            {
+                "intrinsic_analysis": {
+                    "target_audience_profile": "올해 청바지 핏 트렌드를 빠르게 이해하고 기존 코디 습관을 업데이트하려는 20~30대 패션 관심층",
+                    "target_audience_keywords": ["20~30대", "패션 관심층", "청바지 핏 고민", "트렌드 업데이트"],
+                }
+            },
+        )
+
+        self.assertEqual(
+            enriched["structure"]["targetAudience"],
+            "올해 청바지 핏 트렌드를 빠르게 이해하고 기존 코디 습관을 업데이트하려는 20~30대 패션 관심층에게 가장 잘 맞는 숏폼입니다.",
+        )
+        self.assertEqual(
+            enriched["structure"]["targetAudienceKeywords"],
+            ["20~30대", "패션 관심층", "청바지 핏 고민", "트렌드 업데이트"],
+        )
+
+    def test_enrich_normalized_tabs_uses_deep_dive_viral_cards_for_structure_tab(self):
+        tabs = {
+            "version": "benchmark_analysis_tabs.v1",
+            "structure": {
+                "viralPoints": ["문제 제기: 기존 규칙 기반 포인트"],
+            },
+        }
+        enriched = enrich_normalized_tabs_with_deep_dive_viral_points(
+            tabs,
+            {
+                "intrinsic_analysis": {
+                    "viral_point_cards": [
+                        {
+                            "title": "자기 점검 훅",
+                            "mechanism": "내 상황에 해당되는지 확인하려는 자기진단 욕구",
+                            "summary": "시청자가 자신의 청바지 핏과 비교하게 만들어 이탈을 늦춥니다.",
+                            "evidence": "초반 TOP2와 나팔바지 키워드를 반복 노출합니다.",
+                        }
+                    ],
+                }
+            },
+        )
+
+        self.assertEqual(enriched["structure"]["viralPointCards"][0]["title"], "자기 점검 훅")
+        self.assertIn("자기진단 욕구", enriched["structure"]["viralPointCards"][0]["mechanism"])
+        self.assertEqual(
+            enriched["structure"]["viralPoints"],
+            ["자기 점검 훅: 시청자가 자신의 청바지 핏과 비교하게 만들어 이탈을 늦춥니다."],
+        )
 
 
 if __name__ == "__main__":

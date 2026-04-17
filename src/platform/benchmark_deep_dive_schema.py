@@ -48,6 +48,17 @@ def build_benchmark_deep_dive_schema() -> dict:
         ],
     }
 
+    viral_point_card_schema = {
+        "type": "object",
+        "properties": {
+            "title": {"type": "string"},
+            "mechanism": {"type": "string"},
+            "summary": {"type": "string"},
+            "evidence": {"type": "string"},
+        },
+        "required": ["title", "mechanism", "summary", "evidence"],
+    }
+
     return {
         "type": "object",
         "properties": {
@@ -60,7 +71,15 @@ def build_benchmark_deep_dive_schema() -> dict:
                     "plot_breakdown": {"type": "string"},
                     "editing_breakdown": {"type": "string"},
                     "target_audience_profile": {"type": "string"},
+                    "target_audience_keywords": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                    },
                     "viral_point_breakdown": {"type": "string"},
+                    "viral_point_cards": {
+                        "type": "array",
+                        "items": viral_point_card_schema,
+                    },
                     "audience_and_viral_breakdown": {"type": "string"},
                     "scene_narratives": {
                         "type": "array",
@@ -73,7 +92,9 @@ def build_benchmark_deep_dive_schema() -> dict:
                     "plot_breakdown",
                     "editing_breakdown",
                     "target_audience_profile",
+                    "target_audience_keywords",
                     "viral_point_breakdown",
+                    "viral_point_cards",
                     "audience_and_viral_breakdown",
                     "scene_narratives",
                 ],

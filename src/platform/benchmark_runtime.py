@@ -28,7 +28,11 @@ from src.pipeline.analysis_quality import (
     infer_face_presence,
     summarize_analysis_evidence,
 )
-from src.pipeline.benchmark_analysis_tabs import build_normalized_analysis_tabs
+from src.pipeline.benchmark_analysis_tabs import (
+    build_normalized_analysis_tabs,
+    enrich_normalized_tabs_with_deep_dive_audience,
+    enrich_normalized_tabs_with_deep_dive_viral_points,
+)
 from src.pipeline.benchmark_media_assets import publish_source_video_asset, publish_thumbnail_asset
 from src.pipeline.thumbnail_analysis import analyze_thumbnail_image, build_unavailable_thumbnail_analysis
 from src.pipeline.downloader import download_video_with_metadata
@@ -452,6 +456,17 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             deep_dive_model=_string_value(deep_dive_analysis.get("model_name"), ""),
         )
         analysis_raw_payload["deep_dive_analysis"] = deep_dive_analysis
+        normalized_analysis_tabs = enrich_normalized_tabs_with_deep_dive_audience(
+            normalized_analysis_tabs,
+            deep_dive_analysis,
+        )
+        normalized_analysis_tabs = enrich_normalized_tabs_with_deep_dive_viral_points(
+            normalized_analysis_tabs,
+            deep_dive_analysis,
+        )
+        skeleton_data["normalized_analysis_tabs"] = normalized_analysis_tabs
+        analysis_raw_payload["normalized_analysis_tabs"] = normalized_analysis_tabs
+        analysis_raw_payload["skeleton_data"] = skeleton_data
         analysis_raw_payload["benchmark_stage_timings"] = benchmark_stage_timings
         stage_started_at = perf_counter()
         analysis_response = build_benchmark_analysis_response(

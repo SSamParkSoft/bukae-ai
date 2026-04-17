@@ -69,6 +69,48 @@ def build_normalized_analysis_tabs(
     }
 
 
+def enrich_normalized_tabs_with_deep_dive_audience(
+    normalized_tabs: dict[str, Any],
+    deep_dive_analysis: dict[str, Any],
+) -> dict[str, Any]:
+    tabs = dict(normalized_tabs or {})
+    structure = dict(tabs.get("structure") or {})
+    intrinsic = dict((deep_dive_analysis or {}).get("intrinsic_analysis") or {})
+    audience_profile = _string(intrinsic.get("target_audience_profile"))
+    if audience_profile:
+        structure["targetAudience"] = _target_audience_sentence(audience_profile)
+    keywords = _normalize_target_audience_keywords(
+        intrinsic.get("target_audience_keywords"),
+        structure.get("targetAudience"),
+    )
+    if keywords:
+        structure["targetAudienceKeywords"] = keywords
+    tabs["structure"] = structure
+    return tabs
+
+
+def enrich_normalized_tabs_with_deep_dive_viral_points(
+    normalized_tabs: dict[str, Any],
+    deep_dive_analysis: dict[str, Any],
+) -> dict[str, Any]:
+    tabs = dict(normalized_tabs or {})
+    structure = dict(tabs.get("structure") or {})
+    intrinsic = dict((deep_dive_analysis or {}).get("intrinsic_analysis") or {})
+    cards = _normalize_viral_point_cards_for_structure(
+        intrinsic.get("viral_point_cards"),
+        fallback_points=structure.get("viralPoints"),
+    )
+    if cards:
+        structure["viralPointCards"] = cards
+        structure["viralPoints"] = [
+            f"{card['title']}: {card['summary']}"
+            for card in cards
+            if card.get("summary")
+        ]
+    tabs["structure"] = structure
+    return tabs
+
+
 def _build_thumbnail_tab(
     *,
     thumbnail_asset: dict[str, Any],
@@ -195,6 +237,17 @@ def _build_structure_tab(
     face = "얼굴 노출이 확인됩니다" if face_presence.get("face_appears_in_video") else "얼굴 노출은 제한적이거나 감지되지 않았습니다"
     story_structure = _story_structure_text(overview.get("story_structure") or benchmark_dna.get("story_arc"))
     object_flow_hint = _object_flow_summary(scenes)
+    story_segments = _build_story_segments(scenes)
+    editing_directions = _build_editing_directions(
+        overview=overview,
+        scene_pacing_metrics=scene_pacing_metrics,
+        voice_style_metrics=voice_style_metrics,
+        subtitle_density=subtitle_density,
+        narration=narration,
+        clip_classification=clip_classification,
+        text_events=text_events,
+        object_flow_hint=object_flow_hint,
+    )
     return {
         "status": "ready",
         "overview": _structure_overview(
@@ -210,6 +263,7 @@ def _build_structure_tab(
             object_flow_hint=object_flow_hint,
         ),
         "storyStructure": story_structure,
+        "storySegments": story_segments,
         "editingPoints": _editing_points(
             overview,
             scene_pacing_metrics,
@@ -220,12 +274,17 @@ def _build_structure_tab(
             text_events=text_events,
             object_flow_hint=object_flow_hint,
         ),
+        "editingDirections": editing_directions,
         "targetAudience": _target_audience_text(
             overview=overview,
             benchmark_profile=benchmark_profile,
             category=category,
             story_structure=story_structure,
             subtitle_density=subtitle_density,
+        ),
+        "targetAudienceKeywords": _normalize_target_audience_keywords(
+            overview.get("target_audience_keywords") or benchmark_profile.get("target_audience_keywords"),
+            overview.get("estimated_audience") or benchmark_profile.get("target_audience_guess"),
         ),
         "viralPoints": _viral_point_details(
             overview,
@@ -491,6 +550,208 @@ def _story_step_explanation(labels: list[str]) -> str:
     return "각 구간이 시청자의 이해, 몰입, 행동을 순서대로 밀어주는 구조입니다."
 
 
+def _build_story_segments(scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    merged: list[dict[str, Any]] = []
+    for scene in scenes or []:
+        role = _normalize_story_role(scene.get("scene_role"))
+        start_sec = _scene_start_sec(scene)
+        end_sec = _scene_end_sec(scene)
+        summary = _scene_segment_summary(scene, role)
+        text_hint = _scene_text_hint(scene)
+        if merged and merged[-1]["role"] == role:
+            current = merged[-1]
+            current["endSec"] = max(float(current["endSec"]), end_sec)
+            current["sceneCount"] = int(current["sceneCount"]) + 1
+            if text_hint and text_hint not in current["representativeTexts"]:
+                current["representativeTexts"].append(text_hint)
+            continue
+        merged.append(
+            {
+                "role": role,
+                "label": _story_segment_label(role),
+                "startSec": start_sec,
+                "endSec": end_sec,
+                "sceneCount": 1,
+                "representativeTexts": [text_hint] if text_hint else [],
+                "summary": summary,
+            }
+        )
+
+    for segment in merged:
+        segment["summary"] = _merged_story_segment_summary(segment)
+        segment["representativeTexts"] = list(segment.get("representativeTexts") or [])[:3]
+    return _limit_story_segments(merged)
+
+
+def _normalize_story_role(value: Any) -> str:
+    raw = _string(value).lower().replace("-", "_").replace(" ", "_")
+    if raw in {"hook", "intro", "opening"}:
+        return "hook"
+    if raw in {"problem", "problem_setup", "pain", "pain_point"}:
+        return "problem"
+    if raw in {"proof", "demo", "proof_or_demo", "solution", "evidence", "demonstration"}:
+        return "proof"
+    if raw in {"payoff", "bridge", "middle", "body", "resolution", "climax", "story"}:
+        return "payoff"
+    if raw in {"cta", "call_to_action", "ending", "outro"}:
+        return "cta"
+    return raw or "payoff"
+
+
+def _story_segment_label(role: str) -> str:
+    return {
+        "hook": "HOOK",
+        "problem": "PROBLEM",
+        "proof": "PROOF",
+        "payoff": "PAYOFF",
+        "cta": "CTA",
+    }.get(role, role.upper())
+
+
+def _scene_start_sec(scene: dict[str, Any]) -> float:
+    value = scene.get("start_time_sec", scene.get("startSec"))
+    if value is None:
+        value = scene.get("start")
+    parsed = _round_float(value, -1.0)
+    if parsed >= 0:
+        return parsed
+    return _time_range_part(scene, 0)
+
+
+def _scene_end_sec(scene: dict[str, Any]) -> float:
+    value = scene.get("end_time_sec", scene.get("endSec"))
+    if value is None:
+        value = scene.get("end")
+    parsed = _round_float(value, -1.0)
+    if parsed >= 0:
+        return parsed
+    return _time_range_part(scene, 1)
+
+
+def _time_range_part(scene: dict[str, Any], index: int) -> float:
+    raw = _string(scene.get("time_range") or scene.get("timeRange"))
+    if not raw:
+        return 0.0
+    parts = raw.replace("초", "s").split("-")
+    if len(parts) <= index:
+        return 0.0
+    cleaned = parts[index].strip().lower().replace("s", "")
+    return _round_float(cleaned, 0.0)
+
+
+def _scene_text_hint(scene: dict[str, Any]) -> str:
+    subtitle_texts = scene.get("subtitle_texts") or scene.get("subtitleTexts") or []
+    if isinstance(subtitle_texts, list):
+        for item in subtitle_texts:
+            text = _string(item)
+            if text:
+                return text
+    return _string(scene.get("narration_excerpt") or scene.get("narration_summary") or scene.get("visual_summary"))
+
+
+def _scene_segment_summary(scene: dict[str, Any], role: str) -> str:
+    return _string(scene.get("scene_point") or scene.get("visual_summary")) or _default_story_segment_summary(role, 1, [])
+
+
+def _merged_story_segment_summary(segment: dict[str, Any]) -> str:
+    role = _string(segment.get("role"))
+    scene_count = int(segment.get("sceneCount", 0) or 0)
+    texts = list(segment.get("representativeTexts") or [])
+    return _default_story_segment_summary(role, scene_count, texts)
+
+
+def _default_story_segment_summary(role: str, scene_count: int, texts: list[str]) -> str:
+    text_hint = f" 대표 신호는 '{texts[0]}'입니다." if texts else ""
+    if role == "hook":
+        return f"첫 인상 구간입니다. 핵심 메시지를 전면에 두고 시선을 멈추게 만듭니다.{text_hint}"
+    if role == "problem":
+        return f"문제 인지 구간입니다. {scene_count}개 장면을 통해 불편함과 맥락을 반복 자막/내레이션으로 각인시킵니다.{text_hint}"
+    if role == "proof":
+        return f"근거 제시 구간입니다. {scene_count}개 장면에서 실제 장면, 데모, 비교 근거로 주장을 확인시킵니다.{text_hint}"
+    if role == "payoff":
+        return f"전개 회수 구간입니다. {scene_count}개 장면으로 앞선 문제와 근거를 트렌드/결론 메시지로 연결합니다.{text_hint}"
+    if role == "cta":
+        return f"마무리 구간입니다. 핵심 메시지를 정리하고 시청자가 취할 행동을 좁힙니다.{text_hint}"
+    return f"{scene_count}개 장면을 하나의 전개 구간으로 묶어 보여줍니다.{text_hint}"
+
+
+def _limit_story_segments(segments: list[dict[str, Any]], limit: int = 6) -> list[dict[str, Any]]:
+    if len(segments) <= limit:
+        return segments
+    compact: list[dict[str, Any]] = []
+    middle: dict[str, Any] | None = None
+    for segment in segments:
+        role = _string(segment.get("role"))
+        if role in {"hook", "cta"}:
+            compact.append(segment)
+            continue
+        if middle is None:
+            middle = dict(segment)
+            middle["role"] = "payoff" if role == "payoff" else role
+            middle["label"] = _story_segment_label(_string(middle["role"]))
+            middle["representativeTexts"] = list(segment.get("representativeTexts") or [])
+            continue
+        if middle["role"] == role or len(compact) >= limit - 2:
+            middle["endSec"] = max(float(middle["endSec"]), float(segment.get("endSec", 0.0) or 0.0))
+            middle["sceneCount"] = int(middle.get("sceneCount", 0) or 0) + int(segment.get("sceneCount", 0) or 0)
+            middle["representativeTexts"] = (list(middle.get("representativeTexts") or []) + list(segment.get("representativeTexts") or []))[:3]
+            middle["summary"] = _merged_story_segment_summary(middle)
+        else:
+            compact.append(middle)
+            middle = dict(segment)
+    if middle is not None:
+        compact.append(middle)
+    return compact[:limit]
+
+
+def _build_editing_directions(
+    *,
+    overview: dict[str, Any],
+    scene_pacing_metrics: dict[str, Any],
+    voice_style_metrics: dict[str, Any],
+    subtitle_density: str,
+    narration: str,
+    clip_classification: dict[str, Any],
+    text_events: list[dict[str, Any]],
+    object_flow_hint: str,
+) -> list[dict[str, str]]:
+    avg_cut = _round_float(scene_pacing_metrics.get("avg_cut_duration_sec"), 0.0)
+    cut_density = _round_float(scene_pacing_metrics.get("cut_density_per_10_sec"), 0.0)
+    explicit = overview.get("editing_style")
+    explicit_text = " / ".join(str(item) for item in explicit if item) if isinstance(explicit, list) else _string(explicit)
+    graphic_hint = _structure_text_flow_hint(text_events) or f"자막은 {subtitle_density}로 운용됩니다."
+    bgm_hint = f"내레이션은 {narration}입니다."
+    if voice_style_metrics.get("silence_ratio") is not None:
+        bgm_hint += f" 무음 비율은 약 {_round_float(voice_style_metrics.get('silence_ratio'), 0.0)}입니다."
+    emphasis_hint = _join_non_empty([
+        _subtitle_density_metric_hint(text_events=text_events, text_rhythm_metrics={}),
+        _clip_visual_summary(clip_classification),
+        object_flow_hint,
+    ], fallback="반복 자막, 대표 프레임, 핵심 오브젝트로 강조점을 만듭니다.")
+    return [
+        {
+            "key": "cut",
+            "title": "컷",
+            "summary": f"평균 컷 길이는 약 {avg_cut}초, 10초당 컷 밀도는 약 {cut_density}회입니다.",
+        },
+        {
+            "key": "graphic",
+            "title": "그래픽",
+            "summary": _join_non_empty([explicit_text, graphic_hint], fallback="자막과 화면 텍스트로 핵심 메시지를 보강합니다."),
+        },
+        {
+            "key": "bgm",
+            "title": "BGM",
+            "summary": bgm_hint,
+        },
+        {
+            "key": "emphasis",
+            "title": "강조",
+            "summary": emphasis_hint,
+        },
+    ]
+
+
 def _target_audience_text(
     *,
     overview: dict[str, Any],
@@ -501,14 +762,122 @@ def _target_audience_text(
 ) -> str:
     explicit = _string(overview.get("estimated_audience") or benchmark_profile.get("target_audience_guess"))
     if explicit and "아직" not in explicit:
-        return (
-            f"{explicit}를 핵심 시청자로 봅니다. "
-            f"{subtitle_density}과 {story_structure.split('.')[0]} 구조가 결합되어, 긴 설명보다 빠른 문제 인식과 장면 증거에 반응하는 사람들에게 잘 맞습니다."
+        return _target_audience_sentence(
+            f"{explicit} 중 {subtitle_density}과 {story_structure.split('.')[0]} 구조에 반응하는 시청자"
         )
     return (
         f"{category}에 관심이 있고, 스크롤 중 짧은 시간 안에 효용이나 결과를 확인하려는 시청자가 핵심 타겟입니다. "
         f"{subtitle_density} 때문에 소리 없이 보는 사용자도 메시지를 따라가기 쉽고, 문제 제기형 전개에 반응하는 실용 지향 시청자에게 특히 맞습니다."
     )
+
+
+def _target_audience_sentence(value: Any) -> str:
+    text = _string(value)
+    if not text:
+        return ""
+    if text.endswith(("입니다.", "합니다.", "맞습니다.", "좋습니다.", "층입니다.", "군입니다.")):
+        return text
+    return f"{text}에게 가장 잘 맞는 숏폼입니다."
+
+
+def _normalize_target_audience_keywords(value: Any, fallback_text: Any = "") -> list[str]:
+    raw_items: list[str] = []
+    if isinstance(value, list):
+        raw_items = [_string(item) for item in value]
+    else:
+        text = _string(value)
+        if text:
+            raw_items = [part.strip() for part in text.replace("·", ",").split(",")]
+    if not raw_items:
+        fallback = _string(fallback_text)
+        raw_items = [part.strip() for part in fallback.replace("·", ",").split(",")]
+    keywords: list[str] = []
+    for item in raw_items:
+        cleaned = _clean_audience_keyword(item)
+        if cleaned and cleaned not in keywords:
+            keywords.append(cleaned)
+        if len(keywords) >= 4:
+            break
+    return keywords
+
+
+def _clean_audience_keyword(value: str) -> str:
+    text = _string(value)
+    if not text:
+        return ""
+    stop_phrases = [
+        "핵심 시청자로 봅니다",
+        "핵심 타겟입니다",
+        "가장 잘 맞는 숏폼입니다",
+        "시청자",
+    ]
+    for phrase in stop_phrases:
+        text = text.replace(phrase, "")
+    text = text.strip(" .")
+    if len(text) > 24:
+        text = text[:24].rstrip()
+    return text
+
+
+def _normalize_viral_point_cards_for_structure(
+    value: Any,
+    *,
+    fallback_points: Any = None,
+) -> list[dict[str, str]]:
+    cards: list[dict[str, str]] = []
+    if isinstance(value, list):
+        for item in value:
+            if not isinstance(item, dict):
+                continue
+            title = _truncate_text(item.get("title"), 18) or "바이럴 포인트"
+            mechanism = _truncate_text(item.get("mechanism"), 80)
+            summary = _truncate_text(item.get("summary"), 120)
+            evidence = _truncate_text(item.get("evidence"), 140)
+            if not any((mechanism, summary, evidence)):
+                continue
+            cards.append(
+                {
+                    "title": title,
+                    "mechanism": mechanism or "반응 유도 메커니즘",
+                    "summary": summary or evidence,
+                    "evidence": evidence or summary,
+                }
+            )
+            if len(cards) >= 5:
+                break
+    if cards:
+        return cards
+
+    fallback_items = fallback_points if isinstance(fallback_points, list) else []
+    for index, item in enumerate(fallback_items[:3]):
+        text = _truncate_text(item, 140)
+        if not text:
+            continue
+        title, summary = _split_viral_point_text(text)
+        cards.append(
+            {
+                "title": title or f"포인트 {index + 1}",
+                "mechanism": "기존 분석 근거 기반 반응 장치",
+                "summary": summary or text,
+                "evidence": text,
+            }
+        )
+    return cards
+
+
+def _split_viral_point_text(value: str) -> tuple[str, str]:
+    text = _string(value)
+    if ":" not in text:
+        return "", text
+    title, summary = text.split(":", 1)
+    return _truncate_text(title, 18), _truncate_text(summary, 120)
+
+
+def _truncate_text(value: Any, max_len: int) -> str:
+    text = " ".join(str(value or "").split()).strip()
+    if len(text) > max_len:
+        text = text[:max_len].rstrip()
+    return text
 
 
 def _viral_point_details(

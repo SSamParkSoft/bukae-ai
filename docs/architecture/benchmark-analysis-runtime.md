@@ -110,10 +110,35 @@ flowchart TD
   "status": "ready",
   "overview": "상품 홍보형 성격의 레퍼런스로, 빠른 템포와 높은 자막 밀도를 함께 사용합니다.",
   "storyStructure": "훅 → 문제 제기 → 사용 장면/데모 → 행동 유도. 처음에는 시청자가 겪을 법한 문제를 바로 고정하고...",
+  "storySegments": [
+    {
+      "role": "problem",
+      "label": "PROBLEM",
+      "startSec": 2.37,
+      "endSec": 21.12,
+      "sceneCount": 13,
+      "summary": "문제 인지 구간입니다. 13개 장면을 통해 불편함과 맥락을 반복 자막/내레이션으로 각인시킵니다."
+    }
+  ],
   "editingPoints": "평균 컷 길이는 약 1.9초, 10초당 컷 밀도는 약 5.1회입니다...",
+  "editingDirections": [
+    { "key": "cut", "title": "컷", "summary": "평균 컷 길이는 약 1.9초, 10초당 컷 밀도는 약 5.1회입니다." },
+    { "key": "graphic", "title": "그래픽", "summary": "자막과 화면 텍스트로 핵심 메시지를 보강합니다." },
+    { "key": "bgm", "title": "BGM", "summary": "고밀도 보이스오버가 화면 정보와 함께 리듬을 만듭니다." },
+    { "key": "emphasis", "title": "강조", "summary": "반복 자막, 대표 프레임, 핵심 오브젝트로 강조점을 만듭니다." }
+  ],
   "targetAudience": "상품 홍보형에 관심이 있고 짧은 시간 안에 효용을 확인하려는 시청자가 핵심 타겟입니다.",
+  "targetAudienceKeywords": ["20~30대", "패션 관심층", "청바지 핏 고민", "트렌드 업데이트"],
   "viralPoints": [
     "초반 문제 제기: 시작하자마자 해결해야 할 상황을 던져 시청자가 그냥 넘기기 전에 이유를 제공합니다."
+  ],
+  "viralPointCards": [
+    {
+      "title": "자기 점검 훅",
+      "mechanism": "내 상황에 해당되는지 확인하려는 자기진단 욕구",
+      "summary": "시청자가 자신의 상황과 비교하게 만들어 스크롤 이탈을 늦춥니다.",
+      "evidence": "초반 OCR, scene, transcript 근거를 연결합니다."
+    }
   ],
   "trendContext": "상품 홍보형 레퍼런스에서는 초반 이해 속도가 중요합니다...",
   "ctaStrategy": "마지막에는 시청자가 더 알아보거나 구매/신청 페이지로 이동하도록 클릭 행동을 만드는 구조입니다.",
@@ -126,7 +151,10 @@ flowchart TD
 - `hook > problem > demo > cta`처럼 raw 구조를 그대로 보여주지 않는다.
 - `balanced_pacing`, `text_driven`, `dense_voiceover`, `click_through` 같은 내부 enum은 한글 설명으로 변환한다.
 - 타겟층이 비어 있어도 “아직 없습니다”로 끝내지 않고, 카테고리/자막/스토리 구조를 근거로 보수적 추론을 제공한다.
-- 씬별 캡처가 있으면 구조 분석의 `scenes[]`에 함께 포함한다.
+- 씬별 캡처와 원본 상세는 `scenes[]`에 보존하되, 구조 분석 UI는 `storySegments[]`를 우선 사용해 연속된 같은 역할의 씬을 4~6개 전개 구간으로 압축한다.
+- `editingDirections[]`는 항상 `컷`, `그래픽`, `BGM`, `강조` 4개 항목만 제공한다.
+- deep dive Gemini가 생성한 `intrinsic_analysis.target_audience_profile`과 `target_audience_keywords`가 있으면 구조 탭의 `targetAudience`, `targetAudienceKeywords`를 보강한다.
+- deep dive Gemini가 생성한 `intrinsic_analysis.viral_point_cards`가 있으면 구조 탭의 `viralPointCards`와 `viralPoints`를 보강한다. 카드에는 제목, 반응 메커니즘, 한 문장 요약, 실제 근거를 포함한다.
 - merged OCR subtitle timeline이 있으면 hook/structure/CTA 설명 문구에도 직접 반영해, 초반 자막 압박과 마지막 행동 유도 자막 고정을 사용자에게 노출한다.
 
 ## Source / asset 정책

@@ -57,8 +57,15 @@ prompt_template: >
   - editing_breakdown에는 object_evidence_summary의 scene_object_summaries를 참고해 인물/제품/핸드헬드 오브젝트가 어느 씬에서 반복되는지도 반영해.
   - target_audience_profile은 이 영상이 실제로 누구를 겨냥하는지 구체적인 사람군으로 써. 예: "청소를 자주 하는 40~50대 주부", "영앤리치 서사에 반응하는 20대 직장인".
   - target_audience_profile에는 바이럴 포인트나 편집 설명을 섞지 마. 오직 타겟층 설명만 써.
+  - target_audience_keywords는 target_audience_profile을 3~5개의 짧은 키워드로 분해해. 예: ["20~30대", "패션 관심층", "청바지 핏 고민", "트렌드 업데이트"].
+  - target_audience_keywords에는 문장형 설명을 넣지 말고, UI 칩으로 바로 쓸 수 있는 12자 안팎의 명사구만 넣어.
   - viral_point_breakdown은 왜 반응이 나오는지, 어떤 장치가 공유/댓글/완시를 유도하는지 설명해. clip_evidence_summary의 summary_line이 있으면 어떤 시각 장면이 반복되는지도 함께 반영해.
   - viral_point_breakdown에는 object_evidence_summary의 person_frame_count, product_frame_count, scene_object_summaries를 활용해 초반/중반/CTA에서 무엇을 실제로 보여줬는지 구체적으로 써.
+  - viral_point_cards는 숏폼 바이럴 전략가 관점으로 3~5개 작성해. 단순 관찰이 아니라 "왜 멈춰 보고, 왜 끝까지 보고, 왜 저장/공유/댓글을 하게 되는지"를 심리 메커니즘 단위로 분석해.
+  - viral_point_cards.title은 UI 카드 제목으로 쓸 수 있게 8~14자 정도의 짧은 명사구로 써. 예: "자기 점검 훅", "트렌드 교정 욕구", "즉시 적용 효용".
+  - viral_point_cards.mechanism에는 자기진단, 손실회피, 실용 효용, 정체성 신호, 논쟁/댓글 유도, 저장 가치, 완시 유도 중 실제 근거와 맞는 반응 메커니즘을 써.
+  - viral_point_cards.summary에는 그 메커니즘이 이 영상에서 어떻게 작동하는지 한 문장으로 써.
+  - viral_point_cards.evidence에는 OCR, transcript, scene, clip, object evidence 중 실제 확인된 근거를 반드시 연결해. 근거가 없으면 추측하지 말고 가장 가까운 확인 근거를 짧게 써.
   - CTA나 저장/댓글/클릭 유도에 대해 말할 때는 ocr_timeline_summary의 cta_event_count, cta_lead_text, cta_duration_total_sec을 참고해 마지막 자막 고정 강도를 설명해.
   - audience_and_viral_breakdown은 target_audience_profile과 viral_point_breakdown을 자연스럽게 합친 요약본으로 써.
   - scene_narratives는 각 scene에 대해 scene_summary, why_it_works, transfer_note, quoted_ocr, quoted_transcript를 채워.

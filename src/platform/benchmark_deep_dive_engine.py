@@ -370,7 +370,9 @@ def _empty_intrinsic() -> dict[str, Any]:
         "plot_breakdown": "",
         "editing_breakdown": "",
         "target_audience_profile": "",
+        "target_audience_keywords": [],
         "viral_point_breakdown": "",
+        "viral_point_cards": [],
         "audience_and_viral_breakdown": "",
         "scene_narratives": [],
     }
@@ -420,8 +422,16 @@ def _normalize_deep_dive_payload(
     intrinsic = normalized["intrinsic_analysis"]
     if not str(intrinsic.get("target_audience_profile") or "").strip():
         intrinsic["target_audience_profile"] = fallback["intrinsic_analysis"]["target_audience_profile"]
+    intrinsic["target_audience_keywords"] = _normalize_keyword_list(
+        intrinsic.get("target_audience_keywords"),
+        fallback_text=intrinsic.get("target_audience_profile"),
+    )
     if not str(intrinsic.get("viral_point_breakdown") or "").strip():
         intrinsic["viral_point_breakdown"] = fallback["intrinsic_analysis"]["viral_point_breakdown"]
+    intrinsic["viral_point_cards"] = _normalize_viral_point_cards(
+        intrinsic.get("viral_point_cards"),
+        fallback_text=intrinsic.get("viral_point_breakdown"),
+    )
     if not str(intrinsic.get("audience_and_viral_breakdown") or "").strip():
         intrinsic["audience_and_viral_breakdown"] = fallback["intrinsic_analysis"]["audience_and_viral_breakdown"]
     _enrich_intrinsic_with_ocr_timeline(intrinsic, text_events)
@@ -464,6 +474,87 @@ def _normalize_queries(value: Any) -> list[str]:
         if text and text not in queries:
             queries.append(text)
     return queries[:5]
+
+
+def _normalize_keyword_list(value: Any, *, fallback_text: Any = "") -> list[str]:
+    if isinstance(value, list):
+        raw_items = [str(item).strip() for item in value if str(item).strip()]
+    else:
+        raw = str(value or "").strip()
+        raw_items = [item.strip() for item in raw.replace("·", ",").split(",") if item.strip()]
+    if not raw_items:
+        raw = str(fallback_text or "").strip()
+        raw_items = [item.strip() for item in raw.replace("·", ",").split(",") if item.strip()]
+    keywords: list[str] = []
+    for item in raw_items:
+        cleaned = item
+        for phrase in ("핵심 시청자", "핵심 타겟", "가장 잘 맞는", "숏폼입니다", "입니다"):
+            cleaned = cleaned.replace(phrase, "")
+        cleaned = cleaned.strip(" .")
+        if len(cleaned) > 24:
+            cleaned = cleaned[:24].rstrip()
+        if cleaned and cleaned not in keywords:
+            keywords.append(cleaned)
+        if len(keywords) >= 5:
+            break
+    return keywords
+
+
+def _normalize_viral_point_cards(value: Any, *, fallback_text: Any = "") -> list[dict[str, str]]:
+    cards: list[dict[str, str]] = []
+    if isinstance(value, list):
+        for item in value:
+            if not isinstance(item, dict):
+                continue
+            title = _compact_text(item.get("title"), max_len=18) or "바이럴 포인트"
+            mechanism = _compact_text(item.get("mechanism"), max_len=80)
+            summary = _compact_text(item.get("summary"), max_len=120)
+            evidence = _compact_text(item.get("evidence"), max_len=140)
+            if not any((mechanism, summary, evidence)):
+                continue
+            cards.append(
+                {
+                    "title": title,
+                    "mechanism": mechanism or "반응 유도 메커니즘",
+                    "summary": summary or evidence,
+                    "evidence": evidence or summary,
+                }
+            )
+            if len(cards) >= 5:
+                break
+    if cards:
+        return cards
+    return _fallback_viral_point_cards(fallback_text)
+
+
+def _fallback_viral_point_cards(value: Any) -> list[dict[str, str]]:
+    text = _compact_text(value, max_len=600)
+    if not text:
+        return []
+    chunks = [
+        chunk.strip()
+        for chunk in text.replace("\n", " ").replace("。", ".").split(".")
+        if chunk.strip()
+    ]
+    cards: list[dict[str, str]] = []
+    for index, chunk in enumerate(chunks[:3]):
+        title = ["초반 정지 장치", "완시 유도 장치", "행동 유도 장치"][min(index, 2)]
+        cards.append(
+            {
+                "title": title,
+                "mechanism": "확인된 반응 장치를 기반으로 한 바이럴 메커니즘",
+                "summary": _compact_text(chunk, max_len=120),
+                "evidence": _compact_text(chunk, max_len=140),
+            }
+        )
+    return cards
+
+
+def _compact_text(value: Any, *, max_len: int) -> str:
+    text = " ".join(str(value or "").split()).strip()
+    if len(text) > max_len:
+        text = text[:max_len].rstrip()
+    return text
 
 
 def _normalize_grounding_sources(value: Any) -> list[dict[str, Any]]:
@@ -548,10 +639,16 @@ def _fallback_from_intrinsic(
         "plot_breakdown": str(overview.get("story_structure") or ""),
         "editing_breakdown": str(overview.get("editing_style") or ""),
         "target_audience_profile": str(overview.get("estimated_audience") or "").strip(),
+        "target_audience_keywords": _normalize_keyword_list([], fallback_text=overview.get("estimated_audience")),
         "viral_point_breakdown": _build_fallback_viral_breakdown(overview, scenes),
+        "viral_point_cards": [],
         "audience_and_viral_breakdown": "",
         "scene_narratives": scene_narratives,
     }
+    intrinsic["viral_point_cards"] = _normalize_viral_point_cards(
+        [],
+        fallback_text=intrinsic["viral_point_breakdown"],
+    )
     intrinsic["audience_and_viral_breakdown"] = " ".join(
         item for item in [
             intrinsic["target_audience_profile"],

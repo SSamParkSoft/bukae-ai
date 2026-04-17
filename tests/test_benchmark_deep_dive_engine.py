@@ -35,7 +35,16 @@ class BenchmarkDeepDiveEngineTest(unittest.TestCase):
                 "plot_breakdown": "플롯 분석",
                 "editing_breakdown": "편집 분석",
                 "target_audience_profile": "청소를 자주 하는 40~50대 주부",
+                "target_audience_keywords": ["40~50대", "주부", "청소 관심층"],
                 "viral_point_breakdown": "짧은 자막 강조와 전후 비교가 반응을 만듭니다.",
+                "viral_point_cards": [
+                    {
+                        "title": "문제 공감 훅",
+                        "mechanism": "불편함을 확인하려는 자기진단 욕구",
+                        "summary": "초반 질문형 자막이 시청자의 상황 대입을 만듭니다.",
+                        "evidence": "hook OCR에 '먼저 문제부터'가 확인됩니다.",
+                    }
+                ],
                 "audience_and_viral_breakdown": "타겟 분석",
                 "scene_narratives": [],
             },
@@ -172,6 +181,9 @@ class BenchmarkDeepDiveEngineTest(unittest.TestCase):
         self.assertTrue(result["query_hints"])
         self.assertEqual(result["cache_status"], "MISS")
         self.assertEqual(result["intrinsic_analysis"]["target_audience_profile"], "청소를 자주 하는 40~50대 주부")
+        self.assertEqual(result["intrinsic_analysis"]["target_audience_keywords"], ["40~50대", "주부", "청소 관심층"])
+        self.assertEqual(result["intrinsic_analysis"]["viral_point_cards"][0]["title"], "문제 공감 훅")
+        self.assertIn("자기진단 욕구", result["intrinsic_analysis"]["viral_point_cards"][0]["mechanism"])
         mocked_call.assert_awaited_once()
         prompt = mocked_call.await_args.kwargs["prompt"]
         self.assertIn("\"hook_event_count\": 1", prompt)
@@ -297,6 +309,7 @@ class BenchmarkDeepDiveEngineTest(unittest.TestCase):
         self.assertTrue(result["final_deep_dive"]["applied_takeaways"])
         self.assertEqual(result["intrinsic_analysis"]["target_audience_profile"], "")
         self.assertIn("반응 포인트", result["intrinsic_analysis"]["viral_point_breakdown"])
+        self.assertTrue(result["intrinsic_analysis"]["viral_point_cards"])
         self.assertIn("초반 자막도 강하게 개입합니다.", result["intrinsic_analysis"]["hook_breakdown"])
         self.assertIn("초반 훅 오브젝트 근거", result["intrinsic_analysis"]["hook_breakdown"])
         self.assertIn("시각 프레임 기준으로는 '상품홍보' 문법이 우세합니다.", result["final_deep_dive"]["benchmark_deep_dive_long"])
