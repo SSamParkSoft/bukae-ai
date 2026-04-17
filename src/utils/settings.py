@@ -90,6 +90,7 @@ class Settings(BaseSettings):
     benchmark_deep_dive_model_name: str = "gemini-3-flash-preview"
     benchmark_deep_dive_cache_enabled: bool = True
     planning_llm_angle_count: int = 4
+    planning_llm_review_route: str = "fast"
     planning_llm_repair_max: int = 1
     generation_variant_max_count: int = 4
     generator_corrective_rewrite_max: int = 1

@@ -2,10 +2,38 @@ import asyncio
 import unittest
 from unittest.mock import patch
 
+from src.platform import planning_llm_engine
 from src.platform.planning_llm_engine import maybe_run_llm_planning_pipeline
 
 
 class PlanningLlmEngineTest(unittest.TestCase):
+    def test_generate_json_routes_planning_review_to_fast_by_default(self):
+        captured = {}
+
+        async def fake_generate_json_structured_async(**kwargs):
+            captured["route"] = kwargs["route"]
+            captured["temperature"] = kwargs["temperature"]
+            return {"ok": True}
+
+        with patch.object(planning_llm_engine.llm_client, "load_prompt", return_value={"system_instruction": "sys"}), \
+             patch.object(
+                 planning_llm_engine.llm_client,
+                 "generate_json_structured_async",
+                 side_effect=fake_generate_json_structured_async,
+             ):
+            result = asyncio.run(
+                planning_llm_engine._generate_json(
+                    "planning_critic_arbitration_prompt",
+                    "prompt",
+                    {"type": "object"},
+                    route="review",
+                )
+            )
+
+        self.assertEqual(result, {"ok": True})
+        self.assertEqual(captured["route"], "fast")
+        self.assertEqual(captured["temperature"], 0.24)
+
     def test_maybe_run_llm_planning_pipeline_returns_empty_when_unavailable(self):
         with patch("src.platform.planning_llm_engine.is_planning_llm_available", return_value=False):
             result = asyncio.run(maybe_run_llm_planning_pipeline({}))

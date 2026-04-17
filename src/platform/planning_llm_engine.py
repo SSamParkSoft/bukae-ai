@@ -1452,14 +1452,28 @@ async def _generate_json(
 ) -> dict[str, Any]:
     prompt_data = llm_client.load_prompt(prompt_name)
     system_instruction = str(prompt_data.get("system_instruction", ""))
+    effective_route = _effective_planning_route(route)
     return await llm_client.generate_json_structured_async(
         system_instruction=system_instruction,
         prompt=prompt,
         schema=schema,
-        route=route,  # type: ignore[arg-type]
+        route=effective_route,  # type: ignore[arg-type]
         temperature=_PROMPT_TEMPERATURES.get(prompt_name, 0.22 if route == "review" else 0.3),
         prompt_name=prompt_name,
     )
+
+
+def _effective_planning_route(route: str) -> str:
+    if route != "review":
+        return route
+    configured_route = str(getattr(settings, "planning_llm_review_route", "fast") or "fast").strip().lower()
+    if configured_route in {"fast", "quality", "review"}:
+        return configured_route
+    logger.warning(
+        "[PlanningLLM] invalid planning_llm_review_route=%s; falling back to fast",
+        configured_route,
+    )
+    return "fast"
 
 
 def _json_dump(payload: Any) -> str:
