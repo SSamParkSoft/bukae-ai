@@ -1,5 +1,6 @@
 import unittest
 
+from src.agent.planning_schema import build_planning_state_payload
 from src.platform.planning_runtime_bridge import build_planning_bridge_state
 
 
@@ -63,6 +64,96 @@ class PlanningRuntimeBridgeTest(unittest.TestCase):
         self.assertEqual(state["open_decisions"][0]["slot"], "hook_point")
         self.assertEqual(state["canonical_slot_state"]["priority_slots"][:3], ["hook_point", "story_direction", "core_message"])
 
+    def test_build_bridge_state_applies_pt1_slot_answer_payload(self):
+        context = {
+            "projectId": "project-4",
+            "planningSessionId": "planning-4",
+            "category": "PRODUCT_PROMOTION",
+            "productFactSheet": {
+                "product_name": "테스트 상품",
+                "target_customer": "20대 직장인",
+                "one_line_intro": "가볍게 꺼내 바로 쓰는 경험",
+                "core_problem": "무거워서 자주 못 꺼냄",
+                "proof_points": ["초경량 설계"],
+                "cta_goal": "상세페이지 클릭",
+                "face_exposure_plan": "face_off",
+                "target_duration_sec": 20,
+                "upload_platforms": ["YOUTUBE"],
+            },
+            "latestBrief": {
+                "project_brief": {
+                    "story_direction": "데모 중심",
+                    "core_message": "가볍게 꺼내 바로 쓰는 경험",
+                    "target_reaction": "신뢰",
+                    "cta_direction": "상세페이지 클릭",
+                }
+            },
+            "messages": [
+                {
+                    "role": "user",
+                    "message_type": "slot_answer",
+                    "content": "후킹 방향: 문제 제기형",
+                    "payload": {
+                        "answer_source": "planning_pt1",
+                        "question_id": "q_hook_point",
+                        "slot_key": "hook_point",
+                        "selected_option_label": "문제 제기형",
+                        "selected_option_value": "문제 제기형",
+                    },
+                }
+            ],
+        }
+
+        state = build_planning_bridge_state(context, planning_mode="revise", force_ready=False)
+
+        self.assertEqual(state["filled_slots"]["hook_point"], "문제 제기형")
+        self.assertEqual(state["canonical_slot_state"]["filled_slots"]["hook_point"], "문제 제기형")
+        self.assertNotIn("hook_point", state["canonical_slot_state"]["missing_slots"])
+
+    def test_llm_clarifying_question_override_replaces_fallback_question(self):
+        context = {
+            "projectId": "project-5",
+            "planningSessionId": "planning-5",
+            "category": "PRODUCT_PROMOTION",
+            "productFactSheet": {
+                "product_name": "테스트 상품",
+                "target_customer": "20대 직장인",
+                "one_line_intro": "가볍게 꺼내 바로 쓰는 경험",
+                "core_problem": "무거워서 자주 못 꺼냄",
+                "proof_points": ["초경량 설계"],
+                "cta_goal": "상세페이지 클릭",
+                "face_exposure_plan": "face_off",
+                "target_duration_sec": 20,
+                "upload_platforms": ["YOUTUBE"],
+            },
+            "messages": [],
+        }
+        state = build_planning_bridge_state(context, planning_mode="draft", force_ready=False)
+        state["clarifying_question_overrides"] = [
+            {
+                "question_id": "q_target_reaction",
+                "slot_key": "target_reaction",
+                "title": "시청자 반응 선택",
+                "question": "이 영상을 본 사람이 가장 먼저 어떤 반응을 하길 원하나요?",
+                "reference_insight": "레퍼런스는 초반에 문제를 먼저 고정해 이탈을 줄입니다.",
+                "reason_why_asked": "이 답변은 훅 강도와 CTA 톤을 정합니다.",
+                "options": [
+                    {"option_id": "target_reaction:1", "label": "바로 사고 싶음", "value": "바로 사고 싶음"},
+                    {"option_id": "target_reaction:2", "label": "내 얘기 같음", "value": "내 얘기 같음"},
+                ],
+                "allow_custom": True,
+                "required": True,
+                "priority": 1,
+            }
+        ]
+
+        output = build_planning_state_payload(state)["planning_output_payload"]
+        question = output["clarifying_questions"][0]
+
+        self.assertEqual(question["slot_key"], "target_reaction")
+        self.assertEqual(question["question"], "이 영상을 본 사람이 가장 먼저 어떤 반응을 하길 원하나요?")
+        self.assertEqual(question["options"][0]["value"], "바로 사고 싶음")
+
     def test_build_bridge_state_reopens_targeted_slot_for_revision_request(self):
         context = {
             "projectId": "project-2",
@@ -104,6 +195,38 @@ class PlanningRuntimeBridgeTest(unittest.TestCase):
         self.assertTrue(state["open_decisions"][0]["reopened"])
         self.assertIn("cta_goal", state["canonical_slot_state"]["reopened_slots"])
         self.assertIn("cta_goal", state["canonical_slot_state"]["revision_target_canonical_slots"])
+
+    def test_pt1_complete_message_does_not_become_revision_note(self):
+        context = {
+            "projectId": "project-pt1",
+            "planningSessionId": "planning-pt1",
+            "category": "PRODUCT_PROMOTION",
+            "productFactSheet": {
+                "product_name": "테스트 상품",
+                "target_customer": "20대 직장인",
+                "one_line_intro": "가볍게 꺼내 바로 쓰는 경험",
+                "core_problem": "무거워서 자주 못 꺼냄",
+                "proof_points": ["초경량 설계"],
+                "cta_goal": "상세페이지 클릭",
+                "face_exposure_plan": "face_off",
+                "target_duration_sec": 20,
+                "upload_platforms": ["YOUTUBE"],
+            },
+            "messages": [
+                {
+                    "role": "user",
+                    "message_type": "pt1_complete",
+                    "content": "AI 기획 pt.1 질문 답변을 마치고 pt.2 대화 단계로 진입합니다.",
+                    "payload": {"answer_source": "planning_pt1", "answered_count": 3},
+                }
+            ],
+        }
+
+        state = build_planning_bridge_state(context, planning_mode="revise", force_ready=False)
+
+        self.assertIsNone(state["revision_focus"]["user_revision_note"])
+        self.assertEqual(state["revision_focus"]["combined_note"], "")
+        self.assertEqual(state["canonical_slot_state"]["revision_summary"], "")
 
 
 if __name__ == "__main__":

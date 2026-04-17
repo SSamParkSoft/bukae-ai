@@ -461,6 +461,29 @@ class PlanningLlmEngineTest(unittest.TestCase):
                     },
                     "polish_summary": "execution metadata를 보강해 hook, proof, CTA가 더 직접적으로 연결되도록 sharpen했습니다.",
                 }
+            if prompt_name == "planning_clarifying_question_prompt":
+                return {
+                    "questions": [
+                        {
+                            "question_id": "q_hook_point",
+                            "slot_key": "hook_point",
+                            "title": "초반 훅",
+                            "question": "첫 2초에 어떤 불편을 가장 먼저 찌를까요?",
+                            "reference_insight": "레퍼런스는 초반에 문제를 먼저 고정해 이탈을 줄입니다.",
+                            "reason_why_asked": "이 답변은 첫 장면 자막과 내레이션 방향을 정합니다.",
+                            "question_type": "single_select_with_custom",
+                            "options": [
+                                {"option_id": "hook_point:1", "label": "꺼내기 귀찮음", "value": "꺼내기 귀찮음"},
+                                {"option_id": "hook_point:2", "label": "무거움", "value": "무거움"},
+                                {"option_id": "hook_point:3", "label": "보관 불편", "value": "보관 불편"},
+                            ],
+                            "allow_custom": True,
+                            "custom_placeholder": "직접 겪은 불편을 적어주세요.",
+                            "required": True,
+                            "priority": 1,
+                        }
+                    ]
+                }
             raise AssertionError(f"unexpected prompt name: {prompt_name}")
 
         with patch("src.platform.planning_llm_engine.is_planning_llm_available", return_value=True):
@@ -489,6 +512,13 @@ class PlanningLlmEngineTest(unittest.TestCase):
                             "analysis_evidence_summary": {
                                 "headline": "문제 제기 후 빠른 해결",
                             },
+                            "open_decisions": [
+                                {
+                                    "slot": "hook_point",
+                                    "question": "초반 훅 방향을 정해야 합니다.",
+                                    "reason": "첫 2초 이탈을 줄이는 훅이 필요합니다.",
+                                }
+                            ],
                             "skeleton_data": {
                                 "benchmark_profile": {
                                     "hook_summary": "문제 제기형 훅",
@@ -533,6 +563,8 @@ class PlanningLlmEngineTest(unittest.TestCase):
             result["planning_llm_artifacts"]["storyboard_rewrite_plan"][0]["reference_dimensions"],
             ["hook_idea", "proof"],
         )
+        self.assertEqual(result["clarifying_question_overrides"][0]["slot_key"], "hook_point")
+        self.assertEqual(result["clarifying_question_overrides"][0]["options"][0]["value"], "꺼내기 귀찮음")
 
 
 if __name__ == "__main__":

@@ -9,15 +9,15 @@
   - payload 주요 필드
     - `faceExposurePlan`
     - `targetDurationSec`
-    - `uploadPlatforms`
-    - `shootPlanned` legacy nullable
+    - `shootPlanned`
     - `shootEnvironment`
-    - `oneLineIntro`
+    - `coreMaterial`
 - planning message 제출
   - `free_text`
   - `refresh_request`
   - `revision_note`
-  - `angle_selection`
+  - pt.1 질문 카드 응답
+  - pt.2 대화 응답
 - brief 승인
 - brief revision 요청
 - generation 요청
@@ -27,9 +27,9 @@
 - benchmark 제출
   - URL 입력 및 멀티모달 분석 시작
 - category / intake 제출
-  - 기획 설정과 초기 아이디어 seed 수집 완료
+  - 기획 프리세팅과 제작 제약 수집 완료
 - planning message 제출
-  - 슬롯 인터뷰 응답 또는 기획 방향 재제안 요청
+  - pt.1 질문 카드 응답, pt.2 인터뷰 응답, 기획 방향 재제안 요청
 - brief 승인 / revision
   - 기획안 확정 또는 보정
 - generation 요청

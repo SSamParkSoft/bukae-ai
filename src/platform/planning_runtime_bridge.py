@@ -31,10 +31,18 @@ def build_planning_bridge_state(
     analysis_raw_payload = dict(context.get("analysisRawPayload") or {})
     deep_dive_analysis = dict(analysis_raw_payload.get("deep_dive_analysis") or {})
     latest_generation_feedback = dict(context.get("latestGenerationFeedback") or {})
+    slot_answers = _extract_structured_slot_answers(messages)
     revision_focus = _build_revision_focus(
         messages=messages,
         latest_generation_feedback=latest_generation_feedback,
         planning_mode=planning_mode,
+    )
+
+    project_brief = dict(latest_brief.get("project_brief") or {})
+    _apply_structured_slot_answers(
+        fact_sheet=fact_sheet,
+        project_brief=project_brief,
+        slot_answers=slot_answers,
     )
 
     product_name = _string_value(fact_sheet.get("product_name"), "")
@@ -45,7 +53,6 @@ def build_planning_bridge_state(
     cta_intent = _string_value(fact_sheet.get("cta_goal"), "")
     style_preference = _string_value(benchmark_profile.get("profile_summary"), "")
 
-    project_brief = dict(latest_brief.get("project_brief") or {})
     canonical_slot_state = _build_canonical_slot_state(
         category=_string_value(context.get("category"), "PRODUCT_PROMOTION"),
         fact_sheet=fact_sheet,
@@ -183,6 +190,96 @@ def build_planning_bridge_state(
     }
 
 
+def _extract_structured_slot_answers(messages: list[dict[str, Any]]) -> dict[str, Any]:
+    answers: dict[str, Any] = {}
+    for item in messages or []:
+        message_type = _string_value(item.get("message_type") or item.get("messageType"), "")
+        payload = dict(item.get("payload") or {})
+        if message_type != "slot_answer" and _string_value(payload.get("answer_source"), "") != "planning_pt1":
+            continue
+        slot_key = _string_value(
+            payload.get("slot_key")
+            or payload.get("slotKey")
+            or payload.get("question_id")
+            or payload.get("questionId"),
+            "",
+        )
+        if not slot_key:
+            continue
+        value = _first_non_empty(
+            payload.get("custom_value"),
+            payload.get("customValue"),
+            payload.get("selected_option_value"),
+            payload.get("selectedOptionValue"),
+            payload.get("selected_option_label"),
+            payload.get("selectedOptionLabel"),
+            item.get("content"),
+        )
+        if _has_slot_value(value):
+            answers[slot_key] = value
+    return answers
+
+
+def _apply_structured_slot_answers(
+    *,
+    fact_sheet: dict[str, Any],
+    project_brief: dict[str, Any],
+    slot_answers: dict[str, Any],
+) -> None:
+    for slot, value in slot_answers.items():
+        if not _has_slot_value(value):
+            continue
+        normalized = _normalize_slot_answer_value(slot, value)
+        if slot == "product_name":
+            fact_sheet["product_name"] = normalized
+        elif slot == "target_audience":
+            project_brief["target_audience"] = normalized
+            if not _has_slot_value(fact_sheet.get("target_customer")):
+                fact_sheet["target_customer"] = normalized
+        elif slot == "hook_point":
+            project_brief["hook_direction"] = normalized
+        elif slot == "story_direction":
+            project_brief["story_direction"] = normalized
+        elif slot == "core_message":
+            project_brief["core_message"] = normalized
+            if not _has_slot_value(fact_sheet.get("one_line_intro")):
+                fact_sheet["one_line_intro"] = normalized
+        elif slot == "target_reaction":
+            project_brief["target_reaction"] = normalized
+        elif slot == "product_problem":
+            fact_sheet["core_problem"] = normalized
+        elif slot == "product_proof":
+            fact_sheet["proof_points"] = [normalized]
+        elif slot in {"cta_goal", "cta_intent"}:
+            project_brief["cta_direction"] = normalized
+            if not _has_slot_value(fact_sheet.get("cta_goal")):
+                fact_sheet["cta_goal"] = normalized
+        elif slot == "style_preference":
+            project_brief["tone_direction"] = normalized
+        elif slot == "face_plan":
+            fact_sheet["face_exposure_plan"] = normalized
+        elif slot == "narration_type":
+            fact_sheet["narration_style"] = normalized
+        elif slot == "target_duration_sec":
+            fact_sheet["target_duration_sec"] = normalized
+        elif slot == "product_url":
+            fact_sheet["product_url"] = normalized
+        elif slot == "shoot_environment":
+            fact_sheet["shoot_environment"] = normalized
+        else:
+            project_brief.setdefault(slot, normalized)
+
+
+def _normalize_slot_answer_value(slot: str, value: Any) -> Any:
+    if slot == "target_duration_sec":
+        if isinstance(value, (int, float)):
+            return int(value)
+        text = _string_value(value, "")
+        digits = "".join(ch for ch in text if ch.isdigit())
+        return int(digits) if digits else text
+    return _string_value(value, "")
+
+
 def build_planning_llm_context_summary(
     *,
     benchmark_profile: dict[str, Any],
@@ -220,7 +317,7 @@ def build_planning_llm_context_summary(
 
 def merge_planning_state(state: dict[str, Any], llm_updates: dict[str, Any]) -> dict[str, Any]:
     merged = dict(state)
-    for key in ("candidate_angles", "planning_llm_artifacts"):
+    for key in ("candidate_angles", "planning_llm_artifacts", "clarifying_question_overrides"):
         if key in llm_updates:
             merged[key] = llm_updates[key]
 
@@ -610,8 +707,14 @@ def summarize_analysis_evidence_for_planning(analysis_evidence_summary: dict[str
 def _extract_revision_note(messages: list[dict[str, Any]]) -> str | None:
     if not messages:
         return None
-    latest_text = _string_value(messages[-1].get("content"), "")
-    return latest_text or None
+    for item in reversed(messages):
+        message_type = _string_value(item.get("message_type") or item.get("messageType"), "")
+        if message_type in {"slot_answer", "refresh_request", "pt1_complete", "workspace_entered"}:
+            continue
+        latest_text = _string_value(item.get("content"), "")
+        if latest_text:
+            return latest_text
+    return None
 
 
 def _normalize_string_list(value: Any) -> list[str]:
@@ -658,6 +761,13 @@ def _first_list_item(values: Any) -> str:
         normalized = str(value).strip()
         if normalized:
             return normalized
+    return ""
+
+
+def _first_non_empty(*values: Any) -> Any:
+    for value in values:
+        if _has_slot_value(value):
+            return value
     return ""
 
 

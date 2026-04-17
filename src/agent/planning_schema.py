@@ -165,6 +165,7 @@ class PlanningMessage(_StrictModel):
     role: str = Field(min_length=1)
     message_type: str = Field(min_length=1)
     content: str = Field(min_length=1)
+    payload: dict[str, Any] = Field(default_factory=dict)
 
 
 class PlanningContext(_StrictModel):
@@ -218,15 +219,23 @@ class PlanningDecisionCard(_StrictModel):
 class PlanningQuestionOption(_StrictModel):
     option_id: str = Field(min_length=1)
     label: str = Field(min_length=1)
+    value: str | None = None
+    description: str | None = None
 
 
 class PlanningClarifyingQuestion(_StrictModel):
     question_id: str = Field(min_length=1)
+    slot_key: str = Field(min_length=1)
     title: str = Field(min_length=1)
     question: str = Field(min_length=1)
+    reference_insight: str | None = None
+    reason_why_asked: str | None = None
     question_type: str = Field(min_length=1)
     options: list[PlanningQuestionOption] = Field(default_factory=list)
+    allow_custom: bool = False
+    custom_placeholder: str | None = None
     required: bool
+    priority: int | None = Field(default=None, ge=1)
 
 
 class PlanningReferenceDimensionCard(_StrictModel):

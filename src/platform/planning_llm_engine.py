@@ -38,6 +38,7 @@ _PROMPT_TEMPERATURES = {
     "planning_brand_voice_critic_prompt": 0.2,
     "planning_critic_arbitration_prompt": 0.24,
     "planning_repair_prompt": 0.3,
+    "planning_clarifying_question_prompt": 0.42,
 }
 
 
@@ -174,6 +175,50 @@ def _script_blueprint_schema() -> dict[str, Any]:
     }
 
 
+def _clarifying_question_schema() -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": {
+            "question_id": {"type": "string"},
+            "slot_key": {"type": "string"},
+            "title": {"type": "string"},
+            "question": {"type": "string"},
+            "reference_insight": {"type": "string"},
+            "reason_why_asked": {"type": "string"},
+            "question_type": {"type": "string"},
+            "options": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "option_id": {"type": "string"},
+                        "label": {"type": "string"},
+                        "value": {"type": "string"},
+                    },
+                    "required": ["option_id", "label", "value"],
+                },
+            },
+            "allow_custom": {"type": "boolean"},
+            "custom_placeholder": {"type": "string"},
+            "required": {"type": "boolean"},
+            "priority": {"type": "integer"},
+        },
+        "required": [
+            "question_id",
+            "slot_key",
+            "title",
+            "question",
+            "reference_insight",
+            "reason_why_asked",
+            "question_type",
+            "options",
+            "allow_custom",
+            "required",
+            "priority",
+        ],
+    }
+
+
 def is_planning_llm_available() -> bool:
     return bool(settings.planning_llm_enabled and settings.gemini_api_key)
 
@@ -304,6 +349,20 @@ async def maybe_run_llm_planning_pipeline(state: dict[str, Any]) -> dict[str, An
             f"[PlanningLLM] stage complete: {current_stage} elapsed_ms={stage_elapsed_ms()} "
             f"polish_summary_length={len(str(execution_polish.get('polish_summary', '')).strip())}"
         )
+        mark_stage("clarifying_question_polish")
+        clarifying_question_overrides = await _run_clarifying_question_polish(
+            state,
+            reference_dimension_cards=reference_dimension_cards,
+            selection_policy=selection_policy,
+            angle_judge=angle_judge,
+            blueprint=blueprint,
+            critic=critic,
+            execution_polish=execution_polish,
+        )
+        logger.info(
+            f"[PlanningLLM] stage complete: {current_stage} elapsed_ms={stage_elapsed_ms()} "
+            f"question_overrides={len(clarifying_question_overrides)}"
+        )
         blueprint = _merge_execution_polish(blueprint, execution_polish)
         blueprint = _merge_critic_arbitration(blueprint, critic.get("critic_arbitration", {}))
         creative_brief_review = _build_creative_brief_review_from_llm(
@@ -340,6 +399,7 @@ async def maybe_run_llm_planning_pipeline(state: dict[str, Any]) -> dict[str, An
             "candidate_angles": candidate_angles,
             "creative_brief_review": creative_brief_review,
             "planning_llm_artifacts": planning_llm_artifacts,
+            "clarifying_question_overrides": clarifying_question_overrides,
         }
     except Exception as exc:
         logger.warning(
@@ -926,6 +986,169 @@ async def _run_execution_polish(
         ],
     }
     return await _generate_json("planning_execution_polish_prompt", prompt, schema, route="quality")
+
+
+async def _run_clarifying_question_polish(
+    state: dict[str, Any],
+    *,
+    reference_dimension_cards: list[dict[str, Any]],
+    selection_policy: dict[str, Any],
+    angle_judge: dict[str, Any],
+    blueprint: dict[str, Any],
+    critic: dict[str, Any],
+    execution_polish: dict[str, Any],
+) -> list[dict[str, Any]]:
+    slots = _clarifying_question_target_slots(state)
+    if not slots:
+        return []
+    llm_context = _llm_context(state)
+    prompt = _format_prompt(
+        "planning_clarifying_question_prompt",
+        target_slots_dump=_prompt_dump("planning_clarifying_question_prompt", "target_slots_dump", slots),
+        open_decisions_dump=_prompt_dump("planning_clarifying_question_prompt", "open_decisions_dump", state.get("open_decisions", [])),
+        canonical_slot_state_dump=_prompt_dump("planning_clarifying_question_prompt", "canonical_slot_state_dump", state.get("canonical_slot_state", {})),
+        product_facts_dump=_prompt_dump("planning_clarifying_question_prompt", "product_facts_dump", state.get("product_facts", {})),
+        creative_brief_dump=_prompt_dump("planning_clarifying_question_prompt", "creative_brief_dump", state.get("creative_brief", {})),
+        benchmark_summary_dump=_prompt_dump("planning_clarifying_question_prompt", "benchmark_summary_dump", _first_non_empty_payload(
+            llm_context.get("benchmark_summary"),
+            (state.get("skeleton_data") or {}).get("benchmark_profile", {}),
+        )),
+        deep_dive_dump=_prompt_dump("planning_clarifying_question_prompt", "deep_dive_dump", _first_non_empty_payload(
+            llm_context.get("deep_dive_summary"),
+            state.get("deep_dive_analysis", {}),
+        )),
+        winning_angle_dump=_prompt_dump("planning_clarifying_question_prompt", "winning_angle_dump", angle_judge.get("winning_angle", {})),
+        blueprint_dump=_prompt_dump("planning_clarifying_question_prompt", "blueprint_dump", blueprint),
+        critic_dump=_prompt_dump("planning_clarifying_question_prompt", "critic_dump", critic),
+        execution_polish_dump=_prompt_dump("planning_clarifying_question_prompt", "execution_polish_dump", execution_polish),
+        reference_dimension_cards_dump=_prompt_dump("planning_clarifying_question_prompt", "reference_dimension_cards_dump", reference_dimension_cards[:4]),
+        selection_policy_dump=_prompt_dump("planning_clarifying_question_prompt", "selection_policy_dump", selection_policy),
+    )
+    schema = {
+        "type": "object",
+        "properties": {
+            "questions": {
+                "type": "array",
+                "items": _clarifying_question_schema(),
+            },
+        },
+        "required": ["questions"],
+    }
+    response = await _generate_json("planning_clarifying_question_prompt", prompt, schema, route="quality")
+    return _normalize_clarifying_question_overrides(response.get("questions"), allowed_slots=set(slots))
+
+
+def _clarifying_question_target_slots(state: dict[str, Any]) -> list[str]:
+    slots: list[str] = []
+    for item in state.get("current_target_slots", []) or []:
+        slot = str(item or "").strip()
+        if slot:
+            slots.append(slot)
+    for decision in state.get("open_decisions", []) or []:
+        slot = str((decision or {}).get("slot") or "").strip()
+        if slot:
+            slots.append(slot)
+    canonical_slot_state = dict(state.get("canonical_slot_state") or {})
+    for key in ("priority_slots", "missing_slots", "missing_supporting_slots"):
+        for item in canonical_slot_state.get(key, []) or []:
+            slot = str(item or "").strip()
+            if slot:
+                slots.append(slot)
+    return _dedupe(slots)[:6]
+
+
+def _normalize_clarifying_question_overrides(raw_questions: Any, *, allowed_slots: set[str]) -> list[dict[str, Any]]:
+    if not isinstance(raw_questions, list):
+        return []
+    normalized_questions: list[dict[str, Any]] = []
+    seen_slots: set[str] = set()
+    for index, raw_question in enumerate(raw_questions, start=1):
+        if not isinstance(raw_question, dict):
+            continue
+        slot_key = str(raw_question.get("slot_key") or raw_question.get("slotKey") or "").strip()
+        if not slot_key or slot_key not in allowed_slots or slot_key in seen_slots:
+            continue
+        question_text = str(raw_question.get("question") or "").strip()
+        if not _is_usable_clarifying_question(question_text):
+            continue
+        options = _normalize_clarifying_question_options(raw_question.get("options"), slot_key=slot_key)
+        if options and len(options) < 2:
+            continue
+        if options and _has_overlapping_option_labels(options):
+            continue
+        reference_insight = str(raw_question.get("reference_insight") or raw_question.get("referenceInsight") or "").strip()
+        reason_why_asked = str(raw_question.get("reason_why_asked") or raw_question.get("reasonWhyAsked") or "").strip()
+        normalized_questions.append(
+            {
+                "question_id": str(raw_question.get("question_id") or raw_question.get("questionId") or f"q_{slot_key}").strip(),
+                "slot_key": slot_key,
+                "title": str(raw_question.get("title") or slot_key).strip(),
+                "question": question_text,
+                "reference_insight": reference_insight,
+                "reason_why_asked": reason_why_asked,
+                "question_type": str(raw_question.get("question_type") or raw_question.get("questionType") or ("single_select_with_custom" if options else "short_text")).strip(),
+                "options": options[:6],
+                "allow_custom": bool(raw_question.get("allow_custom") if raw_question.get("allow_custom") is not None else True),
+                "custom_placeholder": str(raw_question.get("custom_placeholder") or raw_question.get("customPlaceholder") or "").strip(),
+                "required": bool(raw_question.get("required") if raw_question.get("required") is not None else True),
+                "priority": int(raw_question.get("priority") or index),
+            }
+        )
+        seen_slots.add(slot_key)
+        if len(normalized_questions) >= 6:
+            break
+    return normalized_questions
+
+
+def _is_usable_clarifying_question(question_text: str) -> bool:
+    normalized = str(question_text or "").strip()
+    if len(normalized) < 12:
+        return False
+    too_generic = {
+        "어떤 느낌인가요?",
+        "어떤 스타일인가요?",
+        "무엇을 원하시나요?",
+        "어떻게 할까요?",
+    }
+    if normalized in too_generic:
+        return False
+    if normalized.count("?") + normalized.count("나요") > 2:
+        return False
+    return True
+
+
+def _has_overlapping_option_labels(options: list[dict[str, str]]) -> bool:
+    labels = [str(option.get("label") or "").strip() for option in options if str(option.get("label") or "").strip()]
+    if len(labels) != len(set(labels)):
+        return True
+    normalized = [_compact_option_label(label) for label in labels]
+    return len(normalized) != len(set(normalized))
+
+
+def _compact_option_label(label: str) -> str:
+    compacted = str(label or "").strip().lower()
+    for token in ("형", "중심", "강조", "위주", "방식", "스타일"):
+        compacted = compacted.replace(token, "")
+    return "".join(ch for ch in compacted if ch.isalnum())
+
+
+def _normalize_clarifying_question_options(raw_options: Any, *, slot_key: str) -> list[dict[str, str]]:
+    if not isinstance(raw_options, list):
+        return []
+    options: list[dict[str, str]] = []
+    for index, raw_option in enumerate(raw_options, start=1):
+        if isinstance(raw_option, dict):
+            label = str(raw_option.get("label") or raw_option.get("value") or "").strip()
+            value = str(raw_option.get("value") or label).strip()
+            option_id = str(raw_option.get("option_id") or raw_option.get("optionId") or f"{slot_key}:{index}").strip()
+        else:
+            label = str(raw_option or "").strip()
+            value = label
+            option_id = f"{slot_key}:{index}"
+        if not label:
+            continue
+        options.append({"option_id": option_id, "label": label, "value": value})
+    return options
 
 
 def _build_creative_brief_review_from_llm(

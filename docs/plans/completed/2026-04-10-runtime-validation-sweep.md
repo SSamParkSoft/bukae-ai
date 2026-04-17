@@ -4,6 +4,11 @@
 
 - 2026-04-10
 
+## 상태 메모
+
+- 이 문서는 2026-04-10 시점 점검 기록이다.
+- 현재 최신 intake / planning 계약은 별도 product, harness, generated 문서를 기준으로 본다.
+
 ## 목적
 
 - `bukae-ai`의 agent 문서 체계와 planning / generation runtime 회귀가 현재 `main` 기준으로 깨지지 않았는지 확인한다.
@@ -24,7 +29,7 @@
 - planning refresh가 별도 signal이 아니라 `refresh_request` planning message로 변환된다는 문서가 backend와 일치함
 - `canonicalSlotState`, intake 고정 입력, generation context 관련 문서 기준선이 backend 문서와 모순 없이 유지됨
 
-## 이번 점검에서 확인한 기준
+## 이번 점검 당시 확인한 기준
 
 - signal 기준
   - `submitBenchmark`
@@ -36,7 +41,6 @@
   - `requestBriefRevision`
   - `requestGeneration`
 - intake 고정 입력 기준
-  - `uploadPlatforms`
   - `shootPlanned`
   - `shootEnvironment`
 - planning / generation surface 기준

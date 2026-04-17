@@ -20,11 +20,9 @@ scenarios:
         category: string
         faceExposurePlan: string
         targetDurationSec: number
-        uploadPlatforms:
-          - YOUTUBE
-        shootPlanned: null
+        shootPlanned: boolean
         shootEnvironment: string
-        oneLineIntro: string
+        coreMaterial: string
       signal:
         name: submitPlanningMessage
         payload_shape:
@@ -42,6 +40,7 @@ scenarios:
       question_contract:
         evidence_grounded: true
         option_first: true
+        question_cards_max: 4
 
   - id: missing-shoot-environment-follow-up
     source: planning
@@ -50,9 +49,7 @@ scenarios:
       prerequisite:
         - intake_submitted
       fixed_inputs:
-        uploadPlatforms:
-          - YOUTUBE
-        shootPlanned: null
+        shootPlanned: true
         shootEnvironment: ""
     expect:
       workflow_step: PLANNING
@@ -125,6 +122,8 @@ scenarios:
       persistence: planning_saved
       ui_surface: chat
       ready_for_approval: true
+      readiness_basis:
+        - canonical_slot_state_threshold_satisfied
 
   - id: generation-approved-plan-happy-path
     source: generation

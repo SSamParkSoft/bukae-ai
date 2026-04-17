@@ -25,6 +25,7 @@
   - `candidateAngles`
   - `decisionCards`
   - `clarifyingQuestions`
+  - `canonicalSlotState`
   - `readyForApproval`
   - `planning_surface`
   - `evaluation_trace`

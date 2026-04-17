@@ -134,41 +134,134 @@ def _build_clarifying_questions(
     if state.get("has_error"):
         return []
     questions: list[Any] = []
+    max_questions = 6
     current_question = _blank_to_none(state.get("current_question"))
     current_target_slots = [str(item).strip() for item in state.get("current_target_slots", []) or [] if str(item).strip()]
     if current_question:
         slot = current_target_slots[0] if current_target_slots else "planning"
-        options = _build_clarifying_question_options(state, slot)
+        override = _question_override_for_slot(state, slot)
+        options = _override_options(override) or _build_clarifying_question_options(state, slot)
         questions.append(
             clarifying_question_factory(
-                question_id=f"q_{slot}",
-                title=slot_label(slot),
-                question=current_question,
+                question_id=_override_text(override, "question_id", f"q_{slot}"),
+                slot_key=slot,
+                title=_override_text(override, "title", slot_label(slot)),
+                question=_override_text(override, "question", current_question),
+                reference_insight=_override_text(override, "reference_insight", _build_question_reference_insight(state, slot)),
+                reason_why_asked=_override_text(override, "reason_why_asked", _build_question_reason(state, slot)),
                 question_type="single_select_with_custom" if options else "short_text",
                 options=options,
-                required=True,
+                allow_custom=_override_bool(override, "allow_custom", True),
+                custom_placeholder=_override_text(override, "custom_placeholder", _build_custom_placeholder(slot)),
+                required=_override_bool(override, "required", True),
+                priority=1,
             )
         )
-    for decision in list(state.get("open_decisions", []) or [])[: max(0, 3 - len(questions))]:
+    priority_cursor = len(questions) + 1
+    for decision in list(state.get("open_decisions", []) or [])[: max(0, max_questions - len(questions))]:
         slot = str(decision.get("slot") or "").strip()
         prompt = _blank_to_none(decision.get("question")) or _blank_to_none(decision.get("reason"))
         if not slot or not prompt:
             continue
         question_id = f"q_{slot}"
-        if any(item.question_id == question_id for item in questions):
+        if any(getattr(item, "slot_key", "") == slot or item.question_id == question_id for item in questions):
             continue
-        options = _build_clarifying_question_options(state, slot)
+        override = _question_override_for_slot(state, slot)
+        options = _override_options(override) or _build_clarifying_question_options(state, slot)
         questions.append(
             clarifying_question_factory(
-                question_id=question_id,
-                title=slot_label(slot),
-                question=prompt,
+                question_id=_override_text(override, "question_id", question_id),
+                slot_key=slot,
+                title=_override_text(override, "title", slot_label(slot)),
+                question=_override_text(override, "question", prompt),
+                reference_insight=_override_text(override, "reference_insight", _build_question_reference_insight(state, slot)),
+                reason_why_asked=_override_text(override, "reason_why_asked", _blank_to_none(decision.get("reason")) or _build_question_reason(state, slot)),
                 question_type="single_select_with_custom" if options else "short_text",
                 options=options,
-                required=True,
+                allow_custom=_override_bool(override, "allow_custom", True),
+                custom_placeholder=_override_text(override, "custom_placeholder", _build_custom_placeholder(slot)),
+                required=_override_bool(override, "required", True),
+                priority=priority_cursor,
             )
         )
+        priority_cursor += 1
+    if len(questions) < max_questions:
+        for slot in _additional_priority_question_slots(state):
+            question_id = f"q_{slot}"
+            if any(getattr(item, "slot_key", "") == slot or item.question_id == question_id for item in questions):
+                continue
+            override = _question_override_for_slot(state, slot)
+            options = _override_options(override) or _build_clarifying_question_options(state, slot)
+            prompt = _build_slot_prompt(state, slot)
+            if not prompt:
+                continue
+            questions.append(
+                clarifying_question_factory(
+                    question_id=_override_text(override, "question_id", question_id),
+                    slot_key=slot,
+                    title=_override_text(override, "title", slot_label(slot)),
+                    question=_override_text(override, "question", prompt),
+                    reference_insight=_override_text(override, "reference_insight", _build_question_reference_insight(state, slot)),
+                    reason_why_asked=_override_text(override, "reason_why_asked", _build_question_reason(state, slot)),
+                    question_type="single_select_with_custom" if options else "short_text",
+                    options=options,
+                    allow_custom=_override_bool(override, "allow_custom", True),
+                    custom_placeholder=_override_text(override, "custom_placeholder", _build_custom_placeholder(slot)),
+                    required=_override_bool(override, "required", slot not in {"shoot_environment", "target_duration_sec", "face_plan"}),
+                    priority=len(questions) + 1,
+                )
+            )
+            if len(questions) >= max_questions:
+                break
     return questions
+
+
+def _question_override_for_slot(state: Mapping[str, Any], slot: str) -> Mapping[str, Any]:
+    overrides = state.get("clarifying_question_overrides") or []
+    if isinstance(overrides, Mapping):
+        raw = overrides.get(slot)
+        return raw if isinstance(raw, Mapping) else {}
+    if not isinstance(overrides, list):
+        return {}
+    for item in overrides:
+        if not isinstance(item, Mapping):
+            continue
+        if str(item.get("slot_key") or item.get("slotKey") or "").strip() == slot:
+            return item
+    return {}
+
+
+def _override_text(override: Mapping[str, Any], key: str, fallback: str) -> str:
+    camel_key = "".join([key.split("_")[0], *[part.capitalize() for part in key.split("_")[1:]]])
+    return _blank_to_none(override.get(key)) or _blank_to_none(override.get(camel_key)) or fallback
+
+
+def _override_bool(override: Mapping[str, Any], key: str, fallback: bool) -> bool:
+    camel_key = "".join([key.split("_")[0], *[part.capitalize() for part in key.split("_")[1:]]])
+    value = override.get(key) if key in override else override.get(camel_key)
+    if value is None:
+        return fallback
+    return bool(value)
+
+
+def _override_options(override: Mapping[str, Any]) -> list[dict[str, str]]:
+    raw_options = override.get("options")
+    if not isinstance(raw_options, list):
+        return []
+    options: list[dict[str, str]] = []
+    for index, raw_option in enumerate(raw_options, start=1):
+        if isinstance(raw_option, Mapping):
+            label = _blank_to_none(raw_option.get("label")) or _blank_to_none(raw_option.get("value"))
+            value = _blank_to_none(raw_option.get("value")) or label
+            option_id = _blank_to_none(raw_option.get("option_id")) or _blank_to_none(raw_option.get("optionId")) or f"option:{index}"
+        else:
+            label = str(raw_option or "").strip()
+            value = label
+            option_id = f"option:{index}"
+        if not label:
+            continue
+        options.append({"option_id": option_id, "label": label, "value": value})
+    return options[:6]
 
 
 def _build_clarifying_question_options(state: Mapping[str, Any], slot: str) -> list[dict[str, str]]:
@@ -178,6 +271,7 @@ def _build_clarifying_question_options(state: Mapping[str, Any], slot: str) -> l
         {
             "option_id": f"{slot}:{index + 1}",
             "label": label,
+            "value": label,
         }
         for index, label in enumerate(option_labels)
     ]
@@ -267,6 +361,107 @@ def _slot_option_labels(slot: str, *, category: str) -> list[str]:
     return []
 
 
+def _additional_priority_question_slots(state: Mapping[str, Any]) -> list[str]:
+    supported_slots = {
+        "hook_point",
+        "story_direction",
+        "core_message",
+        "target_reaction",
+        "cta_goal",
+        "target_audience",
+        "target_duration_sec",
+        "face_plan",
+        "shoot_environment",
+        "product_name",
+    }
+    canonical_slot_state = dict(state.get("canonical_slot_state") or {})
+    priority_slots = [str(item).strip() for item in canonical_slot_state.get("priority_slots", []) or [] if str(item).strip()]
+    missing_slots = [str(item).strip() for item in canonical_slot_state.get("missing_slots", []) or [] if str(item).strip()]
+    missing_supporting = [str(item).strip() for item in canonical_slot_state.get("missing_supporting_slots", []) or [] if str(item).strip()]
+    ordered = [*priority_slots, *missing_slots, *missing_supporting]
+    deduped: list[str] = []
+    for slot in ordered:
+        if slot and slot in supported_slots and slot not in deduped:
+            deduped.append(slot)
+    return deduped
+
+
+def _build_slot_prompt(state: Mapping[str, Any], slot: str) -> str:
+    category = str(state.get("category") or state.get("video_type") or "").strip().upper()
+    prompt_map = {
+        "hook_point": "이번 영상은 어떤 방식으로 시작하는 게 가장 맞나요?",
+        "story_direction": "이 영상을 어떤 전개 흐름으로 풀어가는 게 가장 자연스러울까요?",
+        "core_message": "이번 영상에서 시청자가 가장 분명히 기억해야 할 핵심 메시지는 무엇인가요?",
+        "target_reaction": "시청자가 보고 어떤 반응을 느끼면 가장 좋을까요?",
+        "cta_goal": "이 영상을 보고 시청자가 가장 먼저 했으면 하는 행동은 무엇인가요?",
+        "target_audience": "누가 보면 이 영상을 가장 필요하게 느낄까요?",
+        "target_duration_sec": "이번 영상 길이는 어느 정도가 가장 적절할까요?",
+        "face_plan": "이번 영상에서 어느 정도까지 직접 등장할 수 있나요?",
+        "shoot_environment": "지금 실제로 활용 가능한 촬영 환경은 어느 쪽에 가깝나요?",
+        "product_name": "이번 영상에서 중심으로 다룰 대상은 무엇인가요?",
+    }
+    if slot == "product_name" and category in {"REVIEW", "EVENT_PROMOTION", "VENUE_PROMOTION"}:
+        return "이번 영상에서 직접 써보거나 경험한 대상은 무엇인가요?"
+    return prompt_map.get(slot, f"{slot_label(slot)}은(는) 어느 쪽이 가장 가까운가요?")
+
+
+def _build_question_reference_insight(state: Mapping[str, Any], slot: str) -> str:
+    benchmark_profile = dict(state.get("skeleton_data", {}) or {}).get("benchmark_profile") or {}
+    benchmark_profile = dict(benchmark_profile or {})
+    benchmark_dna = dict(state.get("benchmark_dna", {}) or {})
+    planning_llm_context = dict(state.get("planning_llm_context") or {})
+    evidence_summary = dict(planning_llm_context.get("analysis_evidence_summary") or {})
+    hook_summary = _blank_to_none(benchmark_profile.get("hook_summary"))
+    profile_summary = _blank_to_none(benchmark_profile.get("profile_summary"))
+    hook_model = _blank_to_none(benchmark_dna.get("hook_model"))
+    edit_rhythm = _blank_to_none(benchmark_dna.get("edit_rhythm"))
+    headline = _blank_to_none(evidence_summary.get("headline"))
+    key_points = [str(item).strip() for item in evidence_summary.get("key_points", []) or [] if str(item).strip()]
+
+    slot_specific = {
+        "hook_point": hook_summary or hook_model or headline,
+        "story_direction": profile_summary or edit_rhythm or headline,
+        "core_message": headline or profile_summary,
+        "target_reaction": benchmark_profile.get("target_audience_guess") or headline,
+        "cta_goal": headline or _first_non_empty(*key_points[:1], ""),
+        "shoot_environment": _first_non_empty(*key_points[:1], profile_summary or "", ""),
+        "target_duration_sec": edit_rhythm or profile_summary,
+    }
+    insight = _blank_to_none(slot_specific.get(slot))
+    if insight:
+        return insight
+    if key_points:
+        return key_points[0]
+    return "벤치마킹 분석과 현재 프리세팅을 함께 읽어 이 질문이 우선 필요하다고 판단했습니다."
+
+
+def _build_question_reason(state: Mapping[str, Any], slot: str) -> str:
+    canonical_slot_state = dict(state.get("canonical_slot_state") or {})
+    reopened_slots = {str(item).strip() for item in canonical_slot_state.get("reopened_slots", []) or [] if str(item).strip()}
+    if slot in reopened_slots:
+        return f"이 슬롯은 수정 요청으로 다시 확인이 필요합니다."
+    if slot in {"hook_point", "story_direction", "core_message", "target_reaction", "cta_goal"}:
+        return f"{slot_label(slot)}이 비어 있으면 pt.2 대화와 브리프 방향이 불안정해집니다."
+    if slot == "shoot_environment":
+        return "촬영 가능한 환경이 없으면 실제로 만들 수 있는 장면 구성이 흔들립니다."
+    if slot == "product_name":
+        return "영상의 중심 대상이 불분명하면 훅과 메시지가 흐려집니다."
+    return f"{slot_label(slot)} 정보를 먼저 확인해야 다음 기획 단계로 안정적으로 넘어갈 수 있습니다."
+
+
+def _build_custom_placeholder(slot: str) -> str:
+    placeholders = {
+        "hook_point": "예: 문제를 먼저 던지고 바로 해결 장면을 보여주고 싶어요",
+        "story_direction": "예: 결과를 먼저 보여주고 그 이유를 뒤에서 설명하고 싶어요",
+        "core_message": "예: 비싸도 결국 오래 쓰는 게 더 이득이라는 메시지",
+        "target_reaction": "예: 공감하면서도 바로 저장하고 싶게 만들고 싶어요",
+        "cta_goal": "예: 댓글보다 저장과 팔로우를 더 유도하고 싶어요",
+        "target_audience": "예: 첫 구매를 고민하는 20대 직장인",
+        "shoot_environment": "예: 집 책상 위 탑뷰, 사무실 셀프캠, 매장 내부 촬영 가능",
+    }
+    return placeholders.get(slot, "직접 원하는 방향을 입력해 주세요")
+
+
 def _build_planning_summary(
     state: Mapping[str, Any],
     *,
@@ -310,11 +505,13 @@ def _build_planning_messages(
         content = str(item.get("content") or "").strip()
         if not role or not content:
             continue
+        message_type = str(item.get("message_type") or item.get("messageType") or "free_text").strip() or "free_text"
         messages.append(
             message_factory(
                 role=role,
-                message_type="free_text",
+                message_type=message_type,
                 content=content,
+                payload=dict(item.get("payload") or {}),
             )
         )
     if not messages:

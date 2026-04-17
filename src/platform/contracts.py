@@ -75,6 +75,7 @@ class SubmitPlanningMessageSignalInput(WorkflowPayloadModel):
     planning_session_id: str = Field(alias="planningSessionId")
     message_type: str = Field(alias="messageType")
     message: str
+    payload: dict[str, Any] = Field(default_factory=dict)
 
 
 class ApproveBriefSignalInput(WorkflowPayloadModel):

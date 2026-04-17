@@ -15,9 +15,9 @@
 ## 현재 runtime contract
 
 - planning runtime은 위 5개를 `canonicalSlotState`의 표준 슬롯으로 취급한다.
-- `target_audience`, `target_duration_sec`, `face_plan`, `upload_platforms`는 supporting slot으로 함께 관리한다.
-- `shoot_environment`는 촬영 여부와 무관하게 supporting slot으로 관리한다. 값이 비어 있으면 현실적으로 가능한 장면과 소스를 확인하는 보완 질문 후보가 된다.
-- `one_line_intro`는 사용자가 2.5단계에서 입력한 초기 아이디어 seed로 보고 `core_message`, `hook_point`, `cta_goal` 질문 후보를 좁히는 데 사용한다.
+- `target_audience`, `target_duration_sec`, `face_plan`, `shoot_environment`는 supporting slot으로 함께 관리한다.
+- `shoot_environment`는 `shoot_planned=true`일 때 들어오는 조건부 supporting slot이다. 값이 비어 있으면 현실적으로 가능한 장면과 소스를 확인하는 보완 질문 후보가 된다.
+- 초기 아이디어나 만들고 싶은 방향은 별도 `one_line_intro` 고정 입력이 아니라 pt.1 질문 카드와 pt.2 대화에서 수집한다.
 - revise/refresh 흐름에서는 사용자 수정 메모와 generation 검수 결과를 읽어 `reopened_slots`와 `priority_slots`를 계산한다.
 - 이미 값이 있는 슬롯도 수정 요청 대상이면 다시 질문 대상으로 올린다.
 
