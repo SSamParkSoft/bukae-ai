@@ -1034,7 +1034,7 @@ async def _run_clarifying_question_polish(
         },
         "required": ["questions"],
     }
-    response = await _generate_json("planning_clarifying_question_prompt", prompt, schema, route="quality")
+    response = await _generate_json("planning_clarifying_question_prompt", prompt, schema, route="fast")
     return _normalize_clarifying_question_overrides(response.get("questions"), allowed_slots=set(slots))
 
 

@@ -34,6 +34,52 @@ class PlanningLlmEngineTest(unittest.TestCase):
         self.assertEqual(captured["route"], "fast")
         self.assertEqual(captured["temperature"], 0.24)
 
+    def test_clarifying_question_polish_uses_fast_route(self):
+        captured = {}
+
+        async def fake_generate_json(prompt_name, prompt, schema, route):
+            captured["prompt_name"] = prompt_name
+            captured["route"] = route
+            return {
+                "questions": [
+                    {
+                        "question_id": "q_hook_point",
+                        "slot_key": "hook_point",
+                        "title": "초반 훅",
+                        "question": "첫 2초에 어떤 불편을 가장 먼저 찌를까요?",
+                        "reference_insight": "레퍼런스는 초반 문제를 먼저 고정합니다.",
+                        "reason_why_asked": "첫 장면 자막과 내레이션 방향을 정합니다.",
+                        "question_type": "single_select_with_custom",
+                        "options": [
+                            {"option_id": "hook_point:1", "label": "무거움", "value": "무거움"},
+                            {"option_id": "hook_point:2", "label": "시간 낭비", "value": "시간 낭비"},
+                        ],
+                        "allow_custom": True,
+                        "custom_placeholder": "직접 입력",
+                        "required": True,
+                        "priority": 1,
+                    }
+                ]
+            }
+
+        with patch("src.platform.planning_llm_engine._format_prompt", return_value="prompt"), \
+             patch("src.platform.planning_llm_engine._generate_json", side_effect=fake_generate_json):
+            questions = asyncio.run(
+                planning_llm_engine._run_clarifying_question_polish(
+                    {"current_target_slots": ["hook_point"]},
+                    reference_dimension_cards=[],
+                    selection_policy={},
+                    angle_judge={},
+                    blueprint={},
+                    critic={},
+                    execution_polish={},
+                )
+            )
+
+        self.assertEqual(captured["prompt_name"], "planning_clarifying_question_prompt")
+        self.assertEqual(captured["route"], "fast")
+        self.assertEqual(questions[0]["slot_key"], "hook_point")
+
     def test_maybe_run_llm_planning_pipeline_returns_empty_when_unavailable(self):
         with patch("src.platform.planning_llm_engine.is_planning_llm_available", return_value=False):
             result = asyncio.run(maybe_run_llm_planning_pipeline({}))
