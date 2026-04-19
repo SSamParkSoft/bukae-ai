@@ -8,7 +8,7 @@
   - `project-persistence` worker를 통해 projection을 갱신한다.
   - 사용자에게 노출되는 DTO surface를 책임진다.
 - ai
-  - 멀티모달 분석, 슬롯 인터뷰 판단, 기획안 생성, 산출물 생성 activity를 실행한다.
+  - 멀티모달 분석, fast pt.1 질문 생성, pt.2 대화형 기획안 생성, 산출물 생성 activity를 실행한다.
   - fallback 분석과 failure 분류를 수행한다.
   - persistence payload를 조립한다.
 
@@ -38,6 +38,10 @@
 - workflow task queue: `project-lifecycle`
 - persistence task queue: `project-persistence`
 - planning refresh API는 별도 signal이 아니라 `refresh_request` 타입의 planning message로 변환된다.
+- MVP에서 `submitIntake`는 heavy planning engine을 바로 실행하지 않는다.
+  - `submitIntake` 이후 AI worker는 `PRODUCT_PROMOTION` fast pt.1 질문 생성만 수행한다.
+  - `workspace_entered` planning message 이후부터 heavy planning engine을 실행한다.
+  - `slot_answer`는 pt.1 슬롯 저장 / 경량 병합 대상으로 보고, 답변마다 blueprint / critic / repair pipeline을 실행하지 않는다.
 - intake payload에는 공통 고정 입력이 포함된다.
   - `faceExposurePlan: string`
     - canonical value: `face-cam | part-shot | voiceover | no-face`
@@ -58,10 +62,12 @@
 - planning bridge는 이를 `filled_slots`, `product_facts`, generation context로 전달한다.
 - `shootEnvironment`가 비어 있으면 fixed input completeness에서 follow-up 대상으로 남긴다.
 - planning response는 `canonicalSlotState`를 함께 노출한다.
-  - 표준 슬롯: `hook_point`, `story_direction`, `core_message`, `target_reaction`, `cta_goal`
-  - supporting slot: `target_audience`, `target_duration_sec`, `face_plan`, `shoot_environment`
+  - MVP 상품홍보 필수 슬롯: `core_subject`, `target_audience`, `viewer_problem`, `main_benefit`, `proof_source`, `cta_goal`, `benchmark_transfer_intent`, `production_constraints`
+  - supporting slot: `target_duration_sec`, `face_plan`, `shoot_environment`, `core_material`
+  - `readiness_level`: `BLOCKED | INSUFFICIENT | DRAFTABLE | ACTIONABLE | HIGH_CONFIDENCE`
   - 수정 요청이 들어오면 `reopened_slots`, `priority_slots`, `revision_target_slots`, `requested_values`를 함께 노출해 어떤 슬롯을 다시 확인 중인지 드러낸다.
-  - pt.1 질문 카드 surface는 `clarifyingQuestions` 또는 동등한 typed question list로 제공하며, 우선순위가 높은 최대 4개 질문을 동시에 노출할 수 있어야 한다.
+  - pt.1 질문 카드 surface는 `clarifyingQuestions` 또는 동등한 typed question list로 제공하며, 우선순위가 높은 최대 6개 질문을 동시에 노출할 수 있어야 한다.
+  - pt.1 질문 prompt는 전체 benchmark raw payload가 아니라 benchmark compact context만 사용한다.
 - generation execution context는 planning 단계의 `canonicalSlotState`를 함께 전달할 수 있다.
 - generation strategy / production surface는 `revision_hints`를 함께 노출한다.
   - `reopened_slots`

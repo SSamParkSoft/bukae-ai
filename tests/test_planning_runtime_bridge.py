@@ -228,6 +228,42 @@ class PlanningRuntimeBridgeTest(unittest.TestCase):
         self.assertEqual(state["revision_focus"]["combined_note"], "")
         self.assertEqual(state["canonical_slot_state"]["revision_summary"], "")
 
+    def test_workspace_entered_payload_does_not_become_slot_answer(self):
+        context = {
+            "projectId": "project-workspace-entered",
+            "planningSessionId": "planning-workspace-entered",
+            "category": "PRODUCT_PROMOTION",
+            "productFactSheet": {
+                "product_name": "테스트 상품",
+                "target_customer": "20대 직장인",
+                "one_line_intro": "가볍게 꺼내 바로 쓰는 경험",
+                "core_problem": "무거워서 자주 못 꺼냄",
+                "proof_points": ["초경량 설계"],
+                "cta_goal": "상세페이지 클릭",
+                "face_exposure_plan": "face_off",
+                "target_duration_sec": 20,
+                "upload_platforms": ["YOUTUBE"],
+            },
+            "messages": [
+                {
+                    "role": "user",
+                    "message_type": "workspace_entered",
+                    "content": "AI 기획 pt.1 질문 답변을 마치고 pt.2 대화 단계로 진입합니다.",
+                    "payload": {
+                        "answer_source": "planning_pt1",
+                        "question_id": "q_hook_point",
+                        "slot_key": "hook_point",
+                        "selected_option_value": "잘못 흡수되면 안 되는 값",
+                    },
+                }
+            ],
+        }
+
+        state = build_planning_bridge_state(context, planning_mode="revise", force_ready=False)
+
+        self.assertNotEqual(state["filled_slots"].get("hook_point"), "잘못 흡수되면 안 되는 값")
+        self.assertNotEqual(state["canonical_slot_state"]["filled_slots"].get("hook_point"), "잘못 흡수되면 안 되는 값")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -16,6 +16,10 @@
 ## 전체 원칙
 
 - pt.1은 `추천 기획안 선택 화면`이 아니라 `부족 슬롯 질문 캔버스`다.
+- MVP에서는 `PRODUCT_PROMOTION`만 우선 구현한다.
+- 다른 카테고리는 추후 확장 대상이며, 필요하면 상품홍보 fast profile로 fallback 할 수 있다.
+- pt.1 질문 생성은 LLM 1회 또는 rule-based fallback으로 끝낸다.
+- pt.1에서는 후보 기획안 생성, blueprint 생성, critic bundle, repair loop를 실행하지 않는다.
 - 한 번에 기본 4개의 질문 카드를 우선 노출한다.
 - category상 필수 정보가 더 필요하면 최대 6개까지 확장한다.
 - 질문은 `공통 질문층 + 카테고리별 질문층`을 합쳐서 빈 슬롯만 surface 한다.
@@ -51,13 +55,21 @@
   - 왜 믿어야 하는지
   - 어떤 CTA를 노리는지
 - 우선 슬롯
-  - `product_name`
-  - `target_customer`
-  - `problem_to_solve`
-  - `core_benefit`
-  - `proof_point`
-  - `price_or_offer`
+  - `core_subject`
+  - `target_audience`
+  - `viewer_problem`
+  - `main_benefit`
+  - `proof_source`
   - `cta_goal`
+  - `benchmark_transfer_intent`
+  - `production_constraints`
+- pt.1 우선 질문 순서
+  - `target_audience`
+  - `viewer_problem`
+  - `main_benefit`
+  - `cta_goal`
+  - `benchmark_transfer_intent`
+  - `proof_source`
 
 ### 2. 후기 / 리뷰형
 

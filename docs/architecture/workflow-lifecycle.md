@@ -18,17 +18,21 @@
   - 분석이 약하면 fallback 전략을 결정한다.
 3. 초기 제약조건 반영
   - 카테고리, 길이, 촬영 제약, 플랫폼을 저장한다.
-4. 인터뷰 시작
-  - 카테고리별 필수 슬롯과 현재 빈 슬롯을 계산한다.
-  - 분석 근거를 앞에 둔 제안형 질문을 보낸다.
-5. 꼬리질문 반복
-  - 답변 충분도가 낮으면 같은 슬롯에 대해 보완 질문을 보낸다.
-  - 충분도 판정 또는 최대 질문 수 도달 시 종료한다.
-6. 기획안 버전 생성
-  - 인터뷰 결과를 기획안 형태로 묶는다.
-7. 산출물 생성
+4. pt.1 fast 질문 생성
+  - MVP에서는 `PRODUCT_PROMOTION` 필수 슬롯과 현재 빈 슬롯을 계산한다.
+  - LLM 1회 또는 fallback으로 질문 카드를 만든다.
+  - heavy planning engine은 실행하지 않는다.
+5. pt.1 답변 수집
+  - `slot_answer`는 슬롯 저장 / 경량 병합으로 처리한다.
+  - 답변마다 blueprint / critic / repair pipeline을 실행하지 않는다.
+6. pt.2 대화형 planning
+  - `workspace_entered` 이후 heavy planning engine을 실행한다.
+  - 누적된 pt.1 답변을 기획안 형태로 묶는다.
+7. 기획안 버전 생성
+  - pt.2 결과를 brief draft와 planning artifacts로 저장한다.
+8. 산출물 생성
   - 기획안을 기반으로 Scene별 산출물을 생성한다.
-8. 산출물 피드백 기반 재기획
+9. 산출물 피드백 기반 재기획
   - generation feedback이 들어오면 planning revision으로 되돌아간다.
 
 ## 주의점

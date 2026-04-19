@@ -121,6 +121,9 @@
 - category baseline은 위 7개 canonical category까지 열어뒀다.
 - legacy alias(`TUTORIAL`, `VLOG`, `VENUE_PROMOTION`)는 Python 쪽에서 canonical category로 정규화한다.
 - completeness 관련 `missing_fields`, `input_quality` 계산은 backend normalization 단계가 맡는다.
+- MVP에서 `submitIntake`는 heavy planning engine을 바로 실행하지 않는다.
+- `submitIntake` 이후 AI worker는 `PRODUCT_PROMOTION` fast pt.1 질문 생성 결과를 `planningStatus=WAITING_FOR_USER`로 저장한다.
+- fast pt.1 질문 생성은 LLM 1회 또는 rule-based fallback으로 끝내며, 전체 benchmark raw payload 대신 compact context만 사용한다.
 
 ### `submitPlanningMessage`
 
@@ -128,7 +131,7 @@
 {
   "projectId": "uuid",
   "planningSessionId": "uuid",
-  "messageType": "free_text | refresh_request | revision_note | angle_selection",
+  "messageType": "free_text | refresh_request | revision_note | slot_answer | workspace_entered",
   "message": "..."
 }
 ```
@@ -136,7 +139,9 @@
 현재 규칙:
 
 - planning refresh는 별도 signal이 아니라 `refresh_request`로 수렴한다.
-- planning 첫 진입에서 사용자가 후보 기획안을 고르는 동작은 `angle_selection` message로 들어올 수 있다.
+- pt.1 질문 카드 응답은 `slot_answer` message로 들어온다.
+- `slot_answer`는 pt.1 슬롯 저장 / 경량 병합 대상으로 보고, 답변마다 blueprint / critic / repair pipeline을 실행하지 않는다.
+- pt.2 진입은 `workspace_entered` message로 들어오며, heavy planning engine 시작 트리거다.
 - revision planning에서는 최신 generation feedback이 planning context에 함께 실린다.
 
 ### `approveBrief`
@@ -227,6 +232,12 @@
 2. `fetchPlanningContext`
 3. `handle_planning_message`
 4. `persistPlanningResult`
+
+MVP 단계 분리:
+
+- `submitIntake` 경로의 `handle_intake_submission`은 fast pt.1 질문 생성만 수행한다.
+- `slot_answer` planning message는 pt.1 답변을 누적하고, heavy planning을 실행하지 않는다.
+- `workspace_entered`, `free_text`, `revision_note`, `refresh_request`는 pt.2 대화형 planning 경로로 처리한다.
 
 현재 planning context에는 아래가 포함될 수 있다.
 

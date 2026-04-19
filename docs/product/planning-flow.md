@@ -8,8 +8,10 @@ planning은 자유대화가 아니라 `부족 슬롯을 채우는 인터뷰 -> �
 
 - 분석 결과와 고정 입력을 읽고
 - 현재 비어 있는 슬롯을 계산하고
-- pt.1 질문 카드를 만들고
-- pt.2 대화형 보완을 통해 브리프로 수렴시킨다.
+- pt.1 질문 카드를 빠르게 만들고
+- pt.2부터 대화형 planning 엔진으로 브리프를 수렴시킨다.
+
+MVP 기준에서는 `PRODUCT_PROMOTION`을 우선 지원한다. 다른 category는 추후 확장 대상이며, 현재 구현에서는 상품홍보 질문 프로필로 fallback 할 수 있다.
 
 ## 입력
 
@@ -42,16 +44,19 @@ planning은 자유대화가 아니라 `부족 슬롯을 채우는 인터뷰 -> �
 ### pt.1
 
 - 부족 슬롯 계산
-- 우선순위가 높은 질문 카드를 생성
-- 기본은 4개를 먼저 노출하고, category상 필수 정보가 더 필요하면 최대 6개까지 확장
+- `PRODUCT_PROMOTION` slot profile 기준으로 우선순위가 높은 질문 카드를 생성
+- LLM 호출은 최대 1회만 사용하고, 실패하면 rule-based fallback 질문을 반환
+- 기본은 4개를 먼저 노출하고, 상품홍보 필수 정보가 더 필요하면 최대 6개까지 확장
 - 각 카드에 분석 근거와 선택지 제공
 - 슬롯 충족도가 기준선에 도달할 때까지 정형 수집
+- 후보 기획안 생성, blueprint 생성, critic bundle, repair loop는 실행하지 않음
 
 ### pt.2
 
 - pt.1에서 비어 있거나 애매한 항목을 대화형으로 보완
 - 선택된 방향을 더 구체적인 스토리/메시지/CTA로 정리
 - 브리프 검토와 승인 / 수정 요청 연결
+- heavy planning 엔진은 `workspace_entered` 이후 pt.2에서 실행
 
 ## Discovery
 
@@ -61,6 +66,7 @@ planning은 자유대화가 아니라 `부족 슬롯을 채우는 인터뷰 -> �
 - `idea_maturity`와 `canonicalSlotState`를 함께 보고 인터뷰 모드를 결정한다.
 - `idea_maturity`는 `coreMaterial`과 초기 응답 구체성으로 내부 추론한다.
 - 부족 슬롯 중 우선순위가 높은 질문을 기본 4개, 필요 시 최대 6개까지 pt.1 카드로 surface 한다.
+- 질문 생성 중에는 frontend가 질문 대기 문구 카드 대신 큰 `bukae.svg` 로고 인디케이터를 보여준다.
 
 ## pt.1 질문 계약
 
@@ -79,13 +85,66 @@ planning은 자유대화가 아니라 `부족 슬롯을 채우는 인터뷰 -> �
 답변 제출 계약:
 
 - 프론트엔드는 질문/선택지를 생성하지 않고 `clarifyingQuestions`를 그대로 렌더링한다.
-- `clarifyingQuestions`는 deterministic slot 질문을 기본값으로 만들고, planning LLM이 성공하면 질문 문구/선택지/근거를 `clarifying_question_overrides`로 보정한다.
-- LLM 보정이 실패하거나 Gemini 설정이 없으면 deterministic 질문을 그대로 사용한다.
-- LLM 보정 프롬프트는 카테고리별 핵심 수집 기준과 사용자 고유 소재/증거/촬영 가능 장면 수집을 우선한다.
+- `clarifyingQuestions`는 fast pt.1 question engine이 만든다.
+- fast pt.1 question engine은 `PRODUCT_PROMOTION` 기준표, intake fixed inputs, benchmark compact context만 사용한다.
+- 전체 benchmark raw payload를 prompt에 넣지 않는다.
+- LLM 보정이 실패하거나 timeout되면 deterministic fallback 질문을 그대로 사용한다.
+- LLM prompt는 상품홍보 핵심 수집 기준과 사용자 고유 소재/증거/촬영 가능 장면 수집을 우선한다.
 - LLM 출력은 너무 짧은 질문, 중복 선택지, 허용되지 않은 slot, 슬롯 중복을 제거하고 남은 값만 overlay한다.
 - pt.1 선택 답변은 기존 `POST /planning/messages`를 재사용하되 `messageType=slot_answer`로 제출한다.
-- 답변 payload에는 `answer_source=planning_pt1`, `question_id`, `slot_key`, `selected_option_id`, `selected_option_label`, `selected_option_value`를 담는다.
-- AI runtime은 `payload.slot_key`와 선택 값을 `filled_slots`, `project_brief`, `fact_sheet`에 반영한 뒤 다음 질문/브리프 상태를 다시 계산한다.
+- 답변 payload에는 `answer_source=planning_pt1`, `question_id`, `slot_key`, `selected_option_id`, `selected_option_label`, `selected_option_value`, 선택적으로 `custom_value`를 담는다.
+- AI runtime은 `message_type=slot_answer`이고 `payload.answer_source=planning_pt1`인 메시지만 pt.1 답변으로 흡수한다.
+- AI runtime은 `payload.slot_key`와 선택 값을 `filled_slots`에 반영하되, pt.1 답변마다 heavy planning pipeline을 실행하지 않는다.
+- `workspace_entered` 이후 pt.2에서 누적된 slot answer를 `project_brief`, `fact_sheet`, planning state에 반영한다.
+- `workspace_entered`, `pt1_complete`, `refresh_request` 같은 control message는 slot answer나 revision note로 흡수하지 않는다.
+
+## Product Promotion Fast Slot Profile
+
+필수 슬롯:
+
+- `core_subject`
+- `target_audience`
+- `viewer_problem`
+- `main_benefit`
+- `proof_source`
+- `cta_goal`
+- `benchmark_transfer_intent`
+- `production_constraints`
+
+우선 슬롯:
+
+- `target_audience`
+- `viewer_problem`
+- `main_benefit`
+- `cta_goal`
+- `benchmark_transfer_intent`
+- `proof_source`
+
+readiness level:
+
+- `BLOCKED`
+- `INSUFFICIENT`
+- `DRAFTABLE`
+- `ACTIONABLE`
+- `HIGH_CONFIDENCE`
+
+pt.2 진입 기준은 MVP에서 `DRAFTABLE` 이상이다.
+
+## pt.1 -> pt.2 전환 계약
+
+- frontend는 `clarifyingQuestions`가 없을 때 다음 단계 진입을 막는다.
+- 기본 활성화 기준은 required slot 최소 3개 충족과 priority slot 상위 2개 충족이다.
+- pt.2 진입 이벤트는 `messageType=workspace_entered` planning message로 전달된다.
+- payload는 `transition_type=pt1_complete`, `planning_session_id`, `answered_question_ids`, `answered_count`, `selected_angle_id`를 포함한다.
+- legacy `pt1_complete`는 현재 session의 workspace 진입 marker로만 호환 처리한다.
+
+## Planning LLM 라우팅
+
+- pt.1 질문 생성은 `gemini-3.1-flash-lite-preview` 단일 호출을 목표로 한다.
+- pt.1 prompt 목표 길이는 4k-8k chars 범위다.
+- pt.1 질문 생성 timeout 목표는 6-8초다.
+- pt.1에서 heavy planning review / critic / repair route는 실행하지 않는다.
+- pt.2부터 기존 planning LLM route를 사용한다.
 
 원칙:
 

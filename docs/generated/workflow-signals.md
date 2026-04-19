@@ -12,6 +12,7 @@
     - `shootPlanned`
     - `shootEnvironment`
     - `coreMaterial`
+    - `uploadPlatforms`
 - planning message 제출
   - `free_text`
   - `refresh_request`
@@ -28,8 +29,11 @@
   - URL 입력 및 멀티모달 분석 시작
 - category / intake 제출
   - 기획 프리세팅과 제작 제약 수집 완료
+  - MVP에서는 heavy planning이 아니라 fast pt.1 질문 생성만 시작
 - planning message 제출
-  - pt.1 질문 카드 응답, pt.2 인터뷰 응답, 기획 방향 재제안 요청
+  - `slot_answer`: pt.1 질문 카드 응답 저장 / 경량 병합
+  - `workspace_entered`: pt.2 진입 및 heavy planning 시작
+  - `free_text`, `revision_note`, `refresh_request`: pt.2 인터뷰 응답, 기획 방향 재제안 요청
 - brief 승인 / revision
   - 기획안 확정 또는 보정
 - generation 요청

@@ -74,9 +74,9 @@
 
 - 입력
   - `fixed_inputs`
-  - benchmark evidence
+  - benchmark compact context
   - `canonicalSlotState`
-  - category question matrix
+  - `PRODUCT_PROMOTION` question profile
 - observable
   - `clarifyingQuestions`
   - `canonicalSlotState`
@@ -84,11 +84,20 @@
   - `readyForApproval`
 - contract
   - pt.1은 추천 기획안 선택 브리지 화면이 아니라 부족 슬롯 질문 카드 캔버스다.
-  - 우선순위가 높은 최대 4개 질문만 동시에 surface 한다.
+  - MVP에서는 `PRODUCT_PROMOTION` only로 구현한다.
+  - pt.1 질문 생성은 LLM 1회 호출 또는 rule-based fallback으로 끝내야 한다.
+  - pt.1에서는 blueprint / critic / repair heavy planning pipeline을 실행하지 않는다.
+  - 우선순위가 높은 최대 6개 질문까지 동시에 surface 할 수 있다.
   - 질문은 evidence-grounded여야 한다.
   - 질문은 option-first이며, 필요하면 직접 입력을 허용한다.
   - `candidateAngles`는 있더라도 보조 surface다.
-  - `다음 단계` 활성화는 단순 클릭이 아니라 `canonicalSlotState` 기반 준비도 판정을 따라야 한다.
+  - `다음 단계` 활성화는 단순 클릭이 아니라 `canonicalSlotState.readiness_level` 기반 준비도 판정을 따라야 한다.
+  - MVP 기준은 `readiness_level >= DRAFTABLE`이다.
+  - legacy fallback 기준은 required slot 최소 3개 충족과 priority slot 상위 2개 충족이다.
+  - 질문이 아직 준비되지 않은 상태에서는 frontend가 다음 단계 진입을 막고 로고 인디케이터만 표시한다.
+  - pt.1 선택 답변은 `messageType=slot_answer`, `payload.answer_source=planning_pt1`로 들어온다.
+  - 답변 payload에는 `question_id`, `slot_key`, `selected_option_id`, `selected_option_label`, `selected_option_value`, 선택적으로 `custom_value`가 포함된다.
+  - `slot_answer`는 pt.1 슬롯 저장 / 경량 병합만 수행하고, 답변마다 heavy planning을 실행하지 않는다.
 
 ### 4. planning pt.2 워크스페이스
 
@@ -106,8 +115,12 @@
   - `ready_for_approval`
 - contract
   - pt.2는 유연한 대화형 인터뷰와 기획 워크스페이스다.
+  - heavy planning 엔진은 `workspace_entered` 이후부터 실행한다.
   - pt.1에서 비어 있거나 애매한 항목을 추가 질문으로 보완한다.
   - revise 흐름에서는 `reopened_slots`, `requested_values`를 함께 surface 한다.
+  - pt.2 진입은 backend planning message의 `messageType=workspace_entered`로 기록된다.
+  - legacy `pt1_complete`는 현재 session의 workspace 진입 marker로만 호환 처리한다.
+  - transcript에는 `planning_summary`, `candidate_angles`, `system_summary`, `refresh_request`, `pt1_complete`, `workspace_entered` 같은 control message가 노출되지 않아야 한다.
 
 ### 5. 기획안 생성
 
@@ -135,5 +148,15 @@
 ## 현재 구현 주의점
 
 - fallback은 일부 경로에서 only-internal 처리라 UI 계약과 완전히 1:1은 아니다.
-- category별 required slot은 존재하지만, pt.1 질문 카드 surface는 코드와 문서 간 잔여 드리프트가 남아 있을 수 있다.
 - `candidateAngles` 중심의 구형 pt.1 설명은 최신 계약이 아니다.
+- AI runtime은 `message_type=slot_answer`이고 `payload.answer_source=planning_pt1`인 메시지만 pt.1 답변으로 흡수한다.
+- `workspace_entered`, `pt1_complete`, `refresh_request` 등 control message는 slot answer나 revision note로 흡수하지 않는다.
+
+## Planning LLM 라우팅
+
+- pt.1 질문 생성은 `gemini_fast_model_name=gemini-3.1-flash-lite-preview` 단일 호출을 목표로 한다.
+- pt.1 prompt는 `PRODUCT_PROMOTION` 기준표, intake fixed inputs, benchmark compact context만 사용한다.
+- pt.1 LLM 실패 / timeout 시 deterministic fallback 질문을 반환한다.
+- `planning_angle_judge_prompt`, critic bundle, critic arbitration, repair prompt는 pt.1에서 실행하지 않는다.
+- pt.2부터 heavy planning route를 사용한다.
+- 더 높은 품질 검수가 필요하면 환경변수 `PLANNING_LLM_REVIEW_ROUTE=quality` 또는 `review`로 올릴 수 있다.

@@ -195,7 +195,7 @@ def _extract_structured_slot_answers(messages: list[dict[str, Any]]) -> dict[str
     for item in messages or []:
         message_type = _string_value(item.get("message_type") or item.get("messageType"), "")
         payload = dict(item.get("payload") or {})
-        if message_type != "slot_answer" and _string_value(payload.get("answer_source"), "") != "planning_pt1":
+        if message_type != "slot_answer" or _string_value(payload.get("answer_source"), "") != "planning_pt1":
             continue
         slot_key = _string_value(
             payload.get("slot_key")
