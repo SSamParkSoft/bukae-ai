@@ -15,6 +15,7 @@ PRODUCT_PROMOTION_REQUIRED_SLOTS = [
 ]
 
 PRODUCT_PROMOTION_PRIORITY_SLOTS = [
+    "core_subject",
     "target_audience",
     "viewer_problem",
     "main_benefit",
@@ -61,6 +62,64 @@ PRODUCT_PROMOTION_SLOT_RULES: dict[str, dict[str, Any]] = {
 
 
 PRODUCT_PROMOTION_FALLBACK_QUESTIONS = [
+    {
+        "questionId": "q_core_subject",
+        "slotKey": "core_subject",
+        "title": "홍보할 상품 구체화",
+        "question": "어떤 로봇청소기인지 기획에 바로 쓸 수 있게 조금만 더 구체화해 주세요.",
+        "referenceInsight": "레퍼런스는 대상을 막연히 말하지 않고, 시청자가 비교할 판단 기준을 바로 잡아줍니다.",
+        "reasonWhyAsked": "상품의 구체 정보가 있어야 훅, 데모 장면, 신뢰 근거를 실제 제품에 맞게 쓸 수 있습니다.",
+        "responseType": "form",
+        "fields": [
+            {
+                "fieldKey": "product_name",
+                "label": "상품명 / 모델명",
+                "required": True,
+                "placeholder": "예: 로보락 Q Revo S, 드리미 L20 Ultra",
+                "inputType": "text",
+            },
+            {
+                "fieldKey": "product_url",
+                "label": "상품 URL",
+                "required": False,
+                "placeholder": "예: https://...",
+                "inputType": "url",
+            },
+            {
+                "fieldKey": "price_point",
+                "label": "가격대 / 할인 정보",
+                "required": False,
+                "placeholder": "예: 30만원대, 런칭 특가 299,000원",
+                "inputType": "text",
+            },
+            {
+                "fieldKey": "key_features",
+                "label": "핵심 기능",
+                "required": True,
+                "placeholder": "예: 물걸레 자동세척, 자동 먼지비움, 6,000Pa 흡입력",
+                "inputType": "textarea",
+            },
+            {
+                "fieldKey": "differentiator",
+                "label": "경쟁 제품 대비 차별점",
+                "required": True,
+                "placeholder": "예: 좁은 집에서도 걸림이 적고 앱으로 청소 구역을 세밀하게 나눌 수 있음",
+                "inputType": "textarea",
+            },
+            {
+                "fieldKey": "proof_material",
+                "label": "보여줄 수 있는 근거 / 장면",
+                "required": False,
+                "placeholder": "예: 머리카락 청소 전후, 소파 밑 청소 장면, 물걸레 세척 장면",
+                "inputType": "textarea",
+            },
+        ],
+        "options": [],
+        "allowCustom": False,
+        "submitLabel": "상품 정보 반영",
+        "required": True,
+        "priority": 0,
+    },
     {
         "questionId": "q_target_audience",
         "slotKey": "target_audience",

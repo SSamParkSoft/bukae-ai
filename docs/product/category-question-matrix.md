@@ -64,12 +64,16 @@
   - `benchmark_transfer_intent`
   - `production_constraints`
 - pt.1 우선 질문 순서
+  - `core_subject`
   - `target_audience`
   - `viewer_problem`
   - `main_benefit`
   - `cta_goal`
   - `benchmark_transfer_intent`
   - `proof_source`
+- `core_subject`는 상품군명만 있으면 충분하지 않다.
+  - 예: `로봇청소기`만 입력되면 선택지가 아니라 상품정보 폼으로 어떤 로봇청소기인지, 상품 URL, 가격대, 핵심 기능, 차별점, 촬영 가능한 데모를 받는다.
+  - 이 질문은 이후 타겟, 문제, benefit, proof 선택지의 품질을 결정하므로 다른 질문보다 먼저 나올 수 있다.
 
 ### 2. 후기 / 리뷰형
 
@@ -182,18 +186,29 @@ pt.1 질문 카드용 surface는 아래 typed shape를 지향한다.
 - `title`
 - `referenceInsight`
 - `question`
+- `responseType`: 기본 `single_select_with_custom`, 상세 정보가 필요한 슬롯은 `form`
 - `options`
 - `allowCustom`
+- `fields`: `form` 질문의 입력 필드. MVP `core_subject`는 `product_name`, `product_url`, `price_point`, `key_features`, `differentiator`, `proof_material`을 사용한다.
+- `submitLabel`
 - `required`
 - `reasonWhyAsked`
 
 ## 우선순위 계산 규칙
 
 1. intake와 기존 fact sheet에 이미 채워진 값 제거
-2. category별 핵심 슬롯을 공통 슬롯보다 우선
-3. `idea_maturity`는 `coreMaterial`과 초기 응답 구체성으로 내부 추론
-4. 기본 4개를 우선 surface
-5. category상 필수 정보가 더 필요하면 최대 6개까지 확장
+2. 직접 입력 텍스트는 LLM 1회 분류 결과로 `generic`, `partial`, `concrete`를 판정
+3. category별 핵심 슬롯을 공통 슬롯보다 우선
+4. `idea_maturity`는 `coreMaterial`과 초기 응답 구체성으로 내부 추론
+5. 기본 4개를 우선 surface
+6. category상 필수 정보가 더 필요하면 최대 6개까지 확장
+
+직접 입력 텍스트 분류 정책:
+
+- rule-based dictionary는 LLM 실패 시 fallback으로만 사용한다.
+- intake `core_material`이 `generic_product_category`이면 `core_subject`는 `vague`로 남기고 상품정보 form을 띄운다.
+- intake `core_material` 또는 pt.1 form 답변이 `concrete_product_info`이면 추출된 상품명/기능/차별점/가격/근거를 slot 후보로 반영한다.
+- 촬영 환경, 타겟, 문제, CTA처럼 사용자가 직접 적은 텍스트도 같은 분류 결과를 통해 해당 slot에 매핑한다.
 
 ## pt.2 인터뷰 모드 분기
 

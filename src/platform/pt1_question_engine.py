@@ -20,22 +20,30 @@ from src.utils.status_logger import logger
 FAST_PT1_PLANNING_MODE = "pt1_fast"
 FAST_PT1_SOURCE_TYPE = "fast_pt1_questions"
 _QUESTION_TIMEOUT_SECONDS = 8.0
+_TEXT_CLASSIFICATION_TIMEOUT_SECONDS = 6.0
 
 
 async def build_fast_pt1_question_result(
     context: dict[str, Any],
     *,
     allow_llm: bool = True,
+    allow_text_classification: bool = True,
 ) -> dict[str, Any]:
     user_intake = _build_user_intake(context)
     benchmark_compact = build_benchmark_compact_context(context)
-    slot_state = build_product_promotion_slot_state(context, user_intake=user_intake)
+    text_classification = await classify_direct_text_fields_once(context, allow_llm=allow_text_classification)
+    slot_state = build_product_promotion_slot_state(
+        context,
+        user_intake=user_intake,
+        text_classification=text_classification,
+    )
     questions = await generate_pt1_questions_once(
         user_intake=user_intake,
         slot_state=slot_state,
         benchmark_compact=benchmark_compact,
         allow_llm=allow_llm,
     )
+    questions = _hydrate_question_field_defaults(questions, text_classification)
     canonical_slot_state = {
         "readiness_level": slot_state["readiness_level"],
         "required_slots": list(PRODUCT_PROMOTION_REQUIRED_SLOTS),
@@ -60,6 +68,7 @@ async def build_fast_pt1_question_result(
                 "user_intake": user_intake,
                 "slot_state": slot_state,
                 "benchmark_compact": benchmark_compact,
+                "text_field_classification": text_classification,
                 "question_source": "llm" if any(q.get("source") == "llm" for q in questions) else "fallback",
             }
         },
@@ -117,32 +126,123 @@ async def generate_pt1_questions_once(
     return normalized[:6] or fallback_questions
 
 
+async def classify_direct_text_fields_once(
+    context: dict[str, Any],
+    *,
+    allow_llm: bool = True,
+) -> dict[str, Any]:
+    text_fields = _collect_direct_text_fields(context)
+    if not text_fields:
+        return {"source": "none", "fields": []}
+    if not allow_llm or not is_planning_llm_available():
+        return {"source": "fallback", "fields": _fallback_direct_text_classification(text_fields)}
+    try:
+        return await asyncio.wait_for(
+            _classify_direct_text_fields_with_llm(text_fields),
+            timeout=_TEXT_CLASSIFICATION_TIMEOUT_SECONDS,
+        )
+    except Exception as error:
+        logger.warning(f"[FastPT1] direct text classification fallback: {error}")
+        return {"source": "fallback", "fields": _fallback_direct_text_classification(text_fields)}
+
+
+async def _classify_direct_text_fields_with_llm(text_fields: list[dict[str, Any]]) -> dict[str, Any]:
+    prompt_data = llm_client.load_prompt("pt1_text_field_classifier_prompt")
+    prompt = str(prompt_data.get("prompt_template", "")).format(
+        text_fields_dump=_json_dump(text_fields),
+    )
+    schema = {
+        "type": "object",
+        "properties": {
+            "fields": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "field_key": {"type": "string"},
+                        "source": {"type": "string"},
+                        "text_kind": {"type": "string"},
+                        "concreteness": {"type": "string"},
+                        "confidence": {"type": "number"},
+                        "mapped_slots": {
+                            "type": "object",
+                            "properties": {
+                                "core_subject": {"type": "string"},
+                                "target_audience": {"type": "string"},
+                                "viewer_problem": {"type": "string"},
+                                "main_benefit": {"type": "string"},
+                                "proof_source": {"type": "string"},
+                                "cta_goal": {"type": "string"},
+                                "shoot_environment": {"type": "string"},
+                            },
+                        },
+                        "extracted_product": {
+                            "type": "object",
+                            "properties": {
+                                "product_category": {"type": "string"},
+                                "product_name": {"type": "string"},
+                                "product_url": {"type": "string"},
+                                "price_point": {"type": "string"},
+                                "key_features": {"type": "array", "items": {"type": "string"}},
+                                "differentiator": {"type": "string"},
+                                "proof_material": {"type": "string"},
+                            },
+                        },
+                        "needs_detail_form": {"type": "boolean"},
+                    },
+                    "required": ["field_key", "text_kind", "concreteness", "confidence"],
+                },
+            }
+        },
+        "required": ["fields"],
+    }
+    response = await llm_client.generate_json_structured_async(
+        system_instruction=str(prompt_data.get("system_instruction", "")),
+        prompt=prompt,
+        schema=schema,
+        route="fast",
+        temperature=0.1,
+        prompt_name="pt1_text_field_classifier_prompt",
+    )
+    return {
+        "source": "llm",
+        "fields": _normalize_direct_text_classifications(response.get("fields"), text_fields),
+    }
+
+
 def build_product_promotion_slot_state(
     context: dict[str, Any],
     *,
     user_intake: dict[str, Any] | None = None,
+    text_classification: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     intake = user_intake or _build_user_intake(context)
     product_facts = dict(context.get("productFactSheet") or {})
     messages = list(context.get("messages") or [])
     slot_answers = _extract_pt1_slot_answers(messages)
+    classification_slots = _extract_slots_from_text_classification(text_classification or {})
     filled_slots = {
         "core_subject": _first_text(
+            slot_answers.get("core_subject"),
+            classification_slots.get("core_subject"),
             product_facts.get("product_name"),
             product_facts.get("one_line_intro"),
             intake.get("core_material"),
         ),
-        "target_audience": _first_text(product_facts.get("target_customer"), slot_answers.get("target_audience")),
-        "viewer_problem": _first_text(product_facts.get("core_problem"), slot_answers.get("viewer_problem")),
-        "main_benefit": _first_text(product_facts.get("one_line_intro"), _first_list_item(product_facts.get("core_benefits")), slot_answers.get("main_benefit")),
-        "proof_source": _first_text(_first_list_item(product_facts.get("proof_points")), slot_answers.get("proof_source")),
-        "cta_goal": _first_text(product_facts.get("cta_goal"), slot_answers.get("cta_goal")),
+        "target_audience": _first_text(product_facts.get("target_customer"), slot_answers.get("target_audience"), classification_slots.get("target_audience")),
+        "viewer_problem": _first_text(product_facts.get("core_problem"), slot_answers.get("viewer_problem"), classification_slots.get("viewer_problem")),
+        "main_benefit": _first_text(product_facts.get("one_line_intro"), _first_list_item(product_facts.get("core_benefits")), slot_answers.get("main_benefit"), classification_slots.get("main_benefit")),
+        "proof_source": _first_text(_first_list_item(product_facts.get("proof_points")), slot_answers.get("proof_source"), classification_slots.get("proof_source")),
+        "cta_goal": _first_text(product_facts.get("cta_goal"), slot_answers.get("cta_goal"), classification_slots.get("cta_goal")),
         "benchmark_transfer_intent": _first_text(slot_answers.get("benchmark_transfer_intent")),
         "production_constraints": _production_constraints_value(intake, product_facts, slot_answers),
     }
     filled_slots = {key: value for key, value in filled_slots.items() if _is_usable(value)}
     slot_status = {
-        slot: _slot_quality(filled_slots.get(slot))
+        slot: _slot_quality(
+            filled_slots.get(slot),
+            text_classification=_classification_for_slot(text_classification or {}, slot),
+        )
         for slot in PRODUCT_PROMOTION_REQUIRED_SLOTS
     }
     missing_slots = [
@@ -243,6 +343,7 @@ async def _generate_llm_questions(
                         "question": {"type": "string"},
                         "reference_insight": {"type": "string"},
                         "reason_why_asked": {"type": "string"},
+                        "response_type": {"type": "string"},
                         "options": {
                             "type": "array",
                             "items": {
@@ -256,8 +357,24 @@ async def _generate_llm_questions(
                             },
                         },
                         "allow_custom": {"type": "boolean"},
+                        "submit_label": {"type": "string"},
+                        "fields": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "field_key": {"type": "string"},
+                                    "label": {"type": "string"},
+                                    "required": {"type": "boolean"},
+                                    "placeholder": {"type": "string"},
+                                    "input_type": {"type": "string"},
+                                    "value": {"type": "string"},
+                                },
+                                "required": ["field_key", "label"],
+                            },
+                        },
                     },
-                    "required": ["question_id", "slot_key", "title", "question", "options"],
+                    "required": ["question_id", "slot_key", "title", "question"],
                 },
             }
         },
@@ -289,6 +406,155 @@ def _fallback_questions_for_slots(slots: list[str]) -> list[dict[str, Any]]:
     return [by_slot[slot] for slot in slots if slot in by_slot][:6] or [dict(item) for item in PRODUCT_PROMOTION_FALLBACK_QUESTIONS[:4]]
 
 
+def _hydrate_question_field_defaults(questions: list[dict[str, Any]], text_classification: dict[str, Any]) -> list[dict[str, Any]]:
+    defaults = _product_field_defaults_from_classification(text_classification)
+    if not defaults:
+        return questions
+    hydrated: list[dict[str, Any]] = []
+    for question in questions:
+        item = dict(question)
+        if item.get("slotKey") != "core_subject" or str(item.get("responseType") or "").lower() != "form":
+            hydrated.append(item)
+            continue
+        fields = []
+        for field in item.get("fields") or []:
+            field_item = dict(field)
+            field_key = str(field_item.get("fieldKey") or field_item.get("field_key") or "").strip()
+            if field_key in defaults and not _first_text(field_item.get("value")):
+                field_item["value"] = defaults[field_key]
+            fields.append(field_item)
+        item["fields"] = fields
+        item["prefilledFields"] = defaults
+        hydrated.append(item)
+    return hydrated
+
+
+def _product_field_defaults_from_classification(text_classification: dict[str, Any]) -> dict[str, str]:
+    defaults: dict[str, str] = {}
+    for item in text_classification.get("fields") or []:
+        if not isinstance(item, dict):
+            continue
+        product = dict(item.get("extractedProduct") or {})
+        mapping = {
+            "product_name": product.get("product_name"),
+            "product_url": product.get("product_url"),
+            "price_point": product.get("price_point"),
+            "key_features": _join_strings(product.get("key_features")),
+            "differentiator": product.get("differentiator"),
+            "proof_material": product.get("proof_material"),
+        }
+        for key, value in mapping.items():
+            text = _first_text(value)
+            if text and key not in defaults:
+                defaults[key] = text
+    return defaults
+
+
+def _collect_direct_text_fields(context: dict[str, Any]) -> list[dict[str, Any]]:
+    fields: list[dict[str, Any]] = []
+    intake_context = dict(context.get("intakeContext") or {})
+    fixed_inputs = dict(intake_context.get("fixed_inputs") or {})
+    product_facts = dict(context.get("productFactSheet") or {})
+    candidates = [
+        ("intake.core_material", "intake", fixed_inputs.get("core_material") or product_facts.get("core_material") or product_facts.get("one_line_intro")),
+        ("intake.shoot_environment", "intake", fixed_inputs.get("shoot_environment") or product_facts.get("shoot_environment")),
+        ("intake.raw_input_summary", "intake", intake_context.get("raw_input_summary")),
+    ]
+    for field_key, source, value in candidates:
+        text = _first_text(value)
+        if text:
+            fields.append({"field_key": field_key, "source": source, "text": text})
+    for index, message in enumerate(context.get("messages") or [], start=1):
+        payload = dict(message.get("payload") or {})
+        if str(message.get("message_type") or message.get("messageType") or "").strip() != "slot_answer":
+            continue
+        if str(payload.get("answer_source") or "").strip() != "planning_pt1":
+            continue
+        slot_key = str(payload.get("slot_key") or payload.get("slotKey") or payload.get("question_id") or "").strip()
+        for key in ("custom_value", "customValue", "selected_option_value", "selectedOptionValue", "selected_option_label", "selectedOptionLabel"):
+            text = _first_text(payload.get(key))
+            if text:
+                fields.append({"field_key": f"slot_answer.{index}.{slot_key}.{key}", "source": "pt1_slot_answer", "slot_key": slot_key, "text": text})
+                break
+        field_values = payload.get("field_values") or payload.get("fieldValues")
+        if isinstance(field_values, dict):
+            for field_key, value in field_values.items():
+                text = _first_text(value)
+                if text:
+                    fields.append({
+                        "field_key": f"slot_answer.{index}.{slot_key}.{field_key}",
+                        "source": "pt1_form_field",
+                        "slot_key": slot_key,
+                        "form_field_key": field_key,
+                        "text": text,
+                    })
+    seen: set[tuple[str, str]] = set()
+    deduped: list[dict[str, Any]] = []
+    for field in fields:
+        key = (str(field.get("field_key")), str(field.get("text")))
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(field)
+    return deduped[:16]
+
+
+def _fallback_direct_text_classification(text_fields: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    classifications = []
+    for field in text_fields:
+        text = str(field.get("text") or "").strip()
+        slot_key = str(field.get("slot_key") or "").strip()
+        text_kind = "generic_product_category" if _looks_like_generic_product_category(text) else "unclassified_text"
+        mapped_slots = {}
+        if slot_key:
+            mapped_slots[slot_key] = text
+        elif field.get("field_key") == "intake.core_material":
+            mapped_slots["core_subject"] = text
+        elif field.get("field_key") == "intake.shoot_environment":
+            mapped_slots["shoot_environment"] = text
+        classifications.append({
+            "fieldKey": field.get("field_key"),
+            "source": field.get("source"),
+            "rawText": text,
+            "textKind": text_kind,
+            "concreteness": "generic" if text_kind == "generic_product_category" else "partial",
+            "confidence": 0.55 if text_kind == "generic_product_category" else 0.35,
+            "mappedSlots": mapped_slots,
+            "extractedProduct": {"product_category": text} if text_kind == "generic_product_category" else {},
+            "needsDetailForm": text_kind == "generic_product_category",
+        })
+    return classifications
+
+
+def _normalize_direct_text_classifications(raw_items: Any, text_fields: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    raw_by_key = {
+        str(item.get("field_key") or item.get("fieldKey") or ""): item
+        for item in raw_items or []
+        if isinstance(item, dict)
+    }
+    normalized = []
+    for field in text_fields:
+        field_key = str(field.get("field_key") or "")
+        raw = dict(raw_by_key.get(field_key) or {})
+        text = str(field.get("text") or "").strip()
+        mapped_slots = raw.get("mapped_slots") or raw.get("mappedSlots") or {}
+        extracted_product = raw.get("extracted_product") or raw.get("extractedProduct") or {}
+        normalized.append({
+            "fieldKey": field_key,
+            "source": str(raw.get("source") or field.get("source") or "").strip(),
+            "slotKey": str(field.get("slot_key") or "").strip(),
+            "formFieldKey": str(field.get("form_field_key") or "").strip(),
+            "rawText": text,
+            "textKind": str(raw.get("text_kind") or raw.get("textKind") or "unclassified_text").strip(),
+            "concreteness": str(raw.get("concreteness") or "partial").strip(),
+            "confidence": _safe_float(raw.get("confidence"), default=0.0),
+            "mappedSlots": _clean_text_map(mapped_slots),
+            "extractedProduct": _clean_product_extraction(extracted_product),
+            "needsDetailForm": raw.get("needs_detail_form", raw.get("needsDetailForm", False)) is True,
+        })
+    return normalized
+
+
 def _normalize_questions(raw_questions: Any, *, allowed_slots: set[str]) -> list[dict[str, Any]]:
     normalized: list[dict[str, Any]] = []
     seen_slots: set[str] = set()
@@ -300,8 +566,18 @@ def _normalize_questions(raw_questions: Any, *, allowed_slots: set[str]) -> list
             continue
         question = str(raw.get("question") or raw.get("title") or "").strip()
         title = str(raw.get("title") or question or PRODUCT_PROMOTION_SLOT_RULES_TITLE(slot)).strip()
+        response_type = str(raw.get("response_type") or raw.get("responseType") or raw.get("question_type") or raw.get("questionType") or "").strip().lower()
+        fields = _normalize_form_fields(raw.get("fields"))
         options = _normalize_options(raw.get("options"))
-        if len(question) < 8 or len(options) < 2:
+        if response_type in {"form", "multi_field_form"} or fields:
+            response_type = "form"
+        else:
+            response_type = "single_select_with_custom"
+        if len(question) < 8:
+            continue
+        if response_type == "form" and not fields:
+            continue
+        if response_type != "form" and len(options) < 2:
             continue
         seen_slots.add(slot)
         normalized.append({
@@ -311,9 +587,12 @@ def _normalize_questions(raw_questions: Any, *, allowed_slots: set[str]) -> list
             "question": question,
             "referenceInsight": str(raw.get("reference_insight") or raw.get("referenceInsight") or "").strip(),
             "reasonWhyAsked": str(raw.get("reason_why_asked") or raw.get("reasonWhyAsked") or "").strip(),
+            "responseType": response_type,
+            "fields": fields,
             "options": options,
-            "allowCustom": raw.get("allow_custom", raw.get("allowCustom", True)) is not False,
+            "allowCustom": False if response_type == "form" else raw.get("allow_custom", raw.get("allowCustom", True)) is not False,
             "customPlaceholder": str(raw.get("custom_placeholder") or raw.get("customPlaceholder") or "직접 답변을 입력해 주세요.").strip(),
+            "submitLabel": str(raw.get("submit_label") or raw.get("submitLabel") or "입력 반영").strip(),
             "required": raw.get("required", True) is not False,
             "priority": index,
             "source": "llm",
@@ -323,6 +602,7 @@ def _normalize_questions(raw_questions: Any, *, allowed_slots: set[str]) -> list
 
 def PRODUCT_PROMOTION_SLOT_RULES_TITLE(slot: str) -> str:
     return {
+        "core_subject": "홍보할 상품 구체화",
         "target_audience": "타겟 시청자",
         "viewer_problem": "시청자 문제",
         "main_benefit": "핵심 장점",
@@ -351,6 +631,31 @@ def _normalize_options(raw_options: Any) -> list[dict[str, str]]:
     return options[:5]
 
 
+def _normalize_form_fields(raw_fields: Any) -> list[dict[str, Any]]:
+    fields: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for raw in raw_fields or []:
+        if not isinstance(raw, dict):
+            continue
+        field_key = str(raw.get("field_key") or raw.get("fieldKey") or raw.get("key") or "").strip()
+        label = str(raw.get("label") or raw.get("title") or field_key).strip()
+        if not field_key or not label or field_key in seen:
+            continue
+        seen.add(field_key)
+        input_type = str(raw.get("input_type") or raw.get("inputType") or "text").strip().lower()
+        if input_type not in {"text", "textarea", "url", "number"}:
+            input_type = "text"
+        fields.append({
+            "fieldKey": field_key,
+            "label": label,
+            "required": raw.get("required", False) is True,
+            "placeholder": str(raw.get("placeholder") or "").strip(),
+            "inputType": input_type,
+            "value": str(raw.get("value") or "").strip(),
+        })
+    return fields[:8]
+
+
 def _build_user_intake(context: dict[str, Any]) -> dict[str, Any]:
     intake_context = dict(context.get("intakeContext") or {})
     product_facts = dict(context.get("productFactSheet") or {})
@@ -374,10 +679,36 @@ def _extract_pt1_slot_answers(messages: list[dict[str, Any]]) -> dict[str, Any]:
         if str(payload.get("answer_source") or "").strip() != "planning_pt1":
             continue
         slot = str(payload.get("slot_key") or payload.get("slotKey") or "").strip()
-        value = _first_text(payload.get("custom_value"), payload.get("selected_option_value"), payload.get("selected_option_label"), message.get("content"))
+        form_summary = _summarize_form_field_values(payload.get("field_values") or payload.get("fieldValues"))
+        value = _first_text(form_summary, payload.get("custom_value"), payload.get("selected_option_value"), payload.get("selected_option_label"), message.get("content"))
         if slot and value:
             answers[slot] = value
     return answers
+
+
+def _summarize_form_field_values(field_values: Any) -> str:
+    if not isinstance(field_values, dict):
+        return ""
+    labels = {
+        "product_name": "상품명",
+        "product_url": "상품 URL",
+        "price_point": "가격대",
+        "key_features": "핵심 기능",
+        "differentiator": "차별점",
+        "proof_material": "근거/장면",
+    }
+    parts = []
+    for key, label in labels.items():
+        value = _first_text(field_values.get(key))
+        if value:
+            parts.append(f"{label}: {value}")
+    for key, value in field_values.items():
+        if key in labels:
+            continue
+        text = _first_text(value)
+        if text:
+            parts.append(f"{key}: {text}")
+    return " / ".join(parts)
 
 
 def _production_constraints_value(intake: dict[str, Any], product_facts: dict[str, Any], slot_answers: dict[str, Any]) -> str:
@@ -404,13 +735,116 @@ def _readiness_level(filled_slots: dict[str, Any], blocking_slots: list[str]) ->
     return "INSUFFICIENT"
 
 
-def _slot_quality(value: Any) -> str:
+def _slot_quality(value: Any, *, text_classification: dict[str, Any] | None = None) -> str:
     if not _is_usable(value):
         return "missing"
+    if text_classification:
+        concreteness = str(text_classification.get("concreteness") or "").strip().lower()
+        text_kind = str(text_classification.get("textKind") or text_classification.get("text_kind") or "").strip().lower()
+        needs_detail = text_classification.get("needsDetailForm") is True or text_classification.get("needs_detail_form") is True
+        if needs_detail or concreteness == "generic" or text_kind == "generic_product_category":
+            return "vague"
+        if concreteness in {"concrete", "specific"}:
+            return "usable"
     text = str(value).strip()
     if len(text) < 8 or text in {"상품", "제품", "홍보", "모든 사람", "일반 고객"}:
         return "vague"
+    if _looks_like_generic_product_category(text):
+        return "vague"
     return "usable"
+
+
+def _looks_like_generic_product_category(text: str) -> bool:
+    normalized = "".join(ch for ch in text.strip().lower() if not ch.isspace())
+    generic_product_terms = {
+        "로봇청소기",
+        "청소기",
+        "공기청정기",
+        "가습기",
+        "제습기",
+        "선풍기",
+        "노트북",
+        "마우스",
+        "키보드",
+        "의자",
+        "책상",
+        "가방",
+        "신발",
+        "화장품",
+        "영양제",
+        "보조배터리",
+    }
+    return normalized in generic_product_terms
+
+
+def _extract_slots_from_text_classification(text_classification: dict[str, Any]) -> dict[str, Any]:
+    slots: dict[str, Any] = {}
+    for item in text_classification.get("fields") or []:
+        if not isinstance(item, dict):
+            continue
+        for slot, value in dict(item.get("mappedSlots") or {}).items():
+            text = _first_text(value)
+            if slot and text and slot not in slots:
+                slots[slot] = text
+        product = dict(item.get("extractedProduct") or {})
+        core_subject = _first_text(
+            product.get("product_name"),
+            _join_strings(product.get("key_features")),
+            product.get("product_category"),
+        )
+        if core_subject and "core_subject" not in slots:
+            slots["core_subject"] = core_subject
+        if product.get("proof_material") and "proof_source" not in slots:
+            slots["proof_source"] = _first_text(product.get("proof_material"))
+        if product.get("differentiator") and "main_benefit" not in slots:
+            slots["main_benefit"] = _first_text(product.get("differentiator"))
+    return slots
+
+
+def _classification_for_slot(text_classification: dict[str, Any], slot: str) -> dict[str, Any]:
+    for item in text_classification.get("fields") or []:
+        if not isinstance(item, dict):
+            continue
+        mapped_slots = dict(item.get("mappedSlots") or {})
+        if slot in mapped_slots:
+            return item
+        if slot == "core_subject" and (
+            str(item.get("fieldKey") or "") == "intake.core_material"
+            or str(item.get("slotKey") or "") == "core_subject"
+        ):
+            return item
+    return {}
+
+
+def _clean_text_map(value: Any) -> dict[str, str]:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): str(raw or "").strip() for key, raw in value.items() if str(raw or "").strip()}
+
+
+def _clean_product_extraction(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        return {}
+    cleaned: dict[str, Any] = {}
+    for key in ("product_category", "product_name", "product_url", "price_point", "differentiator", "proof_material"):
+        text = _first_text(value.get(key))
+        if text:
+            cleaned[key] = text
+    features = _normalize_string_list(value.get("key_features") or [])
+    if features:
+        cleaned["key_features"] = features[:6]
+    return cleaned
+
+
+def _join_strings(value: Any) -> str:
+    return " / ".join(_normalize_string_list(value if isinstance(value, list) else [value]))
+
+
+def _safe_float(value: Any, *, default: float = 0.0) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
 
 
 def _first_list_item(value: Any) -> str:

@@ -6,6 +6,7 @@ from src.platform.pt1_question_engine import (
     build_benchmark_compact_context,
     build_fast_pt1_question_result,
     build_product_promotion_slot_state,
+    classify_direct_text_fields_once,
     generate_pt1_questions_once,
 )
 
@@ -69,10 +70,10 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
             generate_pt1_questions_once(
                 user_intake={"core_material": "로봇청소기"},
                 slot_state={
-                    "filled_slots": {"core_subject": "로봇청소기"},
-                    "missing_slots": ["target_audience", "viewer_problem"],
-                    "priority_slots": ["target_audience", "viewer_problem"],
-                    "blocking_slots": ["target_audience", "viewer_problem"],
+                    "filled_slots": {},
+                    "missing_slots": ["core_subject", "target_audience", "viewer_problem"],
+                    "priority_slots": ["core_subject", "target_audience", "viewer_problem"],
+                    "blocking_slots": ["core_subject", "target_audience", "viewer_problem"],
                     "slot_status": {},
                     "readiness_level": "INSUFFICIENT",
                 },
@@ -81,8 +82,35 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
             )
         )
 
-        self.assertEqual([item["slotKey"] for item in questions], ["target_audience", "viewer_problem"])
-        self.assertTrue(questions[0]["options"])
+        self.assertEqual([item["slotKey"] for item in questions], ["core_subject", "target_audience", "viewer_problem"])
+        self.assertEqual(questions[0]["responseType"], "form")
+        self.assertTrue(questions[0]["fields"])
+
+    def test_generic_product_category_requires_core_subject_detail_question(self):
+        result = asyncio.run(
+            build_fast_pt1_question_result(
+                {
+                    "projectId": "project-generic-product",
+                    "planningSessionId": "planning-generic-product",
+                    "category": "PRODUCT_PROMOTION",
+                    "productFactSheet": {
+                        "one_line_intro": "로봇청소기",
+                        "target_duration_sec": 30,
+                    },
+                    "messages": [],
+                },
+                allow_llm=False,
+            )
+        )
+
+        self.assertEqual(result["canonicalSlotState"]["slot_status"]["core_subject"], "vague")
+        self.assertIn("core_subject", result["canonicalSlotState"]["blocking_slots"])
+        self.assertEqual(result["clarifyingQuestions"][0]["slotKey"], "core_subject")
+        self.assertEqual(result["clarifyingQuestions"][0]["responseType"], "form")
+        self.assertIn("product_name", [field["fieldKey"] for field in result["clarifyingQuestions"][0]["fields"]])
+        self.assertIn("product_url", [field["fieldKey"] for field in result["clarifyingQuestions"][0]["fields"]])
+        self.assertIn("price_point", [field["fieldKey"] for field in result["clarifyingQuestions"][0]["fields"]])
+        self.assertIn("로봇청소기", result["clarifyingQuestions"][0]["question"])
 
     def test_generate_pt1_questions_normalizes_single_llm_call(self):
         async_mock = AsyncMock(
@@ -126,6 +154,215 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         self.assertEqual(questions[0]["slotKey"], "target_audience")
         self.assertEqual(questions[0]["source"], "llm")
         self.assertEqual(async_mock.await_count, 1)
+
+    def test_generate_pt1_questions_normalizes_llm_form_question(self):
+        async_mock = AsyncMock(
+            return_value={
+                "questions": [
+                    {
+                        "question_id": "q_core_subject",
+                        "slot_key": "core_subject",
+                        "title": "홍보할 상품 정보",
+                        "question": "어떤 상품인지 기획에 바로 쓸 수 있게 구체 정보를 적어 주세요.",
+                        "reference_insight": "레퍼런스는 판단 기준을 초반에 고정합니다.",
+                        "reason_why_asked": "상품 정보가 있어야 훅과 데모 장면을 구체화할 수 있습니다.",
+                        "response_type": "form",
+                        "fields": [
+                            {"field_key": "product_name", "label": "상품명 / 모델명", "required": True},
+                            {"field_key": "product_url", "label": "상품 URL", "required": False, "input_type": "url"},
+                            {"field_key": "key_features", "label": "핵심 기능", "required": True, "input_type": "textarea"},
+                        ],
+                    }
+                ]
+            }
+        )
+        with patch("src.platform.pt1_question_engine.is_planning_llm_available", return_value=True), patch(
+            "src.platform.pt1_question_engine.llm_client.generate_json_structured_async",
+            async_mock,
+        ):
+            questions = asyncio.run(
+                generate_pt1_questions_once(
+                    user_intake={"core_material": "로봇청소기"},
+                    slot_state={
+                        "filled_slots": {},
+                        "missing_slots": ["core_subject"],
+                        "priority_slots": ["core_subject"],
+                        "blocking_slots": ["core_subject"],
+                        "slot_status": {},
+                        "readiness_level": "BLOCKED",
+                    },
+                    benchmark_compact={"hook_pattern": "문제 지적형"},
+                    allow_llm=True,
+                )
+            )
+
+        self.assertEqual(questions[0]["slotKey"], "core_subject")
+        self.assertEqual(questions[0]["responseType"], "form")
+        self.assertEqual([field["fieldKey"] for field in questions[0]["fields"]], ["product_name", "product_url", "key_features"])
+
+    def test_slot_state_summarizes_pt1_form_answers(self):
+        state = build_product_promotion_slot_state(
+            {
+                "category": "PRODUCT_PROMOTION",
+                "productFactSheet": {},
+                "messages": [
+                    {
+                        "message_type": "slot_answer",
+                        "payload": {
+                            "answer_source": "planning_pt1",
+                            "slot_key": "core_subject",
+                            "answer_type": "form",
+                            "field_values": {
+                                "product_name": "로보락 Q Revo S",
+                                "price_point": "30만원대",
+                                "key_features": "물걸레 자동세척, 자동 먼지비움",
+                            },
+                        },
+                    }
+                ],
+            }
+        )
+
+        self.assertEqual(state["slot_status"]["core_subject"], "usable")
+        self.assertIn("로보락 Q Revo S", state["filled_slots"]["core_subject"])
+        self.assertIn("30만원대", state["filled_slots"]["core_subject"])
+
+    def test_direct_text_classifier_marks_generic_product_as_vague(self):
+        async_mock = AsyncMock(
+            return_value={
+                "fields": [
+                    {
+                        "field_key": "intake.core_material",
+                        "text_kind": "generic_product_category",
+                        "concreteness": "generic",
+                        "confidence": 0.92,
+                        "mapped_slots": {"core_subject": "로봇청소기"},
+                        "extracted_product": {"product_category": "로봇청소기"},
+                        "needs_detail_form": True,
+                    }
+                ]
+            }
+        )
+        with patch("src.platform.pt1_question_engine.is_planning_llm_available", return_value=True), patch(
+            "src.platform.pt1_question_engine.llm_client.generate_json_structured_async",
+            async_mock,
+        ):
+            classification = asyncio.run(
+                classify_direct_text_fields_once(
+                    {
+                        "productFactSheet": {"one_line_intro": "로봇청소기"},
+                        "intakeContext": {"fixed_inputs": {"core_material": "로봇청소기"}},
+                    },
+                    allow_llm=True,
+                )
+            )
+
+        state = build_product_promotion_slot_state(
+            {
+                "productFactSheet": {"one_line_intro": "로봇청소기"},
+                "intakeContext": {"fixed_inputs": {"core_material": "로봇청소기"}},
+                "messages": [],
+            },
+            text_classification=classification,
+        )
+
+        self.assertEqual(classification["source"], "llm")
+        self.assertEqual(state["slot_status"]["core_subject"], "vague")
+        self.assertIn("core_subject", state["blocking_slots"])
+
+    def test_direct_text_classifier_allows_concrete_product_info(self):
+        async_mock = AsyncMock(
+            return_value={
+                "fields": [
+                    {
+                        "field_key": "intake.core_material",
+                        "text_kind": "concrete_product_info",
+                        "concreteness": "concrete",
+                        "confidence": 0.91,
+                        "mapped_slots": {"core_subject": "로보락 Q Revo S 30만원대 물걸레 자동세척 로봇청소기"},
+                        "extracted_product": {
+                            "product_category": "로봇청소기",
+                            "product_name": "로보락 Q Revo S",
+                            "price_point": "30만원대",
+                            "key_features": ["물걸레 자동세척"],
+                        },
+                        "needs_detail_form": False,
+                    }
+                ]
+            }
+        )
+        with patch("src.platform.pt1_question_engine.is_planning_llm_available", return_value=True), patch(
+            "src.platform.pt1_question_engine.llm_client.generate_json_structured_async",
+            async_mock,
+        ):
+            result = asyncio.run(
+                build_fast_pt1_question_result(
+                    {
+                        "projectId": "project-concrete-product",
+                        "planningSessionId": "planning-concrete-product",
+                        "category": "PRODUCT_PROMOTION",
+                        "productFactSheet": {"one_line_intro": "로보락 Q Revo S 30만원대 물걸레 자동세척 로봇청소기"},
+                        "intakeContext": {"fixed_inputs": {"core_material": "로보락 Q Revo S 30만원대 물걸레 자동세척 로봇청소기"}},
+                        "messages": [],
+                    },
+                    allow_llm=False,
+                    allow_text_classification=True,
+                )
+            )
+
+        self.assertEqual(result["canonicalSlotState"]["slot_status"]["core_subject"], "usable")
+        self.assertNotEqual(result["clarifyingQuestions"][0]["slotKey"], "core_subject")
+
+    def test_core_subject_form_prefills_extracted_product_fields(self):
+        async_mock = AsyncMock(
+            return_value={
+                "fields": [
+                    {
+                        "field_key": "intake.core_material",
+                        "text_kind": "generic_product_category",
+                        "concreteness": "generic",
+                        "confidence": 0.9,
+                        "mapped_slots": {"core_subject": "로봇청소기"},
+                        "extracted_product": {
+                            "product_category": "로봇청소기",
+                            "product_name": "로보락 Q Revo S",
+                            "product_url": "https://example.com/roborock",
+                            "price_point": "30만원대",
+                            "key_features": ["물걸레 자동세척", "자동 먼지비움"],
+                            "differentiator": "좁은 집에서 걸림이 적음",
+                            "proof_material": "머리카락 청소 전후 장면",
+                        },
+                        "needs_detail_form": True,
+                    }
+                ]
+            }
+        )
+        with patch("src.platform.pt1_question_engine.is_planning_llm_available", return_value=True), patch(
+            "src.platform.pt1_question_engine.llm_client.generate_json_structured_async",
+            async_mock,
+        ):
+            result = asyncio.run(
+                build_fast_pt1_question_result(
+                    {
+                        "projectId": "project-prefill-product",
+                        "planningSessionId": "planning-prefill-product",
+                        "category": "PRODUCT_PROMOTION",
+                        "productFactSheet": {"one_line_intro": "로봇청소기"},
+                        "intakeContext": {"fixed_inputs": {"core_material": "로봇청소기"}},
+                        "messages": [],
+                    },
+                    allow_llm=False,
+                    allow_text_classification=True,
+                )
+            )
+
+        question = result["clarifyingQuestions"][0]
+        fields = {field["fieldKey"]: field for field in question["fields"]}
+        self.assertEqual(question["slotKey"], "core_subject")
+        self.assertEqual(fields["product_name"]["value"], "로보락 Q Revo S")
+        self.assertEqual(fields["product_url"]["value"], "https://example.com/roborock")
+        self.assertIn("물걸레 자동세척", fields["key_features"]["value"])
+        self.assertEqual(question["prefilledFields"]["price_point"], "30만원대")
 
     def test_build_fast_pt1_question_result_returns_planning_contract(self):
         result = asyncio.run(
