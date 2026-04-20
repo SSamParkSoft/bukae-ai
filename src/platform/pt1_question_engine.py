@@ -13,6 +13,7 @@ from src.platform.pt1_question_profiles import (
     product_promotion_profile,
 )
 from src.platform.planning_llm_engine import is_planning_llm_available
+from src.platform.slot_readiness import evaluate_product_promotion_readiness
 from src.utils.settings import settings
 from src.utils.status_logger import logger
 
@@ -37,6 +38,16 @@ async def build_fast_pt1_question_result(
         user_intake=user_intake,
         text_classification=text_classification,
     )
+    readiness_report = await evaluate_product_promotion_readiness(
+        slot_state["filled_slots"],
+        slot_status=slot_state["slot_status"],
+        context_summary={
+            "category": "PRODUCT_PROMOTION",
+            "user_intake": user_intake,
+            "benchmark_compact": benchmark_compact,
+            "text_field_classification": text_classification,
+        },
+    )
     questions = await generate_pt1_questions_once(
         user_intake=user_intake,
         slot_state=slot_state,
@@ -52,6 +63,8 @@ async def build_fast_pt1_question_result(
         "missing_slots": list(slot_state["missing_slots"]),
         "blocking_slots": list(slot_state["blocking_slots"]),
         "slot_status": dict(slot_state["slot_status"]),
+        "slot_readiness": dict(readiness_report["slot_readiness"]),
+        "planning_readiness": dict(readiness_report["planning_readiness"]),
     }
     return {
         "planningSessionId": context.get("planningSessionId"),
@@ -67,6 +80,8 @@ async def build_fast_pt1_question_result(
                 "category": "PRODUCT_PROMOTION",
                 "user_intake": user_intake,
                 "slot_state": slot_state,
+                "slot_readiness": readiness_report["slot_readiness"],
+                "planning_readiness": readiness_report["planning_readiness"],
                 "benchmark_compact": benchmark_compact,
                 "text_field_classification": text_classification,
                 "question_source": "llm" if any(q.get("source") == "llm" for q in questions) else "fallback",
@@ -85,6 +100,8 @@ async def build_fast_pt1_question_result(
             "mode": FAST_PT1_PLANNING_MODE,
             "summary": "pt.1 질문 수집 단계입니다.",
             "canonical_slot_state": canonical_slot_state,
+            "slot_readiness": readiness_report["slot_readiness"],
+            "planning_readiness": readiness_report["planning_readiness"],
             "benchmark_compact": benchmark_compact,
         },
         "evaluationTrace": {

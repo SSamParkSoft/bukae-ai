@@ -62,7 +62,6 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
         return make_json_safe(result)
 
     platform_type = _string_value(context.get("platformType"), "")
-    requested_points = list(context.get("requestedReferencePoints") or [])
     local_video_path = build_local_source_video_path(benchmark_submission_id)
     thumbnail_asset: dict[str, Any] = {}
     local_thumbnail_path = ""
@@ -238,7 +237,6 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
         gemini_vision_analysis = _build_gemini_fallback(
             content_classification=content_classification,
             platform_type=platform_type,
-            requested_points=requested_points,
         )
         frame_bank_summary = summarize_frame_bank_for_payload(frame_bank)
         scene_keyframe_packs = build_scene_keyframe_packs(
@@ -426,7 +424,6 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             "scene_keyframe_packs": scene_keyframe_packs,
             "benchmark_stage_timings": benchmark_stage_timings,
             "normalized_analysis_tabs": normalized_analysis_tabs,
-            "requested_reference_points": requested_points,
             "content_classification": content_classification,
             "analysis_evidence_summary": analysis_evidence_summary,
             "benchmark_breakdown": benchmark_breakdown,
@@ -743,7 +740,6 @@ def _build_gemini_fallback(
     *,
     content_classification: dict[str, Any],
     platform_type: str,
-    requested_points: list[str],
 ) -> dict[str, Any]:
     content_category = _string_value(content_classification.get("content_category"), "미분류")
     estimated_audience = _string_value(content_classification.get("estimated_audience"), "")
@@ -753,8 +749,6 @@ def _build_gemini_fallback(
         "TIKTOK": "사용 맥락을 먼저 보여주고 자막으로 문제를 보강",
     }.get(platform_type, "문제 제기 후 해결 장면으로 빠르게 이동")
     story_structure = "hook > problem > demo > proof > cta"
-    if requested_points:
-        story_structure = "hook > demo > proof > cta"
 
     return {
         "detected_content_type": content_category,
@@ -762,7 +756,7 @@ def _build_gemini_fallback(
         "hook_strategy": hook_strategy,
         "story_structure": story_structure,
         "visual_style": f"{platform_type.lower()} 기반 숏폼 편집 리듬",
-        "editing_points": requested_points,
+        "editing_points": [],
         "viral_elements": ["빠른 컷 전환", "짧은 자막 강조"],
     }
 

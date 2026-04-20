@@ -20,7 +20,6 @@ class ProjectRuntimeLogicTest(unittest.TestCase):
                 "sourceUrl": "fixture://product-hook-proof-fastcut",
                 "normalizedSourceUrl": "fixture://product-hook-proof-fastcut",
                 "platformType": "FIXTURE",
-                "requestedReferencePoints": ["hook_idea", "proof", "cta"],
             }
         )
 
@@ -31,7 +30,6 @@ class ProjectRuntimeLogicTest(unittest.TestCase):
         self.assertEqual(result["analysisRawPayload"]["benchmark_breakdown"]["scenes"][0]["scene_role"], "hook")
         self.assertEqual(result["evaluationTrace"]["stage"], "benchmark")
         self.assertEqual(result["evaluationTrace"]["benchmarkSourceKind"], "fixture")
-        self.assertEqual(result["evaluationTrace"]["requestedReferencePointCount"], 3)
         self.assertEqual(result["evaluationTrace"]["evaluationPolicyVersion"], "2026.04.eval-policy.v1")
         self.assertIn("evaluationSummary", result["evaluationTrace"])
 
@@ -290,6 +288,21 @@ class ProjectRuntimeLogicTest(unittest.TestCase):
         with patch(
             "src.platform.runtime_logic.maybe_run_llm_planning_pipeline",
             new=AsyncMock(return_value=llm_updates),
+        ), patch(
+            "src.platform.runtime_logic.evaluate_product_promotion_readiness",
+            new=AsyncMock(return_value={
+                "slot_readiness": {},
+                "planning_readiness": {
+                    "level": "concept_ready",
+                    "overall_score": 80,
+                    "can_generate_concept": True,
+                    "can_generate_filming_guide": False,
+                    "blocking_slots": [],
+                    "weak_slots": [],
+                    "strong_slots": [],
+                    "reason": "test readiness",
+                },
+            }),
         ):
             result = asyncio.run(
                 build_planning_result_async(
@@ -438,6 +451,21 @@ class ProjectRuntimeLogicTest(unittest.TestCase):
         with patch(
             "src.platform.runtime_logic.maybe_run_llm_planning_pipeline",
             new=AsyncMock(side_effect=_capture),
+        ), patch(
+            "src.platform.runtime_logic.evaluate_product_promotion_readiness",
+            new=AsyncMock(return_value={
+                "slot_readiness": {},
+                "planning_readiness": {
+                    "level": "concept_ready",
+                    "overall_score": 80,
+                    "can_generate_concept": True,
+                    "can_generate_filming_guide": False,
+                    "blocking_slots": [],
+                    "weak_slots": [],
+                    "strong_slots": [],
+                    "reason": "test readiness",
+                },
+            }),
         ):
             asyncio.run(
                 build_planning_result_async(

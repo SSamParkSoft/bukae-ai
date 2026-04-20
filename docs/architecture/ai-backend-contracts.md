@@ -65,6 +65,9 @@
   - MVP 상품홍보 필수 슬롯: `core_subject`, `target_audience`, `viewer_problem`, `main_benefit`, `proof_source`, `cta_goal`, `benchmark_transfer_intent`, `production_constraints`
   - supporting slot: `target_duration_sec`, `face_plan`, `shoot_environment`, `core_material`
   - `readiness_level`: `BLOCKED | INSUFFICIENT | DRAFTABLE | ACTIONABLE | HIGH_CONFIDENCE`
+  - `slot_readiness`: LLM-only field-level readiness score. 각 필드는 `score(0~3)`, `level`, `reason`, `needs_follow_up`, `follow_up_goal`을 포함한다.
+  - `planning_readiness`: LLM-only aggregate readiness. `can_generate_concept`, `can_generate_filming_guide`, `blocking_slots`, `weak_slots`, `strong_slots`, `overall_score`를 포함한다.
+  - readiness 평가는 규칙 fallback을 사용하지 않는다. LLM 평가 실패 시 재시도하고, 끝까지 실패하면 해당 planning activity를 실패시킨다.
   - 수정 요청이 들어오면 `reopened_slots`, `priority_slots`, `revision_target_slots`, `requested_values`를 함께 노출해 어떤 슬롯을 다시 확인 중인지 드러낸다.
   - pt.1 질문 카드 surface는 `clarifyingQuestions` 또는 동등한 typed question list로 제공하며, 우선순위가 높은 최대 6개 질문을 동시에 노출할 수 있어야 한다.
   - pt.1 질문 prompt는 전체 benchmark raw payload가 아니라 benchmark compact context만 사용한다.

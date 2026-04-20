@@ -5,6 +5,7 @@
 - `architecture/system-overview.md`
 - `architecture/ai-backend-contracts.md`
 - `architecture/workflow-lifecycle.md`
+- `architecture/platform-structure.md`
 - `architecture/agent-test-runtime.md`
 - `architecture/benchmark-analysis-runtime.md`
 - `architecture/gpu-video-analysis-advancement-plan.md`

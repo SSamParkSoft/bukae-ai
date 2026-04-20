@@ -25,6 +25,7 @@ from src.platform.planning_runtime_bridge import (
 from src.platform.runtime_surfaces import (
     build_planning_surface,
 )
+from src.platform.slot_readiness import evaluate_product_promotion_readiness
 
 
 def build_planning_result(context: dict[str, Any], planning_mode: str, force_ready: bool = False) -> dict[str, Any]:
@@ -41,7 +42,30 @@ async def build_planning_result_async(
     llm_updates = await maybe_run_llm_planning_pipeline(state)
     if llm_updates:
         state = merge_planning_state(state, llm_updates)
+    state = await _attach_llm_slot_readiness(state, context=context)
     return _render_planning_result(context, planning_mode=planning_mode, state=state)
+
+
+async def _attach_llm_slot_readiness(state: dict[str, Any], *, context: dict[str, Any]) -> dict[str, Any]:
+    readiness_report = await evaluate_product_promotion_readiness(
+        dict(state.get("filled_slots") or {}),
+        context_summary={
+            "category": context.get("category"),
+            "planning_mode": state.get("planning_mode"),
+            "product_info": state.get("product_info"),
+            "creative_brief": state.get("creative_brief"),
+            "benchmark_dna": state.get("benchmark_dna"),
+        },
+    )
+    canonical_slot_state = dict(state.get("canonical_slot_state") or {})
+    canonical_slot_state["slot_readiness"] = dict(readiness_report["slot_readiness"])
+    canonical_slot_state["planning_readiness"] = dict(readiness_report["planning_readiness"])
+    return {
+        **state,
+        "slot_readiness": readiness_report["slot_readiness"],
+        "planning_readiness": readiness_report["planning_readiness"],
+        "canonical_slot_state": canonical_slot_state,
+    }
 
 
 def _render_planning_result(
@@ -93,6 +117,12 @@ def _render_planning_result(
         ready_for_approval=ready_for_approval,
         canonical_slot_state=dict(output.get("canonical_slot_state") or {}),
     )
+    if state.get("slot_readiness"):
+        planning_artifacts["slot_readiness"] = dict(state.get("slot_readiness") or {})
+        planning_surface["slot_readiness"] = dict(state.get("slot_readiness") or {})
+    if state.get("planning_readiness"):
+        planning_artifacts["planning_readiness"] = dict(state.get("planning_readiness") or {})
+        planning_surface["planning_readiness"] = dict(state.get("planning_readiness") or {})
     planning_artifacts["planning_surface"] = planning_surface
     planning_artifacts["evaluation_trace"] = evaluation_trace
 

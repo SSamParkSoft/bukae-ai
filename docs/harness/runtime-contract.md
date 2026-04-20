@@ -35,7 +35,6 @@
 
 - 입력
   - `sourceUrl`
-  - `requestedReferencePoints`
 - observable
   - `hookSummary`
   - `editPace`

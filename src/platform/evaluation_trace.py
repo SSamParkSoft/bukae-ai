@@ -23,7 +23,6 @@ def build_benchmark_evaluation_trace(
     evaluation_summary = build_benchmark_evaluation_summary(
         total_cuts=int(validation_context.get("total_cuts", 0) or 0),
         adaptable_element_count=len(list(result.get("adaptableElements") or [])),
-        requested_reference_point_count=len(list(context.get("requestedReferencePoints") or [])),
         claim_risk_level=_string_value((result.get("riskReport") or {}).get("claim_risk_level"), ""),
     )
     return {
@@ -38,8 +37,6 @@ def build_benchmark_evaluation_trace(
         ),
         "benchmarkSourceKind": _benchmark_source_kind(context),
         "platformType": _string_value(context.get("platformType"), "OTHER"),
-        "requestedReferencePoints": [str(item).strip() for item in list(context.get("requestedReferencePoints") or []) if str(item).strip()],
-        "requestedReferencePointCount": len(list(context.get("requestedReferencePoints") or [])),
         "videoTypeGuess": _string_value(result.get("videoTypeGuess"), ""),
         "totalCuts": int(validation_context.get("total_cuts", 0) or 0),
         "claimRiskLevel": _string_value((result.get("riskReport") or {}).get("claim_risk_level"), ""),

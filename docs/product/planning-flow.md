@@ -140,6 +140,10 @@ readiness level:
 - `ACTIONABLE`
 - `HIGH_CONFIDENCE`
 
+필드 충분성 평가는 규칙 기반 점수로 만들지 않는다. `slot_readiness_evaluator_prompt`를 통해 `gemini-3.1-flash-lite-preview`가 각 필드를 0~3점으로 평가하고, 실패하면 재시도한다. 재시도 후에도 유효한 JSON/score가 나오지 않으면 낮은 품질의 기본값으로 대체하지 않고 planning activity 실패로 남긴다.
+
+LLM 평가 결과는 `canonicalSlotState.slot_readiness`, `canonicalSlotState.planning_readiness`, `planningArtifacts.slot_readiness`, `planningArtifacts.planning_readiness`에 노출한다.
+
 pt.2 진입 기준은 MVP에서 `DRAFTABLE` 이상이다.
 
 ## pt.1 -> pt.2 전환 계약

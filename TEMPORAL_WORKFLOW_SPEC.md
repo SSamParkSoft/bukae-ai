@@ -41,8 +41,7 @@
   "projectId": "uuid",
   "userId": "uuid",
   "title": "string",
-  "memo": "string | null",
-  "testLabel": "string | null"
+  "memo": "string | null"
 }
 ```
 
@@ -69,8 +68,7 @@
   "benchmarkSubmissionId": "uuid",
   "sourceUrl": "https://... | fixture://...",
   "normalizedSourceUrl": "https://... | fixture://...",
-  "platformType": "YOUTUBE | INSTAGRAM | TIKTOK | FIXTURE",
-  "requestedReferencePoints": ["hook_idea", "proof"]
+  "platformType": "YOUTUBE | INSTAGRAM | TIKTOK | FIXTURE"
 }
 ```
 

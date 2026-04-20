@@ -309,7 +309,6 @@ def build_fixture_benchmark_analysis(context: dict[str, Any]) -> dict[str, Any]:
     fixture = deepcopy(_FIXTURE_LIBRARY[fixture_id])
     project_id = str(context.get("projectId") or "project")
     benchmark_submission_id = str(context.get("benchmarkSubmissionId") or project_id)
-    requested_points = list(context.get("requestedReferencePoints") or [])
     normalized_source_url = str(context.get("normalizedSourceUrl") or context.get("sourceUrl") or "").strip()
 
     skeleton_data = dict(fixture.get("skeleton_data") or {})
@@ -335,7 +334,6 @@ def build_fixture_benchmark_analysis(context: dict[str, Any]) -> dict[str, Any]:
         "source_url": normalized_source_url,
         "normalized_source_url": normalized_source_url,
         "platform_type": fixture.get("platform_type", "FIXTURE"),
-        "requested_reference_points": requested_points,
         "content_classification": dict(fixture.get("content_classification") or {}),
         "analysis_evidence_summary": analysis_evidence_summary,
         "benchmark_breakdown": dict((skeleton_data.get("benchmark_breakdown") or {})),

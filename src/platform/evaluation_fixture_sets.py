@@ -14,19 +14,16 @@ _EVALUATION_FIXTURE_SETS: dict[str, dict[str, Any]] = {
         "fixtures": [
             {
                 "fixture_id": "product-hook-proof-fastcut",
-                "requested_reference_points": ["hook_idea", "proof", "cta"],
                 "expected_video_type": "PRODUCT_PROMOTION",
                 "focus": ["selection_fidelity", "proof_coverage", "cta_clarity"],
             },
             {
                 "fixture_id": "testimonial-demo-cta",
-                "requested_reference_points": ["tone", "proof", "cta"],
                 "expected_video_type": "PRODUCT_PROMOTION",
                 "focus": ["persuasion", "proof_coverage", "brand_voice_fit"],
             },
             {
                 "fixture_id": "talking-head-problem-solution",
-                "requested_reference_points": ["hook_idea", "tone", "structure"],
                 "expected_video_type": "PERSONAL_BRANDING",
                 "focus": ["originality", "guide_script_consistency", "shootability"],
             },
@@ -38,13 +35,11 @@ _EVALUATION_FIXTURE_SETS: dict[str, dict[str, Any]] = {
         "fixtures": [
             {
                 "fixture_id": "product-hook-proof-fastcut",
-                "requested_reference_points": ["hook_idea", "proof"],
                 "expected_video_type": "PRODUCT_PROMOTION",
                 "focus": ["selection_fidelity", "hook_strength"],
             },
             {
                 "fixture_id": "talking-head-problem-solution",
-                "requested_reference_points": ["tone", "structure"],
                 "expected_video_type": "PERSONAL_BRANDING",
                 "focus": ["structure", "brand_voice_fit"],
             },
@@ -81,7 +76,6 @@ def build_evaluation_fixture_contexts(
                 "sourceUrl": f"fixture://{fixture_id}",
                 "normalizedSourceUrl": f"fixture://{fixture_id}",
                 "platformType": "FIXTURE",
-                "requestedReferencePoints": list(fixture.get("requested_reference_points") or []),
                 "expectedVideoType": str(fixture.get("expected_video_type") or "").strip(),
                 "evaluationFocus": list(fixture.get("focus") or []),
                 "evaluationSetId": fixture_set["set_id"],

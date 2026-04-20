@@ -33,7 +33,6 @@ class ProjectWorkflowStartInput(WorkflowPayloadModel):
     user_id: str = Field(alias="userId")
     title: str = ""
     memo: str | None = None
-    test_label: str | None = Field(default=None, alias="testLabel")
 
 
 class SubmitBenchmarkSignalInput(WorkflowPayloadModel):
@@ -42,7 +41,6 @@ class SubmitBenchmarkSignalInput(WorkflowPayloadModel):
     source_url: str = Field(alias="sourceUrl")
     normalized_source_url: str = Field(alias="normalizedSourceUrl")
     platform_type: str = Field(alias="platformType")
-    requested_reference_points: list[str] = Field(default_factory=list, alias="requestedReferencePoints")
 
 
 class SubmitReferenceSelectionSignalInput(WorkflowPayloadModel):

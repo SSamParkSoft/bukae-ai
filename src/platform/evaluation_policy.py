@@ -51,7 +51,6 @@ def build_benchmark_evaluation_summary(
     *,
     total_cuts: int,
     adaptable_element_count: int,
-    requested_reference_point_count: int,
     claim_risk_level: str,
 ) -> dict[str, Any]:
     return {
@@ -59,7 +58,6 @@ def build_benchmark_evaluation_summary(
         "focus": list(BENCHMARK_EVALUATION_FOCUS),
         "analysis_depth": {
             "total_cuts": int(total_cuts or 0),
-            "requested_reference_point_count": int(requested_reference_point_count or 0),
             "adaptable_element_count": int(adaptable_element_count or 0),
         },
         "risk_gate": {

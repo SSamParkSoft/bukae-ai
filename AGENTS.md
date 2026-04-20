@@ -7,7 +7,7 @@
 - `src/platform/temporal_worker.py`: Temporal worker 진입점
 - `src/platform/workflows/project_workflow.py`: `ProjectWorkflow` 상태 전이와 signal 처리
 - `src/platform/benchmark_runtime.py`: benchmark 다운로드/분석 runtime
-- `src/platform/runtime_logic.py`: planning bridge 조립
+- `src/platform/runtime_logic.py`: Temporal activity용 planning/generation orchestration entrypoint
 - `src/platform/generation_runtime.py`: generation runtime
 
 ## 먼저 읽을 문서
@@ -22,6 +22,7 @@
 ## 작업 기본 규칙
 
 - workflow 의미를 바꾸는 작업은 `docs/architecture/workflow-lifecycle.md`를 함께 갱신한다.
+- `src/platform` 구조 기준을 바꾸면 `docs/architecture/platform-structure.md`를 함께 갱신한다.
 - backend contract가 바뀌면 `docs/architecture/ai-backend-contracts.md`와 `docs/generated/workflow-signals.md`를 함께 갱신한다.
 - planning / generation 품질 기준 변경은 `docs/quality/*.md`와 테스트를 같이 수정한다.
 - failure source / category 변경은 `docs/product/failure-surfaces.md`와 테스트를 같이 수정한다.
