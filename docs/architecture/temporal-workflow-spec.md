@@ -76,23 +76,7 @@
 
 - `fixture://...` benchmark가 정식 제출 경로에 포함돼 있다.
 - 허용 fixture id는 backend validation이 맡는다.
-
-### `submitReferenceSelection`
-
-```json
-{
-  "projectId": "uuid",
-  "referenceSelectionId": "uuid",
-  "benchmarkAnalysisId": "uuid",
-  "selectedDimensions": ["structure", "subtitle_style"],
-  "selectionNotes": "..."
-}
-```
-
-주의:
-
-- signal은 최소 선택값만 운반한다.
-- 더 깊은 selection semantics는 planning context 조립과 planner 쪽에서 해석한다.
+- benchmark 분석이 완료되면 workflow는 별도 reference-selection signal 없이 바로 `CATEGORY_SELECTION` 단계로 이동한다.
 
 ### `selectCategory`
 
@@ -199,7 +183,6 @@
 ### Python AI activities
 
 - `handle_benchmark_submission`
-- `handle_reference_selection`
 - `handle_category_selection`
 - `handle_intake_submission`
 - `handle_planning_message`
@@ -213,7 +196,7 @@
 - planning
 - generation
 
-나머지 activity는 상대적으로 얇거나 상태 전이 성격이 강하다.
+category selection activity는 상대적으로 얇거나 상태 전이 성격이 강하다.
 
 ## 9. 현재 workflow 의미 흐름
 
@@ -223,6 +206,7 @@
 2. `fetchBenchmarkContext`
 3. `handle_benchmark_submission`
 4. `persistBenchmarkAnalysis`
+5. workflow state -> `CATEGORY_SELECTION`
 
 ### planning
 
@@ -240,7 +224,7 @@ MVP 단계 분리:
 현재 planning context에는 아래가 포함될 수 있다.
 
 - benchmark summary
-- reference selection
+- benchmark-derived reference cues
 - intake completeness
 - latest brief
 - latest generation feedback

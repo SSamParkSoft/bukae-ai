@@ -99,16 +99,3 @@ async def handle_benchmark_submission(context: dict[str, Any]) -> dict[str, Any]
     )
     return make_json_safe(result)
 
-
-@activity.defn
-async def handle_reference_selection(payload: dict[str, Any]) -> dict[str, Any]:
-    activity.logger.info(
-        "reference selection signal 수신",
-        extra={
-            "project_id": payload.get("projectId"),
-            "reference_selection_id": payload.get("referenceSelectionId"),
-            "benchmark_analysis_id": payload.get("benchmarkAnalysisId"),
-            "selected_dimension_count": len(list(payload.get("selectedDimensions") or [])),
-        },
-    )
-    return {"accepted": True, "signal": "submitReferenceSelection"}

@@ -11,7 +11,6 @@ from temporalio.worker import Worker
 
 from src.platform.activities.benchmark_activities import (
     handle_benchmark_submission,
-    handle_reference_selection,
 )
 from src.platform.activities.generation_activities import (
     handle_brief_approval,
@@ -92,7 +91,6 @@ async def run_temporal_worker() -> None:
         workflows=[ProjectWorkflow],
         activities=[
             handle_benchmark_submission,
-            handle_reference_selection,
             handle_category_selection,
             handle_intake_submission,
             handle_planning_message,
@@ -107,7 +105,6 @@ async def run_temporal_worker() -> None:
         ["ProjectWorkflow"],
         [
             "handle_benchmark_submission",
-            "handle_reference_selection",
             "handle_category_selection",
             "handle_intake_submission",
             "handle_planning_message",

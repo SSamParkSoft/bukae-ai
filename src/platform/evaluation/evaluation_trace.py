@@ -71,11 +71,6 @@ def build_planning_evaluation_trace(
         "readyForApproval": ready_for_approval,
         "category": _string_value(context.get("category"), "PRODUCT_PROMOTION"),
         "benchmarkSourceKind": _benchmark_source_kind(context),
-        "selectedDimensions": [
-            str(item).strip()
-            for item in list(context.get("selectedDimensions") or [])
-            if str(item).strip()
-        ],
         "candidateAngleCount": len(candidate_angles),
         "winningAngleId": _string_value(winning_angle.get("angle_id"), ""),
         "qualityScores": dict(planning_artifacts.get("quality_scores") or {}),

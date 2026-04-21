@@ -9,7 +9,6 @@ from temporalio import workflow
 with workflow.unsafe.imports_passed_through():
     from src.platform.activities.benchmark_activities import (
         handle_benchmark_submission,
-        handle_reference_selection,
     )
     from src.platform.activities.generation_activities import (
         handle_brief_approval,
@@ -37,7 +36,6 @@ with workflow.unsafe.imports_passed_through():
         SIGNAL_SUBMIT_BENCHMARK,
         SIGNAL_SUBMIT_INTAKE,
         SIGNAL_SUBMIT_PLANNING_MESSAGE,
-        SIGNAL_SUBMIT_REFERENCE_SELECTION,
         ApproveBriefSignalInput,
         ProjectWorkflowStartInput,
         RequestBriefRevisionSignalInput,
@@ -46,7 +44,6 @@ with workflow.unsafe.imports_passed_through():
         SubmitBenchmarkSignalInput,
         SubmitIntakeSignalInput,
         SubmitPlanningMessageSignalInput,
-        SubmitReferenceSelectionSignalInput,
     )
     from src.platform.workflows.models import ProjectWorkflowRuntimeState, QueuedWorkflowEvent
     from src.platform.workflows.failure_classification import classify_project_failure
@@ -64,7 +61,6 @@ with workflow.unsafe.imports_passed_through():
         handle_category_selection_step,
         handle_generation_request_step,
         handle_planning_step,
-        handle_reference_selection_step,
         handle_submit_benchmark_step,
     )
     from src.utils.settings import settings
@@ -109,10 +105,6 @@ class ProjectWorkflow:
     @workflow.signal(name=SIGNAL_SUBMIT_BENCHMARK)
     def submit_benchmark(self, payload: dict[str, Any]) -> None:
         self._enqueue_signal(SIGNAL_SUBMIT_BENCHMARK, payload)
-
-    @workflow.signal(name=SIGNAL_SUBMIT_REFERENCE_SELECTION)
-    def submit_reference_selection(self, payload: dict[str, Any]) -> None:
-        self._enqueue_signal(SIGNAL_SUBMIT_REFERENCE_SELECTION, payload)
 
     @workflow.signal(name=SIGNAL_SELECT_CATEGORY)
     def select_category(self, payload: dict[str, Any]) -> None:
@@ -208,17 +200,6 @@ class ProjectWorkflow:
                     persist_benchmark_result=lambda benchmark_result: self._execute_persistence_activity(
                         ACTIVITY_PERSIST_BENCHMARK_ANALYSIS,
                         build_benchmark_analysis_persistence_payload(payload.project_id, benchmark_result),
-                    ),
-                )
-            elif queued_event.signal_name == SIGNAL_SUBMIT_REFERENCE_SELECTION:
-                failed_operation_name = "handle_reference_selection"
-                payload = SubmitReferenceSelectionSignalInput.model_validate(queued_event.payload)
-                await handle_reference_selection_step(
-                    state=self._state,
-                    submit_reference_selection=lambda: self._execute_ai_activity(
-                        "handle_reference_selection",
-                        handle_reference_selection,
-                        payload.model_dump(by_alias=True),
                     ),
                 )
             elif queued_event.signal_name == SIGNAL_SELECT_CATEGORY:

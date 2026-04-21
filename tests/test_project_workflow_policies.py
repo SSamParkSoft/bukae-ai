@@ -14,12 +14,11 @@ class ProjectWorkflowPoliciesTest(unittest.TestCase):
     def test_submit_benchmark_is_allowed_from_project_created(self):
         self.assertTrue(is_signal_allowed("PROJECT_CREATED", SIGNAL_SUBMIT_BENCHMARK))
 
-    def test_select_category_is_rejected_before_reference_selection(self):
+    def test_select_category_is_allowed_only_in_category_selection(self):
         self.assertFalse(is_signal_allowed("BENCHMARK_ANALYSIS", SIGNAL_SELECT_CATEGORY))
-        self.assertTrue(is_signal_allowed("REFERENCE_SELECTION", SIGNAL_SELECT_CATEGORY))
+        self.assertTrue(is_signal_allowed("CATEGORY_SELECTION", SIGNAL_SELECT_CATEGORY))
 
-    def test_submit_intake_can_skip_legacy_reference_selection_steps(self):
-        self.assertTrue(is_signal_allowed("REFERENCE_SELECTION", SIGNAL_SUBMIT_INTAKE))
+    def test_submit_intake_is_allowed_from_category_or_intake_form(self):
         self.assertTrue(is_signal_allowed("CATEGORY_SELECTION", SIGNAL_SUBMIT_INTAKE))
         self.assertTrue(is_signal_allowed("INTAKE_FORM", SIGNAL_SUBMIT_INTAKE))
 

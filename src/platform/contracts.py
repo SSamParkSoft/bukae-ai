@@ -8,7 +8,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 PROJECT_WORKFLOW_NAME = "ProjectWorkflow"
 SIGNAL_SUBMIT_BENCHMARK = "submitBenchmark"
-SIGNAL_SUBMIT_REFERENCE_SELECTION = "submitReferenceSelection"
 SIGNAL_SELECT_CATEGORY = "selectCategory"
 SIGNAL_SUBMIT_INTAKE = "submitIntake"
 SIGNAL_SUBMIT_PLANNING_MESSAGE = "submitPlanningMessage"
@@ -41,19 +40,6 @@ class SubmitBenchmarkSignalInput(WorkflowPayloadModel):
     source_url: str = Field(alias="sourceUrl")
     normalized_source_url: str = Field(alias="normalizedSourceUrl")
     platform_type: str = Field(alias="platformType")
-
-
-class SubmitReferenceSelectionSignalInput(WorkflowPayloadModel):
-    project_id: str = Field(alias="projectId")
-    reference_selection_id: str = Field(alias="referenceSelectionId")
-    benchmark_analysis_id: str = Field(alias="benchmarkAnalysisId")
-    selected_dimensions: list[str] = Field(default_factory=list, alias="selectedDimensions")
-    selection_notes: str | None = Field(default=None, alias="selectionNotes")
-    preferred_dimensions: list[str] = Field(default_factory=list, alias="preferredDimensions")
-    avoided_dimensions: list[str] = Field(default_factory=list, alias="avoidedDimensions")
-    dimension_priorities: dict[str, int] = Field(default_factory=dict, alias="dimensionPriorities")
-    dimension_strengths: dict[str, str] = Field(default_factory=dict, alias="dimensionStrengths")
-    selection_rationale_cards: list[dict[str, Any]] = Field(default_factory=list, alias="selectionRationaleCards")
 
 
 class SelectCategorySignalInput(WorkflowPayloadModel):

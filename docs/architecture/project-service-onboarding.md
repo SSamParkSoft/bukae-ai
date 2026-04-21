@@ -40,20 +40,17 @@ BUKAE `Project`는 레퍼런스 숏폼 benchmark를 분석해 바이럴 구조�
 1. `Project` 생성
 2. benchmark URL 제출
 3. benchmark 분석
-4. reference selection
-5. category 선택
-6. intake 제출
-7. planning
-8. brief review / approval
-9. generation
-10. 결과 조회 / revision loop
+4. category 선택
+5. intake 제출
+6. planning
+7. brief review / approval
+8. generation
+9. 결과 조회 / revision loop
 
 각 단계의 의미는 아래처럼 보면 된다.
 
 - benchmark
   - 영상 메타가 아니라 `hook / structure / proof / CTA / risk`를 추출한다.
-- reference selection
-  - 무엇을 차용하고 무엇을 피할지 정하는 제어 단계다.
 - intake
   - 제품 facts와 촬영 조건을 구조화해 planning 입력 품질을 만든다.
 - planning
@@ -92,7 +89,7 @@ BUKAE `Project`는 레퍼런스 숏폼 benchmark를 분석해 바이럴 구조�
 
 ### 아직 얇은 부분
 
-1. reference selection UI 모델의 세밀함
+1. benchmark 후 category / intake 연결 UX 정교화
 2. GPU 서버 실데이터 평가
 3. Temporal 운영 hardening의 마지막 마감
 4. 앱 레벨 로그/관측성 정리
@@ -105,7 +102,7 @@ BUKAE `Project`는 레퍼런스 숏폼 benchmark를 분석해 바이럴 구조�
 
 ## 6. 현재 planning / generation 품질 방향
 
-현재 시스템의 승부처는 `reference selection -> planning -> guide/script generation`이다.
+현재 시스템의 승부처는 `benchmark -> planning -> guide/script generation`이다.
 
 이미 반영된 방향:
 

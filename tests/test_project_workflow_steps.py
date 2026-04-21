@@ -9,7 +9,6 @@ from src.platform.workflows.workflow_steps import (
     handle_category_selection_step,
     handle_generation_request_step,
     handle_planning_step,
-    handle_reference_selection_step,
     handle_submit_benchmark_step,
 )
 
@@ -30,8 +29,8 @@ class ProjectWorkflowStepsTest(unittest.TestCase):
             )
         )
 
-        self.assertEqual(state.status, "REFERENCE_SELECTION_READY")
-        self.assertEqual(state.current_step, "REFERENCE_SELECTION")
+        self.assertEqual(state.status, "INTAKE_READY")
+        self.assertEqual(state.current_step, "CATEGORY_SELECTION")
         fetch_benchmark_context.assert_awaited_once()
         run_benchmark.assert_awaited_once_with({"projectId": "project-1"})
         persist_benchmark_result.assert_awaited_once_with({"benchmarkProfile": {"videoType": "상품홍보"}})
@@ -78,21 +77,17 @@ class ProjectWorkflowStepsTest(unittest.TestCase):
 
     def test_simple_steps_only_update_state_and_delegate_once(self):
         state = SimpleNamespace(status="CREATED", current_step="PROJECT_CREATED")
-        reference_selection = AsyncMock()
         category_selection = AsyncMock()
         brief_approval = AsyncMock()
 
-        asyncio.run(handle_reference_selection_step(state=state, submit_reference_selection=reference_selection))
-        self.assertEqual(state.current_step, "CATEGORY_SELECTION")
-
         asyncio.run(handle_category_selection_step(state=state, select_category=category_selection))
+        self.assertEqual(state.status, "INTAKE_READY")
         self.assertEqual(state.current_step, "INTAKE_FORM")
 
         asyncio.run(handle_brief_approval_step(state=state, approve_brief=brief_approval))
         self.assertEqual(state.status, "BRIEF_APPROVED")
         self.assertEqual(state.current_step, "GENERATION")
 
-        reference_selection.assert_awaited_once()
         category_selection.assert_awaited_once()
         brief_approval.assert_awaited_once()
 

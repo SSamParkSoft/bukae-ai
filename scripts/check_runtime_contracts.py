@@ -11,7 +11,6 @@ CONTRACTS_PATH = REPO / "src/platform/contracts.py"
 
 EXPECTED_SIGNALS = {
     "submitBenchmark",
-    "submitReferenceSelection",
     "selectCategory",
     "submitIntake",
     "submitPlanningMessage",
@@ -37,15 +36,6 @@ EXPECTED_CONTRACT_SNIPPETS = {
     'alias="sourceUrl"',
     'alias="normalizedSourceUrl"',
     'alias="platformType"',
-    'alias="referenceSelectionId"',
-    'alias="benchmarkAnalysisId"',
-    'alias="selectedDimensions"',
-    'alias="selectionNotes"',
-    'alias="preferredDimensions"',
-    'alias="avoidedDimensions"',
-    'alias="dimensionPriorities"',
-    'alias="dimensionStrengths"',
-    'alias="selectionRationaleCards"',
     'alias="intakeSubmissionId"',
     'alias="normalizedPayload"',
     'alias="planningSessionId"',

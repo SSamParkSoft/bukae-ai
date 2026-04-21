@@ -16,18 +16,8 @@ async def handle_submit_benchmark_step(
     benchmark_context = await fetch_benchmark_context()
     benchmark_result = await run_benchmark(benchmark_context)
     await persist_benchmark_result(benchmark_result)
-    state.status = "REFERENCE_SELECTION_READY"
-    state.current_step = "REFERENCE_SELECTION"
-
-
-async def handle_reference_selection_step(
-    *,
-    state: Any,
-    submit_reference_selection: Callable[[], Awaitable[Any]],
-) -> None:
     state.status = "INTAKE_READY"
     state.current_step = "CATEGORY_SELECTION"
-    await submit_reference_selection()
 
 
 async def handle_category_selection_step(

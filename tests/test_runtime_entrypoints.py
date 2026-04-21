@@ -60,8 +60,6 @@ class RuntimeEntrypointsTest(unittest.TestCase):
                 "benchmarkRiskReport": {
                     "risk_items": [],
                 },
-                "selectedDimensions": ["hook_idea", "proof", "cta"],
-                "selectionNotes": "proof와 CTA는 강하게 참고하되 자막 문구는 새로 쓰기",
                 "intakeContext": {
                     "raw_input_summary": "상품 홍보 영상",
                 },
@@ -120,7 +118,6 @@ class RuntimeEntrypointsTest(unittest.TestCase):
                 },
                 "benchmarkDna": {},
                 "benchmarkRiskReport": {"risk_items": []},
-                "selectedDimensions": ["tone", "proof"],
                 "messages": [],
             },
             planning_mode="initial",
@@ -331,8 +328,6 @@ class RuntimeEntrypointsTest(unittest.TestCase):
                         "benchmarkRiskReport": {
                             "risk_items": [],
                         },
-                        "selectedDimensions": ["hook_idea", "proof"],
-                        "selectionNotes": "proof를 강하게 참고하되 자막은 새로 쓰기",
                         "intakeContext": {
                             "raw_input_summary": "상품 홍보 영상",
                         },
@@ -389,8 +384,6 @@ class RuntimeEntrypointsTest(unittest.TestCase):
                 "benchmarkRiskReport": {
                     "risk_items": [],
                 },
-                "selectedDimensions": ["hook_idea", "proof", "cta"],
-                "selectionNotes": "proof와 CTA를 강하게 참고",
                 "intakeContext": {
                     "raw_input_summary": "상품 홍보 영상",
                 },
@@ -492,8 +485,6 @@ class RuntimeEntrypointsTest(unittest.TestCase):
                         "benchmarkRiskReport": {
                             "risk_items": [],
                         },
-                        "selectedDimensions": ["hook_idea", "proof", "cta"],
-                        "selectionNotes": "proof와 CTA를 강하게 참고",
                         "intakeContext": {
                             "raw_input_summary": "상품 홍보 영상",
                         },

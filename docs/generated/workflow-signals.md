@@ -3,7 +3,6 @@
 ## 핵심 signal
 
 - benchmark 제출
-- reference selection 제출
 - category selection 제출
 - intake 제출
   - payload 주요 필드
@@ -26,6 +25,7 @@
 
 - benchmark 제출
   - URL 입력 및 멀티모달 분석 시작
+  - 분석 완료 후 workflow는 바로 `CATEGORY_SELECTION` 단계로 이동
 - category / intake 제출
   - 기획 프리세팅과 제작 제약 수집 완료
   - MVP에서는 heavy planning이 아니라 fast pt.1 질문 생성만 시작

@@ -350,21 +350,17 @@ def build_planning_assistant_message(planning_status: str, ready_for_approval: b
 
 
 def _build_runtime_reference_selection(context: dict[str, Any]) -> dict[str, Any]:
-    selected_dimensions = [
-        str(item).strip() for item in list(context.get("selectedDimensions") or []) if str(item).strip()
-    ]
     preferred_dimensions = [
         str(item).strip() for item in list(context.get("preferredDimensions") or []) if str(item).strip()
-    ] or list(selected_dimensions)
+    ]
     avoided_dimensions = [
         str(item).strip() for item in list(context.get("avoidedDimensions") or []) if str(item).strip()
     ]
     explicit_priorities = dict(context.get("dimensionPriorities") or {})
     explicit_strengths = dict(context.get("dimensionStrengths") or {})
-    selection_notes = _string_value(context.get("selectionNotes"), "")
     return {
-        "selected_dimensions": selected_dimensions,
-        "selection_notes": selection_notes,
+        "selected_dimensions": [],
+        "selection_notes": "",
         "preferred_dimensions": [item for item in preferred_dimensions if item not in avoided_dimensions],
         "avoided_dimensions": [item for item in avoided_dimensions if item not in preferred_dimensions],
         "dimension_priorities": {
@@ -372,14 +368,11 @@ def _build_runtime_reference_selection(context: dict[str, Any]) -> dict[str, Any
             for key, value in explicit_priorities.items()
             if str(key).strip() and _safe_int(value, default=None) is not None
         }
-        or {dimension: index for index, dimension in enumerate(selected_dimensions, start=1)},
+        or {},
         "dimension_strengths": {
             str(key): _normalize_strength_label(value) for key, value in explicit_strengths.items() if str(key).strip()
         }
-        or {
-            dimension: ("high" if index <= 2 and "강하게" in selection_notes else "medium")
-            for index, dimension in enumerate(selected_dimensions, start=1)
-        },
+        or {},
         "selection_rationale_cards": list(context.get("selectionRationaleCards") or []),
     }
 

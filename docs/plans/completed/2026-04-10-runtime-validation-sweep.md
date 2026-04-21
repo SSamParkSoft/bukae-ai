@@ -33,7 +33,7 @@
 
 - signal 기준
   - `submitBenchmark`
-  - `submitReferenceSelection`
+  - benchmark 다음 중간 selection signal 없이 `selectCategory`
   - `selectCategory`
   - `submitIntake`
   - `submitPlanningMessage`
