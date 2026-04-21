@@ -1,6 +1,6 @@
 import unittest
 
-from src.platform.generation_variants import (
+from src.platform.generation.generation_variants import (
     apply_generation_variant_profile,
     build_generation_variant_specs,
     generation_variant_default_score,

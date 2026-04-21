@@ -21,20 +21,29 @@
 
 ## 진행 상태
 
-### 2026-04-16 현재 판정
+### 2026-04-21 현재 판정
 
 현재 이 문서는 순수 설계서가 아니라, 구현 완료 범위와 실서버 검증 대기 범위가 함께 들어 있는 실행 기준 문서로 봐야 한다.
 
 | 축 | 현재 상태 | 판단 |
 | --- | --- | --- |
 | Phase 1 FrameBank | 완료 | FrameBank 생성, object/OCR/CLIP 연동, payload summary까지 코드 반영 완료 |
-| Phase 2 GPU actor pool | 구현 완료 / 기능 검증 단계 | reserve/schedulable 계산, lane routing, degraded fallback, topology 진단 스크립트까지 구현됐고 실서버 warmup도 통과했다. 현재는 기능 개발 우선이라 부하 테스트 대신 반복 benchmark 기능 검증을 먼저 본다. |
+| Phase 2 GPU actor pool | 구현 완료 / 운영 검증 대기 | reserve/schedulable 계산, lane routing, degraded fallback, topology 진단 스크립트까지 구현됐고 실서버 warmup도 통과했다. 부하 테스트는 MVP 기능 마감 이후 운영 검증으로 남긴다. |
 | Phase 3 YOLO timeline/tracking | 완료 | object timeline, scene object summary, tracking flag, deep dive/tab 반영까지 연결 완료 |
 | Phase 4 OCR adaptive timeline | 완료 | text event 병합, emphasis, area ratio, number emphasis, subtitle density 반영 완료 |
-| Phase 5 Dense CLIP | 대부분 완료 | batch inference, frame evidence, scene label summary, visual motif clustering까지 구현됐다. 남은 일은 SigLIP/OpenCLIP 계열 비교 실험과 실제 품질 비교 기록이다. |
-| Phase 6 Local VLM | 부분 완료 | optional lane, keyframe packer, payload/fallback은 구현됐다. 아직 3B급 모델 실측과 운영 모드 검증은 남아 있다. |
+| Phase 5 Dense CLIP | MVP 완료 / 비교 실험 대기 | batch inference, frame evidence, scene label summary, visual motif clustering까지 구현됐다. SigLIP/OpenCLIP 비교 실험은 후속 품질 검증으로 분리한다. |
+| Phase 6 Local VLM | MVP 완료 / 실모델 운영 검증 대기 | keyframe packer, payload/fallback, Gemini API 우선 scene summary 경로가 정리됐다. 3B급 로컬 모델 실측은 후속 운영 검증으로 남긴다. |
 | Phase 7 Shared guardrail | 완료 | shared GPU topology check, runtime guardrail, 운영 runbook이 준비됐다. stress automation은 후속 운영 검증용으로만 남겨 둔다. |
-| Observability | 진행 중 | AI worker 완료 로그, persistence 로그, benchmark 조회 로그는 보강됐다. 이제 실 benchmark 누적 로그와 latency 표준화가 남아 있다. |
+| Observability | MVP 완료 / 누적 로그 대기 | benchmark/planning/generation 공통 latency trace와 stage timing 기준이 정리됐다. 남은 일은 실 benchmark 누적 로그 기반 품질 비교다. |
+
+### 후속으로 분리한 항목
+
+- SigLIP/OpenCLIP 후보 비교 실험
+- 3B급 로컬 VLM 실측
+- 8GPU 반복 benchmark 부하/분산 검증
+- 실 benchmark 누적 로그 기반 quality comparison
+
+현재 기능 개발 우선순위에서는 위 항목을 이 문서 안에서 active task로 관리하지 않는다. 필요 시 별도 `docs/plans/active/*` 문서로 다시 연다.
 
 ### 최근 실서버 확인 메모
 

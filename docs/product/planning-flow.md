@@ -29,14 +29,13 @@ MVP 기준에서는 `PRODUCT_PROMOTION`을 우선 지원한다. 다른 category�
 - category
 - face exposure mode
 - target duration bucket
-- `shootPlanned`
 - `shootEnvironment`
 - `coreMaterial`
 
 원칙:
 
-- `shootPlanned`는 legacy nullable field로 남을 수 있지만, planning 품질 기준의 핵심 제약은 `shootEnvironment`다.
-- `shootPlanned=true`이면 `shootEnvironment`가 비어 있지 않아야 한다.
+- `shootPlanned`는 UI helper로만 남기고, planning 품질 기준의 핵심 제약은 `shootEnvironment`다.
+- `shootEnvironment`가 비어 있으면 supporting slot follow-up 후보로 남긴다.
 - 별도 자유 seed 필드는 현재 UI 기준 필수 전제가 아니다.
 
 ## pt.1 / pt.2 역할 분리
@@ -56,7 +55,7 @@ MVP 기준에서는 `PRODUCT_PROMOTION`을 우선 지원한다. 다른 category�
 - pt.1에서 비어 있거나 애매한 항목을 대화형으로 보완
 - 선택된 방향을 더 구체적인 스토리/메시지/CTA로 정리
 - 브리프 검토와 승인 / 수정 요청 연결
-- heavy planning 엔진은 `workspace_entered` 이후 pt.2에서 실행
+- heavy planning 엔진은 `planning_workspace_entered` 이후 pt.2에서 실행
 
 ## Discovery
 
@@ -104,8 +103,8 @@ MVP 기준에서는 `PRODUCT_PROMOTION`을 우선 지원한다. 다른 category�
 - `responseType=form` 답변은 `answer_type=form`, `field_values`를 함께 담는다. runtime은 `field_values`를 사람이 읽을 수 있는 slot summary로 병합한다.
 - AI runtime은 `message_type=slot_answer`이고 `payload.answer_source=planning_pt1`인 메시지만 pt.1 답변으로 흡수한다.
 - AI runtime은 `payload.slot_key`와 선택 값을 `filled_slots`에 반영하되, pt.1 답변마다 heavy planning pipeline을 실행하지 않는다.
-- `workspace_entered` 이후 pt.2에서 누적된 slot answer를 `project_brief`, `fact_sheet`, planning state에 반영한다.
-- `workspace_entered`, `pt1_complete`, `refresh_request` 같은 control message는 slot answer나 revision note로 흡수하지 않는다.
+- `planning_workspace_entered` 이후 pt.2에서 누적된 slot answer를 `project_brief`, `fact_sheet`, planning state에 반영한다.
+- `planning_workspace_entered`, `refresh_request` 같은 control message는 slot answer나 revision note로 흡수하지 않는다.
 
 ## Product Promotion Fast Slot Profile
 
@@ -150,9 +149,8 @@ pt.2 진입 기준은 MVP에서 `DRAFTABLE` 이상이다.
 
 - frontend는 `clarifyingQuestions`가 없을 때 다음 단계 진입을 막는다.
 - 기본 활성화 기준은 required slot 최소 3개 충족과 priority slot 상위 2개 충족이다.
-- pt.2 진입 이벤트는 `messageType=workspace_entered` planning message로 전달된다.
-- payload는 `transition_type=pt1_complete`, `planning_session_id`, `answered_question_ids`, `answered_count`, `selected_angle_id`를 포함한다.
-- legacy `pt1_complete`는 현재 session의 workspace 진입 marker로만 호환 처리한다.
+- pt.2 진입 이벤트는 `messageType=planning_workspace_entered` planning message로 전달된다.
+- payload는 `planning_session_id`, `answered_question_ids`, `answered_count`, `selected_angle_id`를 포함한다.
 
 ## Planning LLM 라우팅
 

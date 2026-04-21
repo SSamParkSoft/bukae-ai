@@ -6,7 +6,7 @@ from typing import Any
 
 from src.pipeline.storage import upload_to_supabase
 from src.utils.settings import settings
-from src.utils.status_logger import logger
+from src.utils.runtime_logger import logger
 from src.utils.storage_paths import build_scene_capture_storage_key
 
 

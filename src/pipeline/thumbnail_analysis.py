@@ -5,7 +5,7 @@ from typing import Any
 
 from src.agent.llm_client import llm_client
 from src.pipeline.downloader import SourceDownloadResult
-from src.utils.status_logger import logger
+from src.utils.runtime_logger import logger
 
 
 def build_unavailable_thumbnail_analysis(reason: str) -> dict[str, Any]:

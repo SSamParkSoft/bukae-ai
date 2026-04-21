@@ -1,6 +1,6 @@
 import unittest
 
-from src.platform.evaluation_fixture_sets import (
+from src.platform.evaluation.evaluation_fixture_sets import (
     build_evaluation_fixture_contexts,
     evaluation_fixture_set_ids,
     get_evaluation_fixture_set,

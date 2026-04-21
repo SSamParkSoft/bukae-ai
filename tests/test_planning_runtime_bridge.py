@@ -1,7 +1,7 @@
 import unittest
 
-from src.agent.planning_schema import build_planning_state_payload
-from src.platform.planning_runtime_bridge import build_planning_bridge_state
+from src.platform.planning.planning_state_payload import build_planning_state_payload
+from src.platform.planning.planning_runtime_bridge import build_planning_bridge_state
 
 
 class PlanningRuntimeBridgeTest(unittest.TestCase):
@@ -20,7 +20,6 @@ class PlanningRuntimeBridgeTest(unittest.TestCase):
                 "face_exposure_plan": "face_off",
                 "target_duration_sec": 30,
                 "upload_platforms": ["YOUTUBE", "INSTAGRAM"],
-                "shoot_planned": None,
                 "shoot_environment": "",
             },
             "benchmarkProfile": {
@@ -196,10 +195,10 @@ class PlanningRuntimeBridgeTest(unittest.TestCase):
         self.assertIn("cta_goal", state["canonical_slot_state"]["reopened_slots"])
         self.assertIn("cta_goal", state["canonical_slot_state"]["revision_target_canonical_slots"])
 
-    def test_pt1_complete_message_does_not_become_revision_note(self):
+    def test_planning_workspace_entered_message_does_not_become_revision_note(self):
         context = {
-            "projectId": "project-pt1",
-            "planningSessionId": "planning-pt1",
+            "projectId": "project-workspace",
+            "planningSessionId": "planning-workspace",
             "category": "PRODUCT_PROMOTION",
             "productFactSheet": {
                 "product_name": "테스트 상품",
@@ -215,7 +214,7 @@ class PlanningRuntimeBridgeTest(unittest.TestCase):
             "messages": [
                 {
                     "role": "user",
-                    "message_type": "pt1_complete",
+                    "message_type": "planning_workspace_entered",
                     "content": "AI 기획 pt.1 질문 답변을 마치고 pt.2 대화 단계로 진입합니다.",
                     "payload": {"answer_source": "planning_pt1", "answered_count": 3},
                 }
@@ -228,10 +227,10 @@ class PlanningRuntimeBridgeTest(unittest.TestCase):
         self.assertEqual(state["revision_focus"]["combined_note"], "")
         self.assertEqual(state["canonical_slot_state"]["revision_summary"], "")
 
-    def test_workspace_entered_payload_does_not_become_slot_answer(self):
+    def test_planning_workspace_entered_payload_does_not_become_slot_answer(self):
         context = {
-            "projectId": "project-workspace-entered",
-            "planningSessionId": "planning-workspace-entered",
+            "projectId": "project-planning-workspace-entered",
+            "planningSessionId": "planning-planning-workspace-entered",
             "category": "PRODUCT_PROMOTION",
             "productFactSheet": {
                 "product_name": "테스트 상품",
@@ -247,7 +246,7 @@ class PlanningRuntimeBridgeTest(unittest.TestCase):
             "messages": [
                 {
                     "role": "user",
-                    "message_type": "workspace_entered",
+                    "message_type": "planning_workspace_entered",
                     "content": "AI 기획 pt.1 질문 답변을 마치고 pt.2 대화 단계로 진입합니다.",
                     "payload": {
                         "answer_source": "planning_pt1",

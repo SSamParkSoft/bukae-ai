@@ -5,8 +5,8 @@ from time import perf_counter
 from temporalio import activity
 
 from src.platform.latency_observability import attach_planning_latency_trace
-from src.platform.pt1_question_engine import build_fast_pt1_question_result
-from src.platform.runtime_logic import build_planning_result_async
+from src.platform.planning.pt1_question_engine import build_fast_pt1_question_result
+from src.platform.runtime_entrypoints import build_planning_result_async
 
 
 def _planning_context_summary(payload: dict[str, Any]) -> dict[str, Any]:

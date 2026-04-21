@@ -2,12 +2,12 @@ import asyncio
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from src.platform.benchmark_deep_dive_engine import build_grounded_deep_dive_analysis
+from src.platform.benchmark.benchmark_deep_dive_engine import build_grounded_deep_dive_analysis
 
 
 class BenchmarkDeepDiveEngineTest(unittest.TestCase):
     def test_returns_disabled_payload_when_feature_is_off(self):
-        with patch("src.platform.benchmark_deep_dive_engine.settings.benchmark_deep_dive_llm_enabled", False):
+        with patch("src.platform.benchmark.benchmark_deep_dive_engine.settings.benchmark_deep_dive_llm_enabled", False):
             result = asyncio.run(
                 build_grounded_deep_dive_analysis(
                     benchmark_submission_id="benchmark-1",
@@ -82,16 +82,16 @@ class BenchmarkDeepDiveEngineTest(unittest.TestCase):
             },
         }
 
-        with patch("src.platform.benchmark_deep_dive_engine.settings.benchmark_deep_dive_llm_enabled", True), \
-             patch("src.platform.benchmark_deep_dive_engine.settings.vertex_ai_enabled", False), \
-             patch("src.platform.benchmark_deep_dive_engine.settings.gemini_api_key", "test-key"), \
-             patch("src.platform.benchmark_deep_dive_engine.settings.benchmark_deep_dive_cache_enabled", False), \
-             patch("src.platform.benchmark_deep_dive_engine.llm_client.resolve_prompt_version", return_value="2026.04.deep-dive.v2"), \
-             patch("src.platform.benchmark_deep_dive_engine.llm_client.load_prompt", return_value={
+        with patch("src.platform.benchmark.benchmark_deep_dive_engine.settings.benchmark_deep_dive_llm_enabled", True), \
+             patch("src.platform.benchmark.benchmark_deep_dive_engine.settings.vertex_ai_enabled", False), \
+             patch("src.platform.benchmark.benchmark_deep_dive_engine.settings.gemini_api_key", "test-key"), \
+             patch("src.platform.benchmark.benchmark_deep_dive_engine.settings.benchmark_deep_dive_cache_enabled", False), \
+             patch("src.platform.benchmark.benchmark_deep_dive_engine.llm_client.resolve_prompt_version", return_value="2026.04.deep-dive.v2"), \
+             patch("src.platform.benchmark.benchmark_deep_dive_engine.llm_client.load_prompt", return_value={
                  "system_instruction": "system",
                  "prompt_template": "source={source_url}\nclip={clip_evidence_summary_dump}\nobjects={object_evidence_summary_dump}\nocr={ocr_timeline_summary_dump}\nqueries={grounding_query_hints_dump}",
              }), \
-             patch("src.platform.benchmark_deep_dive_engine.llm_client.generate_grounded_json_structured_async", new=AsyncMock(return_value=mock_result)) as mocked_call:
+             patch("src.platform.benchmark.benchmark_deep_dive_engine.llm_client.generate_grounded_json_structured_async", new=AsyncMock(return_value=mock_result)) as mocked_call:
             result = asyncio.run(
                 build_grounded_deep_dive_analysis(
                     benchmark_submission_id="benchmark-1",
@@ -202,16 +202,16 @@ class BenchmarkDeepDiveEngineTest(unittest.TestCase):
         self.assertIn("마지막에는 '지금 30% 할인 확인'", result["final_deep_dive"]["analysis_summary_long"])
 
     def test_returns_failed_payload_with_intrinsic_fallback(self):
-        with patch("src.platform.benchmark_deep_dive_engine.settings.benchmark_deep_dive_llm_enabled", True), \
-             patch("src.platform.benchmark_deep_dive_engine.settings.vertex_ai_enabled", False), \
-             patch("src.platform.benchmark_deep_dive_engine.settings.gemini_api_key", "test-key"), \
-             patch("src.platform.benchmark_deep_dive_engine.settings.benchmark_deep_dive_cache_enabled", False), \
-             patch("src.platform.benchmark_deep_dive_engine.llm_client.resolve_prompt_version", return_value="2026.04.deep-dive.v2"), \
-             patch("src.platform.benchmark_deep_dive_engine.llm_client.load_prompt", return_value={
+        with patch("src.platform.benchmark.benchmark_deep_dive_engine.settings.benchmark_deep_dive_llm_enabled", True), \
+             patch("src.platform.benchmark.benchmark_deep_dive_engine.settings.vertex_ai_enabled", False), \
+             patch("src.platform.benchmark.benchmark_deep_dive_engine.settings.gemini_api_key", "test-key"), \
+             patch("src.platform.benchmark.benchmark_deep_dive_engine.settings.benchmark_deep_dive_cache_enabled", False), \
+             patch("src.platform.benchmark.benchmark_deep_dive_engine.llm_client.resolve_prompt_version", return_value="2026.04.deep-dive.v2"), \
+             patch("src.platform.benchmark.benchmark_deep_dive_engine.llm_client.load_prompt", return_value={
                  "system_instruction": "system",
                  "prompt_template": "source={source_url}",
              }), \
-             patch("src.platform.benchmark_deep_dive_engine.llm_client.generate_grounded_json_structured_async", new=AsyncMock(side_effect=RuntimeError("grounding failed"))):
+             patch("src.platform.benchmark.benchmark_deep_dive_engine.llm_client.generate_grounded_json_structured_async", new=AsyncMock(side_effect=RuntimeError("grounding failed"))):
             result = asyncio.run(
                 build_grounded_deep_dive_analysis(
                     benchmark_submission_id="benchmark-2",
@@ -348,16 +348,16 @@ class BenchmarkDeepDiveEngineTest(unittest.TestCase):
             },
         }
 
-        with patch("src.platform.benchmark_deep_dive_engine.settings.benchmark_deep_dive_llm_enabled", True), \
-             patch("src.platform.benchmark_deep_dive_engine.settings.vertex_ai_enabled", False), \
-             patch("src.platform.benchmark_deep_dive_engine.settings.gemini_api_key", "test-key"), \
-             patch("src.platform.benchmark_deep_dive_engine.llm_client.resolve_prompt_version", return_value="2026.04.deep-dive.v2"), \
-             patch("src.platform.benchmark_deep_dive_engine.llm_client.load_prompt", return_value={
+        with patch("src.platform.benchmark.benchmark_deep_dive_engine.settings.benchmark_deep_dive_llm_enabled", True), \
+             patch("src.platform.benchmark.benchmark_deep_dive_engine.settings.vertex_ai_enabled", False), \
+             patch("src.platform.benchmark.benchmark_deep_dive_engine.settings.gemini_api_key", "test-key"), \
+             patch("src.platform.benchmark.benchmark_deep_dive_engine.llm_client.resolve_prompt_version", return_value="2026.04.deep-dive.v2"), \
+             patch("src.platform.benchmark.benchmark_deep_dive_engine.llm_client.load_prompt", return_value={
                  "system_instruction": "system",
                  "prompt_template": "source={source_url}",
              }), \
-             patch("src.platform.benchmark_deep_dive_engine._load_cached_payload", return_value=dict(cached_payload)), \
-             patch("src.platform.benchmark_deep_dive_engine.llm_client.generate_grounded_json_structured_async", new=AsyncMock()) as mocked_call:
+             patch("src.platform.benchmark.benchmark_deep_dive_engine._load_cached_payload", return_value=dict(cached_payload)), \
+             patch("src.platform.benchmark.benchmark_deep_dive_engine.llm_client.generate_grounded_json_structured_async", new=AsyncMock()) as mocked_call:
             result = asyncio.run(
                 build_grounded_deep_dive_analysis(
                     benchmark_submission_id="benchmark-3",

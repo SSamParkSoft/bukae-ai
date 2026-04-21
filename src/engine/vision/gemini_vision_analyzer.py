@@ -30,7 +30,7 @@ import base64
 from typing import List, Dict, Any, Optional, Tuple
 
 from PIL import Image
-from src.utils.status_logger import logger
+from src.utils.runtime_logger import logger
 from src.utils.settings import settings
 
 

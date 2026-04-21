@@ -1,7 +1,7 @@
 import ray
 
 from src.utils.settings import settings
-from src.utils.status_logger import logger
+from src.utils.runtime_logger import logger
 
 
 def run_analysis_tasks(job_id: str, video_path: str, run_vision_analysis, run_audio_ocr_analysis):

@@ -1,5 +1,11 @@
 # Planning Pt.1 Question Inventory
 
+Owner: `bukae-ai`
+Role: planning runtime 질문 생성 기준 문서
+
+이 문서는 AI worker가 PT1 질문을 생성/보정/fallback할 때 따르는 슬롯 및 질문 인벤토리다.  
+프론트/API가 렌더링해야 하는 카드 DTO shape는 `bukae-backend/docs/product/planning-pt1-question-inventory.md`를 함께 본다.
+
 ## 목적
 
 이 문서는 `bukae-ai` planning runtime이 `AI 기획 pt.1` 질문 카드를 생성할 때 따라야 하는 표준 질문 인벤토리다.

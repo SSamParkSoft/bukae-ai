@@ -3,7 +3,7 @@ import socket
 
 import ray
 
-from src.utils.status_logger import logger
+from src.utils.runtime_logger import logger
 from src.engine.vision.gemini_vision_analyzer import (
     classify_frame_bank_with_clip,
     classify_video_with_clip,

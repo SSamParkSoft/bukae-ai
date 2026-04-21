@@ -9,7 +9,6 @@
   - payload 주요 필드
     - `faceExposurePlan`
     - `targetDurationSec`
-    - `shootPlanned`
     - `shootEnvironment`
     - `coreMaterial`
     - `uploadPlatforms`
@@ -32,7 +31,7 @@
   - MVP에서는 heavy planning이 아니라 fast pt.1 질문 생성만 시작
 - planning message 제출
   - `slot_answer`: pt.1 질문 카드 응답 저장 / 경량 병합
-  - `workspace_entered`: pt.2 진입 및 heavy planning 시작
+  - `planning_workspace_entered`: pt.2 진입 및 heavy planning 시작
   - `free_text`, `revision_note`, `refresh_request`: pt.2 인터뷰 응답, 기획 방향 재제안 요청
 - brief 승인 / revision
   - 기획안 확정 또는 보정
@@ -41,4 +40,4 @@
 
 `POST /planning/refresh-options`는 별도 workflow signal이 아니라 `refresh_request` 타입의 planning message로 들어온다.
 
-상세 payload 의미는 `TEMPORAL_WORKFLOW_SPEC.md`와 backend gateway 구현을 함께 본다.
+상세 payload 의미는 `docs/architecture/temporal-workflow-spec.md`와 backend gateway 구현을 함께 본다.

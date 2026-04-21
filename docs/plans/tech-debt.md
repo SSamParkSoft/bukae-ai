@@ -5,3 +5,13 @@
 - 실 benchmark 로그 축적과 fixture QA 간극
 - planning / generation 평가 하네스 자동화 부족
 - `agent-test`와 운영 품질 기준의 연결 고리 강화 필요
+- `src/platform` 루트 과밀화와 shared domain 파일의 계층 위치 불명확성
+- `tests/test_*.py` 평면 구조로 인한 unit / contract / workflow / runtime 테스트 구분 비용
+- planning payload bridge를 더 작은 assembler / presenter 계층으로 쪼갤지 여부 미결정
+- `planning_llm_engine.py`, `generation_llm_engine.py` 계열 대형 함수의 물리 분해 미완료
+- legacy surface cleanup은 `plans/active/2026-04-21-legacy-surface-cleanup.md`에서 추적한다.
+- RabbitMQ status/control logger 정리는 완료됐고, 이후에는 active runtime 기준의 실제 호출 surface만 남긴다.
+
+## 최근 cleanup 결과
+
+- `plans/completed/2026-04-21-ai-structure-convention-cleanup.md`

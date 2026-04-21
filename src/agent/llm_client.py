@@ -17,7 +17,7 @@ from google.genai import types
 
 from src.agent.model_armor import protect_prompt
 from src.utils.settings import settings
-from src.utils.status_logger import logger
+from src.utils.runtime_logger import logger
 
 class GeminiClient:
     def __init__(self, model_name: str | None = None):

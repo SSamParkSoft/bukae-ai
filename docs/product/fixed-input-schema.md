@@ -27,11 +27,9 @@
   - 15~30초
   - 30~45초
   - 45~60초
-- 촬영 방식
-  - UI는 `shootPlanned` 토글로 노출한다.
-  - planning 품질 기준에서는 yes/no 자체보다 실제 제작 조건을 더 중요하게 본다.
 - 촬영 환경 설정
-  - `shootPlanned=true`일 때만 조건부로 받는다.
+  - planning과 generation에서 실제 제작 조건을 제한하는 canonical 촬영 제약이다.
+  - UI는 `shootPlanned` 토글로 입력 영역을 열 수 있지만 yes/no 자체는 AI 판단 기준이 아니다.
   - 예: 집, 사무실, 매장, 야외, 차 안, 학교, 화면 녹화, 기존 사진/자료 위주
 - 핵심 소재 / 참고사항
   - 사용자가 이미 가진 제품 정보, 경험, 보여주고 싶은 포인트, 제약 메모
@@ -49,14 +47,14 @@
 - 카테고리는 category별 질문 매트릭스 라우팅 키로 사용한다.
 - 얼굴 노출 방식은 훅 방식, shot 구성, 촬영 가이드 제한으로 사용한다.
 - 길이는 scene 수와 cut rhythm 제약으로 사용한다.
-- `shootPlanned`는 UI 상태 전달용 legacy boolean으로 유지할 수 있다.
+- `shootPlanned`는 UI helper로만 유지한다.
 - `shootEnvironment`는 실제 제작 가능 범위를 제한하는 핵심 supporting constraint다.
 - `coreMaterial`은 planning pt.1 질문 생성 시 참고 근거로도 사용한다.
 
 ## 현재 runtime bridge 메모
 
-- `shoot_planned`는 legacy nullable field로 남을 수 있다.
-- `shoot_environment`는 `shoot_planned=true`일 때만 조건부 입력으로 들어온다.
+- `shoot_planned`는 AI normalized fact sheet와 generation context에서 사용하지 않는다.
+- `shoot_environment`는 촬영 조건의 단일 canonical slot이다.
 - `shoot_environment`가 비어 있으면 planning에서 중요 follow-up slot으로 남길 수 있다.
 - 초기 아이디어나 만들고 싶은 방향은 별도 고정 입력 seed가 아니라 pt.1 질문 카드와 pt.2 대화에서 수집한다.
 - 현재 AI 슬롯 모델은 고정 입력 전체를 독립 인터뷰 슬롯으로 다루지 않고, planning runtime의 supporting constraint로 먼저 읽는다.

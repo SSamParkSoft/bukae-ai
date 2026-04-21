@@ -20,7 +20,7 @@ STT 대사 텍스트(transcript_preview)와 OCR로 읽은 화면 텍스트를 �
 import re
 from typing import List, Dict, Any, Tuple, Optional
 
-from src.utils.status_logger import logger
+from src.utils.runtime_logger import logger
 
 
 # ---------------------------------------------------------------------------

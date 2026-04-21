@@ -72,7 +72,6 @@ EXPECTED_DOC_SNIPPETS = {
         "faceExposurePlan",
         "targetDurationSec",
         "uploadPlatforms",
-        "shootPlanned",
         "shootEnvironment",
     },
     "docs/architecture/ai-backend-contracts.md": {

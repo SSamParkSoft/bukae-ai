@@ -1,6 +1,6 @@
 import unittest
 
-from src.platform.benchmark_grounding_queries import build_benchmark_grounding_query_hints
+from src.platform.benchmark.benchmark_grounding_queries import build_benchmark_grounding_query_hints
 
 
 class BenchmarkGroundingQueryHintsTest(unittest.TestCase):

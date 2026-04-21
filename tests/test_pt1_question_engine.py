@@ -2,14 +2,14 @@ import asyncio
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from src.platform.pt1_question_engine import (
+from src.platform.planning.pt1_question_engine import (
     build_benchmark_compact_context,
     build_fast_pt1_question_result,
     build_product_promotion_slot_state,
     classify_direct_text_fields_once,
     generate_pt1_questions_once,
 )
-from src.platform.slot_readiness import evaluate_product_promotion_readiness
+from src.platform.planning.slot_readiness import SlotReadinessEvaluationError, evaluate_product_promotion_readiness
 
 
 def fake_readiness_result(*, core_score=2, can_generate_concept=False, can_generate_filming_guide=False):
@@ -89,7 +89,7 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
                         },
                     },
                     {
-                        "message_type": "workspace_entered",
+                        "message_type": "planning_workspace_entered",
                         "content": "잘못 흡수되면 안 됨",
                         "payload": {
                             "answer_source": "planning_pt1",
@@ -127,7 +127,7 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
 
     def test_generic_product_category_requires_core_subject_detail_question(self):
         with patch(
-            "src.platform.pt1_question_engine.evaluate_product_promotion_readiness",
+            "src.platform.planning.pt1_question_engine.evaluate_product_promotion_readiness",
             new=AsyncMock(return_value=fake_readiness_result(core_score=1)),
         ):
             result = asyncio.run(
@@ -176,11 +176,11 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
                 ]
             }
         )
-        with patch("src.platform.pt1_question_engine.is_planning_llm_available", return_value=True), patch(
-            "src.platform.pt1_question_engine.llm_client.generate_json_structured_async",
+        with patch("src.platform.planning.pt1_question_engine.is_planning_llm_available", return_value=True), patch(
+            "src.platform.planning.pt1_question_engine.llm_client.generate_json_structured_async",
             async_mock,
         ), patch(
-            "src.platform.pt1_question_engine.evaluate_product_promotion_readiness",
+            "src.platform.planning.pt1_question_engine.evaluate_product_promotion_readiness",
             new=AsyncMock(return_value=fake_readiness_result(core_score=3)),
         ):
             questions = asyncio.run(
@@ -224,11 +224,11 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
                 ]
             }
         )
-        with patch("src.platform.pt1_question_engine.is_planning_llm_available", return_value=True), patch(
-            "src.platform.pt1_question_engine.llm_client.generate_json_structured_async",
+        with patch("src.platform.planning.pt1_question_engine.is_planning_llm_available", return_value=True), patch(
+            "src.platform.planning.pt1_question_engine.llm_client.generate_json_structured_async",
             async_mock,
         ), patch(
-            "src.platform.pt1_question_engine.evaluate_product_promotion_readiness",
+            "src.platform.planning.pt1_question_engine.evaluate_product_promotion_readiness",
             new=AsyncMock(return_value=fake_readiness_result(core_score=1)),
         ):
             questions = asyncio.run(
@@ -280,8 +280,8 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
 
     def test_product_promotion_readiness_uses_llm_scores(self):
         async_mock = AsyncMock(return_value=fake_readiness_result(core_score=3, can_generate_concept=True, can_generate_filming_guide=True))
-        with patch("src.platform.slot_readiness.is_planning_llm_available", return_value=True), patch(
-            "src.platform.slot_readiness.llm_client.generate_json_structured_async",
+        with patch("src.platform.planning.slot_readiness.is_planning_llm_available", return_value=True), patch(
+            "src.platform.planning.slot_readiness.llm_client.generate_json_structured_async",
             async_mock,
         ):
             readiness = asyncio.run(
@@ -308,8 +308,8 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         invalid = {"slot_readiness": {}, "planning_readiness": {"level": "blocked", "overall_score": 0}}
         valid = fake_readiness_result(core_score=1)
         async_mock = AsyncMock(side_effect=[invalid, valid])
-        with patch("src.platform.slot_readiness.is_planning_llm_available", return_value=True), patch(
-            "src.platform.slot_readiness.llm_client.generate_json_structured_async",
+        with patch("src.platform.planning.slot_readiness.is_planning_llm_available", return_value=True), patch(
+            "src.platform.planning.slot_readiness.llm_client.generate_json_structured_async",
             async_mock,
         ):
             readiness = asyncio.run(evaluate_product_promotion_readiness({"core_subject": "로봇청소기"}))
@@ -320,11 +320,11 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
 
     def test_product_promotion_readiness_raises_after_retries(self):
         async_mock = AsyncMock(return_value={"slot_readiness": {}, "planning_readiness": {}})
-        with patch("src.platform.slot_readiness.is_planning_llm_available", return_value=True), patch(
-            "src.platform.slot_readiness.llm_client.generate_json_structured_async",
+        with patch("src.platform.planning.slot_readiness.is_planning_llm_available", return_value=True), patch(
+            "src.platform.planning.slot_readiness.llm_client.generate_json_structured_async",
             async_mock,
         ):
-            with self.assertRaises(Exception):
+            with self.assertRaises(SlotReadinessEvaluationError):
                 asyncio.run(evaluate_product_promotion_readiness({"core_subject": "로봇청소기"}, max_attempts=2))
 
         self.assertEqual(async_mock.await_count, 2)
@@ -332,7 +332,7 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
     def test_build_fast_pt1_uses_llm_readiness_evaluator(self):
         evaluator = AsyncMock(return_value=fake_readiness_result(core_score=1))
         with patch(
-            "src.platform.pt1_question_engine.evaluate_product_promotion_readiness",
+            "src.platform.planning.pt1_question_engine.evaluate_product_promotion_readiness",
             evaluator,
         ):
             result = asyncio.run(
@@ -352,8 +352,8 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
 
     def test_product_promotion_readiness_blocks_generic_product_only(self):
         async_mock = AsyncMock(return_value=fake_readiness_result(core_score=1))
-        with patch("src.platform.slot_readiness.is_planning_llm_available", return_value=True), patch(
-            "src.platform.slot_readiness.llm_client.generate_json_structured_async",
+        with patch("src.platform.planning.slot_readiness.is_planning_llm_available", return_value=True), patch(
+            "src.platform.planning.slot_readiness.llm_client.generate_json_structured_async",
             async_mock,
         ):
             readiness = asyncio.run(
@@ -386,11 +386,11 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
                 ]
             }
         )
-        with patch("src.platform.pt1_question_engine.is_planning_llm_available", return_value=True), patch(
-            "src.platform.pt1_question_engine.llm_client.generate_json_structured_async",
+        with patch("src.platform.planning.pt1_question_engine.is_planning_llm_available", return_value=True), patch(
+            "src.platform.planning.pt1_question_engine.llm_client.generate_json_structured_async",
             async_mock,
         ), patch(
-            "src.platform.pt1_question_engine.evaluate_product_promotion_readiness",
+            "src.platform.planning.pt1_question_engine.evaluate_product_promotion_readiness",
             new=AsyncMock(return_value=fake_readiness_result(core_score=3)),
         ):
             classification = asyncio.run(
@@ -437,11 +437,11 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
                 ]
             }
         )
-        with patch("src.platform.pt1_question_engine.is_planning_llm_available", return_value=True), patch(
-            "src.platform.pt1_question_engine.llm_client.generate_json_structured_async",
+        with patch("src.platform.planning.pt1_question_engine.is_planning_llm_available", return_value=True), patch(
+            "src.platform.planning.pt1_question_engine.llm_client.generate_json_structured_async",
             async_mock,
         ), patch(
-            "src.platform.pt1_question_engine.evaluate_product_promotion_readiness",
+            "src.platform.planning.pt1_question_engine.evaluate_product_promotion_readiness",
             new=AsyncMock(return_value=fake_readiness_result(core_score=1)),
         ):
             result = asyncio.run(
@@ -486,11 +486,11 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
                 ]
             }
         )
-        with patch("src.platform.pt1_question_engine.is_planning_llm_available", return_value=True), patch(
-            "src.platform.pt1_question_engine.llm_client.generate_json_structured_async",
+        with patch("src.platform.planning.pt1_question_engine.is_planning_llm_available", return_value=True), patch(
+            "src.platform.planning.pt1_question_engine.llm_client.generate_json_structured_async",
             async_mock,
         ), patch(
-            "src.platform.pt1_question_engine.evaluate_product_promotion_readiness",
+            "src.platform.planning.pt1_question_engine.evaluate_product_promotion_readiness",
             new=AsyncMock(return_value=fake_readiness_result(core_score=1)),
         ):
             result = asyncio.run(
@@ -518,7 +518,7 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
 
     def test_build_fast_pt1_question_result_returns_planning_contract(self):
         with patch(
-            "src.platform.pt1_question_engine.evaluate_product_promotion_readiness",
+            "src.platform.planning.pt1_question_engine.evaluate_product_promotion_readiness",
             new=AsyncMock(return_value=fake_readiness_result(core_score=1)),
         ):
             result = asyncio.run(
@@ -548,7 +548,7 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
 
     def test_fast_pt1_returns_no_more_priority_questions_when_draftable(self):
         with patch(
-            "src.platform.pt1_question_engine.evaluate_product_promotion_readiness",
+            "src.platform.planning.pt1_question_engine.evaluate_product_promotion_readiness",
             new=AsyncMock(return_value=fake_readiness_result(core_score=3, can_generate_concept=True)),
         ):
             result = asyncio.run(

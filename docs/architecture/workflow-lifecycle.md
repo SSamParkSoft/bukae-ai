@@ -26,7 +26,7 @@
   - `slot_answer`는 슬롯 저장 / 경량 병합으로 처리한다.
   - 답변마다 blueprint / critic / repair pipeline을 실행하지 않는다.
 6. pt.2 대화형 planning
-  - `workspace_entered` 이후 heavy planning engine을 실행한다.
+  - `planning_workspace_entered` 이후 heavy planning engine을 실행한다.
   - 누적된 pt.1 답변을 기획안 형태로 묶는다.
 7. 기획안 버전 생성
   - pt.2 결과를 brief draft와 planning artifacts로 저장한다.

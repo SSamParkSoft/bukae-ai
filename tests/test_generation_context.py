@@ -1,9 +1,9 @@
 import unittest
 
-from src.platform.generation_context import (
+from src.platform.generation.generation_context import (
+    build_filled_slots_from_context,
     build_generation_creative_brief_payload,
     build_generation_revision_hints,
-    build_filled_slots_from_context,
     derive_generation_validation_context,
     to_claim_safety_report,
     to_generation_product_facts,
@@ -34,7 +34,6 @@ class GenerationContextTest(unittest.TestCase):
             "narration_style": "human_voice",
             "target_duration_sec": 30,
             "upload_platforms": ["YOUTUBE", "INSTAGRAM"],
-            "shoot_planned": True,
             "shoot_environment": "집",
         }
 
@@ -45,7 +44,7 @@ class GenerationContextTest(unittest.TestCase):
         self.assertEqual(creative_brief["product_proof"], "초경량 설계")
         self.assertEqual(creative_brief["target_audience"], "1인가구")
         self.assertEqual(creative_brief["upload_platforms"], ["YOUTUBE", "INSTAGRAM"])
-        self.assertTrue(creative_brief["shoot_planned"])
+        self.assertNotIn("shoot_planned", creative_brief)
         self.assertEqual(product_facts["primary_benefits"], ["가볍다", "보관이 쉽다"])
         self.assertEqual(product_facts["price_points"], ["런칭 특가"])
         self.assertEqual(product_facts["shoot_environment"], "집")
@@ -60,7 +59,6 @@ class GenerationContextTest(unittest.TestCase):
                 "face_exposure_plan": "face_off",
                 "target_duration_sec": 25,
                 "upload_platforms": ["YOUTUBE", "TIKTOK"],
-                "shoot_planned": False,
             },
             "projectBrief": {
                 "target_audience": "20대 자취생",
@@ -85,7 +83,7 @@ class GenerationContextTest(unittest.TestCase):
         self.assertEqual(slots["target_audience"], "20대 자취생")
         self.assertEqual(slots["face_plan"], "face_off")
         self.assertEqual(slots["upload_platforms"], "YOUTUBE, TIKTOK")
-        self.assertFalse(slots["shoot_planned"])
+        self.assertNotIn("shoot_planned", slots)
         self.assertEqual(safety["risk_level"], "medium")
         self.assertEqual(safety["risky_claims"], ["평생 사용 가능"])
         self.assertEqual(safety["safe_usage_instruction"], "과장 표현 금지")

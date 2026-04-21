@@ -3,7 +3,7 @@ from __future__ import annotations
 import ray
 
 from src.utils.settings import settings
-from src.utils.status_logger import logger
+from src.utils.runtime_logger import logger
 
 
 class AnalysisLanePool:

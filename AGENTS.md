@@ -6,18 +6,21 @@
 
 - `src/platform/temporal_worker.py`: Temporal worker 진입점
 - `src/platform/workflows/project_workflow.py`: `ProjectWorkflow` 상태 전이와 signal 처리
-- `src/platform/benchmark_runtime.py`: benchmark 다운로드/분석 runtime
+- `src/platform/benchmark/benchmark_runtime.py`: benchmark 다운로드/분석 runtime
+- `src/platform/planning/pt1_question_engine.py`: PT1 fast 질문 생성 runtime
+- `src/platform/planning/planning_llm_engine.py`: PT2/planning LLM runtime
 - `src/platform/runtime_logic.py`: Temporal activity용 planning/generation orchestration entrypoint
-- `src/platform/generation_runtime.py`: generation runtime
+- `src/platform/generation/generation_runtime.py`: generation runtime
+- `src/domain/category_profiles.py`: agent / pipeline / platform이 공유하는 카테고리, 슬롯, 라벨 도메인 규칙
 
 ## 먼저 읽을 문서
 
 - `ARCHITECTURE.md`
 - `docs/index.md`
+- `docs/architecture/project-service-onboarding.md`
+- `docs/architecture/temporal-workflow-spec.md`
 - `docs/references/harness-engineering.md`
 - `README.md`
-- `PROJECT_SERVICE_ONBOARDING.md`
-- `TEMPORAL_WORKFLOW_SPEC.md`
 
 ## 작업 기본 규칙
 

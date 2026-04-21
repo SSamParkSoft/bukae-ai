@@ -9,7 +9,7 @@ import os
 from supabase import create_client, Client
 
 from src.utils.settings import settings
-from src.utils.status_logger import logger
+from src.utils.runtime_logger import logger
 from src.utils.storage_paths import build_artifact_storage_key, build_source_video_storage_key
 
 

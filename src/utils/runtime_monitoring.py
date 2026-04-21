@@ -11,7 +11,7 @@ from functools import lru_cache
 from typing import Any, Iterator
 
 from src.utils.settings import settings
-from src.utils.status_logger import logger
+from src.utils.runtime_logger import logger
 
 try:
     from opentelemetry import trace

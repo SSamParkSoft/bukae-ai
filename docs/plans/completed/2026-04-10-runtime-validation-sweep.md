@@ -47,7 +47,9 @@
   - `canonicalSlotState`
   - `revision_hints`
 
-## 남은 다음 작업
+## 당시 남은 다음 작업
+
+아래 항목은 2026-04-10 점검 당시 후속으로 남아 있던 내용이다. 현재는 기능 MVP 우선순위에 맞춰 필요한 검증만 유지하고, GPU 실데이터 누적 QA는 별도 운영 검증으로 분리한다.
 
 1. fixture 기반 planning / generation 평가 결과를 문서화한다.
 2. failure source matrix를 테스트 fixture와 1:1로 연결한다.

@@ -16,7 +16,7 @@ from src.agent.interview_slots import (
     looks_like_promotional_proof,
 )
 from src.agent.llm_client import llm_client
-from src.utils.status_logger import logger
+from src.utils.runtime_logger import logger
 
 EXTRACTOR_SLOT_SET = {
     "product_name",

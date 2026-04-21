@@ -3,6 +3,7 @@
 ## 목적
 
 - `src/platform` 패키지의 현재 책임을 실제 코드 기준으로 정리한다.
+- `src/domain` 패키지는 agent / pipeline / platform이 함께 쓰는 제품 도메인 규칙을 담는다.
 - platform의 공식 역할을 `Temporal/API runtime orchestration`으로 제한한다.
 - benchmark / planning / generation / contracts / evaluation / workflow support 경계를 다음 리팩터링 기준으로 고정한다.
 
@@ -21,6 +22,7 @@
 - 비디오 다운로드 / OCR / scene capture / framebank 같은 media pipeline 세부 구현
 - 프롬프트 원문 저장소 자체
 - 범용 util / settings / logger
+- 카테고리, 슬롯, 라벨 같은 shared product domain 규칙
 
 ## 파일 책임 표
 
@@ -28,64 +30,52 @@
 | --- | --- | --- |
 | `temporal_worker.py` | Temporal worker 부팅, activity 등록, prewarm | orchestration |
 | `contracts.py` | backend-Temporal payload 계약 모델, signal/activity 상수 | contracts |
-| `benchmark_runtime.py` | 벤치마크 다운로드, 분석 pipeline 호출, asset publish, 응답 payload 조립 | benchmark |
-| `benchmark_deep_dive_engine.py` | deep dive LLM 호출, grounded schema, 캐시 | benchmark |
-| `benchmark_deep_dive_schema.py` | deep dive schema 정의 | benchmark |
-| `benchmark_grounding_queries.py` | grounded query hint 생성 | benchmark |
-| `benchmark_fixture_library.py` | fixture benchmark payload 제공 | evaluation / harness |
-| `planning_llm_engine.py` | planning angle 생성, judge, critic, repair, polish, clarifying question override | planning |
-| `planning_runtime_bridge.py` | backend planning context를 planning state로 정규화 | planning |
-| `pt1_question_engine.py` | PT1 질문 생성, 자유 텍스트 1회 분류, 슬롯 기반 질문 hydrate | planning |
-| `pt1_question_profiles.py` | PT1 카테고리별 slot/question profile | planning |
-| `slot_readiness.py` | 슬롯 충족도와 planning 진입 가능성 평가 | planning |
-| `runtime_logic.py` | Temporal activity용 planning/generation 상위 진입점과 결과 surface 합성 | orchestration |
+| `runtime_entrypoints.py` | Temporal activity용 planning/generation 상위 진입점과 결과 surface 합성 | orchestration |
 | `runtime_surfaces.py` | planning/generation surface view-model 조립 | orchestration |
-| `generation_runtime.py` | generation variant 생성, quality loop 연결, 최종 payload 조립 | generation |
-| `generation_llm_engine.py` | generation polish/review/repair loop | generation |
-| `generation_context.py` | generation 입력 context 정규화 | generation |
-| `generation_filming_guide.py` | filming guide 구조 생성 | generation |
-| `generation_variants.py` | variant spec, score, profile | generation |
-| `generation_artifacts.py` | 스크립트/아티팩트 payload 및 audit report 조립 | generation |
-| `category_profiles.py` | 카테고리별 required slot / label / profile | shared domain |
 | `prompt_budgeting.py` | prompt 길이 budget 및 shrink | shared quality |
 | `latency_observability.py` | latency trace/observability helper | shared quality |
-| `evaluation_policy.py` | benchmark/planning/generation 평가 focus와 threshold | evaluation |
-| `evaluation_trace.py` | benchmark/planning/generation 평가 trace 조립 | evaluation |
-| `evaluation_fixture_sets.py` | 회귀/스모크 fixture set 정의 | evaluation / harness |
 | `activities/*.py` | activity entrypoint -> runtime orchestration 호출 | orchestration |
 | `workflows/*.py` | workflow 상태전이, step policy, persistence payload | orchestration |
 
 ## 제품 런타임 vs QA/Harness 구분
 
+## Shared Domain
+
+`src/domain`은 orchestration이 아니라 제품 도메인 규칙을 담는다. 이 패키지는 `agent`, `pipeline`, `platform`이 모두 참조할 수 있다.
+
+현재 파일:
+
+- `src/domain/category_profiles.py`: 카테고리별 label, required slot, priority slot, QA focus, legacy alias 정규화
+
 ### 제품 런타임 파일
 
 - `benchmark_runtime.py`
 - `benchmark_deep_dive_engine.py`
-- `planning_llm_engine.py`
-- `planning_runtime_bridge.py`
-- `pt1_question_engine.py`
-- `slot_readiness.py`
-- `generation_runtime.py`
-- `generation_llm_engine.py`
-- `generation_context.py`
-- `generation_filming_guide.py`
-- `generation_variants.py`
-- `generation_artifacts.py`
+- `planning/planning_llm_engine.py`
+- `planning/planning_runtime_bridge.py`
+- `planning/pt1_question_engine.py`
+- `planning/slot_readiness.py`
+- `generation/generation_runtime.py`
+- `generation/generation_llm_engine.py`
+- `generation/generation_context.py`
+- `generation/generation_filming_guide.py`
+- `generation/generation_variants.py`
+- `generation/generation_artifacts.py`
 - `contracts.py`
-- `runtime_logic.py`
+- `runtime_entrypoints.py`
 - `runtime_surfaces.py`
 - `activities/*`
 - `workflows/*`
 
 ### QA / Harness 성격이 강한 파일
 
-- `benchmark_fixture_library.py`
-- `evaluation_fixture_sets.py`
+- `evaluation/benchmark_fixture_library.py`
+- `evaluation/evaluation_fixture_sets.py`
 
 ### 경계성 파일
 
-- `evaluation_policy.py`
-- `evaluation_trace.py`
+- `evaluation/evaluation_policy.py`
+- `evaluation/evaluation_trace.py`
 
 이 둘은 제품 런타임에도 사용되지만, 품질 게이트와 평가 스키마를 담기 때문에 `platform/evaluation` 후보로 분리하는 것이 맞다.
 
@@ -93,27 +83,27 @@
 
 ### `platform/benchmark`
 
-- `benchmark_runtime.py`
-- `benchmark_deep_dive_engine.py`
-- `benchmark_deep_dive_schema.py`
-- `benchmark_grounding_queries.py`
+- `benchmark/benchmark_runtime.py`
+- `benchmark/benchmark_deep_dive_engine.py`
+- `benchmark/benchmark_deep_dive_schema.py`
+- `benchmark/benchmark_grounding_queries.py`
 
 ### `platform/planning`
 
-- `planning_llm_engine.py`
-- `planning_runtime_bridge.py`
-- `pt1_question_engine.py`
-- `pt1_question_profiles.py`
-- `slot_readiness.py`
+- `planning/planning_llm_engine.py`
+- `planning/planning_runtime_bridge.py`
+- `planning/pt1_question_engine.py`
+- `planning/pt1_question_profiles.py`
+- `planning/slot_readiness.py`
 
 ### `platform/generation`
 
-- `generation_runtime.py`
-- `generation_llm_engine.py`
-- `generation_context.py`
-- `generation_filming_guide.py`
-- `generation_variants.py`
-- `generation_artifacts.py`
+- `generation/generation_runtime.py`
+- `generation/generation_llm_engine.py`
+- `generation/generation_context.py`
+- `generation/generation_filming_guide.py`
+- `generation/generation_variants.py`
+- `generation/generation_artifacts.py`
 
 ### `platform/contracts`
 
@@ -123,10 +113,16 @@
 
 ### `platform/evaluation`
 
-- `evaluation_policy.py`
-- `evaluation_trace.py`
-- `evaluation_fixture_sets.py`
-- `benchmark_fixture_library.py`
+- `evaluation/evaluation_policy.py`
+- `evaluation/evaluation_trace.py`
+- `evaluation/evaluation_fixture_sets.py`
+- `evaluation/benchmark_fixture_library.py`
+
+## 2026-04-21 정리 상태
+
+- `src/platform/*.py` compatibility shim은 저장소 내부 사용처가 0인 상태에서 제거했다.
+- canonical import는 `src.platform.benchmark.*`, `src.platform.planning.*`, `src.platform.generation.*`, `src.platform.evaluation.*`, `src.domain.category_profiles`로 통일한다.
+- 외부 스크립트/과거 브랜치 호환이 필요하면 shim 재도입이 아니라 import migration으로 처리한다.
 
 ## `planning_llm_engine.py` stage 책임 분해
 
@@ -196,7 +192,7 @@
 
 ## rename 후보
 
-### `runtime_logic.py`
+### `runtime_entrypoints.py`
 
 문제:
 
@@ -214,7 +210,7 @@
 ### `runtime_surfaces.py`
 
 현재 의미는 “runtime surface view-model builder”라서 비교적 맞다.
-즉시 rename 필요성은 `runtime_logic.py`보다 낮다.
+이 파일은 기존 `runtime_logic.py`에서 이름만 정리된 orchestration 진입점이다.
 
 ## 현재 결론
 

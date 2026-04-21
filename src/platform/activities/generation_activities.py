@@ -4,7 +4,7 @@ from time import perf_counter
 from temporalio import activity
 
 from src.platform.latency_observability import attach_generation_latency_trace
-from src.platform.runtime_logic import build_generation_result_async
+from src.platform.runtime_entrypoints import build_generation_result_async
 
 
 def _generation_context_summary(payload: dict[str, Any]) -> dict[str, Any]:

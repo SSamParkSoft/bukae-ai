@@ -19,7 +19,7 @@ import numpy as np
 from typing import Dict, Any
 
 from ultralytics import YOLO
-from src.utils.status_logger import logger
+from src.utils.runtime_logger import logger
 from src.utils.settings import settings
 
 # 싱글톤 형태로 로딩하여 메모리 누수 방지 및 콜드 스타트 오버헤드 완화

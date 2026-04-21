@@ -1,5 +1,11 @@
 # Category Question Matrix
 
+Owner: `bukae-ai`
+Role: planning runtime slot/profile 기준 문서
+
+이 문서는 AI worker가 카테고리별 required slot, priority slot, 질문 생성 방향, pt.2 인터뷰 전환을 판단할 때 우선하는 기준이다.  
+프론트/API 렌더링 shape와 사용자 노출 문구는 `bukae-backend/docs/product/category-question-matrix.md`와 `runtime-contract.md`를 함께 본다.
+
 ## 문서 목적
 
 이 문서는 `AI 기획 pt.1`에서 어떤 질문을 먼저 생성해야 하는지 카테고리별 기준을 정의한다.

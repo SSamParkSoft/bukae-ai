@@ -17,7 +17,7 @@ import time
 from typing import Dict, Any, List
 
 from faster_whisper import WhisperModel
-from src.utils.status_logger import logger
+from src.utils.runtime_logger import logger
 
 # 싱글톤 모델 캐싱 관리: 하나의 Ray 워커에서는 한 번만 메모리에 올리도록 함.
 _whisper_model = None

@@ -2,7 +2,7 @@ import asyncio
 import unittest
 from unittest.mock import patch
 
-from src.platform.generation_llm_engine import maybe_run_generation_quality_loop
+from src.platform.generation.generation_llm_engine import maybe_run_generation_quality_loop
 
 
 class GenerationLlmEngineTest(unittest.TestCase):
@@ -65,7 +65,7 @@ class GenerationLlmEngineTest(unittest.TestCase):
         }
         script = "| 타임라인 |\n| :--- |\n| 00:00~00:06 | 문제 장면 |"
 
-        with patch("src.platform.generation_llm_engine.is_generation_llm_available", return_value=False):
+        with patch("src.platform.generation.generation_llm_engine.is_generation_llm_available", return_value=False):
             result_guide, result_script, review = asyncio.run(
                 maybe_run_generation_quality_loop(
                     job_id="gen-1",
@@ -350,8 +350,8 @@ class GenerationLlmEngineTest(unittest.TestCase):
                 }
             raise AssertionError(f"unexpected prompt name: {prompt_name}")
 
-        with patch("src.platform.generation_llm_engine.is_generation_llm_available", return_value=True):
-            with patch("src.platform.generation_llm_engine._generate_json", side_effect=fake_generate_json):
+        with patch("src.platform.generation.generation_llm_engine.is_generation_llm_available", return_value=True):
+            with patch("src.platform.generation.generation_llm_engine._generate_json", side_effect=fake_generate_json):
                 guide, script, review = asyncio.run(
                     maybe_run_generation_quality_loop(
                         job_id="gen-2",

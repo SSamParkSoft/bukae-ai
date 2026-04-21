@@ -2,8 +2,8 @@ import asyncio
 import unittest
 from unittest.mock import patch
 
-from src.platform import planning_llm_engine
-from src.platform.planning_llm_engine import maybe_run_llm_planning_pipeline
+from src.platform.planning import planning_llm_engine
+from src.platform.planning.planning_llm_engine import maybe_run_llm_planning_pipeline
 
 
 class PlanningLlmEngineTest(unittest.TestCase):
@@ -62,8 +62,8 @@ class PlanningLlmEngineTest(unittest.TestCase):
                 ]
             }
 
-        with patch("src.platform.planning_llm_engine._format_prompt", return_value="prompt"), \
-             patch("src.platform.planning_llm_engine._generate_json", side_effect=fake_generate_json):
+        with patch("src.platform.planning.planning_llm_engine._format_prompt", return_value="prompt"), \
+             patch("src.platform.planning.planning_llm_engine._generate_json", side_effect=fake_generate_json):
             questions = asyncio.run(
                 planning_llm_engine._run_clarifying_question_polish(
                     {"current_target_slots": ["hook_point"]},
@@ -81,7 +81,7 @@ class PlanningLlmEngineTest(unittest.TestCase):
         self.assertEqual(questions[0]["slot_key"], "hook_point")
 
     def test_maybe_run_llm_planning_pipeline_returns_empty_when_unavailable(self):
-        with patch("src.platform.planning_llm_engine.is_planning_llm_available", return_value=False):
+        with patch("src.platform.planning.planning_llm_engine.is_planning_llm_available", return_value=False):
             result = asyncio.run(maybe_run_llm_planning_pipeline({}))
 
         self.assertEqual(result, {})
@@ -125,9 +125,9 @@ class PlanningLlmEngineTest(unittest.TestCase):
                 }
             raise AssertionError(f"Unexpected prompt: {prompt_name}")
 
-        with patch("src.platform.planning_llm_engine.is_planning_llm_available", return_value=True), \
-             patch("src.platform.planning_llm_engine._generate_json", side_effect=fake_generate_json), \
-             patch("src.platform.planning_llm_engine.logger.warning") as warning_mock:
+        with patch("src.platform.planning.planning_llm_engine.is_planning_llm_available", return_value=True), \
+             patch("src.platform.planning.planning_llm_engine._generate_json", side_effect=fake_generate_json), \
+             patch("src.platform.planning.planning_llm_engine.logger.warning") as warning_mock:
             result = asyncio.run(maybe_run_llm_planning_pipeline({}))
 
         self.assertEqual(result, {})
@@ -560,8 +560,8 @@ class PlanningLlmEngineTest(unittest.TestCase):
                 }
             raise AssertionError(f"unexpected prompt name: {prompt_name}")
 
-        with patch("src.platform.planning_llm_engine.is_planning_llm_available", return_value=True):
-            with patch("src.platform.planning_llm_engine._generate_json", side_effect=fake_generate_json):
+        with patch("src.platform.planning.planning_llm_engine.is_planning_llm_available", return_value=True):
+            with patch("src.platform.planning.planning_llm_engine._generate_json", side_effect=fake_generate_json):
                 result = asyncio.run(
                     maybe_run_llm_planning_pipeline(
                         {

@@ -43,6 +43,6 @@
 - `src/platform/temporal_worker.py`
 - `src/platform/workflows/project_workflow.py`
 - `src/platform/benchmark_runtime.py`
-- `src/platform/runtime_logic.py`
+- `src/platform/runtime_entrypoints.py`
 - `src/platform/planning_runtime_bridge.py`
 - `src/platform/generation_runtime.py`

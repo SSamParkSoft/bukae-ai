@@ -14,7 +14,7 @@ from urllib.parse import urljoin
 import requests
 
 from src.utils.settings import settings
-from src.utils.status_logger import logger
+from src.utils.runtime_logger import logger
 
 
 @dataclass(frozen=True)

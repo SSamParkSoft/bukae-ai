@@ -4,8 +4,8 @@ Vision Pipeline: Analysis Task (Ray Actor)
 PySceneDetect(컷 분석)과 YOLO(객체 점유율 분석) 엔진을 단일 Ray 기반 백그라운드 태스크로 묶습니다.
 
 [비즈니스 요구사항]
-- GPU를 점유하는 무거운 시각 분석 작업들을 메인 프로세스(Spring/FastAPI)나 다른 독립 Worker 모듈과 격리하여 비동기 병렬 처리합니다.
-- `sourcing_task`를 통해 다운로드 된 로컬 임시 비디오 경로를 넘겨받아 분석을 수행하고 지표(Metrics) 딕셔너리를 반환합니다.
+- GPU를 점유하는 무거운 시각 분석 작업들을 메인 프로세스나 다른 Worker 모듈과 격리합니다.
+- `sourcing_task`가 준비한 로컬 임시 비디오를 분석하고 지표(Metrics) 딕셔너리를 반환합니다.
 
 [Ray 스펙]
 - @ray.remote(num_gpus=1): 이 함수가 실행될 때 Ray 클러스터의 논리적/물리적 GPU 1개를 독점 할당받습니다.
@@ -13,16 +13,17 @@ PySceneDetect(컷 분석)과 YOLO(객체 점유율 분석) 엔진을 단일 Ray 
 """
 import os
 import socket
+from typing import Any
+
 import ray
-from typing import Dict, Any
 
-from src.utils.status_logger import logger
-from src.utils.settings import settings
-from src.engine.vision.scene_analyzer import analyze_scenes
 from src.engine.vision.object_detector import analyze_objects, analyze_objects_from_frame_bank, preload_yolo_model
+from src.engine.vision.scene_analyzer import analyze_scenes
+from src.utils.settings import settings
+from src.utils.runtime_logger import logger
 
 
-def execute_vision_analysis(job_id: str, video_path: str) -> Dict[str, Any]:
+def execute_vision_analysis(job_id: str, video_path: str) -> dict[str, Any]:
     logger.info(f"[{job_id}] 👁️ Vision Analysis Actor 할당 및 실행 시작 (Target: {video_path})")
     
     if not os.path.exists(video_path):
@@ -35,7 +36,7 @@ def execute_vision_analysis(job_id: str, video_path: str) -> Dict[str, Any]:
         use_frame_bank_objects = bool(settings.framebank_enabled)
         if use_frame_bank_objects:
             logger.info(
-                f"[{job_id}] 👁️ FrameBank 활성화 상태라 legacy video-sampling YOLO 분석은 생략합니다."
+                f"[{job_id}] 👁️ FrameBank 활성화 상태라 video-sampling YOLO 분석은 생략합니다."
             )
             objects_data = {}
         else:
@@ -52,7 +53,7 @@ def execute_vision_analysis(job_id: str, video_path: str) -> Dict[str, Any]:
         
         logger.info(f"[{job_id}] 👁️ Vision Analysis 완료 -> 총 {len(scenes_data)} 컷, "
                     f"인물 비중: {vision_metrics['person_ratio']}, 사물 비중: {vision_metrics['product_ratio']}, "
-                    f"legacy_yolo={'skip' if use_frame_bank_objects else 'run'}")
+                    f"video_sampling_yolo={'skip' if use_frame_bank_objects else 'run'}")
                     
         return vision_metrics
         
@@ -61,7 +62,7 @@ def execute_vision_analysis(job_id: str, video_path: str) -> Dict[str, Any]:
         raise e
 
 @ray.remote(num_gpus=1, max_retries=1)
-def run_vision_analysis(job_id: str, video_path: str) -> Dict[str, Any]:
+def run_vision_analysis(job_id: str, video_path: str) -> dict[str, Any]:
     """
     Ray 클러스터의 워커 노드(GPU 할당)에서 독립적으로 실행되는 비전 분석 파이프라인.
     
@@ -80,20 +81,20 @@ class VisionAnalysisActor:
         self._preferred_gpu_id = preferred_gpu_id
         preload_yolo_model()
 
-    def warmup(self) -> Dict[str, Any]:
+    def warmup(self) -> dict[str, Any]:
         return self.describe()
 
-    def analyze(self, job_id: str, video_path: str) -> Dict[str, Any]:
+    def analyze(self, job_id: str, video_path: str) -> dict[str, Any]:
         return execute_vision_analysis(job_id, video_path)
 
-    def analyze_objects_from_frame_bank(self, job_id: str, frame_bank: dict[str, Any]) -> Dict[str, Any]:
+    def analyze_objects_from_frame_bank(self, job_id: str, frame_bank: dict[str, Any]) -> dict[str, Any]:
         logger.info(f"[{job_id}] 👁️ Vision Actor에서 FrameBank 기반 객체 분석 시작")
         return analyze_objects_from_frame_bank(
             frame_bank=frame_bank,
             batch_size=max(1, int(settings.yolo_batch_size or 1)),
         )
 
-    def describe(self) -> Dict[str, Any]:
+    def describe(self) -> dict[str, Any]:
         gpu_ids = list(ray.get_runtime_context().get_accelerator_ids().get("GPU", []))
         return {
             "lane_type": "vision",

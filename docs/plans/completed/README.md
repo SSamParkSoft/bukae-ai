@@ -1,3 +1,14 @@
 # Completed Plans
 
 완료된 작업 계획을 이 디렉터리에 둔다.
+
+- `agent-harness-rollout.md`
+- `2026-04-16-analysis-hardening-rollout.md`
+- `2026-04-16-observability-qa-category-rollout.md`
+- `2026-04-18-fast-pt1-product-promotion.md`
+- `2026-04-planning-llm-token-optimization.md`
+- `2026-04-21-ai-structure-convention-cleanup.md`
+- `2026-04-21-category-dto-canonicalization-followup.md`
+- `2026-04-21-legacy-runtime-cleanup.md`
+- `2026-04-21-legacy-surface-cleanup.md`
+- `2026-04-21-pt1-pt2-contract-cleanup.md`

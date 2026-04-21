@@ -1,6 +1,6 @@
 import unittest
 
-from src.platform.category_profiles import (
+from src.domain.category_profiles import (
     analysis_video_type_from_content_category,
     build_category_profile,
     category_from_video_type_label,

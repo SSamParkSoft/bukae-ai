@@ -1,6 +1,6 @@
 import unittest
 
-from src.platform.generation_artifacts import (
+from src.platform.generation.generation_artifacts import (
     build_output_audit_report,
     build_script_markdown,
     build_script_payload,

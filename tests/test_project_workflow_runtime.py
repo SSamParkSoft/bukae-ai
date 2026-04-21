@@ -15,6 +15,7 @@ def _install_temporalio_stubs() -> None:
 
     temporalio_module = types.ModuleType("temporalio")
     common_module = types.ModuleType("temporalio.common")
+    exceptions_module = types.ModuleType("temporalio.exceptions")
 
     class RetryPolicy:
         def __init__(self, *, initial_interval, backoff_coefficient, maximum_interval, maximum_attempts):
@@ -63,10 +64,15 @@ def _install_temporalio_stubs() -> None:
         def defn(target):
             return target
 
+    class ApplicationError(Exception):
+        pass
+
     temporalio_module.workflow = WorkflowStub
     temporalio_module.activity = ActivityStub
+    exceptions_module.ApplicationError = ApplicationError
     sys.modules["temporalio"] = temporalio_module
     sys.modules["temporalio.common"] = common_module
+    sys.modules["temporalio.exceptions"] = exceptions_module
 
 
 _install_temporalio_stubs()

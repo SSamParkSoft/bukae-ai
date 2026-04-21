@@ -20,9 +20,13 @@
 
 ## 문서 맵
 
+- `docs/index.md`
 - `docs/architecture/system-overview.md`
 - `docs/architecture/ai-backend-contracts.md`
 - `docs/architecture/workflow-lifecycle.md`
+- `docs/architecture/temporal-workflow-spec.md`
+- `docs/architecture/project-database-schema.md`
+- `docs/architecture/planning-agent-schema.md`
 - `docs/product/planning-flow.md`
 - `docs/product/generation-flow.md`
 - `docs/product/failure-surfaces.md`

@@ -6,10 +6,10 @@ from typing import Any
 
 import requests
 
-from src.pipeline.thumbnail_resolver import ThumbnailCandidate, thumbnail_candidates_from_dicts
 from src.pipeline.storage import upload_to_supabase
+from src.pipeline.thumbnail_resolver import ThumbnailCandidate, thumbnail_candidates_from_dicts
 from src.utils.settings import settings
-from src.utils.status_logger import logger
+from src.utils.runtime_logger import logger
 from src.utils.storage_paths import (
     build_source_video_storage_key,
     build_thumbnail_storage_key,
@@ -61,7 +61,7 @@ def publish_thumbnail_asset(
     if thumbnail_url and not candidates:
         candidates = thumbnail_candidates_from_dicts([
             {
-                "source": "legacy_thumbnail_url",
+                "source": "source_thumbnail_url",
                 "url": thumbnail_url,
                 "priority": 5,
                 "origin": "SourceDownloadResult.thumbnail_url",

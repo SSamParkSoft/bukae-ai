@@ -10,7 +10,7 @@
 
 ## 우리 저장소에의 적용
 
-- 긴 설명은 `README.md`, `PROJECT_SERVICE_ONBOARDING.md`, `TEMPORAL_WORKFLOW_SPEC.md`, `docs/`로 분리한다.
+- 긴 설명은 `README.md`, `docs/architecture/project-service-onboarding.md`, `docs/architecture/temporal-workflow-spec.md`, `docs/`로 분리한다.
 - 에이전트는 `AGENTS.md -> ARCHITECTURE.md -> docs/index.md` 순서로 진입한다.
 - planning / generation 품질과 failure 분류는 문서와 테스트를 함께 수정한다.
 - 하네스 시나리오는 `docs/generated/runtime-scenarios.yaml`에 남긴다.

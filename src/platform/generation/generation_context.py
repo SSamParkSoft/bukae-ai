@@ -1,0 +1,274 @@
+from __future__ import annotations
+
+from typing import Any
+
+from src.domain.category_profiles import video_type_label_from_category
+from src.utils.artifact_validation import build_generation_validation_context
+
+
+def build_generation_creative_brief_payload(
+    project_brief: dict[str, Any],
+    fact_sheet: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "product_name": _string_value(fact_sheet.get("product_name"), ""),
+        "product_url": _string_value(fact_sheet.get("product_url"), ""),
+        "target_audience": _string_value(project_brief.get("target_audience"), fact_sheet.get("target_customer") or ""),
+        "story_direction": _string_value(
+            project_brief.get("story_direction"),
+            project_brief.get("editing_direction") or "",
+        ),
+        "core_message": _string_value(project_brief.get("core_message"), fact_sheet.get("one_line_intro") or ""),
+        "hook_model": _string_value(project_brief.get("hook_direction"), ""),
+        "target_reaction": _string_value(project_brief.get("target_reaction"), ""),
+        "style_preference": _string_value(project_brief.get("tone_direction"), ""),
+        "cta_intent": _string_value(project_brief.get("cta_direction"), fact_sheet.get("cta_goal") or ""),
+        "cta_goal": _string_value(project_brief.get("cta_direction"), fact_sheet.get("cta_goal") or ""),
+        "product_problem": _string_value(fact_sheet.get("core_problem"), ""),
+        "product_proof": _first_list_item(fact_sheet.get("proof_points")),
+        "face_plan": _string_value(fact_sheet.get("face_exposure_plan"), ""),
+        "narration_type": _string_value(fact_sheet.get("narration_style"), ""),
+        "target_duration_sec": fact_sheet.get("target_duration_sec"),
+        "upload_platforms": _normalize_string_list(fact_sheet.get("upload_platforms")),
+        "shoot_environment": _string_value(fact_sheet.get("shoot_environment"), ""),
+    }
+
+
+def build_generation_revision_hints(
+    project_brief: dict[str, Any],
+    adaptation_rules: dict[str, Any],
+    canonical_slot_state: dict[str, Any],
+) -> dict[str, Any]:
+    slot_state = dict(canonical_slot_state or {})
+    reopened_slots = _normalize_string_list(slot_state.get("reopened_slots"))
+    priority_slots = _normalize_string_list(slot_state.get("priority_slots"))
+    revision_target_slots = _normalize_string_list(slot_state.get("revision_target_slots"))
+    targeted_slots = reopened_slots or revision_target_slots or priority_slots
+    requested_values = {
+        str(key).strip(): str(value).strip()
+        for key, value in dict(slot_state.get("requested_values") or {}).items()
+        if str(key).strip() and str(value).strip()
+    }
+    storyboard_rewrite_plan = list(project_brief.get("storyboard_rewrite_plan") or [])
+    script_blueprint = dict(project_brief.get("script_blueprint") or {})
+    selection_policy = dict(adaptation_rules.get("selection_policy") or {})
+    scene_targets: list[dict[str, Any]] = []
+    for slot in targeted_slots:
+        beat = _scene_target_for_slot(slot, storyboard_rewrite_plan)
+        if not beat:
+            continue
+        scene_targets.append(
+            {
+                "slot": slot,
+                "beat_id": _string_value(beat.get("beat_id"), ""),
+                "scene_role": _infer_scene_role_from_beat(beat),
+                "rewrite_focus": _string_value(beat.get("beat_goal"), _string_value(beat.get("visual_intent"), "")),
+            }
+        )
+    script_targets = _script_targets_for_slots(targeted_slots, script_blueprint)
+    return {
+        "revision_summary": _string_value(
+            slot_state.get("revision_summary"),
+            _string_value(project_brief.get("revision_note"), ""),
+        ),
+        "reopened_slots": reopened_slots,
+        "priority_slots": priority_slots,
+        "revision_target_slots": revision_target_slots,
+        "requested_values": requested_values,
+        "scene_rewrite_targets": scene_targets,
+        "script_rewrite_targets": script_targets,
+        "selection_priority_dimensions": _normalize_string_list(selection_policy.get("priority_dimensions")),
+    }
+
+
+def to_generation_product_facts(fact_sheet: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "product_name": _string_value(fact_sheet.get("product_name"), ""),
+        "reference_url": _string_value(fact_sheet.get("product_url"), ""),
+        "summary": _string_value(fact_sheet.get("one_line_intro"), ""),
+        "problem_statement": _string_value(fact_sheet.get("core_problem"), ""),
+        "primary_benefits": _normalize_string_list(fact_sheet.get("core_benefits")),
+        "proof_points": _normalize_string_list(fact_sheet.get("proof_points")),
+        "price_points": (
+            [_string_value(fact_sheet.get("price_or_offer"), "")]
+            if fact_sheet.get("price_or_offer")
+            else []
+        ),
+        "target_audience_hint": _string_value(fact_sheet.get("target_customer"), ""),
+        "cta_goal": _string_value(fact_sheet.get("cta_goal"), ""),
+        "face_exposure_plan": _string_value(fact_sheet.get("face_exposure_plan"), ""),
+        "narration_style": _string_value(fact_sheet.get("narration_style"), ""),
+        "target_duration_sec": fact_sheet.get("target_duration_sec"),
+        "upload_platforms": _normalize_string_list(fact_sheet.get("upload_platforms")),
+        "shoot_environment": _string_value(fact_sheet.get("shoot_environment"), ""),
+    }
+
+
+def to_claim_safety_report(risk_report: dict[str, Any]) -> dict[str, Any]:
+    claim_items = [
+        _string_value(item.get("description"), "")
+        for item in list(risk_report.get("risk_items") or [])
+        if _string_value(item.get("type"), "") == "claim_risk" and _string_value(item.get("description"), "")
+    ]
+    return {
+        "risk_level": _string_value(risk_report.get("claim_risk_level"), "low"),
+        "risky_claims": claim_items,
+        "safe_usage_instruction": _string_value(
+            (
+                (risk_report.get("safe_borrowing_rules") or [""])[0]
+                if isinstance(risk_report.get("safe_borrowing_rules"), list)
+                else ""
+            ),
+            "",
+        ),
+    }
+
+
+def build_filled_slots_from_context(context: dict[str, Any]) -> dict[str, Any]:
+    fact_sheet = dict(context.get("productFactSheet") or {})
+    project_brief = dict(context.get("projectBrief") or {})
+    slots = {
+        "product_name": _string_value(fact_sheet.get("product_name"), ""),
+        "target_audience": _string_value(project_brief.get("target_audience"), fact_sheet.get("target_customer") or ""),
+        "story_direction": _string_value(
+            project_brief.get("story_direction"),
+            project_brief.get("editing_direction") or "",
+        ),
+        "core_message": _string_value(project_brief.get("core_message"), fact_sheet.get("one_line_intro") or ""),
+        "hook_point": _string_value(project_brief.get("hook_direction"), ""),
+        "target_reaction": _string_value(project_brief.get("target_reaction"), ""),
+        "cta_intent": _string_value(project_brief.get("cta_direction"), fact_sheet.get("cta_goal") or ""),
+        "cta_goal": _string_value(project_brief.get("cta_direction"), fact_sheet.get("cta_goal") or ""),
+        "style_preference": _string_value(project_brief.get("tone_direction"), ""),
+        "face_plan": _string_value(fact_sheet.get("face_exposure_plan"), ""),
+        "narration_type": _string_value(fact_sheet.get("narration_style"), ""),
+        "target_duration_sec": fact_sheet.get("target_duration_sec"),
+        "upload_platforms": ", ".join(_normalize_string_list(fact_sheet.get("upload_platforms"))),
+        "shoot_environment": _string_value(fact_sheet.get("shoot_environment"), ""),
+    }
+    return {key: value for key, value in slots.items() if value not in (None, "", [])}
+
+
+def derive_generation_validation_context(context: dict[str, Any]) -> dict[str, Any]:
+    benchmark_profile = dict(context.get("benchmarkProfile") or {})
+    benchmark_dna = dict(context.get("benchmarkDna") or {})
+    total_cuts = 6 if _string_value(benchmark_profile.get("edit_pace"), "medium") == "fast" else 5
+    cps = 5.0 if _string_value(benchmark_profile.get("narration_mode"), "voiceover") == "voiceover" else 3.5
+    silence_ratio = 0.12 if _string_value(benchmark_profile.get("narration_mode"), "voiceover") == "voiceover" else 0.25
+    face_appears_in_video = _string_value(benchmark_dna.get("face_presence_model"), "") == "face-led"
+    return build_generation_validation_context(
+        total_cuts=total_cuts,
+        cps=cps,
+        silence_ratio=silence_ratio,
+        face_appears_in_video=face_appears_in_video,
+        video_type=video_type_label_from_context(context, {}),
+    )
+
+
+def video_type_label_from_context(context: dict[str, Any], validation_context: dict[str, Any]) -> str:
+    category = video_type_label_from_category(_string_value(context.get("category"), ""))
+    if category != "미분류":
+        return category
+    validation_video_type = _string_value(validation_context.get("video_type"), "")
+    if validation_video_type:
+        return validation_video_type
+    benchmark_profile = dict(context.get("benchmarkProfile") or {})
+    raw = _string_value(benchmark_profile.get("content_category"), "")
+    return raw or "미분류"
+
+
+def _normalize_string_list(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return _dedupe([str(item).strip() for item in value if item is not None and str(item).strip()])
+
+
+def _first_list_item(values: Any) -> str:
+    if not isinstance(values, list):
+        return ""
+    for item in values:
+        text = _string_value(item, "")
+        if text:
+            return text
+    return ""
+
+
+def _string_value(value: Any, fallback: str) -> str:
+    if value is None:
+        return fallback
+    text = str(value).strip()
+    return text if text else fallback
+
+
+def _dedupe(values: list[str]) -> list[str]:
+    seen: set[str] = set()
+    result: list[str] = []
+    for value in values:
+        text = _string_value(value, "")
+        if text and text not in seen:
+            seen.add(text)
+            result.append(text)
+    return result
+
+
+def _scene_target_for_slot(slot: str, storyboard_rewrite_plan: list[dict[str, Any]]) -> dict[str, Any] | None:
+    desired_role = {
+        "hook_point": "hook",
+        "cta_goal": "cta",
+    }.get(slot)
+    if desired_role:
+        for beat in storyboard_rewrite_plan:
+            if _infer_scene_role_from_beat(beat) == desired_role:
+                return beat
+    if slot == "story_direction" and storyboard_rewrite_plan:
+        return storyboard_rewrite_plan[0]
+    if slot == "target_reaction":
+        for beat in storyboard_rewrite_plan:
+            if _string_value(beat.get("emotion_target"), ""):
+                return beat
+    if slot == "core_message":
+        for beat in storyboard_rewrite_plan:
+            if _string_value(beat.get("spoken_intent"), "") or _string_value(beat.get("subtitle_intent"), ""):
+                return beat
+    return storyboard_rewrite_plan[0] if storyboard_rewrite_plan else None
+
+
+def _infer_scene_role_from_beat(beat: dict[str, Any]) -> str:
+    beat_id = _string_value(beat.get("beat_id"), "").lower()
+    if "hook" in beat_id:
+        return "hook"
+    if "cta" in beat_id:
+        return "cta"
+    if "proof" in beat_id:
+        return "proof"
+    return "body"
+
+
+def _script_targets_for_slots(targeted_slots: list[str], script_blueprint: dict[str, Any]) -> list[dict[str, Any]]:
+    mapping = {
+        "hook_point": ("hook_line_candidates", "opening_hook"),
+        "story_direction": ("beat_script_outline", "scene_flow"),
+        "core_message": ("message_ladder", "core_message_line"),
+        "target_reaction": ("tone_anchors", "reaction_tone"),
+        "cta_goal": ("cta_variants", "closing_cta"),
+    }
+    targets: list[dict[str, Any]] = []
+    for slot in targeted_slots:
+        blueprint_field, focus = mapping.get(slot, ("beat_script_outline", "general_rewrite"))
+        if blueprint_field == "beat_script_outline":
+            if not list(script_blueprint.get("beat_script_outline") or []):
+                continue
+        elif blueprint_field == "hook_line_candidates":
+            if not list(script_blueprint.get("hook_line_candidates") or []):
+                continue
+        elif blueprint_field == "cta_variants":
+            if not list(script_blueprint.get("cta_variants") or []):
+                continue
+        targets.append(
+            {
+                "slot": slot,
+                "blueprint_field": blueprint_field,
+                "rewrite_focus": focus,
+            }
+        )
+    return targets

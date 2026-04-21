@@ -6,7 +6,7 @@ from time import perf_counter
 from typing import Any
 
 from src.utils.settings import settings
-from src.utils.status_logger import logger
+from src.utils.runtime_logger import logger
 
 LOCAL_VLM_PROMPT_VERSION = "2026-04-16.scene-summary.v1"
 LOCAL_VLM_CONTRACT_VERSION = "2026-04-16.local-vlm-contract.v1"

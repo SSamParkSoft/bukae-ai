@@ -2,14 +2,14 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 try:
-    from src.platform.benchmark_runtime import (
+    from src.platform.benchmark.benchmark_runtime import (
         _append_benchmark_stage_timing,
-        _build_benchmark_result_payload,
         _benchmark_stage_taxonomy,
+        _build_benchmark_result_payload,
         _maybe_analyze_thumbnail_asset,
+        _maybe_run_clip_classification,
         _maybe_run_object_detection_from_frame_bank,
         _maybe_run_ocr_from_frame_bank,
-        _maybe_run_clip_classification,
         _resolve_platform_type,
     )
 except ModuleNotFoundError:
@@ -69,7 +69,7 @@ class BenchmarkRuntimeTest(unittest.TestCase):
         fake_pool.run_clip_classification.side_effect = RuntimeError("clip lane unavailable")
 
         with patch("src.pipeline.analysis_lane_pool.get_analysis_lane_pool", return_value=fake_pool):
-            with patch("src.platform.benchmark_runtime.logger.warning") as warning_mock:
+            with patch("src.platform.benchmark.benchmark_runtime.logger.warning") as warning_mock:
                 result = _maybe_run_clip_classification("job-1", "/tmp/video.mp4")
 
         self.assertEqual(result, {})
@@ -80,7 +80,7 @@ class BenchmarkRuntimeTest(unittest.TestCase):
         fake_pool.run_clip_classification_from_frame_bank.return_value = {"clip_category": "상품홍보"}
 
         with patch("src.pipeline.analysis_lane_pool.get_analysis_lane_pool", return_value=fake_pool), \
-             patch("src.platform.benchmark_runtime.settings.framebank_enabled", True):
+             patch("src.platform.benchmark.benchmark_runtime.settings.framebank_enabled", True):
             result = _maybe_run_clip_classification(
                 "job-1",
                 "/tmp/video.mp4",
@@ -95,15 +95,15 @@ class BenchmarkRuntimeTest(unittest.TestCase):
         fake_pool.run_clip_classification.return_value = {"clip_category": "여행·일상"}
 
         with patch("src.pipeline.analysis_lane_pool.get_analysis_lane_pool", return_value=fake_pool), \
-             patch("src.platform.benchmark_runtime.settings.framebank_enabled", False):
+             patch("src.platform.benchmark.benchmark_runtime.settings.framebank_enabled", False):
             result = _maybe_run_clip_classification("job-1", "/tmp/video.mp4", frame_bank={"enabled": True, "status": "ready"})
 
         self.assertEqual(result["clip_category"], "여행·일상")
         fake_pool.run_clip_classification.assert_called_once()
 
     def test_maybe_analyze_thumbnail_asset_uses_local_path_without_public_url(self):
-        with patch("src.platform.benchmark_runtime.settings.enable_benchmark_thumbnail_analysis", True), \
-             patch("src.platform.benchmark_runtime.analyze_thumbnail_image", new=AsyncMock(return_value={"status": "ready"})) as analyze_mock:
+        with patch("src.platform.benchmark.benchmark_runtime.settings.enable_benchmark_thumbnail_analysis", True), \
+             patch("src.platform.benchmark.benchmark_runtime.analyze_thumbnail_image", new=AsyncMock(return_value={"status": "ready"})) as analyze_mock:
             result = __import__("asyncio").run(
                 _maybe_analyze_thumbnail_asset(
                     benchmark_submission_id="job-1",
@@ -116,9 +116,9 @@ class BenchmarkRuntimeTest(unittest.TestCase):
         analyze_mock.assert_awaited_once()
 
     def test_maybe_build_frame_bank_degrades_on_failure(self):
-        from src.platform.benchmark_runtime import _maybe_build_frame_bank
+        from src.platform.benchmark.benchmark_runtime import _maybe_build_frame_bank
 
-        with patch("src.platform.benchmark_runtime.build_frame_bank", side_effect=RuntimeError("boom")):
+        with patch("src.platform.benchmark.benchmark_runtime.build_frame_bank", side_effect=RuntimeError("boom")):
             result = _maybe_build_frame_bank(
                 benchmark_submission_id="job-1",
                 local_video_path="/tmp/video.mp4",
@@ -165,7 +165,7 @@ class BenchmarkRuntimeTest(unittest.TestCase):
         )
         self.assertEqual(result, {})
 
-    def test_execute_vision_analysis_skips_legacy_yolo_when_framebank_enabled(self):
+    def test_execute_vision_analysis_skips_video_sampling_yolo_when_framebank_enabled(self):
         try:
             from src.pipeline.analysis_vision_task import execute_vision_analysis
         except ModuleNotFoundError:
@@ -181,7 +181,7 @@ class BenchmarkRuntimeTest(unittest.TestCase):
         self.assertEqual(result["total_cuts"], 1)
         self.assertEqual(result["person_ratio"], 0.0)
 
-    def test_execute_audio_ocr_analysis_skips_legacy_ocr_when_framebank_enabled(self):
+    def test_execute_audio_ocr_analysis_skips_low_fps_ocr_when_framebank_enabled(self):
         try:
             from src.pipeline.analysis_audio_ocr_task import execute_audio_ocr_analysis
         except ModuleNotFoundError:
@@ -210,7 +210,7 @@ class BenchmarkRuntimeTest(unittest.TestCase):
     def test_append_benchmark_stage_timing_attaches_taxonomy_fields(self):
         timings = []
 
-        with patch("src.platform.benchmark_runtime.perf_counter", side_effect=[10.0, 10.25]):
+        with patch("src.platform.benchmark.benchmark_runtime.perf_counter", side_effect=[10.0, 10.25]):
             _append_benchmark_stage_timing(
                 timings,
                 "clip_classification",

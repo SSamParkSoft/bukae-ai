@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from src.platform.category_profiles import build_category_profile
-from src.platform.evaluation_policy import (
+from src.domain.category_profiles import build_category_profile
+from src.platform.evaluation.evaluation_policy import (
     build_generation_evaluation_summary,
     build_planning_evaluation_summary,
 )

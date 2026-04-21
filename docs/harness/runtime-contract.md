@@ -65,7 +65,6 @@
 - contract
   - 사용자는 분석 요약을 다시 본 뒤 고정 입력을 잠가야 한다.
   - category / face exposure / duration / shoot plan은 선택형-first로 수집한다.
-  - `shootPlanned=true`이면 `shootEnvironment`를 같은 단계에서 조건부로 받는다.
   - `shootEnvironment`가 비어 있으면 planning follow-up 후보로 남긴다.
   - 사용자가 만들고 싶은 방향은 별도 seed field 대신 planning pt.1 질문 카드와 pt.2 대화에서 받는다.
 
@@ -114,12 +113,11 @@
   - `ready_for_approval`
 - contract
   - pt.2는 유연한 대화형 인터뷰와 기획 워크스페이스다.
-  - heavy planning 엔진은 `workspace_entered` 이후부터 실행한다.
+  - heavy planning 엔진은 `planning_workspace_entered` 이후부터 실행한다.
   - pt.1에서 비어 있거나 애매한 항목을 추가 질문으로 보완한다.
   - revise 흐름에서는 `reopened_slots`, `requested_values`를 함께 surface 한다.
-  - pt.2 진입은 backend planning message의 `messageType=workspace_entered`로 기록된다.
-  - legacy `pt1_complete`는 현재 session의 workspace 진입 marker로만 호환 처리한다.
-  - transcript에는 `planning_summary`, `candidate_angles`, `system_summary`, `refresh_request`, `pt1_complete`, `workspace_entered` 같은 control message가 노출되지 않아야 한다.
+  - pt.2 진입은 backend planning message의 `messageType=planning_workspace_entered`로 기록된다.
+  - transcript에는 `planning_summary`, `candidate_angles`, `system_summary`, `refresh_request`, `planning_workspace_entered` 같은 control message가 노출되지 않아야 한다.
 
 ### 5. 기획안 생성
 
@@ -149,7 +147,7 @@
 - fallback은 일부 경로에서 only-internal 처리라 UI 계약과 완전히 1:1은 아니다.
 - `candidateAngles` 중심의 구형 pt.1 설명은 최신 계약이 아니다.
 - AI runtime은 `message_type=slot_answer`이고 `payload.answer_source=planning_pt1`인 메시지만 pt.1 답변으로 흡수한다.
-- `workspace_entered`, `pt1_complete`, `refresh_request` 등 control message는 slot answer나 revision note로 흡수하지 않는다.
+- `planning_workspace_entered`, `refresh_request` 등 control message는 slot answer나 revision note로 흡수하지 않는다.
 
 ## Planning LLM 라우팅
 

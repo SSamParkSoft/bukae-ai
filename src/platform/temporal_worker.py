@@ -23,7 +23,7 @@ from src.platform.activities.planning_activities import (
     handle_intake_submission,
     handle_planning_message,
 )
-from src.platform.benchmark_runtime import prewarm_analysis_runtime
+from src.platform.benchmark.benchmark_runtime import prewarm_analysis_runtime
 from src.platform.workflows.project_workflow import ProjectWorkflow
 from src.platform.workflows.failure_classification import classify_project_failure
 from src.utils.settings import settings

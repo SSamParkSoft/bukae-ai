@@ -5,7 +5,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from src.platform.latency_observability import attach_benchmark_latency_trace
-from src.platform.benchmark_runtime import build_benchmark_analysis_async
+from src.platform.benchmark.benchmark_runtime import build_benchmark_analysis_async
 from src.pipeline.downloader import DownloadAuthenticationRequiredError
 from src.utils.json_safety import make_json_safe
 

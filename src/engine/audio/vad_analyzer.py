@@ -23,7 +23,7 @@ from typing import Dict, Any, List
 # 리눅스 시스템 레벨 libsox 누락으로 인한 런타임 오류 방지 (순수 파이썬 CFFI 백엔드 강제)
 torchaudio.set_audio_backend("soundfile")
 
-from src.utils.status_logger import logger
+from src.utils.runtime_logger import logger
 
 # 싱글톤 모델 캐싱 관리: VAD 모델 역시 한 번만 메모리에 상주시킴.
 _vad_model, _utils = None, None

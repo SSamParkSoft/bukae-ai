@@ -20,7 +20,7 @@ import re
 from typing import Dict, Any, List
 
 from src.utils.settings import settings
-from src.utils.status_logger import logger
+from src.utils.runtime_logger import logger
 
 # 싱글톤 모델 캐싱 관리: OCR 리더 GPU 메모리 홀드 (콜드 스타트 방지)
 _easyocr_reader = None

@@ -40,7 +40,7 @@
 - planning refresh API는 별도 signal이 아니라 `refresh_request` 타입의 planning message로 변환된다.
 - MVP에서 `submitIntake`는 heavy planning engine을 바로 실행하지 않는다.
   - `submitIntake` 이후 AI worker는 `PRODUCT_PROMOTION` fast pt.1 질문 생성만 수행한다.
-  - `workspace_entered` planning message 이후부터 heavy planning engine을 실행한다.
+  - `planning_workspace_entered` planning message 이후부터 heavy planning engine을 실행한다.
   - `slot_answer`는 pt.1 슬롯 저장 / 경량 병합 대상으로 보고, 답변마다 blueprint / critic / repair pipeline을 실행하지 않는다.
 - intake payload에는 공통 고정 입력이 포함된다.
   - `faceExposurePlan: string`
@@ -48,10 +48,10 @@
   - `targetDurationSec: number`
     - UI는 bucket 선택형으로 받고 backend에는 대표 초 값으로 보낸다.
   - `shootPlanned: boolean | null`
-    - legacy nullable field
-    - UI에서는 토글 상태로 노출한다.
+    - UI 표시/입력창 토글용 legacy nullable field다.
+    - AI fact sheet, planning/generation 품질 판단의 canonical field가 아니다.
   - `shootEnvironment: string`
-    - `shootPlanned=true`일 때 조건부로 받는 제작 환경 / 사용 가능 소스 조건
+    - 제작 환경 / 사용 가능 소스 조건을 담는 canonical 촬영 제약이다.
   - `coreMaterial: string`
     - 사용자가 이미 가진 제품 정보, 경험, 참고사항, 제약 메모
 - backend canonical category enum은 `PRODUCT_PROMOTION`, `REVIEW`, `TUTORIAL`, `VLOG`, `PERSONAL_BRANDING`, `VENUE_PROMOTION`, `ENTERTAINMENT`다.
@@ -82,4 +82,4 @@
 - `docs/generated/workflow-signals.md`
 - `docs/generated/api-shapes.md`
 - backend 저장소의 같은 이름 문서
-- `TEMPORAL_WORKFLOW_SPEC.md`
+- `docs/architecture/temporal-workflow-spec.md`

@@ -22,7 +22,7 @@ STT 분석 결과(CPS, 세그먼트 정보, 침묵 비율 등)를 기반으로
 """
 from typing import List, Dict, Any
 
-from src.utils.status_logger import logger
+from src.utils.runtime_logger import logger
 
 
 # TTS 판별에 필요한 기준값 상수 (튜닝 가능)

@@ -8,15 +8,6 @@ from functools import cached_property
 from pydantic_settings import BaseSettings
 
 class Settings(BaseSettings):
-    # RabbitMQ
-    amqp_url: str = "amqp://guest:guest@localhost:5672//"
-    rabbitmq_exchange_name: str = "studio.exchange"
-    rabbitmq_dlx_exchange_name: str = "studio.dlx"
-    rabbitmq_agent_status_queue: str = "agent.status.queue"
-    rabbitmq_agent_status_routing_key: str = "agent.status.update"
-    rabbitmq_agent_control_queue: str = "agent.control.queue"
-    rabbitmq_agent_control_routing_key: str = "agent.control.update"
-
     # Supabase (Storage)
     supabase_url: str = ""
     supabase_key: str = ""
@@ -25,7 +16,6 @@ class Settings(BaseSettings):
 
     # System
     log_level: str = "INFO"
-    status_logger_enabled: bool = True
     temp_dir: str = "temp"
     prompt_bundle_version: str = "2026.03.enterprise.v1"
     model_route_version: str = "2026.03.enterprise.v1"
@@ -41,8 +31,6 @@ class Settings(BaseSettings):
     temporal_activity_retry_initial_interval_seconds: int = 2
     temporal_persistence_retry_initial_interval_seconds: int = 1
     workflow_lock_ttl_seconds: int = 900
-    control_heartbeat_interval_seconds: int = 15
-    control_lease_ttl_seconds: int = 60
     analysis_parallel_enabled: bool = True
     analysis_actor_pool_enabled: bool = True
     analysis_actor_warmup_enabled: bool = True

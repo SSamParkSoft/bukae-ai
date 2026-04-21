@@ -9,25 +9,37 @@
 - fixed input payload
   - 카테고리, 얼굴 노출 여부, 길이, 촬영 토글, 조건부 촬영 환경, 핵심 소재를 담는다.
   - `fixed_inputs`
-    - `face_exposure_plan`, `target_duration_sec`, `shoot_planned`, `shoot_environment`, `core_material`
-    - `shoot_environment`는 `shoot_planned=true`일 때 조건부로 들어온다.
+    - `face_exposure_plan`, `target_duration_sec`, `shoot_environment`, `core_material`
+    - `shoot_environment`는 촬영 조건의 단일 canonical slot이다.
   - `missing_fields`
     - planning에서 다시 확인해야 할 전략적 빈값
   - `input_quality`
     - completeness와 follow-up slot을 담는다.
 - planning response
   - 질문, 선택지, 채워진 슬롯, 부족한 슬롯, 기획 방향 제안, 기획안 요약을 담는다.
-  - pt.1 화면에서는 우선순위가 높은 최대 4개 질문 카드까지만 surface 한다.
+  - fast pt.1에서는 `planningMode=pt1_fast`, `sourceType=fast_pt1_questions`를 노출한다.
+  - pt.1 화면에서는 우선순위가 높은 최대 6개 질문 카드까지 surface 한다.
   - `clarifyingQuestions`
-    - 질문 본문, 선택지, 직접 입력 허용 여부, 근거 문장, required 여부를 포함할 수 있다.
+    - `questionId`, `slotKey`, `title`, `question`, `referenceInsight`, `reasonWhyAsked`, `responseType`, `options`, `allowCustom`, `fields`, `required`를 포함할 수 있다.
+    - `core_subject`가 상품군 수준으로 vague이면 `responseType=form`으로 상품명, URL, 가격대, 핵심 기능, 차별점, 증거/데모 필드를 받을 수 있다.
   - `canonicalSlotState`
-    - `hook_point`, `story_direction`, `core_message`, `target_reaction`, `cta_goal` 5대 슬롯을 표준 surface로 노출한다.
-    - supporting fixed input slot은 별도 보조 슬롯 상태로 함께 노출한다.
+    - `required_slots`, `priority_slots`, `filled_slots`, `missing_slots`, `blocking_slots`, `slot_status`, `slot_readiness`, `planning_readiness`를 노출한다.
+    - `PRODUCT_PROMOTION` fast pt.1의 핵심 슬롯은 `core_subject`, `target_audience`, `viewer_problem`, `main_benefit`, `proof_source`, `cta_goal`, `benchmark_transfer_intent`, `production_constraints`다.
     - revise 흐름에서는 `reopened_slots`, `priority_slots`, `revision_target_slots`, `requested_values`, `revision_summary`를 함께 읽는다.
+  - `planningArtifacts.pt1_question_context`
+    - user intake, compact benchmark context, text field classification, slot readiness report를 담는다.
+  - `planningSurface`
+    - PT1 또는 PT2 화면이 바로 읽을 수 있는 mode/readiness/latency surface를 담는다.
+  - `evaluationTrace`
+    - planning mode, source type, readiness, latency trace를 포함할 수 있다.
 - brief detail response
   - 승인 가능한 기획안 버전과 보정 상태를 담는다.
 - generation response
   - Scene별 산출물, quality review, artifact metadata를 담는다.
+  - `qaSurface`
+    - generation quality gate, scorecard, variant overview, revision focus, output audit을 카드형으로 렌더링할 수 있게 요약한다.
+  - `latencyTrace`
+    - generation activity latency와 주요 segment 정보를 담는다.
   - `productionSurface.revision_focus`
     - 수정 요청으로 다시 열린 슬롯과 scene/script rewrite target을 요약한다.
   - `guideContent.generation_strategy_context.revision_hints`

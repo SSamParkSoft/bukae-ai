@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from src.platform.category_profiles import analysis_video_type_from_content_category
+from src.domain.category_profiles import analysis_video_type_from_content_category
 
 
 def map_project_video_type(raw_category: str | None) -> str:

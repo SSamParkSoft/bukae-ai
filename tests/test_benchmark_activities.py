@@ -24,7 +24,7 @@ class BenchmarkActivitiesTest(unittest.TestCase):
         }
 
         with patch(
-            "src.platform.activities.benchmark_activities.build_benchmark_analysis",
+            "src.platform.activities.benchmark_activities.build_benchmark_analysis_async",
             return_value={
                 "score": np.float32(0.75),
                 "nested": {"count": np.int64(3)},

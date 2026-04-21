@@ -1,6 +1,6 @@
 import unittest
 
-from src.platform.generation_filming_guide import build_filming_guide
+from src.platform.generation.generation_filming_guide import build_filming_guide
 
 
 class GenerationFilmingGuideTest(unittest.TestCase):

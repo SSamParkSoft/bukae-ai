@@ -18,7 +18,7 @@ from typing import List, Dict, Any
 
 from scenedetect import detect, ContentDetector, AdaptiveDetector
 
-from src.utils.status_logger import logger
+from src.utils.runtime_logger import logger
 
 # 단계적 임계값 목록 (높은 값부터 시작해 컷 감지 실패 시 점진적으로 낮춤)
 # 27.0: 일반 영상 기본값 / 18.0: 게임 UI처럼 점진적 전환 / 12.0: 스크린레코딩 / 8.0: 최후 민감값
