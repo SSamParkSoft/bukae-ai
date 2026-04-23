@@ -1,0 +1,151 @@
+# PRODUCT_PROMOTION PT1 MVP Runtime Contract
+
+Owner: `bukae-ai`
+Role: AI runtime category contract
+Status: MVP canonical
+
+## 목적
+
+`PRODUCT_PROMOTION`은 MVP에서 유일하게 품질을 고정하는 PT1 카테고리다.
+
+이 문서는 `bukae-ai`가 PT1 질문 생성, 자유서술 분류, readiness 평가를 수행할 때 따라야 하는 실행 기준이다.
+
+## 런타임 원칙
+
+- Spring/backend는 `coreMaterial`을 해석하지 않는다.
+- 자유서술 해석은 `pt1_text_field_classifier_prompt` LLM 호출만 canonical source다.
+- 규칙 기반 분류 fallback은 사용하지 않는다.
+- LLM 분류 실패 시 PT1은 hard fail 처리한다.
+- PT1 질문 생성도 LLM hard dependency로 본다. 낮은 품질 fallback 질문은 허용하지 않는다.
+- readiness 평가는 `slot_readiness_evaluator_prompt` LLM 평가를 canonical 기준으로 사용한다.
+
+## 입력 source
+
+PT1 질문 생성은 아래 compact context만 사용한다.
+
+- intake fixed inputs
+- benchmark compact context
+- `source_prefill`
+- 이전 `slot_answer`
+- form field answer
+
+전체 benchmark raw payload를 PT1 prompt에 넣지 않는다.
+
+## source_prefill
+
+LLM classifier 결과는 아래 구조를 목표로 한다.
+
+- `source_prefill.subject_card`
+  - `product_name`
+  - `product_url`
+  - `price_point`
+  - `key_features`
+  - `differentiator`
+  - `proof_material`
+  - `concreteness`
+- `source_prefill.slot_prefill`
+  - `core_subject`
+  - `target_audience`
+  - `viewer_problem`
+  - `main_benefit`
+  - `proof_source`
+  - `cta_goal`
+  - `shoot_environment`
+
+`source_prefill`은 `canonicalSlotState.source_prefill`과 planning artifacts에 보존한다.
+
+## 필수 슬롯
+
+- `core_subject`
+- `target_audience`
+- `viewer_problem`
+- `main_benefit`
+- `proof_source`
+- `cta_goal`
+- `benchmark_transfer_intent`
+- `production_constraints`
+
+## core_subject 판정
+
+상품군만 있으면 충분하지 않다.
+
+부족한 예:
+
+- `로봇청소기`
+- `청소기`
+- `화장품`
+- `앱`
+
+충분한 예:
+
+- `물걸레 겸용 로봇청소기`
+- `OO 브랜드 로봇청소기`
+- `OO 로봇청소기 상세페이지 상품`
+- `월 9,900원 구독형 수면 관리 앱`
+
+`core_subject`가 상품군 수준이면 `responseType=form` 상품정보 카드를 우선 생성한다.
+
+## 상품정보 form
+
+form field:
+
+- `product_name`
+- `product_url`
+- `price_point`
+- `key_features`
+- `differentiator`
+- `proof_material`
+
+LLM classifier가 일부 값을 식별했다면 form field의 초기값 후보로 제공한다.
+
+## Draftable 기준
+
+`canonicalSlotState.readiness_level >= DRAFTABLE`이 PT1 완료 기준이다.
+
+MVP 판정 기준:
+
+- `core_subject`는 반드시 충분해야 한다.
+- 8개 canonical 슬롯을 모두 수집 대상으로 본다.
+- 핵심 6개(`core_subject`, `target_audience`, `viewer_problem`, `main_benefit`, `proof_source`, `cta_goal`)가 우선 Draftable 판단의 중심이다.
+- `proof_source`가 비어 있으면 follow-up 우선순위를 높인다.
+- 단순 답변 개수로 readiness를 올리지 않는다.
+
+## 질문 생성 우선순위
+
+1. `core_subject`
+2. `target_audience`
+3. `viewer_problem`
+4. `main_benefit`
+5. `proof_source`
+6. `cta_goal`
+7. `benchmark_transfer_intent`
+8. `production_constraints`
+
+질문 수는 6개로 제한하지 않는다. 필요한 canonical 슬롯을 모두 질문 surface로 내릴 수 있다.
+
+## 출력 contract
+
+각 질문은 아래 field를 가진다.
+
+- `questionId`
+- `slotKey`
+- `title`
+- `referenceInsight`
+- `question`
+- `responseType`
+- `options`
+- `allowCustom`
+- `fields`
+- `submitLabel`
+- `required`
+- `reasonWhyAsked`
+
+`question`은 완전한 문장이어야 한다.
+
+`responseType=form`이면 `fields`가 비어 있으면 안 된다.
+
+## MVP 이후 확장
+
+다른 카테고리는 같은 구조의 category runtime contract를 추가한 뒤 활성화한다.
+
+MVP 출시 전에는 `PRODUCT_PROMOTION`만 QA 기준으로 본다.

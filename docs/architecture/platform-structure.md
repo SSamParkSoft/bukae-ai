@@ -17,6 +17,8 @@
 - benchmark / planning / generation runtime composition
 - quality / evaluation gate orchestration
 
+Temporal은 제품 lifecycle orchestration의 필수 경계다. Ray는 `src/pipeline`의 GPU 분석 병렬화 경로에서 사용하는 optional accelerator이며, `src/platform`의 필수 책임으로 보지 않는다. 자세한 결정은 `architecture/runtime-orchestration-decisions.md`를 따른다.
+
 다음 책임은 `platform` 밖으로 유지하는 것이 맞다.
 
 - 비디오 다운로드 / OCR / scene capture / framebank 같은 media pipeline 세부 구현

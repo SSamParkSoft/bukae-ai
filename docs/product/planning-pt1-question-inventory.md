@@ -3,7 +3,7 @@
 Owner: `bukae-ai`
 Role: planning runtime 질문 생성 기준 문서
 
-이 문서는 AI worker가 PT1 질문을 생성/보정/fallback할 때 따르는 슬롯 및 질문 인벤토리다.  
+이 문서는 AI worker가 PT1 질문을 생성/보정할 때 따르는 슬롯 및 질문 인벤토리다.  
 프론트/API가 렌더링해야 하는 카드 DTO shape는 `bukae-backend/docs/product/planning-pt1-question-inventory.md`를 함께 본다.
 
 ## 목적
@@ -24,10 +24,9 @@ Role: planning runtime 질문 생성 기준 문서
 - MVP에서는 `PRODUCT_PROMOTION` 질문 카드만 우선 구현한다.
 - pt.1 질문 생성은 `PRODUCT_PROMOTION` 기준표, intake fixed inputs, benchmark compact context를 사용한 LLM 1회 호출을 목표로 한다.
 - 전체 benchmark raw payload를 질문 prompt에 넣지 않는다.
-- LLM 실패 / timeout 시 rule-based fallback 질문을 사용한다.
+- LLM 실패 / timeout 시 낮은 품질의 rule-based fallback 질문으로 대체하지 않고 planning activity를 실패 처리한다.
 - pt.1에서는 후보 기획안 생성, blueprint 생성, critic bundle, repair loop를 실행하지 않는다.
-- 기본 노출 수는 4장이다.
-- category상 필수 정보가 더 필요하면 최대 6장까지 확장한다.
+- 질문 수에는 인위적 상한을 두지 않고, `PRODUCT_PROMOTION` canonical 8개 필드 중 부족한 항목을 모두 노출한다.
 - 질문은 선택지 우선이다.
 - `직접 입력`은 항상 보조 수단으로 열어둘 수 있다.
 - `idea_maturity`는 직접 묻지 않고 `coreMaterial`과 초기 응답 구체성으로 내부 추론한다.

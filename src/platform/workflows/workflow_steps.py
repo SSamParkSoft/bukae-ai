@@ -17,18 +17,7 @@ async def handle_submit_benchmark_step(
     benchmark_result = await run_benchmark(benchmark_context)
     await persist_benchmark_result(benchmark_result)
     state.status = "INTAKE_READY"
-    state.current_step = "CATEGORY_SELECTION"
-
-
-async def handle_category_selection_step(
-    *,
-    state: Any,
-    select_category: Callable[[], Awaitable[Any]],
-) -> None:
-    state.status = "INTAKE_READY"
     state.current_step = "INTAKE_FORM"
-    await select_category()
-
 
 async def handle_planning_step(
     *,
@@ -74,7 +63,8 @@ async def handle_generation_request_step(
 
 
 def apply_planning_state_transition(state: Any, planning_result: dict[str, Any]) -> None:
-    if planning_result.get("readyForApproval"):
+    planning_mode = str(planning_result.get("planningMode") or planning_result.get("planning_mode") or "").strip().lower()
+    if planning_mode == "finalize" and planning_result.get("readyForApproval"):
         state.status = "BRIEF_REVIEW_READY"
         state.current_step = "BRIEF_REVIEW"
         return

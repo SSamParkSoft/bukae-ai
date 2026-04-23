@@ -40,8 +40,19 @@ _BASE_REQUIRED_SLOTS = [
     "upload_platforms",
 ]
 
+_PRODUCT_PROMOTION_REQUIRED_SLOTS = [
+    "core_subject",
+    "target_audience",
+    "viewer_problem",
+    "main_benefit",
+    "proof_source",
+    "cta_goal",
+    "benchmark_transfer_intent",
+    "production_constraints",
+]
+
 _CATEGORY_REQUIRED_SLOTS = {
-    PRODUCT_PROMOTION: [*_BASE_REQUIRED_SLOTS, "product_name"],
+    PRODUCT_PROMOTION: _PRODUCT_PROMOTION_REQUIRED_SLOTS,
     REVIEW: [*_BASE_REQUIRED_SLOTS, "product_name"],
     INFORMATION_TUTORIAL: _BASE_REQUIRED_SLOTS,
     DAILY_VLOG: _BASE_REQUIRED_SLOTS,
@@ -60,7 +71,18 @@ _CATEGORY_QA_FOCUS = {
     ENTERTAINMENT: ["hook", "rhythm", "novelty"],
 }
 
-_PRODUCT_PRIORITY_SLOTS = [
+_PRODUCT_PROMOTION_PRIORITY_SLOTS = [
+    "core_subject",
+    "target_audience",
+    "viewer_problem",
+    "main_benefit",
+    "cta_goal",
+    "benchmark_transfer_intent",
+    "proof_source",
+    "production_constraints",
+]
+
+_LEGACY_PRODUCT_PRIORITY_SLOTS = [
     "core_message",
     "target_reaction",
     "cta_goal",
@@ -98,12 +120,12 @@ _STORY_PRIORITY_SLOTS = [
 ]
 
 _CATEGORY_PRIORITY_SLOTS = {
-    PRODUCT_PROMOTION: _PRODUCT_PRIORITY_SLOTS,
-    REVIEW: _PRODUCT_PRIORITY_SLOTS,
+    PRODUCT_PROMOTION: _PRODUCT_PROMOTION_PRIORITY_SLOTS,
+    REVIEW: _LEGACY_PRODUCT_PRIORITY_SLOTS,
     INFORMATION_TUTORIAL: _CONTENT_PRIORITY_SLOTS,
     DAILY_VLOG: _STORY_PRIORITY_SLOTS,
     PERSONAL_BRANDING: _STORY_PRIORITY_SLOTS,
-    EVENT_PROMOTION: _PRODUCT_PRIORITY_SLOTS,
+    EVENT_PROMOTION: _LEGACY_PRODUCT_PRIORITY_SLOTS,
     ENTERTAINMENT: [
         "hook_point",
         "target_reaction",

@@ -165,7 +165,7 @@ def _derive_planning_status(state: Mapping[str, Any]) -> str:
 
 def _normalize_planning_mode(raw_value: Any) -> str:
     value = str(raw_value or "").strip().lower()
-    allowed = {"initial", "revise", "compare", "tighten", "refresh_options"}
+    allowed = {"initial", "revise", "compare", "tighten", "refresh", "refresh_options", "finalize"}
     if value in allowed:
         return value
     if value == "delta":

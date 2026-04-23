@@ -16,7 +16,7 @@ from src.platform.generation.generation_context import (
     build_generation_revision_hints,
     derive_generation_validation_context,
     to_claim_safety_report,
-    to_generation_product_facts,
+    to_generation_product_facts_with_slots,
     video_type_label_from_context,
 )
 from src.platform.generation.generation_filming_guide import build_filming_guide
@@ -258,12 +258,16 @@ def _render_single_generation_result(context: dict[str, Any]) -> dict[str, Any]:
         benchmark_profile=benchmark_profile,
         analysis_evidence_summary=analysis_evidence_summary,
         filled_slots=filled_slots,
-        creative_brief=build_generation_creative_brief_payload(project_brief, product_fact_sheet),
+        creative_brief=build_generation_creative_brief_payload(
+            project_brief,
+            product_fact_sheet,
+            canonical_slot_state,
+        ),
         creative_brief_review={},
         benchmark_dna=benchmark_dna,
         benchmark_breakdown=benchmark_breakdown,
         candidate_angles=[],
-        product_facts=to_generation_product_facts(product_fact_sheet),
+        product_facts=to_generation_product_facts_with_slots(product_fact_sheet, canonical_slot_state),
         claim_safety_report=to_claim_safety_report(risk_report),
         shot_strategy={},
         revision_hints=revision_hints,

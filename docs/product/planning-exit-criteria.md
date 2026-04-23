@@ -2,30 +2,47 @@
 
 ## 목적
 
-질문 종료는 턴 수가 아니라 슬롯 충분도로 판단한다.
+질문 종료는 턴 수가 아니라 `필드 존재 + 디테일 충분성`으로 판단한다.
 
-## 종료 조건
+## pt.1 종료 조건
 
-- 카테고리별 필수 슬롯이 모두 채워졌다.
-- 또는 필수 슬롯 5개 중 4개 이상이 충분하고, 나머지 1개는 AI 추천안으로 보완 가능하다.
-- 같은 슬롯에 대한 꼬리질문을 2회 이상 수행했는데도 사용자가 더 구체화하지 못한다.
-- 전체 질문 수가 상한에 도달했다.
+- 카테고리별 canonical 필수 슬롯이 모두 채워졌다.
+- pt.1 질문 카드가 모두 답변되었다.
+- `planningArtifacts.pt1_question_context.ready_to_finalize=true`이고 `clarifyingQuestions`가 비어 있으면 pt.2를 스킵하고 `finalize_planning`을 보낸다.
+
+## pt.2 종료 조건
+
+- canonical 필드는 모두 존재한다.
+- detail gap evaluator 기준으로 blocking gap이 없다.
+- `planningArtifacts.detail_gap_state.is_sufficient=true`이고 `clarifyingQuestions`가 비어 있으면 `finalize_planning`을 보낸다.
+- `proof_source`, `main_benefit`, `cta_goal`, `production_constraints`가 generation 가능한 수준으로 올라왔다.
+- 같은 field에 대한 추가 질문 2회 이후에도 개선이 없으면 현재 정보로 종료한다.
+
+## 최종 생성 조건
+
+- `messageType=finalize_planning`만 heavy planning pipeline을 실행한다.
+- finalize 완료 후에만 `planning.readyForApproval=true`를 브리프 승인 준비 신호로 사용한다.
 
 ## 권장 상한
 
-- 기본 질문 5개
-- 꼬리질문 최대 3개
-- 총 8문항 이내
+- pt.1: 필요한 필드 수만큼 모두 질문
+- pt.2: 최대 5턴 이내
 
-## 슬롯별 충분도 예시
+## detail gap 예시
 
-- `hook_point`
-  - 초반에 무엇을 내세울지 명확하다.
-- `story_direction`
-  - 결과 중심, 과정 중심, 반전 중심 중 하나로 정리된다.
-- `core_message`
-  - 한 줄 메시지로 요약 가능하다.
-- `target_reaction`
-  - 부러움, 공감, 신뢰, 정보성, 웃음, 구매욕구 중 중심값이 있다.
+- `core_subject`
+  - 상품군 수준이 아니라 모델/가격/핵심 기능 수준으로 구체적이다.
+- `target_audience`
+  - 너무 넓지 않고 훅 문장에 바로 들어갈 수 있다.
+- `viewer_problem`
+  - 시청자의 실제 불편이 선명하다.
+- `main_benefit`
+  - 일반론이 아니라 설득 포인트가 명확하다.
+- `proof_source`
+  - 실제로 보여줄 수 있는 장면/근거가 있다.
 - `cta_goal`
-  - 댓글, 팔로우, 구매, 다음 편 유도 중 행동이 정해져 있다.
+  - 영상 말미 행동 유도가 구체적이다.
+- `benchmark_transfer_intent`
+  - 레퍼런스 구조를 어떻게 차용할지 설명 가능하다.
+- `production_constraints`
+  - 실제 촬영 가능 조건이 정리돼 있다.

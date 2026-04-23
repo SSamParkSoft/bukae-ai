@@ -16,7 +16,6 @@ with workflow.unsafe.imports_passed_through():
     )
     from src.platform.activities.planning_activities import (
         handle_brief_revision_request,
-        handle_category_selection,
         handle_intake_submission,
         handle_planning_message,
     )
@@ -32,7 +31,6 @@ with workflow.unsafe.imports_passed_through():
         SIGNAL_APPROVE_BRIEF,
         SIGNAL_REQUEST_BRIEF_REVISION,
         SIGNAL_REQUEST_GENERATION,
-        SIGNAL_SELECT_CATEGORY,
         SIGNAL_SUBMIT_BENCHMARK,
         SIGNAL_SUBMIT_INTAKE,
         SIGNAL_SUBMIT_PLANNING_MESSAGE,
@@ -40,7 +38,6 @@ with workflow.unsafe.imports_passed_through():
         ProjectWorkflowStartInput,
         RequestBriefRevisionSignalInput,
         RequestGenerationSignalInput,
-        SelectCategorySignalInput,
         SubmitBenchmarkSignalInput,
         SubmitIntakeSignalInput,
         SubmitPlanningMessageSignalInput,
@@ -58,7 +55,6 @@ with workflow.unsafe.imports_passed_through():
     from src.platform.workflows.workflow_steps import (
         apply_planning_state_transition,
         handle_brief_approval_step,
-        handle_category_selection_step,
         handle_generation_request_step,
         handle_planning_step,
         handle_submit_benchmark_step,
@@ -105,10 +101,6 @@ class ProjectWorkflow:
     @workflow.signal(name=SIGNAL_SUBMIT_BENCHMARK)
     def submit_benchmark(self, payload: dict[str, Any]) -> None:
         self._enqueue_signal(SIGNAL_SUBMIT_BENCHMARK, payload)
-
-    @workflow.signal(name=SIGNAL_SELECT_CATEGORY)
-    def select_category(self, payload: dict[str, Any]) -> None:
-        self._enqueue_signal(SIGNAL_SELECT_CATEGORY, payload)
 
     @workflow.signal(name=SIGNAL_SUBMIT_INTAKE)
     def submit_intake(self, payload: dict[str, Any]) -> None:
@@ -200,17 +192,6 @@ class ProjectWorkflow:
                     persist_benchmark_result=lambda benchmark_result: self._execute_persistence_activity(
                         ACTIVITY_PERSIST_BENCHMARK_ANALYSIS,
                         build_benchmark_analysis_persistence_payload(payload.project_id, benchmark_result),
-                    ),
-                )
-            elif queued_event.signal_name == SIGNAL_SELECT_CATEGORY:
-                failed_operation_name = "handle_category_selection"
-                payload = SelectCategorySignalInput.model_validate(queued_event.payload)
-                await handle_category_selection_step(
-                    state=self._state,
-                    select_category=lambda: self._execute_ai_activity(
-                        "handle_category_selection",
-                        handle_category_selection,
-                        payload.model_dump(by_alias=True),
                     ),
                 )
             elif queued_event.signal_name == SIGNAL_SUBMIT_INTAKE:

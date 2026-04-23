@@ -9,11 +9,14 @@ from src.utils.artifact_validation import build_generation_validation_context
 def build_generation_creative_brief_payload(
     project_brief: dict[str, Any],
     fact_sheet: dict[str, Any],
+    canonical_slot_state: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    source_prefill = _source_prefill_subject_card(canonical_slot_state or {})
+    slot_prefill = _source_prefill_slots(canonical_slot_state or {})
     return {
-        "product_name": _string_value(fact_sheet.get("product_name"), ""),
-        "product_url": _string_value(fact_sheet.get("product_url"), ""),
-        "target_audience": _string_value(project_brief.get("target_audience"), fact_sheet.get("target_customer") or ""),
+        "product_name": _string_value(fact_sheet.get("product_name"), _string_value(source_prefill.get("product_name"), "")),
+        "product_url": _string_value(fact_sheet.get("product_url"), _string_value(source_prefill.get("product_url"), "")),
+        "target_audience": _string_value(project_brief.get("target_audience"), _string_value(fact_sheet.get("target_customer"), _string_value(slot_prefill.get("target_audience"), ""))),
         "story_direction": _string_value(
             project_brief.get("story_direction"),
             project_brief.get("editing_direction") or "",
@@ -22,10 +25,10 @@ def build_generation_creative_brief_payload(
         "hook_model": _string_value(project_brief.get("hook_direction"), ""),
         "target_reaction": _string_value(project_brief.get("target_reaction"), ""),
         "style_preference": _string_value(project_brief.get("tone_direction"), ""),
-        "cta_intent": _string_value(project_brief.get("cta_direction"), fact_sheet.get("cta_goal") or ""),
-        "cta_goal": _string_value(project_brief.get("cta_direction"), fact_sheet.get("cta_goal") or ""),
-        "product_problem": _string_value(fact_sheet.get("core_problem"), ""),
-        "product_proof": _first_list_item(fact_sheet.get("proof_points")),
+        "cta_intent": _string_value(project_brief.get("cta_direction"), _string_value(fact_sheet.get("cta_goal"), _string_value(slot_prefill.get("cta_goal"), ""))),
+        "cta_goal": _string_value(project_brief.get("cta_direction"), _string_value(fact_sheet.get("cta_goal"), _string_value(slot_prefill.get("cta_goal"), ""))),
+        "product_problem": _string_value(fact_sheet.get("core_problem"), _string_value(slot_prefill.get("viewer_problem"), "")),
+        "product_proof": _first_list_item(fact_sheet.get("proof_points")) or _string_value(slot_prefill.get("proof_source"), ""),
         "face_plan": _string_value(fact_sheet.get("face_exposure_plan"), ""),
         "narration_type": _string_value(fact_sheet.get("narration_style"), ""),
         "target_duration_sec": fact_sheet.get("target_duration_sec"),
@@ -82,20 +85,29 @@ def build_generation_revision_hints(
 
 
 def to_generation_product_facts(fact_sheet: dict[str, Any]) -> dict[str, Any]:
+    return to_generation_product_facts_with_slots(fact_sheet, {})
+
+
+def to_generation_product_facts_with_slots(
+    fact_sheet: dict[str, Any],
+    canonical_slot_state: dict[str, Any] | None,
+) -> dict[str, Any]:
+    source_prefill = _source_prefill_subject_card(canonical_slot_state or {})
+    slot_prefill = _source_prefill_slots(canonical_slot_state or {})
     return {
-        "product_name": _string_value(fact_sheet.get("product_name"), ""),
-        "reference_url": _string_value(fact_sheet.get("product_url"), ""),
+        "product_name": _string_value(fact_sheet.get("product_name"), _string_value(source_prefill.get("product_name"), "")),
+        "reference_url": _string_value(fact_sheet.get("product_url"), _string_value(source_prefill.get("product_url"), "")),
         "summary": _string_value(fact_sheet.get("one_line_intro"), ""),
-        "problem_statement": _string_value(fact_sheet.get("core_problem"), ""),
-        "primary_benefits": _normalize_string_list(fact_sheet.get("core_benefits")),
-        "proof_points": _normalize_string_list(fact_sheet.get("proof_points")),
+        "problem_statement": _string_value(fact_sheet.get("core_problem"), _string_value(slot_prefill.get("viewer_problem"), "")),
+        "primary_benefits": _normalize_string_list(fact_sheet.get("core_benefits")) or _normalize_string_list([slot_prefill.get("main_benefit")]),
+        "proof_points": _normalize_string_list(fact_sheet.get("proof_points")) or _normalize_string_list([slot_prefill.get("proof_source")]),
         "price_points": (
             [_string_value(fact_sheet.get("price_or_offer"), "")]
             if fact_sheet.get("price_or_offer")
             else []
         ),
-        "target_audience_hint": _string_value(fact_sheet.get("target_customer"), ""),
-        "cta_goal": _string_value(fact_sheet.get("cta_goal"), ""),
+        "target_audience_hint": _string_value(fact_sheet.get("target_customer"), _string_value(slot_prefill.get("target_audience"), "")),
+        "cta_goal": _string_value(fact_sheet.get("cta_goal"), _string_value(slot_prefill.get("cta_goal"), "")),
         "face_exposure_plan": _string_value(fact_sheet.get("face_exposure_plan"), ""),
         "narration_style": _string_value(fact_sheet.get("narration_style"), ""),
         "target_duration_sec": fact_sheet.get("target_duration_sec"),
@@ -127,9 +139,12 @@ def to_claim_safety_report(risk_report: dict[str, Any]) -> dict[str, Any]:
 def build_filled_slots_from_context(context: dict[str, Any]) -> dict[str, Any]:
     fact_sheet = dict(context.get("productFactSheet") or {})
     project_brief = dict(context.get("projectBrief") or {})
+    canonical_slot_state = dict(context.get("canonicalSlotState") or {})
+    source_prefill = _source_prefill_subject_card(canonical_slot_state)
+    slot_prefill = _source_prefill_slots(canonical_slot_state)
     slots = {
-        "product_name": _string_value(fact_sheet.get("product_name"), ""),
-        "target_audience": _string_value(project_brief.get("target_audience"), fact_sheet.get("target_customer") or ""),
+        "product_name": _string_value(fact_sheet.get("product_name"), _string_value(source_prefill.get("product_name"), "")),
+        "target_audience": _string_value(project_brief.get("target_audience"), _string_value(fact_sheet.get("target_customer"), _string_value(slot_prefill.get("target_audience"), ""))),
         "story_direction": _string_value(
             project_brief.get("story_direction"),
             project_brief.get("editing_direction") or "",
@@ -137,8 +152,8 @@ def build_filled_slots_from_context(context: dict[str, Any]) -> dict[str, Any]:
         "core_message": _string_value(project_brief.get("core_message"), fact_sheet.get("one_line_intro") or ""),
         "hook_point": _string_value(project_brief.get("hook_direction"), ""),
         "target_reaction": _string_value(project_brief.get("target_reaction"), ""),
-        "cta_intent": _string_value(project_brief.get("cta_direction"), fact_sheet.get("cta_goal") or ""),
-        "cta_goal": _string_value(project_brief.get("cta_direction"), fact_sheet.get("cta_goal") or ""),
+        "cta_intent": _string_value(project_brief.get("cta_direction"), _string_value(fact_sheet.get("cta_goal"), _string_value(slot_prefill.get("cta_goal"), ""))),
+        "cta_goal": _string_value(project_brief.get("cta_direction"), _string_value(fact_sheet.get("cta_goal"), _string_value(slot_prefill.get("cta_goal"), ""))),
         "style_preference": _string_value(project_brief.get("tone_direction"), ""),
         "face_plan": _string_value(fact_sheet.get("face_exposure_plan"), ""),
         "narration_type": _string_value(fact_sheet.get("narration_style"), ""),
@@ -209,6 +224,21 @@ def _dedupe(values: list[str]) -> list[str]:
             seen.add(text)
             result.append(text)
     return result
+
+
+def _source_prefill_subject_card(canonical_slot_state: dict[str, Any]) -> dict[str, Any]:
+    source_prefill = dict(canonical_slot_state.get("source_prefill") or {})
+    subject_card = dict(source_prefill.get("subject_card") or source_prefill.get("subjectCard") or {})
+    return {
+        "product_name": _string_value(subject_card.get("product_name"), ""),
+        "product_url": _string_value(subject_card.get("product_url"), ""),
+    }
+
+
+def _source_prefill_slots(canonical_slot_state: dict[str, Any]) -> dict[str, Any]:
+    source_prefill = dict(canonical_slot_state.get("source_prefill") or {})
+    slot_prefill = dict(source_prefill.get("slot_prefill") or source_prefill.get("slotPrefill") or {})
+    return {str(key): _string_value(value, "") for key, value in slot_prefill.items() if _string_value(value, "")}
 
 
 def _scene_target_for_slot(slot: str, storyboard_rewrite_plan: list[dict[str, Any]]) -> dict[str, Any] | None:

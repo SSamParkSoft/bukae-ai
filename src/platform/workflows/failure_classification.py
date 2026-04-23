@@ -8,7 +8,22 @@ def classify_project_failure(exc: BaseException) -> dict[str, Any]:
     message = str(exc or "").strip()
     lowered = f"{exception_type} {message}".lower()
 
-    if _contains_any(lowered, ("timeout", "timed out", "deadline exceeded")):
+    if exception_type in {
+        "FastPt1QuestionGenerationError",
+        "FastPt1TextClassificationError",
+        "SlotReadinessEvaluationError",
+    } or _contains_any(
+        lowered,
+        (
+            "pt1 question generation failed",
+            "pt1 text classification failed",
+            "slot readiness llm evaluation failed",
+            "planning llm is not available for pt1",
+        ),
+    ):
+        category = "planning_pt1_failed"
+        retryable = False
+    elif _contains_any(lowered, ("timeout", "timed out", "deadline exceeded")):
         category = "timeout"
         retryable = True
     elif _contains_any(
@@ -57,6 +72,18 @@ def _contains_any(text: str, needles: tuple[str, ...]) -> bool:
 
 
 def _build_summary(category: str, exception_type: str, message: str) -> str:
+    if category == "planning_pt1_failed":
+        return "PT1 질문 생성 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
+    if category == "timeout":
+        return "요청 처리 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요."
+    if category == "connectivity":
+        return "AI 서비스 연결 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
+    if category == "rate_limited":
+        return "AI 요청 한도에 도달했습니다. 잠시 후 다시 시도해 주세요."
+    if category == "validation":
+        return "입력값 검증에 실패했습니다. 입력 내용을 확인해 주세요."
+    if category == "authorization":
+        return "인증 또는 권한 확인이 필요합니다."
     detail = message or "no exception message"
     detail = " ".join(detail.split())
     return f"{category}:{exception_type}:{detail[:180]}"

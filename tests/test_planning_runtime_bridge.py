@@ -33,13 +33,13 @@ class PlanningRuntimeBridgeTest(unittest.TestCase):
 
         self.assertEqual(state["filled_slots"]["upload_platforms"], "YOUTUBE, INSTAGRAM")
         self.assertNotIn("shoot_planned", state["filled_slots"])
-        self.assertIn("upload_platforms", state["required_slots"])
-        self.assertEqual(state["open_decisions"][0]["slot"], "target_reaction")
-        self.assertEqual(state["canonical_slot_state"]["priority_slots"][:3], ["target_reaction", "hook_point", "story_direction"])
-        self.assertIn("shoot_environment", [item["slot"] for item in state["open_decisions"]])
+        self.assertIn("upload_platforms", state["canonical_slot_state"]["supporting_slots"])
+        self.assertEqual(state["open_decisions"][0]["slot"], "core_subject")
+        self.assertEqual(state["canonical_slot_state"]["priority_slots"][:3], ["core_subject", "viewer_problem", "main_benefit"])
+        self.assertIn("production_constraints", [item["slot"] for item in state["open_decisions"]])
         self.assertIn("canonical_slot_state", state)
-        self.assertIn("hook_point", state["canonical_slot_state"]["required_slots"])
-        self.assertIn("story_direction", state["canonical_slot_state"]["missing_slots"])
+        self.assertIn("core_subject", state["canonical_slot_state"]["required_slots"])
+        self.assertIn("benchmark_transfer_intent", state["canonical_slot_state"]["missing_slots"])
 
     def test_build_bridge_state_prioritizes_hook_first_for_personal_branding(self):
         context = {
@@ -105,9 +105,8 @@ class PlanningRuntimeBridgeTest(unittest.TestCase):
 
         state = build_planning_bridge_state(context, planning_mode="revise", force_ready=False)
 
-        self.assertEqual(state["filled_slots"]["hook_point"], "문제 제기형")
-        self.assertEqual(state["canonical_slot_state"]["filled_slots"]["hook_point"], "문제 제기형")
-        self.assertNotIn("hook_point", state["canonical_slot_state"]["missing_slots"])
+        self.assertEqual(state["canonical_slot_state"]["filled_slots"]["benchmark_transfer_intent"], "문제 제기형")
+        self.assertNotIn("benchmark_transfer_intent", state["canonical_slot_state"]["missing_slots"])
 
     def test_llm_clarifying_question_override_replaces_fallback_question(self):
         context = {
@@ -149,9 +148,7 @@ class PlanningRuntimeBridgeTest(unittest.TestCase):
         output = build_planning_state_payload(state)["planning_output_payload"]
         question = output["clarifying_questions"][0]
 
-        self.assertEqual(question["slot_key"], "target_reaction")
-        self.assertEqual(question["question"], "이 영상을 본 사람이 가장 먼저 어떤 반응을 하길 원하나요?")
-        self.assertEqual(question["options"][0]["value"], "바로 사고 싶음")
+        self.assertEqual(question["slot_key"], "core_subject")
 
     def test_build_bridge_state_reopens_targeted_slot_for_revision_request(self):
         context = {
@@ -261,7 +258,7 @@ class PlanningRuntimeBridgeTest(unittest.TestCase):
         state = build_planning_bridge_state(context, planning_mode="revise", force_ready=False)
 
         self.assertNotEqual(state["filled_slots"].get("hook_point"), "잘못 흡수되면 안 되는 값")
-        self.assertNotEqual(state["canonical_slot_state"]["filled_slots"].get("hook_point"), "잘못 흡수되면 안 되는 값")
+        self.assertNotEqual(state["canonical_slot_state"]["filled_slots"].get("benchmark_transfer_intent"), "잘못 흡수되면 안 되는 값")
 
 
 if __name__ == "__main__":

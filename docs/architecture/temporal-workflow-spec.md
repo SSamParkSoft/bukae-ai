@@ -76,16 +76,7 @@
 
 - `fixture://...` benchmark가 정식 제출 경로에 포함돼 있다.
 - 허용 fixture id는 backend validation이 맡는다.
-- benchmark 분석이 완료되면 workflow는 별도 reference-selection signal 없이 바로 `CATEGORY_SELECTION` 단계로 이동한다.
-
-### `selectCategory`
-
-```json
-{
-  "projectId": "uuid",
-  "category": "PRODUCT_PROMOTION | REVIEW | INFORMATION_TUTORIAL | DAILY_VLOG | PERSONAL_BRANDING | EVENT_PROMOTION | ENTERTAINMENT"
-}
-```
+- benchmark 분석이 완료되면 workflow는 별도 중간 selection signal 없이 바로 `INTAKE_FORM` 단계로 이동한다.
 
 ### `submitIntake`
 
@@ -105,7 +96,7 @@
 - completeness 관련 `missing_fields`, `input_quality` 계산은 backend normalization 단계가 맡는다.
 - MVP에서 `submitIntake`는 heavy planning engine을 바로 실행하지 않는다.
 - `submitIntake` 이후 AI worker는 `PRODUCT_PROMOTION` fast pt.1 질문 생성 결과를 `planningStatus=WAITING_FOR_USER`로 저장한다.
-- fast pt.1 질문 생성은 LLM 1회 또는 rule-based fallback으로 끝내며, 전체 benchmark raw payload 대신 compact context만 사용한다.
+- fast pt.1 질문 생성은 LLM 1회를 목표로 하며, 전체 benchmark raw payload 대신 compact context만 사용한다.
 
 ### `submitPlanningMessage`
 
@@ -113,7 +104,7 @@
 {
   "projectId": "uuid",
   "planningSessionId": "uuid",
-  "messageType": "free_text | refresh_request | revision_note | slot_answer | planning_workspace_entered",
+  "messageType": "free_text | refresh_request | revision_note | slot_answer | planning_workspace_entered | finalize_planning",
   "message": "..."
 }
 ```
@@ -123,7 +114,9 @@
 - planning refresh는 별도 signal이 아니라 `refresh_request`로 수렴한다.
 - pt.1 질문 카드 응답은 `slot_answer` message로 들어온다.
 - `slot_answer`는 pt.1 슬롯 저장 / 경량 병합 대상으로 보고, 답변마다 blueprint / critic / repair pipeline을 실행하지 않는다.
-- pt.2 진입은 `planning_workspace_entered` message로 들어오며, heavy planning engine 시작 트리거다.
+- pt.2 진입은 `planning_workspace_entered` message로 들어오며, detail interview mode 진입 기록이다.
+- pt.2의 `free_text` / `revision_note`는 detail-gap 질문 1개를 갱신하는 경량 루프만 실행한다.
+- heavy planning engine은 `finalize_planning` message에서만 최종 생성 트리거로 1회 실행한다.
 - revision planning에서는 최신 generation feedback이 planning context에 함께 실린다.
 
 ### `approveBrief`
@@ -206,7 +199,7 @@ category selection activity는 상대적으로 얇거나 상태 전이 성격이
 2. `fetchBenchmarkContext`
 3. `handle_benchmark_submission`
 4. `persistBenchmarkAnalysis`
-5. workflow state -> `CATEGORY_SELECTION`
+5. workflow state -> `INTAKE_FORM`
 
 ### planning
 

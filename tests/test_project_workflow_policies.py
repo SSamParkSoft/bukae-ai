@@ -3,7 +3,6 @@ import unittest
 from src.platform.contracts import (
     SIGNAL_APPROVE_BRIEF,
     SIGNAL_REQUEST_GENERATION,
-    SIGNAL_SELECT_CATEGORY,
     SIGNAL_SUBMIT_BENCHMARK,
     SIGNAL_SUBMIT_INTAKE,
 )
@@ -14,12 +13,8 @@ class ProjectWorkflowPoliciesTest(unittest.TestCase):
     def test_submit_benchmark_is_allowed_from_project_created(self):
         self.assertTrue(is_signal_allowed("PROJECT_CREATED", SIGNAL_SUBMIT_BENCHMARK))
 
-    def test_select_category_is_allowed_only_in_category_selection(self):
-        self.assertFalse(is_signal_allowed("BENCHMARK_ANALYSIS", SIGNAL_SELECT_CATEGORY))
-        self.assertTrue(is_signal_allowed("CATEGORY_SELECTION", SIGNAL_SELECT_CATEGORY))
-
-    def test_submit_intake_is_allowed_from_category_or_intake_form(self):
-        self.assertTrue(is_signal_allowed("CATEGORY_SELECTION", SIGNAL_SUBMIT_INTAKE))
+    def test_submit_intake_is_allowed_only_in_intake_form(self):
+        self.assertFalse(is_signal_allowed("CATEGORY_SELECTION", SIGNAL_SUBMIT_INTAKE))
         self.assertTrue(is_signal_allowed("INTAKE_FORM", SIGNAL_SUBMIT_INTAKE))
 
     def test_approve_brief_is_allowed_only_in_brief_review(self):
@@ -31,10 +26,10 @@ class ProjectWorkflowPoliciesTest(unittest.TestCase):
         self.assertTrue(is_signal_allowed("RESULT", SIGNAL_REQUEST_GENERATION))
 
     def test_rejection_reason_includes_current_step_and_allowed_steps(self):
-        reason = build_signal_rejection_reason("BENCHMARK_ANALYSIS", SIGNAL_SELECT_CATEGORY)
+        reason = build_signal_rejection_reason("BENCHMARK_ANALYSIS", SIGNAL_SUBMIT_INTAKE)
 
         self.assertIn("BENCHMARK_ANALYSIS", reason)
-        self.assertIn("CATEGORY_SELECTION", reason)
+        self.assertIn("INTAKE_FORM", reason)
 
 
 if __name__ == "__main__":

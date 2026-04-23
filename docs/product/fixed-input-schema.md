@@ -49,12 +49,17 @@
 - 길이는 scene 수와 cut rhythm 제약으로 사용한다.
 - `shootPlanned`는 UI helper로만 유지한다.
 - `shootEnvironment`는 실제 제작 가능 범위를 제한하는 핵심 supporting constraint다.
-- `coreMaterial`은 planning pt.1 질문 생성 시 참고 근거로도 사용한다.
+- `coreMaterial`은 planning pt.1 질문 생성 전 LLM 선분류 대상이다.
+- 자유서술 선분류는 `pt1_text_field_classifier_prompt` LLM 호출만 canonical source다.
+- 분류 결과는 `source_prefill.subject_card`, `source_prefill.slot_prefill`로 정규화하고 `canonicalSlotState.source_prefill` / planning artifacts에 보존한다.
+- 규칙 기반 분류 fallback은 사용하지 않는다. LLM 분류가 실패하면 `source_prefill`을 비운 상태로 부족 슬롯 질문을 생성한다.
 
 ## 현재 runtime bridge 메모
 
 - `shoot_planned`는 AI normalized fact sheet와 generation context에서 사용하지 않는다.
 - `shoot_environment`는 촬영 조건의 단일 canonical slot이다.
 - `shoot_environment`가 비어 있으면 planning에서 중요 follow-up slot으로 남길 수 있다.
+- `core_material`은 원문으로 보존하고, 해석된 상품 정보/슬롯 후보는 `source_prefill`만 사용한다.
+- generation context는 fact sheet 값이 비어 있으면 `source_prefill.subject_card`와 `source_prefill.slot_prefill`을 fallback으로 사용한다.
 - 초기 아이디어나 만들고 싶은 방향은 별도 고정 입력 seed가 아니라 pt.1 질문 카드와 pt.2 대화에서 수집한다.
 - 현재 AI 슬롯 모델은 고정 입력 전체를 독립 인터뷰 슬롯으로 다루지 않고, planning runtime의 supporting constraint로 먼저 읽는다.

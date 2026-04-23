@@ -25,13 +25,14 @@
 5. pt.1 답변 수집
   - `slot_answer`는 슬롯 저장 / 경량 병합으로 처리한다.
   - 답변마다 blueprint / critic / repair pipeline을 실행하지 않는다.
-6. pt.2 대화형 planning
-  - `planning_workspace_entered` 이후 heavy planning engine을 실행한다.
-  - 누적된 pt.1 답변을 기획안 형태로 묶는다.
+6. pt.2 detail interview
+  - `planning_workspace_entered` 이후에는 heavy planning이 아니라 detail interview loop를 실행한다.
+  - 누적된 pt.1 답변의 디테일 부족분만 질문한다.
 7. 기획안 버전 생성
-  - pt.2 결과를 brief draft와 planning artifacts로 저장한다.
+  - pt.1 또는 pt.2 정보가 충분해진 시점에 heavy planning을 1회 실행한다.
+  - 이 결과를 brief draft와 planning artifacts로 저장한다.
 8. 산출물 생성
-  - 기획안을 기반으로 Scene별 산출물을 생성한다.
+  - 확정된 기획안을 기반으로 Scene별 산출물을 생성한다.
 9. 산출물 피드백 기반 재기획
   - generation feedback이 들어오면 planning revision으로 되돌아간다.
 

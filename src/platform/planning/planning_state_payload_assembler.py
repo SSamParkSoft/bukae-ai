@@ -230,7 +230,12 @@ def _build_planning_agent_output_model(
         candidate_angles=candidate_angles,
         clarifying_questions=clarifying_questions,
     )
-    ready_for_approval = (
+    explicit_ready = (
+        bool(state.get("ready_for_approval"))
+        and not planning_artifacts.approval_blockers
+        and not state.get("has_error")
+    )
+    ready_for_approval = explicit_ready or (
         not clarifying_questions
         and not planning_artifacts.approval_blockers
         and bool(updated_brief.objective)

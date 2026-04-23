@@ -6,7 +6,7 @@ from temporalio import activity
 
 from src.platform.latency_observability import attach_planning_latency_trace
 from src.platform.planning.pt1_question_engine import build_fast_pt1_question_result
-from src.platform.runtime_entrypoints import build_planning_result_async
+from src.platform.runtime_entrypoints import build_planning_detail_result_async, build_planning_result_async
 
 
 def _planning_context_summary(payload: dict[str, Any]) -> dict[str, Any]:
@@ -83,18 +83,6 @@ def _log_pt1_questions(event_name: str, result: dict[str, Any], summary: dict[st
 
 
 @activity.defn
-async def handle_category_selection(payload: dict[str, Any]) -> dict[str, Any]:
-    activity.logger.info(
-        "category selection signal 수신",
-        extra={
-            "project_id": payload.get("projectId"),
-            "category": payload.get("category"),
-        },
-    )
-    return {"accepted": True, "signal": "selectCategory"}
-
-
-@activity.defn
 async def handle_intake_submission(context: dict[str, Any]) -> dict[str, Any]:
     started_at = perf_counter()
     summary = _planning_context_summary(context)
@@ -126,18 +114,24 @@ async def handle_planning_message(context: dict[str, Any]) -> dict[str, Any]:
     if message_type == "slot_answer":
         result = await build_fast_pt1_question_result(
             context,
-            allow_llm=False,
+            allow_llm=True,
             allow_text_classification=True,
         )
         resolved_planning_mode = "pt1_fast"
         _log_pt1_questions("planning PT1 질문 갱신 결과(slot_answer)", result, summary)
-    else:
+    elif message_type == "finalize_planning":
         result = await build_planning_result_async(
             context,
-            planning_mode="revise" if message_type != "refresh_request" else "refresh",
-            force_ready=False,
+            planning_mode="finalize",
+            force_ready=True,
         )
-        resolved_planning_mode = "revise" if message_type != "refresh_request" else "refresh"
+        resolved_planning_mode = "finalize"
+    else:
+        result = await build_planning_detail_result_async(
+            context,
+            planning_mode="revise" if message_type != "refresh_request" else "refresh",
+        )
+        resolved_planning_mode = "detail_interview"
     duration_ms = round((perf_counter() - started_at) * 1000, 2)
     attach_planning_latency_trace(result, total_latency_ms=duration_ms)
     activity.logger.info(

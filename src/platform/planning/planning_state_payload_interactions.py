@@ -68,6 +68,8 @@ def _build_candidate_angle_cards(
                 recommended=index == 1,
             )
         )
+    if not payload and state.get("detail_gap_state"):
+        return []
     if not payload:
         payload.append(
             candidate_angle_factory(
@@ -131,10 +133,11 @@ def _build_clarifying_questions(
     *,
     clarifying_question_factory: Callable[..., Any],
 ) -> list[Any]:
-    if state.get("has_error"):
+    detail_gap_state = state.get("detail_gap_state") if isinstance(state.get("detail_gap_state"), Mapping) else {}
+    if state.get("has_error") or state.get("ready_for_approval") or detail_gap_state.get("is_sufficient") is True:
         return []
     questions: list[Any] = []
-    max_questions = 6
+    max_questions = max(1, int(state.get("max_clarifying_questions") or 6))
     current_question = _blank_to_none(state.get("current_question"))
     current_target_slots = [str(item).strip() for item in state.get("current_target_slots", []) or [] if str(item).strip()]
     if current_question:

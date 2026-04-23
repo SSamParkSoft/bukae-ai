@@ -8,7 +8,6 @@ from src.agent.llm_client import llm_client
 from src.agent.sanitized_context import sanitize_for_llm
 from src.platform.planning.planning_llm_engine import is_planning_llm_available
 from src.platform.planning.pt1_question_profiles import (
-    PRODUCT_PROMOTION_FALLBACK_QUESTIONS,
     PRODUCT_PROMOTION_PRIORITY_SLOTS,
     PRODUCT_PROMOTION_REQUIRED_SLOTS,
     product_promotion_profile,
@@ -22,6 +21,14 @@ _QUESTION_TIMEOUT_SECONDS = 8.0
 _TEXT_CLASSIFICATION_TIMEOUT_SECONDS = 6.0
 
 
+class FastPt1QuestionGenerationError(RuntimeError):
+    """Raised when PT1 question generation cannot produce a valid LLM result."""
+
+
+class FastPt1TextClassificationError(RuntimeError):
+    """Raised when PT1 direct-text classification is required but unavailable."""
+
+
 async def build_fast_pt1_question_result(
     context: dict[str, Any],
     *,
@@ -31,6 +38,7 @@ async def build_fast_pt1_question_result(
     user_intake = _build_user_intake(context)
     benchmark_compact = build_benchmark_compact_context(context)
     text_classification = await classify_direct_text_fields_once(context, allow_llm=allow_text_classification)
+    source_prefill = _extract_source_prefill(text_classification)
     slot_state = build_product_promotion_slot_state(
         context,
         user_intake=user_intake,
@@ -53,6 +61,24 @@ async def build_fast_pt1_question_result(
         allow_llm=allow_llm,
     )
     questions = _hydrate_question_field_defaults(questions, text_classification)
+    planning_readiness = dict(readiness_report["planning_readiness"])
+    ready_to_finalize = bool(planning_readiness.get("can_generate_filming_guide")) and not questions
+    planning_status = "WAITING_FOR_USER"
+    latest_summary = (
+        "PT1 정보만으로 기획안과 스크립트 초안 생성을 진행할 수 있습니다."
+        if ready_to_finalize
+        else "기획 질문이 준비되었습니다."
+    )
+    planning_summary = (
+        "PT1 정보가 충분해 최종 기획 생성을 진행할 수 있습니다."
+        if ready_to_finalize
+        else "기획 질문이 준비되었습니다."
+    )
+    assistant_message = (
+        "PT1에서 필요한 정보가 충분히 확보되어 최종 기획 생성을 진행할 수 있습니다."
+        if ready_to_finalize
+        else "상품홍보 기획에 필요한 핵심 질문을 준비했습니다."
+    )
     canonical_slot_state = {
         "readiness_level": slot_state["readiness_level"],
         "required_slots": list(PRODUCT_PROMOTION_REQUIRED_SLOTS),
@@ -62,13 +88,14 @@ async def build_fast_pt1_question_result(
         "blocking_slots": list(slot_state["blocking_slots"]),
         "slot_status": dict(slot_state["slot_status"]),
         "slot_readiness": dict(readiness_report["slot_readiness"]),
-        "planning_readiness": dict(readiness_report["planning_readiness"]),
+        "planning_readiness": planning_readiness,
+        "source_prefill": source_prefill,
     }
     return {
         "planningSessionId": context.get("planningSessionId"),
         "planningMode": FAST_PT1_PLANNING_MODE,
-        "planningStatus": "WAITING_FOR_USER",
-        "latestSummary": "기획 질문이 준비되었습니다.",
+        "planningStatus": planning_status,
+        "latestSummary": latest_summary,
         "candidateAngles": [],
         "decisionCards": [],
         "clarifyingQuestions": questions,
@@ -82,31 +109,35 @@ async def build_fast_pt1_question_result(
                 "planning_readiness": readiness_report["planning_readiness"],
                 "benchmark_compact": benchmark_compact,
                 "text_field_classification": text_classification,
-                "question_source": "llm" if any(q.get("source") == "llm" for q in questions) else "fallback",
+                "source_prefill": source_prefill,
+                "question_source": "llm",
+                "ready_to_finalize": ready_to_finalize,
             }
         },
         "briefTitle": "상품홍보 기획 준비",
         "projectBrief": {},
         "adaptationRules": {},
         "riskReport": {},
-        "planningSummary": "기획 질문이 준비되었습니다.",
+        "planningSummary": planning_summary,
         "readyForApproval": False,
         "sourceType": FAST_PT1_SOURCE_TYPE,
-        "assistantMessage": "상품홍보 기획에 필요한 핵심 질문을 준비했습니다.",
+        "assistantMessage": assistant_message,
         "categoryProfile": product_promotion_profile(),
         "planningSurface": {
             "mode": FAST_PT1_PLANNING_MODE,
-            "summary": "pt.1 질문 수집 단계입니다.",
+            "summary": "pt.1 정보만으로 최종 기획 생성이 가능합니다." if ready_to_finalize else "pt.1 질문 수집 단계입니다.",
             "canonical_slot_state": canonical_slot_state,
             "slot_readiness": readiness_report["slot_readiness"],
-            "planning_readiness": readiness_report["planning_readiness"],
+            "planning_readiness": planning_readiness,
             "benchmark_compact": benchmark_compact,
+            "source_prefill": source_prefill,
+            "ready_to_finalize": ready_to_finalize,
         },
         "evaluationTrace": {
             "stage": "planning",
             "planningMode": FAST_PT1_PLANNING_MODE,
-            "planningStatus": "WAITING_FOR_USER",
-            "evaluationSummary": "fast pt.1 question generation",
+            "planningStatus": planning_status,
+            "evaluationSummary": "fast pt.1 question generation" if not ready_to_finalize else "fast pt.1 ready to finalize",
         },
     }
 
@@ -119,9 +150,10 @@ async def generate_pt1_questions_once(
     allow_llm: bool = True,
 ) -> list[dict[str, Any]]:
     target_slots = _target_question_slots(slot_state)
-    fallback_questions = _fallback_questions_for_slots(target_slots)
+    if not target_slots:
+        return []
     if not allow_llm or not is_planning_llm_available():
-        return fallback_questions
+        raise FastPt1QuestionGenerationError("planning LLM is not available for PT1 question generation")
     try:
         llm_questions = await asyncio.wait_for(
             _generate_llm_questions(
@@ -132,13 +164,20 @@ async def generate_pt1_questions_once(
             timeout=_QUESTION_TIMEOUT_SECONDS,
         )
     except Exception as error:
-        logger.warning(f"[FastPT1] LLM question generation fallback: {error}")
-        return fallback_questions
+        logger.warning(f"[FastPT1] LLM question generation failed: {error}")
+        raise FastPt1QuestionGenerationError(
+            f"PT1 question generation failed: {type(error).__name__}: {error}"
+        ) from error
     normalized = _normalize_questions(llm_questions, allowed_slots=set(target_slots))
-    if len(normalized) < len(target_slots):
-        existing_slots = {item["slotKey"] for item in normalized}
-        normalized.extend([item for item in fallback_questions if item["slotKey"] not in existing_slots])
-    return normalized[:6] or fallback_questions
+    if not normalized:
+        raise FastPt1QuestionGenerationError("PT1 question generation returned no valid questions")
+    generated_slots = {str(item.get("slotKey") or "").strip() for item in normalized}
+    missing_target_slots = [slot for slot in target_slots if slot not in generated_slots]
+    if missing_target_slots:
+        raise FastPt1QuestionGenerationError(
+            f"PT1 question generation omitted target slots: {', '.join(missing_target_slots)}"
+        )
+    return normalized
 
 
 async def classify_direct_text_fields_once(
@@ -150,15 +189,17 @@ async def classify_direct_text_fields_once(
     if not text_fields:
         return {"source": "none", "fields": []}
     if not allow_llm or not is_planning_llm_available():
-        return {"source": "fallback", "fields": _fallback_direct_text_classification(text_fields)}
+        raise FastPt1TextClassificationError("planning LLM is not available for PT1 text classification")
     try:
         return await asyncio.wait_for(
             _classify_direct_text_fields_with_llm(text_fields),
             timeout=_TEXT_CLASSIFICATION_TIMEOUT_SECONDS,
         )
     except Exception as error:
-        logger.warning(f"[FastPT1] direct text classification fallback: {error}")
-        return {"source": "fallback", "fields": _fallback_direct_text_classification(text_fields)}
+        logger.warning(f"[FastPT1] direct text classification failed: {error}")
+        raise FastPt1TextClassificationError(
+            f"PT1 text classification failed: {type(error).__name__}: {error}"
+        ) from error
 
 
 async def _classify_direct_text_fields_with_llm(text_fields: list[dict[str, Any]]) -> dict[str, Any]:
@@ -245,28 +286,28 @@ def build_product_promotion_slot_state(
             intake.get("core_material"),
         ),
         "target_audience": _first_text(
-            product_facts.get("target_customer"),
             slot_answers.get("target_audience"),
             classification_slots.get("target_audience"),
+            product_facts.get("target_customer"),
         ),
         "viewer_problem": _first_text(
-            product_facts.get("core_problem"),
             slot_answers.get("viewer_problem"),
             classification_slots.get("viewer_problem"),
+            product_facts.get("core_problem"),
         ),
         "main_benefit": _first_text(
-            product_facts.get("one_line_intro"),
-            _first_list_item(product_facts.get("core_benefits")),
             slot_answers.get("main_benefit"),
             classification_slots.get("main_benefit"),
+            product_facts.get("one_line_intro"),
+            _first_list_item(product_facts.get("core_benefits")),
         ),
         "proof_source": _first_text(
-            _first_list_item(product_facts.get("proof_points")),
             slot_answers.get("proof_source"),
             classification_slots.get("proof_source"),
+            _first_list_item(product_facts.get("proof_points")),
         ),
         "cta_goal": _first_text(
-            product_facts.get("cta_goal"), slot_answers.get("cta_goal"), classification_slots.get("cta_goal")
+            slot_answers.get("cta_goal"), classification_slots.get("cta_goal"), product_facts.get("cta_goal")
         ),
         "benchmark_transfer_intent": _first_text(slot_answers.get("benchmark_transfer_intent")),
         "production_constraints": _production_constraints_value(intake, product_facts, slot_answers),
@@ -428,18 +469,9 @@ async def _generate_llm_questions(
 def _target_question_slots(slot_state: dict[str, Any]) -> list[str]:
     priority = [slot for slot in slot_state.get("priority_slots", []) if slot in PRODUCT_PROMOTION_PRIORITY_SLOTS]
     if priority:
-        return priority[:6]
+        return priority
     missing = [slot for slot in PRODUCT_PROMOTION_PRIORITY_SLOTS if slot in set(slot_state.get("missing_slots", []))]
-    return missing[:6]
-
-
-def _fallback_questions_for_slots(slots: list[str]) -> list[dict[str, Any]]:
-    if not slots:
-        return []
-    by_slot = {item["slotKey"]: dict(item) for item in PRODUCT_PROMOTION_FALLBACK_QUESTIONS}
-    return [by_slot[slot] for slot in slots if slot in by_slot][:6] or [
-        dict(item) for item in PRODUCT_PROMOTION_FALLBACK_QUESTIONS[:4]
-    ]
+    return missing
 
 
 def _hydrate_question_field_defaults(
@@ -562,36 +594,6 @@ def _collect_direct_text_fields(context: dict[str, Any]) -> list[dict[str, Any]]
         deduped.append(field)
     return deduped[:16]
 
-
-def _fallback_direct_text_classification(text_fields: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    classifications = []
-    for field in text_fields:
-        text = str(field.get("text") or "").strip()
-        slot_key = str(field.get("slot_key") or "").strip()
-        text_kind = "generic_product_category" if _looks_like_generic_product_category(text) else "unclassified_text"
-        mapped_slots = {}
-        if slot_key:
-            mapped_slots[slot_key] = text
-        elif field.get("field_key") == "intake.core_material":
-            mapped_slots["core_subject"] = text
-        elif field.get("field_key") == "intake.shoot_environment":
-            mapped_slots["shoot_environment"] = text
-        classifications.append(
-            {
-                "fieldKey": field.get("field_key"),
-                "source": field.get("source"),
-                "rawText": text,
-                "textKind": text_kind,
-                "concreteness": "generic" if text_kind == "generic_product_category" else "partial",
-                "confidence": 0.55 if text_kind == "generic_product_category" else 0.35,
-                "mappedSlots": mapped_slots,
-                "extractedProduct": {"product_category": text} if text_kind == "generic_product_category" else {},
-                "needsDetailForm": text_kind == "generic_product_category",
-            }
-        )
-    return classifications
-
-
 def _normalize_direct_text_classifications(raw_items: Any, text_fields: list[dict[str, Any]]) -> list[dict[str, Any]]:
     raw_by_key = {
         str(item.get("field_key") or item.get("fieldKey") or ""): item
@@ -681,7 +683,7 @@ def _normalize_questions(raw_questions: Any, *, allowed_slots: set[str]) -> list
                 "source": "llm",
             }
         )
-    return normalized[:6]
+    return normalized
 
 
 def PRODUCT_PROMOTION_SLOT_RULES_TITLE(slot: str) -> str:
@@ -752,6 +754,9 @@ def _build_user_intake(context: dict[str, Any]) -> dict[str, Any]:
         "core_material": _first_text(
             product_facts.get("core_material"), fixed_inputs.get("core_material"), product_facts.get("one_line_intro")
         ),
+        "shoot_planned": product_facts.get("shoot_planned")
+            if product_facts.get("shoot_planned") is not None
+            else fixed_inputs.get("shoot_planned"),
         "face_exposure_plan": _first_text(
             product_facts.get("face_exposure_plan"), fixed_inputs.get("face_exposure_plan")
         ),
@@ -813,6 +818,7 @@ def _production_constraints_value(
 ) -> str:
     parts = _normalize_string_list(
         [
+            "direct_shoot" if intake.get("shoot_planned") is True else "asset_only" if intake.get("shoot_planned") is False else "",
             intake.get("face_exposure_plan"),
             str(intake.get("target_duration_sec") or ""),
             intake.get("shoot_environment"),
@@ -854,32 +860,7 @@ def _slot_quality(value: Any, *, text_classification: dict[str, Any] | None = No
     text = str(value).strip()
     if len(text) < 8 or text in {"상품", "제품", "홍보", "모든 사람", "일반 고객"}:
         return "vague"
-    if _looks_like_generic_product_category(text):
-        return "vague"
     return "usable"
-
-
-def _looks_like_generic_product_category(text: str) -> bool:
-    normalized = "".join(ch for ch in text.strip().lower() if not ch.isspace())
-    generic_product_terms = {
-        "로봇청소기",
-        "청소기",
-        "공기청정기",
-        "가습기",
-        "제습기",
-        "선풍기",
-        "노트북",
-        "마우스",
-        "키보드",
-        "의자",
-        "책상",
-        "가방",
-        "신발",
-        "화장품",
-        "영양제",
-        "보조배터리",
-    }
-    return normalized in generic_product_terms
 
 
 def _extract_slots_from_text_classification(text_classification: dict[str, Any]) -> dict[str, Any]:
@@ -904,6 +885,33 @@ def _extract_slots_from_text_classification(text_classification: dict[str, Any])
         if product.get("differentiator") and "main_benefit" not in slots:
             slots["main_benefit"] = _first_text(product.get("differentiator"))
     return slots
+
+
+def _extract_source_prefill(text_classification: dict[str, Any]) -> dict[str, Any]:
+    canonical: dict[str, Any] = {
+        "subject_card": {},
+        "slot_prefill": {},
+    }
+    for item in text_classification.get("fields") or []:
+        if not isinstance(item, dict):
+            continue
+        product = dict(item.get("extractedProduct") or {})
+        if not canonical["subject_card"]:
+            subject_card = {
+                "product_category": _first_text(product.get("product_category")),
+                "product_name": _first_text(product.get("product_name")),
+                "product_url": _first_text(product.get("product_url")),
+                "price_point": _first_text(product.get("price_point")),
+                "differentiator": _first_text(product.get("differentiator")),
+                "proof_material": _first_text(product.get("proof_material")),
+                "key_features": _normalize_string_list(product.get("key_features") or []),
+            }
+            canonical["subject_card"] = {key: value for key, value in subject_card.items() if value}
+        for slot, value in dict(item.get("mappedSlots") or {}).items():
+            text = _first_text(value)
+            if slot and text and slot not in canonical["slot_prefill"]:
+                canonical["slot_prefill"][slot] = text
+    return canonical
 
 
 def _classification_for_slot(text_classification: dict[str, Any], slot: str) -> dict[str, Any]:

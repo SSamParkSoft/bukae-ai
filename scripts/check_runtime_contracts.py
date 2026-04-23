@@ -11,7 +11,6 @@ CONTRACTS_PATH = REPO / "src/platform/contracts.py"
 
 EXPECTED_SIGNALS = {
     "submitBenchmark",
-    "selectCategory",
     "submitIntake",
     "submitPlanningMessage",
     "approveBrief",

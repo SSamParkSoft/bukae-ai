@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, patch
 
 from src.platform.runtime_entrypoints import (
     build_benchmark_analysis,
+    build_planning_detail_result_async,
     build_generation_result,
     build_generation_result_async,
     build_planning_result,
@@ -95,7 +96,7 @@ class RuntimeEntrypointsTest(unittest.TestCase):
         self.assertEqual(result["evaluationTrace"]["planningMode"], "initial")
         self.assertIn("evaluationSummary", result["evaluationTrace"])
         self.assertEqual(result["categoryProfile"]["category"], "PRODUCT_PROMOTION")
-        self.assertIn("hook_point", result["canonicalSlotState"]["required_slots"])
+        self.assertIn("core_subject", result["canonicalSlotState"]["required_slots"])
         self.assertIsInstance(result["readyForApproval"], bool)
 
     def test_build_planning_result_applies_category_required_slots(self):
@@ -529,6 +530,137 @@ class RuntimeEntrypointsTest(unittest.TestCase):
             captured_state["planning_llm_context"]["revision_focus_summary"]["revision_goal"],
             "CTA가 약합니다.",
         )
+
+    def test_build_planning_detail_result_async_surfaces_single_next_question(self):
+        readiness = {
+            "slot_readiness": {
+                "core_subject": {"score": 3, "reason": "ok"},
+                "target_audience": {"score": 3, "reason": "ok"},
+                "viewer_problem": {"score": 3, "reason": "ok"},
+                "main_benefit": {"score": 2, "reason": "benefit is too generic"},
+                "proof_source": {"score": 1, "reason": "proof is missing concrete scene"},
+                "cta_goal": {"score": 2, "reason": "cta could be clearer"},
+                "benchmark_transfer_intent": {"score": 3, "reason": "ok"},
+                "production_constraints": {"score": 3, "reason": "ok"},
+            },
+            "planning_readiness": {
+                "level": "concept_ready",
+                "overall_score": 78,
+                "can_generate_concept": True,
+                "can_generate_filming_guide": False,
+                "blocking_slots": ["proof_source"],
+                "weak_slots": ["main_benefit", "cta_goal"],
+                "strong_slots": ["core_subject", "target_audience"],
+                "reason": "proof detail is not enough",
+            },
+        }
+        with patch(
+            "src.platform.runtime_entrypoints.evaluate_product_promotion_readiness",
+            new=AsyncMock(return_value=readiness),
+        ), patch(
+            "src.platform.runtime_entrypoints.maybe_run_llm_planning_pipeline",
+            new=AsyncMock(side_effect=AssertionError("detail loop should not call heavy planning")),
+        ):
+            result = asyncio.run(
+                build_planning_detail_result_async(
+                    {
+                        "projectId": "project-detail",
+                        "planningSessionId": "session-detail",
+                        "category": "PRODUCT_PROMOTION",
+                        "currentStep": "PLANNING",
+                        "productFactSheet": {
+                            "product_name": "테스트 상품",
+                            "core_problem": "무거워서 자주 쓰기 어렵다",
+                            "core_benefits": ["가볍다"],
+                            "target_customer": "1인가구",
+                            "cta_goal": "상세페이지 클릭 유도",
+                            "one_line_intro": "가볍게 꺼내 바로 쓰는 경험",
+                            "proof_points": ["초경량 설계"],
+                            "target_duration_sec": 20,
+                        },
+                        "messages": [
+                            {"role": "user", "message_type": "planning_workspace_entered", "content": "pt2 시작", "payload": {}}
+                        ],
+                    },
+                    planning_mode="revise",
+                )
+            )
+
+        self.assertEqual(result["planningStatus"], "WAITING_FOR_USER")
+        self.assertFalse(result["readyForApproval"])
+        self.assertEqual(len(result["clarifyingQuestions"]), 1)
+        self.assertEqual(result["clarifyingQuestions"][0]["slot_key"], "proof_source")
+        self.assertIn("detail_gap_state", result["planningArtifacts"])
+
+    def test_build_planning_detail_result_async_marks_ready_to_finalize_when_no_gap_remains(self):
+        readiness = {
+            "slot_readiness": {
+                slot: {"score": 3, "reason": "ok"}
+                for slot in (
+                    "core_subject",
+                    "target_audience",
+                    "viewer_problem",
+                    "main_benefit",
+                    "proof_source",
+                    "cta_goal",
+                    "benchmark_transfer_intent",
+                    "production_constraints",
+                )
+            },
+            "planning_readiness": {
+                "level": "guide_ready",
+                "overall_score": 92,
+                "can_generate_concept": True,
+                "can_generate_filming_guide": True,
+                "blocking_slots": [],
+                "weak_slots": [],
+                "strong_slots": ["core_subject"],
+                "reason": "enough for generation",
+            },
+        }
+        with patch(
+            "src.platform.runtime_entrypoints.evaluate_product_promotion_readiness",
+            new=AsyncMock(return_value=readiness),
+        ):
+            result = asyncio.run(
+                build_planning_detail_result_async(
+                    {
+                        "projectId": "project-detail-ready",
+                        "planningSessionId": "session-detail-ready",
+                        "category": "PRODUCT_PROMOTION",
+                        "currentStep": "PLANNING",
+                        "productFactSheet": {
+                            "product_name": "테스트 상품",
+                            "core_problem": "무거워서 자주 쓰기 어렵다",
+                            "core_benefits": ["가볍다"],
+                            "target_customer": "1인가구",
+                            "cta_goal": "상세페이지 클릭 유도",
+                            "one_line_intro": "가볍게 꺼내 바로 쓰는 경험",
+                            "proof_points": ["초경량 설계"],
+                            "target_duration_sec": 20,
+                            "shoot_environment": "거실 촬영 가능",
+                        },
+                        "messages": [
+                            {
+                                "role": "user",
+                                "message_type": "slot_answer",
+                                "content": "레퍼런스 적용 방식",
+                                "payload": {
+                                    "answer_source": "planning_pt1",
+                                    "slot_key": "benchmark_transfer_intent",
+                                    "selected_option_value": "문제 지적 후 해결로 전개",
+                                },
+                            }
+                        ],
+                    },
+                    planning_mode="revise",
+                )
+            )
+
+        self.assertFalse(result["readyForApproval"])
+        self.assertEqual(result["planningStatus"], "WAITING_FOR_USER")
+        self.assertEqual(result["clarifyingQuestions"], [])
+        self.assertTrue(result["planningArtifacts"]["detail_gap_state"]["is_sufficient"])
 
     def test_build_generation_result_returns_guide_and_script(self):
         result = build_generation_result(

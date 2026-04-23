@@ -11,7 +11,7 @@ from src.domain.category_profiles import (
 from src.platform.generation.generation_context import (
     build_generation_creative_brief_payload,
     to_claim_safety_report,
-    to_generation_product_facts,
+    to_generation_product_facts_with_slots,
 )
 
 
@@ -32,6 +32,7 @@ def build_planning_bridge_state(
     deep_dive_analysis = dict(analysis_raw_payload.get("deep_dive_analysis") or {})
     latest_generation_feedback = dict(context.get("latestGenerationFeedback") or {})
     slot_answers = _extract_structured_slot_answers(messages)
+    source_prefill = _extract_source_prefill_context(context)
     revision_focus = _build_revision_focus(
         messages=messages,
         latest_generation_feedback=latest_generation_feedback,
@@ -39,6 +40,7 @@ def build_planning_bridge_state(
     )
 
     project_brief = dict(latest_brief.get("project_brief") or {})
+    _apply_source_prefill(fact_sheet=fact_sheet, project_brief=project_brief, source_prefill=source_prefill)
     _apply_structured_slot_answers(
         fact_sheet=fact_sheet,
         project_brief=project_brief,
@@ -99,7 +101,9 @@ def build_planning_bridge_state(
     required_slots = planning_required_slots_for_category(category, force_ready=force_ready)
     missing_slots = [slot for slot in required_slots if not _has_slot_value(filled_slots.get(slot))]
     missing_slots = _merge_conditional_missing_slots(missing_slots, filled_slots)
-    revision_target_slots = _normalize_string_list(revision_focus.get("targeted_slots"))
+    revision_target_slots = _normalize_string_list(
+        revision_focus.get("targeted_canonical_slots") or revision_focus.get("targeted_slots")
+    )
     priority_slots = _build_priority_slots(
         category=category,
         missing_slots=missing_slots,
@@ -120,6 +124,7 @@ def build_planning_bridge_state(
             slot_status[slot] = "reopened"
     canonical_slot_state = {
         **canonical_slot_state,
+        "source_prefill": source_prefill,
         "slot_status": slot_status,
         "priority_slots": priority_slots,
         "reopened_slots": revision_target_slots,
@@ -132,7 +137,11 @@ def build_planning_bridge_state(
     if planning_mode in {"revise", "refresh"} and _string_value(revision_focus.get("combined_note"), ""):
         project_brief["revision_note"] = _string_value(revision_focus.get("combined_note"), "")
 
-    creative_brief = build_generation_creative_brief_payload(project_brief, fact_sheet)
+    creative_brief = build_generation_creative_brief_payload(
+        project_brief,
+        fact_sheet,
+        canonical_slot_state,
+    )
     product_info = {
         "category": category,
         "client_request": _string_value(intake_context.get("raw_input_summary"), core_message or product_problem),
@@ -156,7 +165,7 @@ def build_planning_bridge_state(
         "current_stage": _string_value(context.get("currentStep"), "PLANNING"),
         "video_type": video_type_label_from_category(category),
         "product_info": product_info,
-        "product_facts": to_generation_product_facts(fact_sheet),
+        "product_facts": to_generation_product_facts_with_slots(fact_sheet, canonical_slot_state),
         "reference_selection": _build_runtime_reference_selection(context),
         "creative_brief": creative_brief,
         "creative_brief_review": _build_creative_brief_review(
@@ -196,6 +205,73 @@ def build_planning_bridge_state(
         if planning_mode == "revise"
         else None,
     }
+
+
+def _extract_source_prefill_context(context: dict[str, Any]) -> dict[str, Any]:
+    planning_artifacts = dict(context.get("planningArtifacts") or {})
+    pt1_context = dict(planning_artifacts.get("pt1_question_context") or {})
+    canonical_slot_state = dict(context.get("canonicalSlotState") or {})
+    raw = (
+        pt1_context.get("source_prefill")
+        or canonical_slot_state.get("source_prefill")
+        or {}
+    )
+    if not isinstance(raw, dict):
+        return {}
+    subject_card = dict(raw.get("subject_card") or raw.get("subjectCard") or {})
+    slot_prefill = dict(raw.get("slot_prefill") or raw.get("slotPrefill") or {})
+    normalized = {
+        "subject_card": {
+            key: _string_value(value, "")
+            for key, value in subject_card.items()
+            if _has_slot_value(value)
+        },
+        "slot_prefill": {
+            key: _string_value(value, "")
+            for key, value in slot_prefill.items()
+            if _has_slot_value(value)
+        },
+    }
+    key_features = subject_card.get("key_features") or subject_card.get("keyFeatures") or []
+    if isinstance(key_features, list):
+        normalized_features = [str(item).strip() for item in key_features if str(item).strip()]
+        if normalized_features:
+            normalized["subject_card"]["key_features"] = normalized_features
+    return normalized
+
+
+def _apply_source_prefill(
+    *,
+    fact_sheet: dict[str, Any],
+    project_brief: dict[str, Any],
+    source_prefill: dict[str, Any],
+) -> None:
+    if not source_prefill:
+        return
+    subject_card = dict(source_prefill.get("subject_card") or {})
+    slot_prefill = dict(source_prefill.get("slot_prefill") or {})
+
+    if not _has_slot_value(fact_sheet.get("product_name")) and _has_slot_value(subject_card.get("product_name")):
+        fact_sheet["product_name"] = _string_value(subject_card.get("product_name"), "")
+    if not _has_slot_value(fact_sheet.get("product_url")) and _has_slot_value(subject_card.get("product_url")):
+        fact_sheet["product_url"] = _string_value(subject_card.get("product_url"), "")
+    if not _has_slot_value(fact_sheet.get("cta_goal")) and _has_slot_value(slot_prefill.get("cta_goal")):
+        fact_sheet["cta_goal"] = _string_value(slot_prefill.get("cta_goal"), "")
+    if not _has_slot_value(fact_sheet.get("target_customer")) and _has_slot_value(slot_prefill.get("target_audience")):
+        fact_sheet["target_customer"] = _string_value(slot_prefill.get("target_audience"), "")
+    if not _has_slot_value(fact_sheet.get("core_problem")) and _has_slot_value(slot_prefill.get("viewer_problem")):
+        fact_sheet["core_problem"] = _string_value(slot_prefill.get("viewer_problem"), "")
+    if not _has_slot_value(fact_sheet.get("proof_points")) and _has_slot_value(slot_prefill.get("proof_source")):
+        fact_sheet["proof_points"] = [_string_value(slot_prefill.get("proof_source"), "")]
+    if (
+        not _has_slot_value(fact_sheet.get("core_benefits"))
+        and _has_slot_value(slot_prefill.get("main_benefit"))
+    ):
+        fact_sheet["core_benefits"] = [_string_value(slot_prefill.get("main_benefit"), "")]
+    if not _has_slot_value(project_brief.get("target_audience")) and _has_slot_value(slot_prefill.get("target_audience")):
+        project_brief["target_audience"] = _string_value(slot_prefill.get("target_audience"), "")
+    if not _has_slot_value(project_brief.get("cta_direction")) and _has_slot_value(slot_prefill.get("cta_goal")):
+        project_brief["cta_direction"] = _string_value(slot_prefill.get("cta_goal"), "")
 
 
 def _extract_structured_slot_answers(messages: list[dict[str, Any]]) -> dict[str, Any]:
@@ -238,12 +314,43 @@ def _apply_structured_slot_answers(
         if not _has_slot_value(value):
             continue
         normalized = _normalize_slot_answer_value(slot, value)
-        if slot == "product_name":
+        if slot == "core_subject":
+            if isinstance(value, dict):
+                product_name = _string_value(value.get("product_name") or value.get("productName"), "")
+                product_url = _string_value(value.get("product_url") or value.get("productUrl"), "")
+                proof_material = _string_value(value.get("proof_material") or value.get("proofMaterial"), "")
+                differentiator = _string_value(value.get("differentiator"), "")
+                if product_name:
+                    fact_sheet["product_name"] = product_name
+                elif _has_slot_value(normalized):
+                    fact_sheet["product_name"] = normalized
+                if product_url:
+                    fact_sheet["product_url"] = product_url
+                if proof_material and not _has_slot_value(fact_sheet.get("proof_points")):
+                    fact_sheet["proof_points"] = [proof_material]
+                if differentiator and not _has_slot_value(fact_sheet.get("core_benefits")):
+                    fact_sheet["core_benefits"] = [differentiator]
+            else:
+                fact_sheet["product_name"] = normalized
+        elif slot == "product_name":
             fact_sheet["product_name"] = normalized
         elif slot == "target_audience":
             project_brief["target_audience"] = normalized
             if not _has_slot_value(fact_sheet.get("target_customer")):
                 fact_sheet["target_customer"] = normalized
+        elif slot == "viewer_problem":
+            fact_sheet["core_problem"] = normalized
+        elif slot == "main_benefit":
+            fact_sheet["core_benefits"] = [normalized]
+            if not _has_slot_value(project_brief.get("core_message")):
+                project_brief["core_message"] = normalized
+        elif slot == "proof_source":
+            fact_sheet["proof_points"] = [normalized]
+        elif slot == "benchmark_transfer_intent":
+            project_brief["style_direction"] = normalized
+            project_brief.setdefault("reference_transfer_intent", normalized)
+        elif slot == "production_constraints":
+            fact_sheet["shoot_environment"] = normalized
         elif slot == "hook_point":
             project_brief["hook_direction"] = normalized
         elif slot == "story_direction":
@@ -423,6 +530,12 @@ def _build_candidate_angle_summaries(
 def _build_open_decisions(missing_slots: list[str], *, reopened_slots: list[str] | None = None) -> list[dict[str, Any]]:
     reopened_slot_set = set(reopened_slots or [])
     question_map = {
+        "core_subject": "무엇을 홍보하는 영상인지 구체화해야 훅과 데모 컷을 실제 대상 기준으로 설계할 수 있습니다.",
+        "viewer_problem": "시청자가 이미 겪는 불편을 알아야 초반 문제 제기와 공감 포인트가 선명해집니다.",
+        "main_benefit": "가장 크게 기억시킬 장점을 정해야 반복 자막과 데모 포인트가 흔들리지 않습니다.",
+        "proof_source": "보여줄 근거와 장면이 있어야 신뢰를 만드는 데모와 증명 컷을 설계할 수 있습니다.",
+        "benchmark_transfer_intent": "레퍼런스에서 무엇을 가져오고 무엇을 바꿀지 정해야 구조 차용이 선명해집니다.",
+        "production_constraints": "지금 실제로 찍을 수 있는 컷과 환경을 알아야 실행 가능한 촬영가이드를 만들 수 있습니다.",
         "product_name": "상품명을 확정해야 훅과 자막을 실제 제품 기준으로 재작성할 수 있습니다.",
         "target_audience": "누구에게 꽂히는 영상인지 정해야 훅과 소구점이 선명해집니다.",
         "hook_point": "레퍼런스의 시작 방식 중 어떤 포인트를 가져갈지 정해야 초반 2초 훅을 설계할 수 있습니다.",
@@ -740,7 +853,7 @@ def _extract_revision_note(messages: list[dict[str, Any]]) -> str | None:
         return None
     for item in reversed(messages):
         message_type = _string_value(item.get("message_type") or item.get("messageType"), "")
-        if message_type in {"slot_answer", "refresh_request", "planning_workspace_entered"}:
+        if message_type in {"slot_answer", "refresh_request", "planning_workspace_entered", "finalize_planning"}:
             continue
         latest_text = _string_value(item.get("content"), "")
         if latest_text:
@@ -765,12 +878,16 @@ def _build_priority_slots(*, category: str, missing_slots: list[str], revision_t
 
 def _canonical_slot_for_revision_target(slot: str) -> str | None:
     mapping = {
-        "hook_point": "hook_point",
-        "story_direction": "story_direction",
-        "core_message": "core_message",
-        "target_reaction": "target_reaction",
+        "product_name": "core_subject",
+        "product_problem": "viewer_problem",
+        "product_proof": "proof_source",
+        "core_message": "main_benefit",
+        "hook_point": "benchmark_transfer_intent",
+        "story_direction": "benchmark_transfer_intent",
+        "target_reaction": "main_benefit",
         "cta_goal": "cta_goal",
         "cta_intent": "cta_goal",
+        "shoot_environment": "production_constraints",
     }
     normalized = str(slot or "").strip()
     return mapping.get(normalized)
@@ -818,32 +935,68 @@ def _build_canonical_slot_state(
     benchmark_dna: dict[str, Any],
     force_ready: bool,
 ) -> dict[str, Any]:
-    required_slots = (
-        [] if force_ready else ["hook_point", "story_direction", "core_message", "target_reaction", "cta_goal"]
-    )
-    supporting_slots = (
-        []
-        if force_ready
-        else ["target_audience", "target_duration_sec", "face_plan", "upload_platforms", "shoot_environment"]
-    )
-    if category in {"PRODUCT_PROMOTION", "REVIEW", "EVENT_PROMOTION", "VENUE_PROMOTION"}:
-        supporting_slots.append("product_name")
+    if category == "PRODUCT_PROMOTION":
+        required_slots = [] if force_ready else planning_required_slots_for_category(category, force_ready=False)
+        supporting_slots = [] if force_ready else ["target_duration_sec", "face_plan", "upload_platforms", "product_url"]
+        filled_slots = {
+            "core_subject": _string_value(
+                fact_sheet.get("product_name"),
+                _string_value(project_brief.get("product_name"), ""),
+            ),
+            "target_audience": _string_value(project_brief.get("target_audience"), fact_sheet.get("target_customer") or ""),
+            "viewer_problem": _string_value(fact_sheet.get("core_problem"), ""),
+            "main_benefit": _first_non_empty(
+                _first_list_item(fact_sheet.get("core_benefits")),
+                _string_value(project_brief.get("core_message"), ""),
+                fact_sheet.get("one_line_intro"),
+            ),
+            "proof_source": _first_non_empty(
+                _first_list_item(fact_sheet.get("proof_points")),
+                _string_value(project_brief.get("proof_source"), ""),
+            ),
+            "cta_goal": _string_value(project_brief.get("cta_direction"), fact_sheet.get("cta_goal") or ""),
+            "benchmark_transfer_intent": _first_non_empty(
+                _string_value(project_brief.get("reference_transfer_intent"), ""),
+                _string_value(project_brief.get("style_direction"), ""),
+                _string_value(project_brief.get("hook_direction"), ""),
+                _string_value(project_brief.get("story_direction"), ""),
+            ),
+            "production_constraints": _string_value(
+                fact_sheet.get("shoot_environment"),
+                _string_value(project_brief.get("production_constraints"), ""),
+            ),
+            "target_duration_sec": fact_sheet.get("target_duration_sec"),
+            "face_plan": _string_value(fact_sheet.get("face_exposure_plan"), ""),
+            "upload_platforms": ", ".join(_normalize_string_list(fact_sheet.get("upload_platforms"))),
+            "product_url": _string_value(fact_sheet.get("product_url"), ""),
+        }
+    else:
+        required_slots = (
+            [] if force_ready else ["hook_point", "story_direction", "core_message", "target_reaction", "cta_goal"]
+        )
+        supporting_slots = (
+            []
+            if force_ready
+            else ["target_audience", "target_duration_sec", "face_plan", "upload_platforms", "shoot_environment"]
+        )
+        if category in {"REVIEW", "EVENT_PROMOTION", "VENUE_PROMOTION"}:
+            supporting_slots.append("product_name")
 
-    filled_slots = {
-        "product_name": _string_value(fact_sheet.get("product_name"), ""),
-        "target_audience": _string_value(project_brief.get("target_audience"), fact_sheet.get("target_customer") or ""),
-        "hook_point": _string_value(project_brief.get("hook_direction"), ""),
-        "story_direction": _string_value(
-            project_brief.get("story_direction"), _string_value(project_brief.get("editing_direction"), "")
-        ),
-        "core_message": _string_value(project_brief.get("core_message"), fact_sheet.get("one_line_intro") or ""),
-        "target_reaction": _string_value(project_brief.get("target_reaction"), ""),
-        "cta_goal": _string_value(project_brief.get("cta_direction"), fact_sheet.get("cta_goal") or ""),
-        "target_duration_sec": fact_sheet.get("target_duration_sec"),
-        "face_plan": _string_value(fact_sheet.get("face_exposure_plan"), ""),
-        "upload_platforms": ", ".join(_normalize_string_list(fact_sheet.get("upload_platforms"))),
-        "shoot_environment": _string_value(fact_sheet.get("shoot_environment"), ""),
-    }
+        filled_slots = {
+            "product_name": _string_value(fact_sheet.get("product_name"), ""),
+            "target_audience": _string_value(project_brief.get("target_audience"), fact_sheet.get("target_customer") or ""),
+            "hook_point": _string_value(project_brief.get("hook_direction"), ""),
+            "story_direction": _string_value(
+                project_brief.get("story_direction"), _string_value(project_brief.get("editing_direction"), "")
+            ),
+            "core_message": _string_value(project_brief.get("core_message"), fact_sheet.get("one_line_intro") or ""),
+            "target_reaction": _string_value(project_brief.get("target_reaction"), ""),
+            "cta_goal": _string_value(project_brief.get("cta_direction"), fact_sheet.get("cta_goal") or ""),
+            "target_duration_sec": fact_sheet.get("target_duration_sec"),
+            "face_plan": _string_value(fact_sheet.get("face_exposure_plan"), ""),
+            "upload_platforms": ", ".join(_normalize_string_list(fact_sheet.get("upload_platforms"))),
+            "shoot_environment": _string_value(fact_sheet.get("shoot_environment"), ""),
+        }
     filled_slots = {key: value for key, value in filled_slots.items() if _has_slot_value(value)}
 
     missing_required_slots = [slot for slot in required_slots if not _has_slot_value(filled_slots.get(slot))]
@@ -867,13 +1020,22 @@ def _build_canonical_slot_state(
 
 def _merge_conditional_missing_slots(missing_slots: list[str], filled_slots: dict[str, Any]) -> list[str]:
     merged = list(missing_slots)
-    if not _has_slot_value(filled_slots.get("shoot_environment")):
+    if (
+        not _has_slot_value(filled_slots.get("shoot_environment"))
+        and not _has_slot_value(filled_slots.get("production_constraints"))
+    ):
         merged.append("shoot_environment")
     return _dedupe(merged)
 
 
 def _order_slot_priority(slots: list[str], *, category: str) -> list[str]:
     fallback_priority = [
+        "core_subject",
+        "viewer_problem",
+        "main_benefit",
+        "proof_source",
+        "benchmark_transfer_intent",
+        "production_constraints",
         "hook_point",
         "story_direction",
         "core_message",
@@ -905,6 +1067,8 @@ def _has_slot_value(value: Any) -> bool:
         return bool(value.strip())
     if isinstance(value, list):
         return any(str(item).strip() for item in value if item is not None)
+    if isinstance(value, dict):
+        return any(_has_slot_value(item) for item in value.values())
     return True
 
 

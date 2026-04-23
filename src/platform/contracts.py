@@ -8,7 +8,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 PROJECT_WORKFLOW_NAME = "ProjectWorkflow"
 SIGNAL_SUBMIT_BENCHMARK = "submitBenchmark"
-SIGNAL_SELECT_CATEGORY = "selectCategory"
 SIGNAL_SUBMIT_INTAKE = "submitIntake"
 SIGNAL_SUBMIT_PLANNING_MESSAGE = "submitPlanningMessage"
 SIGNAL_APPROVE_BRIEF = "approveBrief"
@@ -40,11 +39,6 @@ class SubmitBenchmarkSignalInput(WorkflowPayloadModel):
     source_url: str = Field(alias="sourceUrl")
     normalized_source_url: str = Field(alias="normalizedSourceUrl")
     platform_type: str = Field(alias="platformType")
-
-
-class SelectCategorySignalInput(WorkflowPayloadModel):
-    project_id: str = Field(alias="projectId")
-    category: str
 
 
 class SubmitIntakeSignalInput(WorkflowPayloadModel):

@@ -16,6 +16,7 @@ from src.platform.generation.generation_runtime import (
     render_generation_result_async as _render_generation_result_async,
 )
 from src.platform.planning.planning_llm_engine import maybe_run_llm_planning_pipeline
+from src.platform.planning.pt2_detail_gap_engine import build_pt2_detail_gap_state
 from src.platform.planning.planning_state_payload import build_planning_state_payload
 from src.platform.planning.planning_runtime_bridge import (
     build_planning_assistant_message,
@@ -44,6 +45,34 @@ async def build_planning_result_async(
         state = merge_planning_state(state, llm_updates)
     state = await _attach_llm_slot_readiness(state, context=context)
     return _render_planning_result(context, planning_mode=planning_mode, state=state)
+
+
+async def build_planning_detail_result_async(
+    context: dict[str, Any],
+    planning_mode: str,
+) -> dict[str, Any]:
+    state = build_planning_bridge_state(context, planning_mode=planning_mode, force_ready=False)
+    state = await _attach_llm_slot_readiness(state, context=context)
+    canonical_slot_state = dict(state.get("canonical_slot_state") or {})
+    detail_gap_state = build_pt2_detail_gap_state(
+        canonical_slot_state=canonical_slot_state,
+        slot_readiness=dict(state.get("slot_readiness") or {}),
+        planning_readiness=dict(state.get("planning_readiness") or {}),
+    )
+    next_question = dict(detail_gap_state.get("next_question") or {})
+    updated_state = {
+        **state,
+        "candidate_angles": [],
+        "decision_cards": [],
+        "detail_gap_state": detail_gap_state,
+        "open_decisions": [next_question] if next_question else [],
+        "current_question": next_question.get("question") if next_question else None,
+        "current_target_slots": [next_question.get("slot")] if next_question else [],
+        "max_clarifying_questions": 1,
+        "ready_for_approval": False,
+        "planning_status": "WAITING_FOR_USER",
+    }
+    return _render_planning_result(context, planning_mode=planning_mode, state=updated_state)
 
 
 async def _attach_llm_slot_readiness(state: dict[str, Any], *, context: dict[str, Any]) -> dict[str, Any]:
@@ -76,10 +105,21 @@ def _render_planning_result(
 ) -> dict[str, Any]:
     payload = build_planning_state_payload(state)
     output = dict(payload.get("planning_output_payload") or {})
+    detail_gap_mode = bool(state.get("detail_gap_state")) and str(planning_mode or "").strip().lower() != "finalize"
+    if detail_gap_mode:
+        output["candidate_angles"] = []
+        output["decision_cards"] = []
+        output["planning_status"] = "WAITING_FOR_USER"
+        output["ready_for_approval"] = False
     planning_artifacts = dict(output.get("planning_artifacts") or {})
     project_brief = dict(output.get("updated_brief_draft") or {})
     adaptation_rules = dict(output.get("updated_adaptation_rules") or {})
     risk_report = dict(output.get("updated_risk_report") or {})
+    if detail_gap_mode:
+        planning_artifacts = {}
+        project_brief = {}
+        adaptation_rules = {}
+        risk_report = {}
 
     if planning_artifacts:
         project_brief["winning_angle"] = dict(planning_artifacts.get("winning_angle") or {})
@@ -95,7 +135,11 @@ def _render_planning_result(
         risk_report["approval_blockers"] = list(planning_artifacts.get("approval_blockers") or [])
         risk_report["quality_scores"] = dict(planning_artifacts.get("quality_scores") or {})
 
-    product_name = _string_value((context.get("productFactSheet") or {}).get("product_name"), "상품")
+    source_prefill = _extract_source_prefill(context)
+    product_name = _string_value(
+        (context.get("productFactSheet") or {}).get("product_name"),
+        _string_value(source_prefill.get("product_name"), "상품"),
+    )
     planning_status = _string_value(output.get("planning_status"), "WAITING_FOR_USER")
     ready_for_approval = bool(output.get("ready_for_approval"))
     planning_summary = _string_value(output.get("planning_summary"), f"{product_name} planning 초안이 준비되었습니다.")
@@ -123,6 +167,9 @@ def _render_planning_result(
     if state.get("planning_readiness"):
         planning_artifacts["planning_readiness"] = dict(state.get("planning_readiness") or {})
         planning_surface["planning_readiness"] = dict(state.get("planning_readiness") or {})
+    if state.get("detail_gap_state"):
+        planning_artifacts["detail_gap_state"] = dict(state.get("detail_gap_state") or {})
+        planning_surface["detail_gap_state"] = dict(state.get("detail_gap_state") or {})
     planning_artifacts["planning_surface"] = planning_surface
     planning_artifacts["evaluation_trace"] = evaluation_trace
 
@@ -165,3 +212,13 @@ def _string_value(value: Any, fallback: str) -> str:
         return fallback
     normalized = str(value).strip()
     return normalized or fallback
+
+
+def _extract_source_prefill(context: dict[str, Any]) -> dict[str, Any]:
+    canonical_slot_state = dict(context.get("canonicalSlotState") or {})
+    source_prefill = dict(canonical_slot_state.get("source_prefill") or {})
+    subject_card = dict(source_prefill.get("subject_card") or source_prefill.get("subjectCard") or {})
+    return {
+        "product_name": _string_value(subject_card.get("product_name"), ""),
+        "product_url": _string_value(subject_card.get("product_url"), ""),
+    }

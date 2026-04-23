@@ -3,6 +3,8 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from src.platform.planning.pt1_question_engine import (
+    FastPt1QuestionGenerationError,
+    FastPt1TextClassificationError,
     build_benchmark_compact_context,
     build_fast_pt1_question_result,
     build_product_promotion_slot_state,
@@ -48,6 +50,25 @@ def fake_readiness_result(*, core_score=2, can_generate_concept=False, can_gener
             "reason": "test planning readiness",
         },
     }
+
+
+def fake_question(*, slot="target_audience", response_type="single_select_with_custom", fields=None, options=None):
+    payload = {
+        "questionId": f"q_{slot}",
+        "slotKey": slot,
+        "title": slot,
+        "question": f"{slot} 질문입니다.",
+        "referenceInsight": "테스트용 reference insight",
+        "reasonWhyAsked": "테스트용 질문 이유",
+        "responseType": response_type,
+        "fields": list(fields or []),
+        "options": list(options or []),
+        "allowCustom": response_type != "form",
+        "required": True,
+        "priority": 1,
+        "source": "llm",
+    }
+    return payload
 
 
 class FastPt1QuestionEngineTest(unittest.TestCase):
@@ -104,31 +125,49 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         self.assertEqual(state["filled_slots"]["target_audience"], "청소 시간이 부족한 1인가구")
         self.assertNotEqual(state["filled_slots"].get("viewer_problem"), "잘못 흡수되면 안 됨")
 
-    def test_generate_pt1_questions_uses_fallback_when_llm_unavailable(self):
-        questions = asyncio.run(
-            generate_pt1_questions_once(
-                user_intake={"core_material": "로봇청소기"},
-                slot_state={
-                    "filled_slots": {},
-                    "missing_slots": ["core_subject", "target_audience", "viewer_problem"],
-                    "priority_slots": ["core_subject", "target_audience", "viewer_problem"],
-                    "blocking_slots": ["core_subject", "target_audience", "viewer_problem"],
-                    "slot_status": {},
-                    "readiness_level": "INSUFFICIENT",
-                },
-                benchmark_compact={},
-                allow_llm=False,
+    def test_generate_pt1_questions_raises_when_llm_unavailable(self):
+        with self.assertRaises(FastPt1QuestionGenerationError):
+            asyncio.run(
+                generate_pt1_questions_once(
+                    user_intake={"core_material": "로봇청소기"},
+                    slot_state={
+                        "filled_slots": {},
+                        "missing_slots": ["core_subject", "target_audience", "viewer_problem"],
+                        "priority_slots": ["core_subject", "target_audience", "viewer_problem"],
+                        "blocking_slots": ["core_subject", "target_audience", "viewer_problem"],
+                        "slot_status": {},
+                        "readiness_level": "INSUFFICIENT",
+                    },
+                    benchmark_compact={},
+                    allow_llm=False,
+                )
             )
-        )
-
-        self.assertEqual([item["slotKey"] for item in questions], ["core_subject", "target_audience", "viewer_problem"])
-        self.assertEqual(questions[0]["responseType"], "form")
-        self.assertTrue(questions[0]["fields"])
 
     def test_generic_product_category_requires_core_subject_detail_question(self):
         with patch(
             "src.platform.planning.pt1_question_engine.evaluate_product_promotion_readiness",
             new=AsyncMock(return_value=fake_readiness_result(core_score=1)),
+        ), patch(
+            "src.platform.planning.pt1_question_engine.classify_direct_text_fields_once",
+            new=AsyncMock(return_value={"source": "none", "fields": []}),
+        ), patch(
+            "src.platform.planning.pt1_question_engine.generate_pt1_questions_once",
+            new=AsyncMock(
+                return_value=[
+                    {
+                        **fake_question(
+                            slot="core_subject",
+                            response_type="form",
+                            fields=[
+                                {"fieldKey": "product_name", "label": "상품명 / 모델명", "required": True, "inputType": "text", "value": ""},
+                                {"fieldKey": "product_url", "label": "상품 URL", "required": False, "inputType": "url", "value": ""},
+                                {"fieldKey": "price_point", "label": "가격대", "required": False, "inputType": "text", "value": ""},
+                            ],
+                        ),
+                        "question": "로봇청소기 정보를 기획에 바로 쓸 수 있게 구체적으로 적어 주세요.",
+                    }
+                ]
+            ),
         ):
             result = asyncio.run(
                 build_fast_pt1_question_result(
@@ -142,7 +181,7 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
                         },
                         "messages": [],
                     },
-                    allow_llm=False,
+                    allow_llm=True,
                 )
             )
 
@@ -334,6 +373,20 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         with patch(
             "src.platform.planning.pt1_question_engine.evaluate_product_promotion_readiness",
             evaluator,
+        ), patch(
+            "src.platform.planning.pt1_question_engine.classify_direct_text_fields_once",
+            new=AsyncMock(return_value={"source": "none", "fields": []}),
+        ), patch(
+            "src.platform.planning.pt1_question_engine.generate_pt1_questions_once",
+            new=AsyncMock(
+                return_value=[
+                    fake_question(
+                        slot="core_subject",
+                        response_type="form",
+                        fields=[{"fieldKey": "product_name", "label": "상품명", "required": True, "inputType": "text", "value": ""}],
+                    )
+                ]
+            ),
         ):
             result = asyncio.run(
                 build_fast_pt1_question_result(
@@ -343,7 +396,7 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
                         "category": "PRODUCT_PROMOTION",
                         "productFactSheet": {"one_line_intro": "로봇청소기"},
                     },
-                    allow_llm=False,
+                    allow_llm=True,
                 )
             )
 
@@ -416,6 +469,19 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         self.assertEqual(state["slot_status"]["core_subject"], "vague")
         self.assertIn("core_subject", state["blocking_slots"])
 
+    def test_direct_text_classifier_raises_without_llm(self):
+        with patch("src.platform.planning.pt1_question_engine.is_planning_llm_available", return_value=False):
+            with self.assertRaises(FastPt1TextClassificationError):
+                asyncio.run(
+                    classify_direct_text_fields_once(
+                        {
+                            "productFactSheet": {"one_line_intro": "로봇청소기"},
+                            "intakeContext": {"fixed_inputs": {"core_material": "로봇청소기"}},
+                        },
+                        allow_llm=True,
+                    )
+                )
+
     def test_direct_text_classifier_allows_concrete_product_info(self):
         async_mock = AsyncMock(
             return_value={
@@ -443,6 +509,9 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         ), patch(
             "src.platform.planning.pt1_question_engine.evaluate_product_promotion_readiness",
             new=AsyncMock(return_value=fake_readiness_result(core_score=1)),
+        ), patch(
+            "src.platform.planning.pt1_question_engine.generate_pt1_questions_once",
+            new=AsyncMock(return_value=[fake_question(slot="target_audience", options=[{"optionId": "a", "label": "1인가구", "value": "1인가구"}, {"optionId": "b", "label": "맞벌이", "value": "맞벌이"}])]),
         ):
             result = asyncio.run(
                 build_fast_pt1_question_result(
@@ -454,7 +523,7 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
                         "intakeContext": {"fixed_inputs": {"core_material": "로보락 Q Revo S 30만원대 물걸레 자동세척 로봇청소기"}},
                         "messages": [],
                     },
-                    allow_llm=False,
+                    allow_llm=True,
                     allow_text_classification=True,
                 )
             )
@@ -492,6 +561,22 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         ), patch(
             "src.platform.planning.pt1_question_engine.evaluate_product_promotion_readiness",
             new=AsyncMock(return_value=fake_readiness_result(core_score=1)),
+        ), patch(
+            "src.platform.planning.pt1_question_engine.generate_pt1_questions_once",
+            new=AsyncMock(
+                return_value=[
+                    fake_question(
+                        slot="core_subject",
+                        response_type="form",
+                        fields=[
+                            {"fieldKey": "product_name", "label": "상품명 / 모델명", "required": True, "inputType": "text", "value": ""},
+                            {"fieldKey": "product_url", "label": "상품 URL", "required": False, "inputType": "url", "value": ""},
+                            {"fieldKey": "price_point", "label": "가격대", "required": False, "inputType": "text", "value": ""},
+                            {"fieldKey": "key_features", "label": "핵심 기능", "required": False, "inputType": "textarea", "value": ""},
+                        ],
+                    )
+                ]
+            ),
         ):
             result = asyncio.run(
                 build_fast_pt1_question_result(
@@ -503,7 +588,7 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
                         "intakeContext": {"fixed_inputs": {"core_material": "로봇청소기"}},
                         "messages": [],
                     },
-                    allow_llm=False,
+                    allow_llm=True,
                     allow_text_classification=True,
                 )
             )
@@ -520,6 +605,22 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         with patch(
             "src.platform.planning.pt1_question_engine.evaluate_product_promotion_readiness",
             new=AsyncMock(return_value=fake_readiness_result(core_score=1)),
+        ), patch(
+            "src.platform.planning.pt1_question_engine.classify_direct_text_fields_once",
+            new=AsyncMock(return_value={"source": "none", "fields": []}),
+        ), patch(
+            "src.platform.planning.pt1_question_engine.generate_pt1_questions_once",
+            new=AsyncMock(
+                return_value=[
+                    fake_question(
+                        slot="target_audience",
+                        options=[
+                            {"optionId": "a", "label": "청소 시간이 부족한 1인가구", "value": "청소 시간이 부족한 1인가구"},
+                            {"optionId": "b", "label": "반려동물 털이 고민인 사람", "value": "반려동물 털이 고민인 사람"},
+                        ],
+                    )
+                ]
+            ),
         ):
             result = asyncio.run(
                 build_fast_pt1_question_result(
@@ -535,7 +636,7 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
                             "hook_summary": "TOP2 문제 지적형 훅",
                         },
                     },
-                    allow_llm=False,
+                    allow_llm=True,
                 )
             )
 
@@ -550,6 +651,9 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         with patch(
             "src.platform.planning.pt1_question_engine.evaluate_product_promotion_readiness",
             new=AsyncMock(return_value=fake_readiness_result(core_score=3, can_generate_concept=True)),
+        ), patch(
+            "src.platform.planning.pt1_question_engine.classify_direct_text_fields_once",
+            new=AsyncMock(return_value={"source": "none", "fields": []}),
         ):
             result = asyncio.run(
                 build_fast_pt1_question_result(
@@ -619,6 +723,50 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
 
         self.assertEqual(result["canonicalSlotState"]["readiness_level"], "ACTIONABLE")
         self.assertEqual(result["clarifyingQuestions"], [])
+
+    def test_fast_pt1_marks_ready_to_finalize_when_filming_guide_is_possible(self):
+        with patch(
+            "src.platform.planning.pt1_question_engine.evaluate_product_promotion_readiness",
+            new=AsyncMock(return_value=fake_readiness_result(core_score=3, can_generate_concept=True, can_generate_filming_guide=True)),
+        ), patch(
+            "src.platform.planning.pt1_question_engine.classify_direct_text_fields_once",
+            new=AsyncMock(return_value={"source": "none", "fields": []}),
+        ):
+            result = asyncio.run(
+                build_fast_pt1_question_result(
+                    {
+                        "projectId": "project-3",
+                        "planningSessionId": "planning-3",
+                        "category": "PRODUCT_PROMOTION",
+                        "productFactSheet": {
+                            "one_line_intro": "작은 집에서도 쉽게 쓰는 로봇청소기",
+                            "target_duration_sec": 30,
+                            "shoot_environment": "거실 사용 장면 촬영 가능",
+                            "target_customer": "청소 시간이 부족한 1인가구",
+                            "core_problem": "청소를 자주 미루는 불편",
+                            "cta_goal": "제품 상세페이지 방문",
+                            "core_benefits": ["자동으로 먼지를 관리하는 편리함"],
+                            "proof_points": ["실제 사용 장면"],
+                        },
+                        "messages": [
+                            {
+                                "message_type": "slot_answer",
+                                "payload": {
+                                    "answer_source": "planning_pt1",
+                                    "slot_key": "benchmark_transfer_intent",
+                                    "selected_option_value": "잘못된 선택을 지적하는 방식으로 시작",
+                                },
+                            },
+                        ],
+                    },
+                    allow_llm=False,
+                )
+            )
+
+        self.assertFalse(result["readyForApproval"])
+        self.assertEqual(result["planningStatus"], "WAITING_FOR_USER")
+        self.assertEqual(result["clarifyingQuestions"], [])
+        self.assertTrue(result["planningArtifacts"]["pt1_question_context"]["ready_to_finalize"])
 
     def test_benchmark_compact_uses_existing_summary(self):
         compact = build_benchmark_compact_context(

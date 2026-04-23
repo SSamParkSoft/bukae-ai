@@ -6,6 +6,7 @@
 - `architecture/ai-backend-contracts.md`
 - `architecture/workflow-lifecycle.md`
 - `architecture/temporal-workflow-spec.md`
+- `architecture/runtime-orchestration-decisions.md`
 - `architecture/platform-structure.md`
 - `architecture/project-service-onboarding.md`
 - `architecture/project-database-schema.md`
@@ -38,6 +39,7 @@
 - `product/planning-exit-criteria.md`
 - `product/fallback-strategy.md`
 - `product/planning-flow.md`
+- `product/planning-pt2-api.md`
 - `product/planning-pt1-question-inventory.md`
 - `product/generation-flow.md`
 - `product/failure-surfaces.md`

@@ -125,6 +125,8 @@ def _source_from_signal(signal_name: str, operation_name: str, current_step: str
 
 def _suggested_action(failure: dict[str, Any]) -> str:
     category = _string_value(failure.get("failureCategory"), "").upper()
+    if category == "PLANNING_PT1_FAILED":
+        return "잠시 후 다시 시도해 주세요. 반복되면 벤치마크 분석부터 다시 진행해 주세요."
     if "AUTH" in category or "PERMISSION" in category:
         return "인증 또는 쿠키 설정을 확인한 뒤 다시 시도해 주세요."
     if "JSON" in category or "VALIDATION" in category:

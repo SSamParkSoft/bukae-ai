@@ -52,6 +52,12 @@ _PHASE2_CONTENT_BUNDLE_ORDER = [
 ]
 
 _SLOT_LABEL_MAP = {
+    "core_subject": "홍보할 핵심 대상",
+    "viewer_problem": "시청자 문제",
+    "main_benefit": "핵심 장점",
+    "proof_source": "신뢰 근거",
+    "benchmark_transfer_intent": "레퍼런스 적용 방식",
+    "production_constraints": "제작 제약",
     "product_name": "상품 이름",
     "product_url": "상품 링크",
     "hook_point": "후킹 방향",
