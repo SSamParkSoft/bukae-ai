@@ -18,7 +18,6 @@ from src.platform.activities.generation_activities import (
 )
 from src.platform.activities.planning_activities import (
     handle_brief_revision_request,
-    handle_category_selection,
     handle_intake_submission,
     handle_planning_message,
 )
@@ -91,7 +90,6 @@ async def run_temporal_worker() -> None:
         workflows=[ProjectWorkflow],
         activities=[
             handle_benchmark_submission,
-            handle_category_selection,
             handle_intake_submission,
             handle_planning_message,
             handle_brief_approval,
@@ -105,7 +103,6 @@ async def run_temporal_worker() -> None:
         ["ProjectWorkflow"],
         [
             "handle_benchmark_submission",
-            "handle_category_selection",
             "handle_intake_submission",
             "handle_planning_message",
             "handle_brief_approval",
