@@ -302,6 +302,92 @@ class PlanningRuntimeBridgeTest(unittest.TestCase):
         self.assertEqual(state["pt2_answer_counts"], {"proof_source": 1})
         self.assertIsNone(state["revision_focus"]["user_revision_note"])
 
+    def test_pt2_short_answer_keeps_question_context_for_llm_readiness(self):
+        context = {
+            "projectId": "project-pt2-short",
+            "planningSessionId": "planning-pt2-short",
+            "category": "PRODUCT_PROMOTION",
+            "productFactSheet": {
+                "product_name": "테스트 로봇청소기",
+                "target_customer": "반려동물 키우는 가구",
+                "one_line_intro": "청소를 직접 하지 않아도 되는 경험",
+                "core_problem": "청소 직후에도 가루와 먼지가 다시 쌓임",
+                "cta_goal": "상세페이지 확인",
+                "target_duration_sec": 20,
+            },
+            "messages": [
+                {
+                    "role": "user",
+                    "message_type": "free_text",
+                    "content": "네 가능",
+                    "payload": {
+                        "event_type": "pt2_answer",
+                        "answer_source": "planning_pt2",
+                        "slot_key": "proof_source",
+                        "question_id": "q_proof_source",
+                        "question_text": "머리카락이나 과자 부스러기를 흡입하는 전후 비교 영상을 촬영할 수 있을까요?",
+                        "raw_answer": "네 가능",
+                    },
+                }
+            ],
+        }
+
+        state = build_planning_bridge_state(context, planning_mode="revise", force_ready=False)
+
+        proof_source = state["filled_slots"]["proof_source"]
+        self.assertIn("질문 맥락", proof_source)
+        self.assertIn("머리카락이나 과자 부스러기", proof_source)
+        self.assertIn("사용자 답변: 네 가능", proof_source)
+
+    def test_repeated_pt2_answers_merge_without_overwriting_question_context(self):
+        context = {
+            "projectId": "project-pt2-merge",
+            "planningSessionId": "planning-pt2-merge",
+            "category": "PRODUCT_PROMOTION",
+            "productFactSheet": {
+                "product_name": "테스트 로봇청소기",
+                "target_customer": "반려동물 키우는 가구",
+                "one_line_intro": "청소를 직접 하지 않아도 되는 경험",
+                "core_problem": "청소 직후에도 가루와 먼지가 다시 쌓임",
+                "cta_goal": "상세페이지 확인",
+                "target_duration_sec": 20,
+            },
+            "messages": [
+                {
+                    "role": "user",
+                    "message_type": "free_text",
+                    "content": "네 가능",
+                    "payload": {
+                        "event_type": "pt2_answer",
+                        "answer_source": "planning_pt2",
+                        "slot_key": "proof_source",
+                        "question_text": "머리카락이나 과자 부스러기를 흡입하는 전후 비교 영상을 촬영할 수 있을까요?",
+                        "raw_answer": "네 가능",
+                    },
+                },
+                {
+                    "role": "user",
+                    "message_type": "free_text",
+                    "content": "흡입 테스트",
+                    "payload": {
+                        "event_type": "pt2_answer",
+                        "answer_source": "planning_pt2",
+                        "slot_key": "proof_source",
+                        "question_text": "먼지 흡입 테스트나 장애물 회피 장면 중 어떤 상황을 집에서 직접 촬영하실 수 있나요?",
+                        "raw_answer": "흡입 테스트",
+                    },
+                },
+            ],
+        }
+
+        state = build_planning_bridge_state(context, planning_mode="revise", force_ready=False)
+
+        proof_source = state["filled_slots"]["proof_source"]
+        self.assertIn("과자 부스러기", proof_source)
+        self.assertIn("먼지 흡입 테스트", proof_source)
+        self.assertIn("사용자 답변: 흡입 테스트", proof_source)
+        self.assertEqual(state["pt2_answer_counts"], {"proof_source": 2})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -312,9 +312,69 @@ def _extract_structured_slot_answers(messages: list[dict[str, Any]]) -> dict[str
             payload.get("selectedOptionLabel"),
             item.get("content"),
         )
+        if is_pt2_answer:
+            value = _contextualize_pt2_answer(
+                slot=slot_key,
+                raw_answer=value,
+                message=item,
+                payload=payload,
+            )
         if _has_slot_value(value):
-            answers[slot_key] = value
+            answers[slot_key] = _merge_slot_answer_values(answers.get(slot_key), value)
     return answers
+
+
+def _contextualize_pt2_answer(
+    *,
+    slot: str,
+    raw_answer: Any,
+    message: dict[str, Any],
+    payload: dict[str, Any],
+) -> str:
+    answer = _string_value(
+        payload.get("raw_answer")
+        or payload.get("rawAnswer")
+        or raw_answer
+        or message.get("content"),
+        "",
+    )
+    question_text = _string_value(
+        payload.get("question_text")
+        or payload.get("questionText")
+        or payload.get("question")
+        or payload.get("question_title")
+        or payload.get("questionTitle"),
+        "",
+    )
+    reference = _string_value(
+        payload.get("reference_insight")
+        or payload.get("referenceInsight")
+        or payload.get("reason_why_asked")
+        or payload.get("reasonWhyAsked"),
+        "",
+    )
+    if not question_text:
+        return answer
+    parts = [
+        f"질문 맥락: {question_text}",
+        f"사용자 답변: {answer}",
+    ]
+    if reference:
+        parts.append(f"질문 의도: {reference}")
+    parts.append(f"대상 슬롯: {slot}")
+    return " / ".join(part for part in parts if _has_slot_value(part))
+
+
+def _merge_slot_answer_values(previous: Any, current: Any) -> str:
+    previous_text = _string_value(previous, "")
+    current_text = _string_value(current, "")
+    if not previous_text:
+        return current_text
+    if not current_text or current_text in previous_text:
+        return previous_text
+    if previous_text in current_text:
+        return current_text
+    return f"{previous_text}\n{current_text}"
 
 
 def _count_pt2_answer_turns(messages: list[dict[str, Any]]) -> dict[str, int]:

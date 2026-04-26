@@ -55,6 +55,43 @@ class Pt2QuestionSelectorTest(unittest.TestCase):
         self.assertEqual(gaps, [])
         self.assertEqual(exhausted, ["proof_source"])
 
+    def test_does_not_reask_usable_proof_after_pt2_answer(self):
+        gaps, exhausted = select_pt2_detail_questions(
+            missing_slots=["proof_source"],
+            blocking_slots=set(),
+            weak_slots={"proof_source"},
+            slot_readiness=_ready_slots({
+                "proof_source": {"score": 2, "reason": "proof scene is usable but could be more directed"},
+            }),
+            answer_counts={"proof_source": 1},
+            filled_slots={
+                "proof_source": "식탁 아래 가루를 단 한 번 왕복으로 흡입해 완벽 제거하는 전후 비교",
+            },
+            max_questions_per_slot=2,
+        )
+
+        self.assertEqual(gaps, [])
+        self.assertEqual(exhausted, [])
+
+    def test_treats_shootable_proof_as_enough_for_production_constraints(self):
+        gaps, exhausted = select_pt2_detail_questions(
+            missing_slots=["production_constraints"],
+            blocking_slots=set(),
+            weak_slots={"production_constraints"},
+            slot_readiness=_ready_slots({
+                "proof_source": {"score": 3, "reason": "식탁 아래 가루 흡입 전후 비교 장면이 있음"},
+                "production_constraints": {"score": 1, "reason": "촬영 구도 정보는 없음"},
+            }),
+            answer_counts={"proof_source": 1},
+            filled_slots={
+                "proof_source": "식탁 아래 가루를 단 한 번 왕복으로 흡입해 완벽 제거하는 장면",
+            },
+            max_questions_per_slot=2,
+        )
+
+        self.assertEqual(gaps, [])
+        self.assertEqual(exhausted, [])
+
 
 if __name__ == "__main__":
     unittest.main()

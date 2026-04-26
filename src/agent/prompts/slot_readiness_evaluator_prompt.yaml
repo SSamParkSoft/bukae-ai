@@ -23,6 +23,8 @@ prompt_template: >
   - 1점 vague: 너무 추상적이거나 상품군/일반론 수준이라 기획에 바로 쓰기 어렵다.
   - 2점 usable: 기획안 초안에는 쓸 수 있지만 촬영가이드/스크립트 품질을 위해 보강이 필요하다.
   - 3점 sufficient: 대본 문장, 촬영 장면, 편집 지시로 바로 변환할 수 있다.
+  - filled_slots 값에 "질문 맥락"과 "사용자 답변"이 함께 있으면 둘을 합쳐 의미를 판단한다.
+    예: "흡입 전후 비교 촬영 가능 여부" 질문에 "네 가능"이라고 답했다면, 해당 흡입 전후 비교 장면은 가능한 것으로 평가한다.
 
   [필드별 강제 기준]
   - core_subject:
@@ -48,13 +50,17 @@ prompt_template: >
     - 훅/구조/톤/자막/편집/CTA 중 가져올 요소가 명확하면 3점 가능.
   - production_constraints:
     - 촬영 조건이 없으면 0점.
+    - proof_source에 장소/소품/동작이 있는 촬영 가능한 데모 장면이 이미 있으면 최소 2점으로 본다.
     - 장소, 출연 방식, 제품/소품, 가능한 장면 중 2개 이상 있으면 3점 가능.
+    - 촬영 구도, 컷 구성, 연출 방식은 기획자가 결정할 영역이다. 유저가 직접 연출 아이디어를 내지 않았다는 이유로 감점하지 않는다.
 
   [전체 판단]
   - can_generate_concept는 core_subject, target_audience, proof_source가 각각 2점 이상이고,
     viewer_problem, main_benefit, cta_goal이 각각 1점 이상일 때만 true.
   - can_generate_filming_guide는 core_subject, target_audience, main_benefit, proof_source,
-    production_constraints, cta_goal이 각각 2점 이상이고 proof_source가 3점일 때만 true.
+    cta_goal이 각각 2점 이상이고 proof_source가 3점일 때 true로 볼 수 있다.
+    production_constraints는 실제 촬영 불가능 조건을 막기 위한 필드이며, proof_source에 촬영 가능한 데모 장면이 있으면
+    별도 연출 아이디어가 없어도 true 판단을 막지 않는다.
   - level은 blocked, needs_more_info, concept_ready, guide_ready 중 하나.
   - blocking_slots는 기획안 제안을 막는 핵심 부족 슬롯이다.
   - weak_slots는 막지는 않지만 보강하면 품질이 좋아지는 슬롯이다.
@@ -64,3 +70,5 @@ prompt_template: >
   - slot_readiness는 readiness_slots의 모든 키를 반드시 포함한다.
   - planning_readiness를 반드시 포함한다.
   - 없는 정보는 낮은 점수를 준다. 절대 추측해서 점수를 올리지 않는다.
+  - 단, 사용자가 촬영 가능한 증명 소재를 줬다면 구도/연출/컷 구성은 기획자가 추론할 수 있는 실행 디테일로 본다.
+  - score, blocking_slots, weak_slots, can_generate_filming_guide 판단은 반드시 이 평가 단계에서 직접 수행한다.

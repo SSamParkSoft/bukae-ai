@@ -23,6 +23,7 @@ def build_pt2_detail_gap_state(
         weak_slots=weak_slots,
         slot_readiness=slot_readiness,
         answer_counts=answer_counts,
+        filled_slots=dict(canonical_slot_state.get("filled_slots") or {}),
         max_questions_per_slot=max_questions_per_slot,
     )
 
