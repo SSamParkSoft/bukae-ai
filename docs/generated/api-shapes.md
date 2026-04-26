@@ -21,6 +21,7 @@
   - pt.1 화면에서는 우선순위가 높은 최대 6개 질문 카드까지 surface 한다.
   - `clarifyingQuestions`
     - `questionId`, `slotKey`, `title`, `question`, `referenceInsight`, `reasonWhyAsked`, `responseType`, `options`, `allowCustom`, `fields`, `required`를 포함할 수 있다.
+    - 외부 API 응답 surface는 PT1/PT2 모두 camelCase 필드를 우선 사용한다.
     - `core_subject`가 상품군 수준으로 vague이면 `responseType=form`으로 상품명, URL, 가격대, 핵심 기능, 차별점, 증거/데모 필드를 받을 수 있다.
   - `canonicalSlotState`
     - `required_slots`, `priority_slots`, `filled_slots`, `missing_slots`, `blocking_slots`, `slot_status`, `slot_readiness`, `planning_readiness`를 노출한다.
@@ -30,6 +31,10 @@
     - user intake, compact benchmark context, text field classification, slot readiness report를 담는다.
   - `planningSurface`
     - PT1 또는 PT2 화면이 바로 읽을 수 있는 mode/readiness/latency surface를 담는다.
+    - PT2에서는 `detail_gap_state`, `ready_to_finalize`를 노출한다.
+  - `assistantMessage`
+    - PT2 질문이 있으면 `clarifyingQuestions[0].question`과 같은 의미의 질문 문장을 담는다.
+    - PT2가 충분하면 최종 기획안 생성을 시작할 수 있다는 안내 문장을 담는다.
   - `evaluationTrace`
     - planning mode, source type, readiness, latency trace를 포함할 수 있다.
 - brief detail response

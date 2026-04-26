@@ -116,7 +116,7 @@
 - `slot_answer`는 pt.1 슬롯 저장 / 경량 병합 대상으로 보고, 답변마다 blueprint / critic / repair pipeline을 실행하지 않는다.
 - pt.2 진입은 `planning_workspace_entered` message로 들어오며, detail interview mode 진입 기록이다.
 - pt.2의 `free_text` / `revision_note`는 detail-gap 질문 1개를 갱신하는 경량 루프만 실행한다.
-- heavy planning engine은 `finalize_planning` message에서만 최종 생성 트리거로 1회 실행한다.
+- heavy planning engine은 `finalize_planning` message에서만 최종 브리프/blueprint 생성 트리거로 1회 실행한다. guide/script artifact는 이후 `requestGeneration`에서 생성한다.
 - revision planning에서는 최신 generation feedback이 planning context에 함께 실린다.
 
 ### `approveBrief`
@@ -189,7 +189,7 @@
 - planning
 - generation
 
-category selection activity는 상대적으로 얇거나 상태 전이 성격이 강하다.
+category는 별도 selection activity가 아니라 intake payload의 일부로 들어온다.
 
 ## 9. 현재 workflow 의미 흐름
 

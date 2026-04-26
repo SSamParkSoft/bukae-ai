@@ -34,11 +34,12 @@ class PlanningRuntimeBridgeTest(unittest.TestCase):
         self.assertEqual(state["filled_slots"]["upload_platforms"], "YOUTUBE, INSTAGRAM")
         self.assertNotIn("shoot_planned", state["filled_slots"])
         self.assertIn("upload_platforms", state["canonical_slot_state"]["supporting_slots"])
-        self.assertEqual(state["open_decisions"][0]["slot"], "core_subject")
-        self.assertEqual(state["canonical_slot_state"]["priority_slots"][:3], ["core_subject", "viewer_problem", "main_benefit"])
+        self.assertEqual(state["open_decisions"][0]["slot"], "benchmark_transfer_intent")
+        self.assertEqual(state["canonical_slot_state"]["priority_slots"][:3], ["benchmark_transfer_intent", "production_constraints", "shoot_environment"])
         self.assertIn("production_constraints", [item["slot"] for item in state["open_decisions"]])
         self.assertIn("canonical_slot_state", state)
         self.assertIn("core_subject", state["canonical_slot_state"]["required_slots"])
+        self.assertEqual(state["filled_slots"]["core_subject"], "테스트 상품")
         self.assertIn("benchmark_transfer_intent", state["canonical_slot_state"]["missing_slots"])
 
     def test_build_bridge_state_prioritizes_hook_first_for_personal_branding(self):
@@ -148,7 +149,7 @@ class PlanningRuntimeBridgeTest(unittest.TestCase):
         output = build_planning_state_payload(state)["planning_output_payload"]
         question = output["clarifying_questions"][0]
 
-        self.assertEqual(question["slot_key"], "core_subject")
+        self.assertEqual(question["slot_key"], "benchmark_transfer_intent")
 
     def test_build_bridge_state_reopens_targeted_slot_for_revision_request(self):
         context = {
@@ -259,6 +260,47 @@ class PlanningRuntimeBridgeTest(unittest.TestCase):
 
         self.assertNotEqual(state["filled_slots"].get("hook_point"), "잘못 흡수되면 안 되는 값")
         self.assertNotEqual(state["canonical_slot_state"]["filled_slots"].get("benchmark_transfer_intent"), "잘못 흡수되면 안 되는 값")
+
+    def test_pt2_answer_payload_updates_canonical_slot_memory(self):
+        context = {
+            "projectId": "project-pt2-answer",
+            "planningSessionId": "planning-pt2-answer",
+            "category": "PRODUCT_PROMOTION",
+            "productFactSheet": {
+                "product_name": "테스트 상품",
+                "target_customer": "20대 직장인",
+                "one_line_intro": "가볍게 꺼내 바로 쓰는 경험",
+                "core_problem": "무거워서 자주 못 꺼냄",
+                "proof_points": ["초경량 설계"],
+                "cta_goal": "상세페이지 클릭",
+                "face_exposure_plan": "face_off",
+                "target_duration_sec": 20,
+                "upload_platforms": ["YOUTUBE"],
+            },
+            "messages": [
+                {
+                    "role": "user",
+                    "message_type": "free_text",
+                    "content": "거실에서 먼지통 자동 비움 전후 장면과 반려동물 털 흡입 장면을 찍을 수 있어요.",
+                    "payload": {
+                        "event_type": "pt2_answer",
+                        "answer_source": "planning_pt2",
+                        "slot_key": "proof_source",
+                        "question_id": "q_proof_source",
+                    },
+                }
+            ],
+        }
+
+        state = build_planning_bridge_state(context, planning_mode="revise", force_ready=False)
+
+        self.assertEqual(
+            state["canonical_slot_state"]["filled_slots"]["proof_source"],
+            "거실에서 먼지통 자동 비움 전후 장면과 반려동물 털 흡입 장면을 찍을 수 있어요.",
+        )
+        self.assertEqual(state["filled_slots"]["proof_source"], "거실에서 먼지통 자동 비움 전후 장면과 반려동물 털 흡입 장면을 찍을 수 있어요.")
+        self.assertEqual(state["pt2_answer_counts"], {"proof_source": 1})
+        self.assertIsNone(state["revision_focus"]["user_revision_note"])
 
 
 if __name__ == "__main__":

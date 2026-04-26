@@ -13,20 +13,32 @@ from src.platform.evaluation.evaluation_trace import build_planning_evaluation_t
 from src.platform.generation.generation_llm_engine import maybe_run_generation_quality_loop
 from src.platform.generation.generation_runtime import (
     render_generation_result as _render_generation_result,
+)
+from src.platform.generation.generation_runtime import (
     render_generation_result_async as _render_generation_result_async,
 )
 from src.platform.planning.planning_llm_engine import maybe_run_llm_planning_pipeline
-from src.platform.planning.pt2_detail_gap_engine import build_pt2_detail_gap_state
-from src.platform.planning.planning_state_payload import build_planning_state_payload
 from src.platform.planning.planning_runtime_bridge import (
     build_planning_assistant_message,
     build_planning_bridge_state,
     merge_planning_state,
 )
+from src.platform.planning.planning_state_payload import build_planning_state_payload
+from src.platform.planning.pt2_detail_gap_engine import build_pt2_detail_gap_state
+from src.platform.planning.pt2_question_rewriter import rewrite_pt2_detail_question
+from src.platform.planning.slot_readiness import evaluate_product_promotion_readiness
 from src.platform.runtime_surfaces import (
     build_planning_surface,
 )
-from src.platform.planning.slot_readiness import evaluate_product_promotion_readiness
+
+__all__ = [
+    "build_benchmark_analysis",
+    "build_generation_result",
+    "build_generation_result_async",
+    "build_planning_detail_result_async",
+    "build_planning_result",
+    "build_planning_result_async",
+]
 
 
 def build_planning_result(context: dict[str, Any], planning_mode: str, force_ready: bool = False) -> dict[str, Any]:
@@ -58,8 +70,17 @@ async def build_planning_detail_result_async(
         canonical_slot_state=canonical_slot_state,
         slot_readiness=dict(state.get("slot_readiness") or {}),
         planning_readiness=dict(state.get("planning_readiness") or {}),
+        pt2_answer_counts=dict(state.get("pt2_answer_counts") or {}),
     )
     next_question = dict(detail_gap_state.get("next_question") or {})
+    if next_question:
+        next_question = await rewrite_pt2_detail_question(
+            context=context,
+            state=state,
+            detail_gap_state=detail_gap_state,
+            next_question=next_question,
+        )
+        detail_gap_state = {**detail_gap_state, "next_question": next_question}
     updated_state = {
         **state,
         "candidate_angles": [],
@@ -170,8 +191,25 @@ def _render_planning_result(
     if state.get("detail_gap_state"):
         planning_artifacts["detail_gap_state"] = dict(state.get("detail_gap_state") or {})
         planning_surface["detail_gap_state"] = dict(state.get("detail_gap_state") or {})
+    clarifying_questions = _normalize_clarifying_questions_for_api(output.get("clarifying_questions") or [])
+    ready_to_finalize = bool(
+        detail_gap_mode
+        and not clarifying_questions
+        and dict(state.get("detail_gap_state") or {}).get("is_sufficient") is True
+    )
+    if detail_gap_mode:
+        planning_artifacts["ready_to_finalize"] = ready_to_finalize
+        planning_surface["ready_to_finalize"] = ready_to_finalize
     planning_artifacts["planning_surface"] = planning_surface
     planning_artifacts["evaluation_trace"] = evaluation_trace
+    assistant_message = _build_detail_gap_assistant_message(
+        detail_gap_mode=detail_gap_mode,
+        ready_to_finalize=ready_to_finalize,
+        clarifying_questions=clarifying_questions,
+        planning_summary=planning_summary,
+        planning_status=planning_status,
+        ready_for_approval=ready_for_approval,
+    )
 
     return {
         "planningSessionId": context.get("planningSessionId"),
@@ -180,7 +218,7 @@ def _render_planning_result(
         "latestSummary": planning_summary,
         "candidateAngles": list(output.get("candidate_angles") or []),
         "decisionCards": list(output.get("decision_cards") or []),
-        "clarifyingQuestions": list(output.get("clarifying_questions") or []),
+        "clarifyingQuestions": clarifying_questions,
         "canonicalSlotState": dict(output.get("canonical_slot_state") or {}),
         "planningArtifacts": planning_artifacts,
         "briefTitle": f"{product_name} 브리프",
@@ -190,11 +228,73 @@ def _render_planning_result(
         "planningSummary": planning_summary,
         "readyForApproval": ready_for_approval,
         "sourceType": "planning_state_payload_bridge",
-        "assistantMessage": build_planning_assistant_message(planning_status, ready_for_approval, planning_summary),
+        "assistantMessage": assistant_message,
         "categoryProfile": build_category_profile(category),
         "planningSurface": planning_surface,
         "evaluationTrace": evaluation_trace,
     }
+
+
+def _build_detail_gap_assistant_message(
+    *,
+    detail_gap_mode: bool,
+    ready_to_finalize: bool,
+    clarifying_questions: list[dict[str, Any]],
+    planning_summary: str,
+    planning_status: str,
+    ready_for_approval: bool,
+) -> str:
+    if detail_gap_mode and clarifying_questions:
+        question = dict(clarifying_questions[0] or {})
+        return _string_value(question.get("question"), planning_summary)
+    if detail_gap_mode and ready_to_finalize:
+        return "추가 질문 없이 최종 기획안 생성을 시작할 수 있습니다."
+    return build_planning_assistant_message(planning_status, ready_for_approval, planning_summary)
+
+
+def _normalize_clarifying_questions_for_api(raw_questions: list[Any]) -> list[dict[str, Any]]:
+    questions: list[dict[str, Any]] = []
+    for raw in raw_questions:
+        if not isinstance(raw, dict):
+            continue
+        item = dict(raw)
+        normalized = {
+            "questionId": _string_value(item.get("questionId") or item.get("question_id"), ""),
+            "slotKey": _string_value(item.get("slotKey") or item.get("slot_key"), ""),
+            "title": _string_value(item.get("title"), ""),
+            "question": _string_value(item.get("question"), ""),
+            "referenceInsight": _string_value(item.get("referenceInsight") or item.get("reference_insight"), ""),
+            "reasonWhyAsked": _string_value(item.get("reasonWhyAsked") or item.get("reason_why_asked"), ""),
+            "responseType": _string_value(
+                item.get("responseType") or item.get("response_type") or item.get("question_type"),
+                "short_text",
+            ),
+            "options": _normalize_question_options_for_api(item.get("options") or []),
+            "allowCustom": bool(item.get("allowCustom", item.get("allow_custom", False))),
+            "customPlaceholder": _string_value(item.get("customPlaceholder") or item.get("custom_placeholder"), ""),
+            "required": item.get("required", True) is not False,
+        }
+        if item.get("priority") is not None:
+            normalized["priority"] = item.get("priority")
+        questions.append(normalized)
+    return questions
+
+
+def _normalize_question_options_for_api(raw_options: list[Any]) -> list[dict[str, Any]]:
+    options: list[dict[str, Any]] = []
+    for raw in raw_options:
+        if not isinstance(raw, dict):
+            continue
+        item = dict(raw)
+        options.append(
+            {
+                "optionId": _string_value(item.get("optionId") or item.get("option_id") or item.get("id"), ""),
+                "label": _string_value(item.get("label"), ""),
+                "value": _string_value(item.get("value"), ""),
+                "description": _string_value(item.get("description"), ""),
+            }
+        )
+    return options
 
 
 def build_generation_result(context: dict[str, Any]) -> dict[str, Any]:
@@ -206,6 +306,7 @@ async def build_generation_result_async(context: dict[str, Any]) -> dict[str, An
         context,
         quality_loop_runner=maybe_run_generation_quality_loop,
     )
+
 
 def _string_value(value: Any, fallback: str) -> str:
     if value is None:

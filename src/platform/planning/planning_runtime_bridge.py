@@ -32,6 +32,7 @@ def build_planning_bridge_state(
     deep_dive_analysis = dict(analysis_raw_payload.get("deep_dive_analysis") or {})
     latest_generation_feedback = dict(context.get("latestGenerationFeedback") or {})
     slot_answers = _extract_structured_slot_answers(messages)
+    pt2_answer_counts = _count_pt2_answer_turns(messages)
     source_prefill = _extract_source_prefill_context(context)
     revision_focus = _build_revision_focus(
         messages=messages,
@@ -63,7 +64,7 @@ def build_planning_bridge_state(
         benchmark_dna=benchmark_dna,
         force_ready=force_ready,
     )
-    filled_slots = {
+    runtime_filled_slots = {
         "product_name": product_name,
         "target_audience": target_audience or _string_value(project_brief.get("target_audience"), ""),
         "hook_point": _string_value(canonical_slot_state["filled_slots"].get("hook_point"), ""),
@@ -84,6 +85,10 @@ def build_planning_bridge_state(
         "product_url": _string_value(fact_sheet.get("product_url"), ""),
         "upload_platforms": ", ".join(_normalize_string_list(fact_sheet.get("upload_platforms"))),
         "shoot_environment": _string_value(fact_sheet.get("shoot_environment"), ""),
+    }
+    filled_slots = {
+        **dict(canonical_slot_state.get("filled_slots") or {}),
+        **runtime_filled_slots,
     }
     filled_slots = {key: value for key, value in filled_slots.items() if value not in (None, "")}
 
@@ -191,6 +196,7 @@ def build_planning_bridge_state(
             "deep_dive_analysis": deep_dive_analysis,
         },
         "filled_slots": filled_slots,
+        "pt2_answer_counts": pt2_answer_counts,
         "required_slots": [] if force_ready else required_slots,
         "candidate_angles": candidate_angles,
         "decision_cards": _build_decision_cards(open_decisions),
@@ -279,8 +285,6 @@ def _extract_structured_slot_answers(messages: list[dict[str, Any]]) -> dict[str
     for item in messages or []:
         message_type = _string_value(item.get("message_type") or item.get("messageType"), "")
         payload = dict(item.get("payload") or {})
-        if message_type != "slot_answer" or _string_value(payload.get("answer_source"), "") != "planning_pt1":
-            continue
         slot_key = _string_value(
             payload.get("slot_key")
             or payload.get("slotKey")
@@ -289,6 +293,15 @@ def _extract_structured_slot_answers(messages: list[dict[str, Any]]) -> dict[str
             "",
         )
         if not slot_key:
+            continue
+        answer_source = _string_value(payload.get("answer_source") or payload.get("answerSource"), "")
+        event_type = _string_value(payload.get("event_type") or payload.get("eventType"), "")
+        is_pt1_answer = message_type == "slot_answer" and answer_source == "planning_pt1"
+        is_pt2_answer = (
+            message_type in {"free_text", "revision_note"}
+            and (event_type == "pt2_answer" or answer_source == "planning_pt2")
+        )
+        if not is_pt1_answer and not is_pt2_answer:
             continue
         value = _first_non_empty(
             payload.get("custom_value"),
@@ -302,6 +315,24 @@ def _extract_structured_slot_answers(messages: list[dict[str, Any]]) -> dict[str
         if _has_slot_value(value):
             answers[slot_key] = value
     return answers
+
+
+def _count_pt2_answer_turns(messages: list[dict[str, Any]]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for item in messages or []:
+        message_type = _string_value(item.get("message_type") or item.get("messageType"), "")
+        if message_type not in {"free_text", "revision_note"}:
+            continue
+        payload = dict(item.get("payload") or {})
+        answer_source = _string_value(payload.get("answer_source") or payload.get("answerSource"), "")
+        event_type = _string_value(payload.get("event_type") or payload.get("eventType"), "")
+        if event_type != "pt2_answer" and answer_source != "planning_pt2":
+            continue
+        slot_key = _string_value(payload.get("slot_key") or payload.get("slotKey"), "")
+        if not slot_key:
+            continue
+        counts[slot_key] = counts.get(slot_key, 0) + 1
+    return counts
 
 
 def _apply_structured_slot_answers(
@@ -854,6 +885,11 @@ def _extract_revision_note(messages: list[dict[str, Any]]) -> str | None:
     for item in reversed(messages):
         message_type = _string_value(item.get("message_type") or item.get("messageType"), "")
         if message_type in {"slot_answer", "refresh_request", "planning_workspace_entered", "finalize_planning"}:
+            continue
+        payload = dict(item.get("payload") or {})
+        event_type = _string_value(payload.get("event_type") or payload.get("eventType"), "")
+        answer_source = _string_value(payload.get("answer_source") or payload.get("answerSource"), "")
+        if event_type == "pt2_answer" or answer_source == "planning_pt2":
             continue
         latest_text = _string_value(item.get("content"), "")
         if latest_text:

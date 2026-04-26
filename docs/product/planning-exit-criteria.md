@@ -14,7 +14,8 @@
 
 - canonical 필드는 모두 존재한다.
 - detail gap evaluator 기준으로 blocking gap이 없다.
-- `planningArtifacts.detail_gap_state.is_sufficient=true`이고 `clarifyingQuestions`가 비어 있으면 `finalize_planning`을 보낸다.
+- `planningArtifacts.ready_to_finalize=true` 또는 `planningSurface.ready_to_finalize=true`이고 `clarifyingQuestions`가 비어 있으면 `finalize_planning`을 보낸다.
+- 구버전 payload는 `detail_gap_state.is_sufficient=true`를 fallback으로 볼 수 있다.
 - `proof_source`, `main_benefit`, `cta_goal`, `production_constraints`가 generation 가능한 수준으로 올라왔다.
 - 같은 field에 대한 추가 질문 2회 이후에도 개선이 없으면 현재 정보로 종료한다.
 

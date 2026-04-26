@@ -131,7 +131,7 @@ Temporal은 제품 lifecycle orchestration의 필수 경계다. Ray는 `src/pipe
 현재 stage 흐름은 아래와 같다.
 
 1. `reference_forensics`
-- benchmark / deep dive / reference selection에서 참고 차원을 추출한다.
+- benchmark / deep dive / intake context에서 참고 차원을 추출한다.
 
 2. `selection_policy`
 - 무엇을 빌리고 무엇을 피할지 선택 원칙을 만든다.

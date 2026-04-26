@@ -162,7 +162,9 @@ pt.2 진입 기준은 단순 readiness level이 아니라 아래 중 하나다.
 - payload는 `planning_session_id`, `answered_question_ids`, `answered_count`, `selected_angle_id`를 포함한다.
 - 이 이벤트는 heavy planning 시작 트리거가 아니라 `detail interview mode entered` 기록이다.
 - pt.2의 `free_text` / `revision_note`는 detail-gap 질문 1개를 갱신하는 경량 루프만 실행한다.
-- 최종 heavy planning은 `messageType=finalize_planning`에서만 1회 실행한다.
+- pt.2에서 추가 질문이 없고 `planningArtifacts.ready_to_finalize=true` 또는 `planningSurface.ready_to_finalize=true`이면 `finalize_planning`을 보낼 수 있다.
+- 최종 브리프/blueprint heavy planning은 `messageType=finalize_planning`에서만 1회 실행한다.
+- 촬영가이드/스크립트 artifact는 finalize 완료 후 브리프 승인, `POST /api/v1/projects/{projectId}/generations` 순서로 생성한다.
 - finalize 완료 후에만 `readyForApproval=true`와 `READY_FOR_APPROVAL` 상태를 정상 완료 신호로 사용한다.
 
 ## Planning LLM 라우팅
@@ -172,6 +174,7 @@ pt.2 진입 기준은 단순 readiness level이 아니라 아래 중 하나다.
 - pt.1 질문 생성 timeout 목표는 6-8초다.
 - pt.1에서 heavy planning review / critic / repair route는 실행하지 않는다.
 - pt.2는 heavy planning route가 아니라 detail-gap evaluator + next-question selector를 사용한다.
+- pt.2 충분성 판단은 Flash Lite readiness 평가 결과와 `ready_to_finalize` surface를 기준으로 한다.
 - heavy planning route는 final generation 직전 1회만 사용한다.
 
 원칙:

@@ -7,7 +7,8 @@
 - pt.1은 canonical field를 모두 수집하는 카드/폼 단계다.
 - pt.2는 이미 채운 field의 디테일이 약할 때만 1문항씩 보강하는 채팅 단계다.
 - heavy planning은 pt.2 대화 중 실행하지 않는다.
-- 최종 기획안/촬영 가이드/스크립트 생성은 `finalize_planning`에서만 1회 실행한다.
+- 최종 기획안/브리프/blueprint 생성은 `finalize_planning`에서만 heavy planning 1회로 실행한다.
+- 촬영 가이드/스크립트 artifact 생성은 브리프 승인 후 generation API에서 실행한다.
 
 ## 2. 공통 엔드포인트
 
@@ -51,6 +52,8 @@ pt.1 질문을 모두 답변했고, 아직 바로 finalize 할 수 없으면 pt.
 응답에서 frontend가 우선 읽을 필드:
 
 - `clarifyingQuestions[0]`: 화면에 보여줄 다음 assistant 질문
+  - 응답 surface는 PT1과 동일하게 `questionId`, `slotKey`, `referenceInsight`, `reasonWhyAsked`, `responseType`, `allowCustom` 같은 camelCase 필드를 우선 사용한다.
+- `assistantMessage`: `clarifyingQuestions[0].question`과 같은 질문 문장. 채팅 bubble에는 이 값을 우선 사용해도 된다.
 - `planningArtifacts.detail_gap_state`: 어떤 필드가 왜 부족한지에 대한 내부 판단
 - `planningSurface.detail_gap_state`: UI surface에 가까운 동일 정보
 - `messages`: 저장된 대화 transcript
@@ -87,11 +90,16 @@ PT2가 충분하면 응답은 아래 형태가 된다.
 ```json
 {
   "clarifyingQuestions": [],
+  "assistantMessage": "추가 질문 없이 최종 기획안 생성을 시작할 수 있습니다.",
   "planningArtifacts": {
+    "ready_to_finalize": true,
     "detail_gap_state": {
       "is_sufficient": true,
       "gaps": []
     }
+  },
+  "planningSurface": {
+    "ready_to_finalize": true
   }
 }
 ```
@@ -99,7 +107,8 @@ PT2가 충분하면 응답은 아래 형태가 된다.
 frontend는 아래 조건이면 최종 생성 버튼을 노출한다.
 
 - `clarifyingQuestions.length === 0`
-- `planningArtifacts.detail_gap_state.is_sufficient === true` 또는 `planningSurface.detail_gap_state.is_sufficient === true`
+- `planningArtifacts.ready_to_finalize === true` 또는 `planningSurface.ready_to_finalize === true`
+- 구버전 payload fallback으로는 `planningArtifacts.detail_gap_state.is_sufficient === true` 또는 `planningSurface.detail_gap_state.is_sufficient === true`
 
 ## 7. Finalize 요청
 
@@ -118,7 +127,8 @@ frontend는 아래 조건이면 최종 생성 버튼을 노출한다.
 
 규칙:
 
-- 이 요청만 heavy planning pipeline을 1회 실행한다.
+- 이 요청만 planning heavy pipeline을 1회 실행해 승인 가능한 브리프와 generation blueprint를 만든다.
+- 이 단계는 최종 guide/script artifact를 생성하지 않는다. script/guide는 브리프 승인 후 generation API에서 생성한다.
 - 중복 클릭으로 같은 finalize가 반복 디스패치되지 않도록 frontend도 버튼을 잠근다.
 - backend도 `planningMode=finalize`가 이미 `DRAFTING` 또는 `READY_FOR_APPROVAL`이면 재디스패치하지 않는다.
 
@@ -155,6 +165,16 @@ frontend는 `GET /planning`을 polling한다. 완료 상태:
 GET /api/v1/projects/{projectId}/briefs
 ```
 
+브리프 승인 후 촬영 가이드와 스크립트 artifact는 아래 순서로 생성/조회한다.
+
+```http
+POST /api/v1/projects/{projectId}/briefs/{briefVersionId}/approve
+POST /api/v1/projects/{projectId}/generations
+GET /api/v1/projects/{projectId}/generations/{generationRequestId}
+GET /api/v1/projects/{projectId}/generations/{generationRequestId}/artifacts/GUIDE_JSON
+GET /api/v1/projects/{projectId}/generations/{generationRequestId}/artifacts/SCRIPT_MD
+```
+
 ## 9. 숨길 메시지 타입
 
 채팅 transcript에서는 사용자/assistant 실제 대화만 보여준다. 아래는 control message로 보고 숨긴다.
@@ -172,6 +192,7 @@ GET /api/v1/projects/{projectId}/briefs
 - pt.2 진입: `planning_workspace_entered`
 - pt.2 답변: `free_text` 또는 `revision_note`
 - 다음 질문: `clarifyingQuestions[0]`
-- 충분성: `detail_gap_state.is_sufficient`
-- 최종 생성: `finalize_planning`
+- 충분성: `planningArtifacts.ready_to_finalize` 또는 `planningSurface.ready_to_finalize`
+- 최종 브리프 생성: `finalize_planning`
 - 브리프 조회: `GET /briefs`
+- guide/script 생성: brief 승인 후 `POST /generations`

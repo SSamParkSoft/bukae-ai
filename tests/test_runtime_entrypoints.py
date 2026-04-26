@@ -4,9 +4,9 @@ from unittest.mock import AsyncMock, patch
 
 from src.platform.runtime_entrypoints import (
     build_benchmark_analysis,
-    build_planning_detail_result_async,
     build_generation_result,
     build_generation_result_async,
+    build_planning_detail_result_async,
     build_planning_result,
     build_planning_result_async,
 )
@@ -589,8 +589,15 @@ class RuntimeEntrypointsTest(unittest.TestCase):
         self.assertEqual(result["planningStatus"], "WAITING_FOR_USER")
         self.assertFalse(result["readyForApproval"])
         self.assertEqual(len(result["clarifyingQuestions"]), 1)
-        self.assertEqual(result["clarifyingQuestions"][0]["slot_key"], "proof_source")
+        self.assertEqual(result["clarifyingQuestions"][0]["slotKey"], "proof_source")
+        self.assertIn("questionId", result["clarifyingQuestions"][0])
+        self.assertIn("referenceInsight", result["clarifyingQuestions"][0])
+        self.assertIn("reasonWhyAsked", result["clarifyingQuestions"][0])
+        self.assertIn("responseType", result["clarifyingQuestions"][0])
+        self.assertEqual(result["assistantMessage"], result["clarifyingQuestions"][0]["question"])
         self.assertIn("detail_gap_state", result["planningArtifacts"])
+        self.assertFalse(result["planningArtifacts"]["ready_to_finalize"])
+        self.assertFalse(result["planningSurface"]["ready_to_finalize"])
 
     def test_build_planning_detail_result_async_marks_ready_to_finalize_when_no_gap_remains(self):
         readiness = {
@@ -661,6 +668,87 @@ class RuntimeEntrypointsTest(unittest.TestCase):
         self.assertEqual(result["planningStatus"], "WAITING_FOR_USER")
         self.assertEqual(result["clarifyingQuestions"], [])
         self.assertTrue(result["planningArtifacts"]["detail_gap_state"]["is_sufficient"])
+        self.assertTrue(result["planningArtifacts"]["ready_to_finalize"])
+        self.assertTrue(result["planningSurface"]["ready_to_finalize"])
+        self.assertEqual(result["assistantMessage"], "추가 질문 없이 최종 기획안 생성을 시작할 수 있습니다.")
+
+    def test_build_planning_detail_result_async_exhausts_repeated_pt2_slot(self):
+        readiness = {
+            "slot_readiness": {
+                "core_subject": {"score": 3, "reason": "ok"},
+                "target_audience": {"score": 3, "reason": "ok"},
+                "viewer_problem": {"score": 3, "reason": "ok"},
+                "main_benefit": {"score": 3, "reason": "ok"},
+                "proof_source": {"score": 1, "reason": "proof is still too vague"},
+                "cta_goal": {"score": 3, "reason": "ok"},
+                "benchmark_transfer_intent": {"score": 3, "reason": "ok"},
+                "production_constraints": {"score": 3, "reason": "ok"},
+            },
+            "planning_readiness": {
+                "level": "concept_ready",
+                "overall_score": 76,
+                "can_generate_concept": True,
+                "can_generate_filming_guide": False,
+                "blocking_slots": ["proof_source"],
+                "weak_slots": [],
+                "strong_slots": ["core_subject", "target_audience"],
+                "reason": "proof detail is not enough",
+            },
+        }
+        with patch(
+            "src.platform.runtime_entrypoints.evaluate_product_promotion_readiness",
+            new=AsyncMock(return_value=readiness),
+        ):
+            result = asyncio.run(
+                build_planning_detail_result_async(
+                    {
+                        "projectId": "project-detail-exhausted",
+                        "planningSessionId": "session-detail-exhausted",
+                        "category": "PRODUCT_PROMOTION",
+                        "currentStep": "PLANNING",
+                        "productFactSheet": {
+                            "product_name": "테스트 상품",
+                            "core_problem": "무거워서 자주 쓰기 어렵다",
+                            "core_benefits": ["가볍다"],
+                            "target_customer": "1인가구",
+                            "cta_goal": "상세페이지 클릭 유도",
+                            "one_line_intro": "가볍게 꺼내 바로 쓰는 경험",
+                            "proof_points": ["초경량 설계"],
+                            "target_duration_sec": 20,
+                            "shoot_environment": "거실 촬영 가능",
+                        },
+                        "messages": [
+                            {
+                                "role": "user",
+                                "message_type": "free_text",
+                                "content": "자동 비움 전후를 찍을 수 있어요.",
+                                "payload": {
+                                    "event_type": "pt2_answer",
+                                    "answer_source": "planning_pt2",
+                                    "slot_key": "proof_source",
+                                },
+                            },
+                            {
+                                "role": "user",
+                                "message_type": "free_text",
+                                "content": "반려동물 털 흡입 장면도 찍을 수 있어요.",
+                                "payload": {
+                                    "event_type": "pt2_answer",
+                                    "answer_source": "planning_pt2",
+                                    "slot_key": "proof_source",
+                                },
+                            },
+                        ],
+                    },
+                    planning_mode="revise",
+                )
+            )
+
+        detail_gap_state = result["planningArtifacts"]["detail_gap_state"]
+        self.assertEqual(result["clarifyingQuestions"], [])
+        self.assertEqual(detail_gap_state["exhausted_slots"], ["proof_source"])
+        self.assertEqual(detail_gap_state["answered_counts"], {"proof_source": 2})
+        self.assertTrue(detail_gap_state["is_sufficient"])
 
     def test_build_generation_result_returns_guide_and_script(self):
         result = build_generation_result(

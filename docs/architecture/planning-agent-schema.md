@@ -23,7 +23,7 @@
 현재 planning은 아래를 수행한다.
 
 1. benchmark 분석과 사용자 입력 연결
-2. reference selection을 전략 규칙으로 해석
+2. intake와 benchmark 분석을 전략 규칙으로 해석
 3. candidate angle 탐색
 4. brief 초안과 adaptation / risk 업데이트
 5. `planning_artifacts` 생성
@@ -45,7 +45,6 @@
   "project_context": {},
   "benchmark_profile": {},
   "benchmark_dna": {},
-  "reference_selection": {},
   "intake_context": {},
   "product_fact_sheet": {},
   "project_brief_draft": {},
@@ -283,7 +282,7 @@
 
 ## 8. 현재 문서상 중요한 한계
 
-1. reference selection canonical input은 아직 얇다.
+1. intake canonical input은 MVP 기준 상품홍보에 집중돼 있다.
 2. category 확장에 맞는 fact sheet 표준화는 아직 더 필요하다.
 3. `latest_generation_feedback`는 runtime extension이지 planner canonical schema 자체는 아니다.
 

@@ -1,5 +1,7 @@
 # PT2 Detail Loop Redesign
 
+Status: completed
+
 ## 목표
 
 PT2를 heavy planning runtime에서 분리하고, `detail interview loop`로 재정의한다.
@@ -16,10 +18,10 @@ PT2를 heavy planning runtime에서 분리하고, `detail interview loop`로 재
 - [x] `pt2_detail_gap_engine.py`를 추가한다.
 - [x] canonical 8개 field에 대한 detail gap 평가 기준을 코드로 고정한다.
 - [x] `specificity`, `proof_strength`, `shootability`, `cta_clarity`, `benchmark_fit` 기준을 정의한다.
-- [ ] `pt2_question_selector.py`를 추가한다.
+- [x] `pt2_question_selector.py`를 추가한다.
 - [x] 한 번에 질문 1개만 고르는 규칙을 넣는다.
 - [x] 같은 field를 2회 이상 반복 질문하지 않는 제한을 넣는다.
-- [ ] `pt2_answer_merge.py`를 추가한다.
+- [x] PT2 free text 답변을 canonical field memory에 병합한다.
 - [x] free text 답변을 canonical field memory에 병합하는 규칙을 고정한다.
 - [x] PT2 sufficiency judge를 추가한다.
 - [x] `can_generate_filming_guide`와 별개로 PT2 detail sufficiency를 계산한다.
@@ -30,11 +32,11 @@ PT2를 heavy planning runtime에서 분리하고, `detail interview loop`로 재
 - [x] 기존 `build_planning_result_async` 호출 지점을 final generation 경로로 축소한다.
 - [x] workflow signal / runtime contract / frontend guide 문서를 새 구조로 갱신한다.
 
-## 비목표
+## 금지 규칙
 
-- [ ] PT2 중간 턴마다 blueprint / critic / repair를 실행하지 않는다.
-- [ ] PT2에서 candidate angles를 다시 생성하지 않는다.
-- [ ] PT2를 브리프 승인 단계와 섞지 않는다.
+- PT2 중간 턴마다 blueprint / critic / repair를 실행하지 않는다.
+- PT2에서 candidate angles를 다시 생성하지 않는다.
+- PT2를 브리프 승인 단계와 섞지 않는다.
 
 ## 현재 결정
 

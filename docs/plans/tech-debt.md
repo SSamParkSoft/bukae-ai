@@ -9,7 +9,8 @@
 - `tests/test_*.py` 평면 구조로 인한 unit / contract / workflow / runtime 테스트 구분 비용
 - planning payload bridge를 더 작은 assembler / presenter 계층으로 쪼갤지 여부 미결정
 - `planning_llm_engine.py`, `generation_llm_engine.py` 계열 대형 함수의 물리 분해 미완료
-- legacy surface cleanup은 `plans/active/2026-04-21-legacy-surface-cleanup.md`에서 추적한다.
+- legacy surface cleanup은 `plans/completed/2026-04-21-legacy-surface-cleanup.md`에서 완료했다.
+  - 남은 후속 판단은 prompt store 디렉터리 구조와 `runtime_entrypoints.py` 추가 물리 분해 여부다.
 - RabbitMQ status/control logger 정리는 완료됐고, 이후에는 active runtime 기준의 실제 호출 surface만 남긴다.
 
 ## 최근 cleanup 결과

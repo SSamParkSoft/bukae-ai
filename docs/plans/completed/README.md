@@ -12,3 +12,5 @@
 - `2026-04-21-legacy-runtime-cleanup.md`
 - `2026-04-21-legacy-surface-cleanup.md`
 - `2026-04-21-pt1-pt2-contract-cleanup.md`
+- `2026-04-23-pt2-detail-loop-redesign.md`
+- `2026-04-23-pt2-readiness-loop-hardening.md`
