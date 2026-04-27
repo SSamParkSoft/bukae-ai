@@ -34,10 +34,10 @@ class ProjectWorkflowStepsTest(unittest.TestCase):
         run_benchmark.assert_awaited_once_with({"projectId": "project-1"})
         persist_benchmark_result.assert_awaited_once_with({"benchmarkProfile": {"videoType": "상품홍보"}})
 
-    def test_handle_planning_step_applies_ready_for_approval_transition(self):
+    def test_handle_planning_step_applies_finalize_ready_transition(self):
         state = SimpleNamespace(status="INTAKE_READY", current_step="INTAKE_FORM")
         fetch_planning_context = AsyncMock(return_value={"projectId": "project-1"})
-        run_planning = AsyncMock(return_value={"readyForApproval": True})
+        run_planning = AsyncMock(return_value={"planningMode": "finalize", "readyForApproval": True})
         persist_planning_result = AsyncMock()
 
         asyncio.run(
@@ -51,9 +51,9 @@ class ProjectWorkflowStepsTest(unittest.TestCase):
             )
         )
 
-        self.assertEqual(state.status, "BRIEF_REVIEW_READY")
-        self.assertEqual(state.current_step, "BRIEF_REVIEW")
-        persist_planning_result.assert_awaited_once_with({"readyForApproval": True})
+        self.assertEqual(state.status, "BRIEF_APPROVED")
+        self.assertEqual(state.current_step, "GENERATION")
+        persist_planning_result.assert_awaited_once_with({"planningMode": "finalize", "readyForApproval": True})
 
     def test_handle_generation_request_step_completes_workflow(self):
         state = SimpleNamespace(status="BRIEF_APPROVED", current_step="GENERATION")

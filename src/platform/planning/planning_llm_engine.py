@@ -373,6 +373,7 @@ async def maybe_run_llm_planning_pipeline(state: dict[str, Any]) -> dict[str, An
             critic=critic,
             execution_polish=execution_polish,
         )
+        angle_judge = _normalize_angle_judge_scores(angle_judge)
         planning_llm_artifacts = {
             "reference_dimension_cards": reference_dimension_cards,
             "selection_policy": selection_policy,
@@ -1629,6 +1630,46 @@ def _clamp_quality_score(value: Any) -> float:
     except (TypeError, ValueError):
         score = 0.0
     return round(max(0.0, min(1.0, score)), 3)
+
+
+def _normalize_score_unit_interval(value: Any) -> float:
+    try:
+        score = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    if score > 1.0:
+        score = score / 10.0 if score <= 10.0 else score / 100.0
+    return round(max(0.0, min(1.0, score)), 3)
+
+
+def _normalize_score_map(score_map: Any) -> dict[str, float]:
+    if not isinstance(score_map, dict):
+        return {}
+    return {
+        str(key): _normalize_score_unit_interval(value)
+        for key, value in score_map.items()
+        if str(key).strip()
+    }
+
+
+def _normalize_angle_judge_scores(angle_judge: dict[str, Any]) -> dict[str, Any]:
+    normalized = dict(angle_judge or {})
+    winning_angle = dict(normalized.get("winning_angle") or {})
+    if winning_angle:
+        winning_angle["overall"] = _normalize_score_unit_interval(winning_angle.get("overall"))
+        winning_angle["score_breakdown"] = _normalize_score_map(winning_angle.get("score_breakdown"))
+        normalized["winning_angle"] = winning_angle
+
+    normalized_scorecard: list[dict[str, Any]] = []
+    for item in normalized.get("angle_scorecard", []) or []:
+        if not isinstance(item, dict):
+            continue
+        scorecard_item = dict(item)
+        scorecard_item["scores"] = _normalize_score_map(scorecard_item.get("scores"))
+        scorecard_item["overall"] = _normalize_score_unit_interval(scorecard_item.get("overall"))
+        normalized_scorecard.append(scorecard_item)
+    normalized["angle_scorecard"] = normalized_scorecard
+    return normalized
 
 
 def _dedupe(values: list[str]) -> list[str]:

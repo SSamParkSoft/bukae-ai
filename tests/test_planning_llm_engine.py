@@ -7,6 +7,41 @@ from src.platform.planning.planning_llm_engine import maybe_run_llm_planning_pip
 
 
 class PlanningLlmEngineTest(unittest.TestCase):
+    def test_normalize_angle_judge_scores_accepts_ten_point_llm_output(self):
+        result = planning_llm_engine._normalize_angle_judge_scores(
+            {
+                "winning_angle": {
+                    "angle_id": "angle_a",
+                    "title": "A",
+                    "overall": 9.5,
+                    "score_breakdown": {
+                        "selection_fidelity": 8.2,
+                        "product_fit": 0.76,
+                    },
+                },
+                "angle_scorecard": [
+                    {
+                        "angle_id": "angle_a",
+                        "title": "A",
+                        "scores": {
+                            "selection_fidelity": 8.2,
+                            "product_fit": 7.5,
+                        },
+                        "overall": 9.5,
+                        "recommended": True,
+                        "verdict": "좋음",
+                    }
+                ],
+            }
+        )
+
+        self.assertEqual(result["winning_angle"]["overall"], 0.95)
+        self.assertEqual(result["winning_angle"]["score_breakdown"]["selection_fidelity"], 0.82)
+        self.assertEqual(result["winning_angle"]["score_breakdown"]["product_fit"], 0.76)
+        self.assertEqual(result["angle_scorecard"][0]["overall"], 0.95)
+        self.assertEqual(result["angle_scorecard"][0]["scores"]["selection_fidelity"], 0.82)
+        self.assertEqual(result["angle_scorecard"][0]["scores"]["product_fit"], 0.75)
+
     def test_generate_json_routes_planning_review_to_fast_by_default(self):
         captured = {}
 

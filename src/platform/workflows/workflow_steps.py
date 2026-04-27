@@ -65,8 +65,8 @@ async def handle_generation_request_step(
 def apply_planning_state_transition(state: Any, planning_result: dict[str, Any]) -> None:
     planning_mode = str(planning_result.get("planningMode") or planning_result.get("planning_mode") or "").strip().lower()
     if planning_mode == "finalize" and planning_result.get("readyForApproval"):
-        state.status = "BRIEF_REVIEW_READY"
-        state.current_step = "BRIEF_REVIEW"
+        state.status = "BRIEF_APPROVED"
+        state.current_step = "GENERATION"
         return
     state.status = "PLANNING_IN_PROGRESS"
     state.current_step = "PLANNING"

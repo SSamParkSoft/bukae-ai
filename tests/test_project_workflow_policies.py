@@ -21,7 +21,8 @@ class ProjectWorkflowPoliciesTest(unittest.TestCase):
         self.assertTrue(is_signal_allowed("BRIEF_REVIEW", SIGNAL_APPROVE_BRIEF))
         self.assertFalse(is_signal_allowed("PLANNING", SIGNAL_APPROVE_BRIEF))
 
-    def test_request_generation_is_allowed_from_generation_and_result(self):
+    def test_request_generation_is_allowed_from_brief_review_generation_and_result(self):
+        self.assertTrue(is_signal_allowed("BRIEF_REVIEW", SIGNAL_REQUEST_GENERATION))
         self.assertTrue(is_signal_allowed("GENERATION", SIGNAL_REQUEST_GENERATION))
         self.assertTrue(is_signal_allowed("RESULT", SIGNAL_REQUEST_GENERATION))
 
