@@ -49,6 +49,26 @@ class GenerationContextTest(unittest.TestCase):
         self.assertEqual(product_facts["price_points"], ["런칭 특가"])
         self.assertEqual(product_facts["shoot_environment"], "집")
 
+    def test_generation_context_strips_internal_planning_answer_markers(self):
+        context_text = (
+            "질문 맥락: 영상을 본 시청자가 최종적으로 이동하길 원하는 곳은 자사몰 구매 페이지인가요? "
+            "/ 사용자 답변: 자사몰 링크 / 질문 의도: CTA 문구 작성 / 대상 슬롯: cta_goal"
+        )
+
+        creative_brief = build_generation_creative_brief_payload(
+            {"cta_direction": context_text},
+            {"product_name": "테스트 상품"},
+        )
+        slots = build_filled_slots_from_context(
+            {
+                "projectBrief": {"cta_direction": context_text},
+                "productFactSheet": {"product_name": "테스트 상품"},
+            }
+        )
+
+        self.assertEqual(creative_brief["cta_goal"], "자사몰 링크")
+        self.assertEqual(slots["cta_goal"], "자사몰 링크")
+
     def test_build_filled_slots_and_claim_safety_report(self):
         context = {
             "productFactSheet": {

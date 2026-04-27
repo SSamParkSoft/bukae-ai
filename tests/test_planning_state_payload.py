@@ -1,9 +1,31 @@
 import unittest
 
 from src.platform.planning.planning_state_payload import build_planning_state_payload
+from src.platform.planning.planning_state_payload_briefing import _build_updated_brief_draft
 
 
 class PlanningStatePayloadTest(unittest.TestCase):
+    def test_updated_brief_draft_sanitizes_contextual_pt2_answers(self):
+        brief = _build_updated_brief_draft(
+            {
+                "video_type": "상품홍보",
+                "creative_brief": {
+                    "target_audience": "청소보다 내 시간이 소중한 바쁜 직장인",
+                    "core_message": "청소 시간 단축을 통한 퇴근 후 삶의 질 개선",
+                    "hook_point": "매일 퇴근 후 30분, 로봇청소기 1년 써보고 느낀 진짜 솔직한 후기",
+                    "cta_goal": (
+                        "질문 맥락: 영상을 본 시청자가 최종적으로 이동하길 원하는 곳은 자사몰 구매 페이지인가요, "
+                        "아니면 프로필 링크인가요? / 사용자 답변: 자사몰 링크 / 질문 의도: CTA 문구 작성 / 대상 슬롯: cta_goal"
+                    ),
+                },
+            },
+            risk_memo=[],
+        )
+
+        self.assertEqual(brief["cta_direction"], "자사몰 링크")
+        self.assertNotIn("질문 맥락", brief["cta_direction"])
+        self.assertNotIn("대상 슬롯", brief["cta_direction"])
+
     def test_build_planning_state_payload_generates_contract_payloads(self):
         payloads = build_planning_state_payload(
             {

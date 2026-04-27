@@ -10,6 +10,20 @@ from src.platform.planning.planning_state_payload_support import (
 )
 
 
+def _public_brief_text(value: Any) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if "사용자 답변:" in text:
+        answer = text.split("사용자 답변:", 1)[1]
+        for marker in (" / 질문 의도:", " / 대상 슬롯:", " / 질문 맥락:"):
+            answer = answer.split(marker, 1)[0]
+        text = answer.strip()
+    for marker in ("질문 맥락:", "질문 의도:", "대상 슬롯:"):
+        text = text.replace(marker, "").strip()
+    return " ".join(text.split())
+
+
 def _build_updated_brief_draft(state: Mapping[str, Any], *, risk_memo: list[str]) -> dict[str, Any]:
     creative_brief = dict(state.get("creative_brief", {}) or {})
     creative_brief_review = dict(state.get("creative_brief_review", {}) or {})
@@ -60,13 +74,13 @@ def _build_updated_brief_draft(state: Mapping[str, Any], *, risk_memo: list[str]
     )
     return {
         "objective": str(state.get("video_type") or "미분류"),
-        "target_audience": target_audience,
-        "core_message": core_message,
-        "hook_direction": hook_direction,
-        "story_direction": story_direction,
-        "target_reaction": target_reaction,
-        "tone_direction": tone_direction,
-        "cta_direction": cta_direction,
+        "target_audience": _public_brief_text(target_audience),
+        "core_message": _public_brief_text(core_message),
+        "hook_direction": _public_brief_text(hook_direction),
+        "story_direction": _public_brief_text(story_direction),
+        "target_reaction": _public_brief_text(target_reaction),
+        "tone_direction": _public_brief_text(tone_direction),
+        "cta_direction": _public_brief_text(cta_direction),
         "editing_direction": _first_non_empty(
             creative_brief.get("story_direction"),
             benchmark_dna.get("edit_rhythm"),

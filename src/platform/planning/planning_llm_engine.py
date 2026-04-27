@@ -1378,16 +1378,12 @@ def _build_creative_brief_review_from_llm(
         brief_review["proposed_summary"] = critic["proposed_summary"]
     arbitration_summary = str((critic.get("critic_arbitration") or {}).get("summary", "")).strip()
     if arbitration_summary:
-        current_summary = str(brief_review.get("proposed_summary", "")).strip()
-        brief_review["proposed_summary"] = (
-            f"{current_summary} / {arbitration_summary}" if current_summary else arbitration_summary
-        )
+        brief_review["arbitration_summary"] = arbitration_summary
+        brief_review["proposed_summary"] = arbitration_summary
     polish_summary = str((execution_polish or {}).get("polish_summary", "")).strip()
     if polish_summary:
-        current_summary = str(brief_review.get("proposed_summary", "")).strip()
-        brief_review["proposed_summary"] = (
-            f"{current_summary} / {polish_summary}" if current_summary else polish_summary
-        )
+        brief_review["execution_polish_summary"] = polish_summary
+        brief_review["proposed_summary"] = polish_summary
     story_beats = list(blueprint.get("storyboard_rewrite_plan") or [])
     if story_beats:
         first_beat = story_beats[0]

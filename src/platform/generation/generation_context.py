@@ -211,8 +211,21 @@ def _first_list_item(values: Any) -> str:
 def _string_value(value: Any, fallback: str) -> str:
     if value is None:
         return fallback
-    text = str(value).strip()
+    text = _strip_internal_context_markers(str(value).strip())
     return text if text else fallback
+
+
+def _strip_internal_context_markers(text: str) -> str:
+    if not text:
+        return ""
+    if "사용자 답변:" in text:
+        answer = text.split("사용자 답변:", 1)[1]
+        for marker in (" / 질문 의도:", " / 대상 슬롯:", " / 질문 맥락:"):
+            answer = answer.split(marker, 1)[0]
+        text = answer.strip()
+    for marker in ("질문 맥락:", "질문 의도:", "대상 슬롯:"):
+        text = text.replace(marker, "").strip()
+    return " ".join(text.split())
 
 
 def _dedupe(values: list[str]) -> list[str]:
