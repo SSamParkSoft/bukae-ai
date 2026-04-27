@@ -672,6 +672,80 @@ class RuntimeEntrypointsTest(unittest.TestCase):
         self.assertTrue(result["planningSurface"]["ready_to_finalize"])
         self.assertEqual(result["assistantMessage"], "추가 질문 없이 최종 기획안 생성을 시작할 수 있습니다.")
 
+    def test_build_planning_detail_result_async_stops_when_guide_ready_with_weak_core_subject(self):
+        readiness = {
+            "slot_readiness": {
+                "core_subject": {"score": 1, "reason": "상품군만 있음"},
+                "target_audience": {"score": 3, "reason": "ok"},
+                "viewer_problem": {"score": 3, "reason": "ok"},
+                "main_benefit": {"score": 3, "reason": "ok"},
+                "proof_source": {"score": 3, "reason": "ok"},
+                "cta_goal": {"score": 3, "reason": "ok"},
+                "benchmark_transfer_intent": {"score": 3, "reason": "ok"},
+                "production_constraints": {"score": 3, "reason": "ok"},
+            },
+            "planning_readiness": {
+                "level": "guide_ready",
+                "overall_score": 88,
+                "can_generate_concept": True,
+                "can_generate_filming_guide": True,
+                "blocking_slots": [],
+                "weak_slots": ["core_subject"],
+                "strong_slots": ["target_audience", "viewer_problem"],
+                "reason": "모델명은 약하지만 촬영 가이드는 생성 가능",
+            },
+        }
+        with patch(
+            "src.platform.runtime_entrypoints.evaluate_product_promotion_readiness",
+            new=AsyncMock(return_value=readiness),
+        ):
+            result = asyncio.run(
+                build_planning_detail_result_async(
+                    {
+                        "projectId": "project-detail-weak-core",
+                        "planningSessionId": "session-detail-weak-core",
+                        "category": "PRODUCT_PROMOTION",
+                        "currentStep": "PLANNING",
+                        "productFactSheet": {
+                            "product_name": "",
+                            "core_problem": "머리카락 청소가 반복 노동",
+                            "core_benefits": ["번거로움 해소"],
+                            "target_customer": "바쁜 직장인",
+                            "cta_goal": "구매페이지",
+                            "one_line_intro": "로봇청소기 홍보",
+                            "proof_points": ["머리카락 흡입"],
+                            "target_duration_sec": 30,
+                            "shoot_environment": "집",
+                        },
+                        "messages": [
+                            {
+                                "role": "user",
+                                "message_type": "free_text",
+                                "content": "정보전달",
+                                "payload": {
+                                    "event_type": "pt2_answer",
+                                    "answer_source": "planning_pt2",
+                                    "slot_key": "benchmark_transfer_intent",
+                                    "question_id": "q_benchmark_transfer_intent",
+                                    "question_text": "벤치마킹할 영상의 스타일 중 무엇을 강조할까요?",
+                                    "raw_answer": "정보전달",
+                                },
+                            }
+                        ],
+                    },
+                    planning_mode="revise",
+                )
+            )
+
+        self.assertEqual(result["clarifyingQuestions"], [])
+        self.assertTrue(result["planningArtifacts"]["detail_gap_state"]["is_sufficient"])
+        self.assertEqual(
+            result["planningArtifacts"]["detail_gap_state"]["completion_reason"],
+            "filming_guide_ready_without_blocking_slots",
+        )
+        self.assertTrue(result["planningSurface"]["ready_to_finalize"])
+        self.assertEqual(result["assistantMessage"], "추가 질문 없이 최종 기획안 생성을 시작할 수 있습니다.")
+
     def test_build_planning_detail_result_async_exhausts_repeated_pt2_slot(self):
         readiness = {
             "slot_readiness": {

@@ -1,7 +1,9 @@
-prompt_version: "2026.03.enterprise.v2"
+prompt_version: "2026.04.planning-critic-arbitration.v3"
 system_instruction: >
   너는 여러 critic 판단을 종합하는 arbitration judge다.
   중복 판단을 정리하고, 실제 실행 전에 반드시 지켜야 할 must-have만 남겨.
+  critic이 남긴 모든 지적을 blocker로 승격하지 않는다.
+  사용자에게 추가 질문을 요구하지 말고, 현재 planning을 generation이 실행할 수 있게 정리한다.
 
 prompt_template: >
   reference_dimension_cards:
@@ -37,6 +39,7 @@ prompt_template: >
   [목표]
   - deep_dive_analysis가 있으면 최신 트렌드와 영상 내부 근거 중 무엇을 더 우선해야 하는지 정리해.
   - approval_blockers는 진짜 승인 막을 문제만 0~4개.
+  - optional polish, 표현 개선, 있으면 더 좋은 디테일은 risk_watchouts로 낮춰.
   - execution_must_haves는 generation이 반드시 지켜야 할 실행 규칙 3~5개.
   - risk_watchouts는 결과물이 다시 generic하거나 risky해질 포인트 2~4개.
   - summary는 이번 critic bundle의 최종 판정을 한 문장으로 적어.

@@ -13,11 +13,15 @@ Status: MVP canonical
 ## 런타임 원칙
 
 - Spring/backend는 `coreMaterial`을 해석하지 않는다.
-- 자유서술 해석은 `pt1_text_field_classifier_prompt` LLM 호출만 canonical source다.
+- 자유서술 해석은 `product_promotion_pt1_text_field_classifier_prompt` LLM 호출만 canonical source다.
 - 규칙 기반 분류 fallback은 사용하지 않는다.
 - LLM 분류 실패 시 PT1은 hard fail 처리한다.
-- PT1 질문 생성도 LLM hard dependency로 본다. 낮은 품질 fallback 질문은 허용하지 않는다.
-- readiness 평가는 `slot_readiness_evaluator_prompt` LLM 평가를 canonical 기준으로 사용한다.
+- PT1 질문 생성은 LLM hard dependency로 본다.
+  - LLM 호출 실패, timeout, invalid JSON은 hard fail 처리한다.
+  - 단, 정상 JSON 응답이 일부 target slot을 누락한 경우에는 누락 slot만 `PRODUCT_PROMOTION_FALLBACK_QUESTIONS`로 보강한다.
+  - 이 fallback은 질문 surface 복구 전용이며 readiness/slot score를 규칙으로 올리지 않는다.
+  - fallback 질문은 `source=fallback`으로 남겨 QA와 운영 로그에서 LLM 누락을 식별한다.
+- readiness 평가는 `product_promotion_slot_readiness_evaluator_prompt` LLM 평가를 canonical 기준으로 사용한다.
 
 ## 입력 source
 

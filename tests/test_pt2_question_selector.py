@@ -1,5 +1,6 @@
 import unittest
 
+from src.platform.planning.pt2_detail_gap_engine import build_pt2_detail_gap_state
 from src.platform.planning.pt2_question_selector import select_pt2_detail_questions
 
 
@@ -142,6 +143,76 @@ class Pt2QuestionSelectorTest(unittest.TestCase):
         self.assertEqual(exhausted, [])
         self.assertEqual(gaps[0]["slot"], "target_audience")
         self.assertIn("가장 가까운", gaps[0]["question"])
+
+    def test_detail_gap_sufficient_when_filming_guide_ready_without_blockers(self):
+        state = build_pt2_detail_gap_state(
+            canonical_slot_state={
+                "missing_slots": ["core_subject"],
+                "filled_slots": {
+                    "proof_source": "머리카락 흡입 데모",
+                    "target_audience": "바쁜 직장인",
+                },
+            },
+            slot_readiness=_ready_slots({
+                "core_subject": {"score": 1, "reason": "상품군만 있음"},
+            }),
+            planning_readiness={
+                "can_generate_filming_guide": True,
+                "blocking_slots": [],
+                "weak_slots": ["core_subject"],
+            },
+            pt2_answer_counts={
+                "proof_source": 1,
+                "main_benefit": 1,
+                "viewer_problem": 1,
+                "target_audience": 1,
+                "cta_goal": 1,
+                "benchmark_transfer_intent": 1,
+            },
+        )
+
+        self.assertTrue(state["is_sufficient"])
+        self.assertEqual(state["remaining_gap_count"], 0)
+        self.assertIsNone(state["next_question"])
+        self.assertEqual(state["completion_reason"], "filming_guide_ready_without_blocking_slots")
+
+    def test_score_one_non_blocking_slot_is_not_promoted_to_blocking(self):
+        gaps, exhausted = select_pt2_detail_questions(
+            missing_slots=["core_subject"],
+            blocking_slots=set(),
+            weak_slots={"core_subject"},
+            slot_readiness=_ready_slots({
+                "core_subject": {"score": 1, "reason": "상품군만 있음"},
+            }),
+            answer_counts={},
+            max_questions_per_slot=2,
+        )
+
+        self.assertEqual(exhausted, [])
+        self.assertEqual(gaps[0]["slot"], "core_subject")
+        self.assertEqual(gaps[0]["severity"], "weak")
+
+    def test_does_not_ask_usable_benchmark_transfer_after_pt2_answer(self):
+        gaps, exhausted = select_pt2_detail_questions(
+            missing_slots=["benchmark_transfer_intent"],
+            blocking_slots=set(),
+            weak_slots={"benchmark_transfer_intent"},
+            slot_readiness=_ready_slots({
+                "benchmark_transfer_intent": {
+                    "score": 2,
+                    "reason": "정보전달 중심 스타일을 적용할 수 있음",
+                },
+            }),
+            answer_counts={"benchmark_transfer_intent": 1},
+            filled_slots={
+                "benchmark_transfer_intent": "자막과 내레이션 중심의 정보 전달",
+                "style_preference": "text_driven, dense_voiceover",
+            },
+            max_questions_per_slot=2,
+        )
+
+        self.assertEqual(gaps, [])
+        self.assertEqual(exhausted, [])
 
 
 if __name__ == "__main__":

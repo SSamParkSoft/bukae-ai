@@ -64,7 +64,7 @@
 - planning bridge는 이를 `filled_slots`, `product_facts`, generation context로 전달한다.
 - `shootEnvironment`가 비어 있으면 fixed input completeness에서 follow-up 대상으로 남긴다.
 - backend는 `coreMaterial`을 해석하지 않고 원문으로 전달한다.
-- 자유서술 선분류는 AI runtime의 `pt1_text_field_classifier_prompt` LLM 호출이 담당하며, 결과는 `source_prefill`로 `canonicalSlotState`와 planning artifacts에 보존한다.
+- 자유서술 선분류는 AI runtime의 `product_promotion_pt1_text_field_classifier_prompt` LLM 호출이 담당하며, 결과는 `source_prefill`로 `canonicalSlotState`와 planning artifacts에 보존한다.
 - 분류에는 규칙 기반 fallback을 사용하지 않는다. LLM 분류 실패 시 누락 슬롯을 pt.1 질문으로 회수한다.
 - planning response는 `canonicalSlotState`를 함께 노출한다.
   - MVP 상품홍보 필수 슬롯: `core_subject`, `target_audience`, `viewer_problem`, `main_benefit`, `proof_source`, `cta_goal`, `benchmark_transfer_intent`, `production_constraints`
@@ -77,8 +77,18 @@
   - 수정 요청이 들어오면 `reopened_slots`, `priority_slots`, `revision_target_slots`, `requested_values`를 함께 노출해 어떤 슬롯을 다시 확인 중인지 드러낸다.
   - pt.1 질문 카드 surface는 `clarifyingQuestions` 또는 동등한 typed question list로 제공하며, 필요한 필드 수만큼 모두 노출할 수 있어야 한다.
   - pt.1 질문 prompt는 전체 benchmark raw payload가 아니라 benchmark compact context만 사용한다.
+  - pt.1 질문 LLM이 정상 JSON을 반환했지만 target slot 일부를 누락하면 누락 slot만 `PRODUCT_PROMOTION_FALLBACK_QUESTIONS`로 보강한다.
+    - 이 fallback은 질문 surface 복구 전용이며 readiness/slot score를 규칙으로 올리지 않는다.
+    - fallback 질문은 `source=fallback`으로 남겨 QA와 운영 로그에서 LLM 누락을 구분한다.
+    - LLM 호출 실패, timeout, 자유서술 classifier 실패는 fallback으로 숨기지 않고 activity 실패로 남긴다.
   - pt.2 projection은 `detail_gap_state`, `next_question`, `ready_to_finalize` surface를 읽을 수 있어야 한다.
   - pt.2 질문 문장은 `clarifyingQuestions[0].question`과 `assistantMessage`에 같은 의미로 노출된다.
+  - pt.2 사용자 답변은 `question_text`, `raw_answer`, `slot_key`, `question_id`를 포함해 저장되어야 하며 AI worker는 이를 `pt2_context_evidence`로 `canonicalSlotState`에 반영한다.
+    - LLM readiness evaluator는 `pt2_context_evidence`를 교차 슬롯 근거로 사용한다.
+    - 예: `proof_source` 질문 답변의 "소파 아래 먼지"와 `main_benefit` 질문 답변의 "손이 안 닿아서 편하다"는 `viewer_problem`, `production_constraints` 판단에도 쓰일 수 있다.
+    - `planning_readiness.can_generate_filming_guide=true`이고 `planning_readiness.blocking_slots=[]`이면 detail-gap loop는 `detail_gap_state.is_sufficient=true`, `remaining_gap_count=0`, `next_question=null`로 종료한다.
+    - `weak_slots`는 optional improvement로 취급하며, MVP에서는 weak slot만 남았다는 이유로 다음 질문을 생성하지 않는다.
+    - 특정 slot이 LLM score 2 이상이고 pt.2 답변이 1회 이상 있으면, selector는 blocking list에 남아 있어도 같은 slot을 반복 질문하지 않는다.
 - generation execution context는 planning 단계의 `canonicalSlotState`를 함께 전달할 수 있다.
 - generation strategy / production surface는 `revision_hints`를 함께 노출한다.
   - `reopened_slots`

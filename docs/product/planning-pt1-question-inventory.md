@@ -25,6 +25,9 @@ Role: planning runtime 질문 생성 기준 문서
 - pt.1 질문 생성은 `PRODUCT_PROMOTION` 기준표, intake fixed inputs, benchmark compact context를 사용한 LLM 1회 호출을 목표로 한다.
 - 전체 benchmark raw payload를 질문 prompt에 넣지 않는다.
 - LLM 실패 / timeout 시 낮은 품질의 rule-based fallback 질문으로 대체하지 않고 planning activity를 실패 처리한다.
+- 단, LLM이 정상 JSON을 반환했지만 target slot 일부를 누락한 경우에는 누락 slot만 fallback 질문으로 보강한다.
+  - fallback은 질문 surface 복구 전용이며 readiness/slot score를 규칙으로 올리지 않는다.
+  - fallback 질문은 `source=fallback`으로 남긴다.
 - pt.1에서는 후보 기획안 생성, blueprint 생성, critic bundle, repair loop를 실행하지 않는다.
 - 질문 수에는 인위적 상한을 두지 않고, `PRODUCT_PROMOTION` canonical 8개 필드 중 부족한 항목을 모두 노출한다.
 - 질문은 선택지 우선이다.

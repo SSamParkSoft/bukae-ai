@@ -65,6 +65,21 @@
 - `lastErrorCode`
 - `lastErrorMessage`
 
+## business exception alert observability
+
+- Backend Controller 레벨 `BusinessException`은 frontend가 화면에서 놓치기 쉬운 4xx 상태 전이 오류를 운영자가 바로 볼 수 있도록 warning alert를 보낸다.
+- Slack alert context 필수 항목
+  - `TraceId`
+  - `User`
+  - `API`
+  - `Status`
+  - `Error Code`
+  - `Client IP`
+  - `Why`
+  - `Request Payload`
+- `Request Payload`는 backend에서 body가 캐싱된 경우에만 포함되며, 민감 필드 마스킹과 길이 제한을 적용한다.
+- Discord alert는 아직 도입하지 않는다. 도입 시 Discord embed 제한(`field.value` 1024자, 전체 embed 6000자)을 기준으로 별도 formatter를 둔다.
+
 ## tracing 규칙
 
 - 같은 단계의 로그, persistence payload, API surface는 같은 source 값을 공유해야 한다.

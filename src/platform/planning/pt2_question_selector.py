@@ -246,9 +246,13 @@ def _gap_severity(
     blocking_slots: set[str],
     weak_slots: set[str],
 ) -> str | None:
-    if slot in blocking_slots or score <= 1:
+    if slot in blocking_slots:
         return "blocking"
-    if slot in weak_slots or (slot in missing_slots and score <= 2) or (score == 2 and slot in DETAIL_CRITICAL_SLOTS):
+    if slot in weak_slots:
+        return "weak"
+    if slot in missing_slots and score <= 1:
+        return "blocking" if slot in DETAIL_CRITICAL_SLOTS else "weak"
+    if (slot in missing_slots and score <= 2) or (score == 2 and slot in DETAIL_CRITICAL_SLOTS):
         return "weak"
     return None
 

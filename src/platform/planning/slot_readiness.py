@@ -22,7 +22,7 @@ PRODUCT_PROMOTION_READINESS_SLOTS = [
 
 _RETRY_ATTEMPTS = 3
 _RETRY_DELAY_SECONDS = 0.45
-_PROMPT_NAME = "slot_readiness_evaluator_prompt"
+_PROMPT_NAME = "product_promotion_slot_readiness_evaluator_prompt"
 
 
 class SlotReadinessEvaluationError(RuntimeError):

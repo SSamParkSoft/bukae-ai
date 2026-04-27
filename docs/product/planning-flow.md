@@ -94,7 +94,7 @@ MVP 기준에서는 `PRODUCT_PROMOTION`만 우선 지원한다.
 - fast pt.1 question engine은 `PRODUCT_PROMOTION` 기준표, intake fixed inputs, benchmark compact context만 사용한다.
 - 전체 benchmark raw payload를 prompt에 넣지 않는다.
 - 사용자가 직접 텍스트필드에 적은 값은 rule로 판단하지 않는다.
-- AI runtime은 pt.1 질문 생성 전에 직접 입력 텍스트들을 모아 `pt1_text_field_classifier_prompt` LLM 1회 호출로 분류한다.
+- AI runtime은 pt.1 질문 생성 전에 직접 입력 텍스트들을 모아 `product_promotion_pt1_text_field_classifier_prompt` LLM 1회 호출로 분류한다.
 - 분류 대상은 intake `core_material`, `shoot_environment`, `raw_input_summary`, pt.1 직접입력/폼 필드 답변이다.
 - 분류 결과는 `generic_product_category`, `concrete_product_info`, `target_audience`, `viewer_problem`, `main_benefit`, `proof_source`, `cta_goal`, `shoot_environment`, `other` 중 하나로 기록한다.
 - 분류 결과는 `source_prefill.subject_card`, `source_prefill.slot_prefill`로 정규화해 `canonicalSlotState.source_prefill`과 planning artifacts에 보존한다.
@@ -103,6 +103,10 @@ MVP 기준에서는 `PRODUCT_PROMOTION`만 우선 지원한다.
 - `core_subject`가 `generic_product_category` 또는 `concreteness=generic`이면 상품정보 폼을 유지한다. `concrete_product_info`이면 상품정보 폼을 다시 묻지 않고 다음 부족 슬롯으로 넘어간다.
 - LLM prompt는 상품홍보 핵심 수집 기준과 사용자 고유 소재/증거/촬영 가능 장면 수집을 우선한다.
 - LLM 출력은 너무 짧은 질문, 중복 선택지, 허용되지 않은 slot, 슬롯 중복을 제거하고 남은 값만 overlay한다.
+- normalize 이후 target slot 질문이 빠진 경우에는 전체 activity를 실패시키지 않고, 누락 slot만 `PRODUCT_PROMOTION_FALLBACK_QUESTIONS`의 안전 질문으로 채운다.
+  - 이 fallback은 점수/충분성 판단이 아니라 질문 surface 복구 전용이다.
+  - `source=fallback`을 남겨 운영 로그와 QA에서 LLM 누락을 식별할 수 있어야 한다.
+  - LLM 호출 실패, timeout, 텍스트 분류 실패는 낮은 품질 기본값으로 대체하지 않고 실패 surface로 남긴다.
 - pt.1 선택 답변은 기존 `POST /planning/messages`를 재사용하되 `messageType=slot_answer`로 제출한다.
 - 답변 payload에는 `answer_source=planning_pt1`, `question_id`, `slot_key`, `selected_option_id`, `selected_option_label`, `selected_option_value`, 선택적으로 `custom_value`를 담는다.
 - `responseType=form` 답변은 `answer_type=form`, `field_values`를 함께 담는다. runtime은 `field_values`를 사람이 읽을 수 있는 slot summary로 병합한다.
@@ -144,7 +148,7 @@ readiness level:
 - `ACTIONABLE`
 - `HIGH_CONFIDENCE`
 
-필드 충분성 평가는 규칙 기반 점수로 만들지 않는다. `slot_readiness_evaluator_prompt`를 통해 `gemini-3.1-flash-lite-preview`가 각 필드를 0~3점으로 평가하고, 실패하면 재시도한다. 재시도 후에도 유효한 JSON/score가 나오지 않으면 낮은 품질의 기본값으로 대체하지 않고 planning activity 실패로 남긴다.
+필드 충분성 평가는 규칙 기반 점수로 만들지 않는다. `product_promotion_slot_readiness_evaluator_prompt`를 통해 `gemini-3.1-flash-lite-preview`가 각 필드를 0~3점으로 평가하고, 실패하면 재시도한다. 재시도 후에도 유효한 JSON/score가 나오지 않으면 낮은 품질의 기본값으로 대체하지 않고 planning activity 실패로 남긴다.
 
 LLM 평가 결과는 `canonicalSlotState.slot_readiness`, `canonicalSlotState.planning_readiness`, `planningArtifacts.slot_readiness`, `planningArtifacts.planning_readiness`에 노출한다.
 
@@ -152,7 +156,7 @@ pt.2 진입 기준은 단순 readiness level이 아니라 아래 중 하나다.
 
 - pt.1 질문이 모두 답변되었지만 `planning_readiness.can_generate_filming_guide`가 false
 - 또는 필드는 모두 채워졌지만 detail gap evaluator가 보강 필요로 판정
-- `planning_readiness.can_generate_filming_guide`가 true이고 추가 질문이 없으면 pt.2를 스킵한다.
+- `planning_readiness.can_generate_filming_guide`가 true이고 `planning_readiness.blocking_slots=[]`이면 weak slot이 남아도 pt.2를 종료하거나 스킵한다.
 
 ## pt.1 -> pt.2 / finalize 전환 계약
 
@@ -162,6 +166,11 @@ pt.2 진입 기준은 단순 readiness level이 아니라 아래 중 하나다.
 - payload는 `planning_session_id`, `answered_question_ids`, `answered_count`, `selected_angle_id`를 포함한다.
 - 이 이벤트는 heavy planning 시작 트리거가 아니라 `detail interview mode entered` 기록이다.
 - pt.2의 `free_text` / `revision_note`는 detail-gap 질문 1개를 갱신하는 경량 루프만 실행한다.
+- pt.2 답변 payload의 `question_text`와 `raw_answer`는 `pt2_context_evidence`로 보존한다.
+  - LLM readiness evaluator는 이 evidence를 교차 슬롯 근거로 참고한다.
+  - 예: `proof_source` 질문의 "소파 아래 먼지"와 `main_benefit` 질문의 "손도 잘 안 닿아서 편하다"는 `viewer_problem`, `production_constraints` 판단에도 참고될 수 있다.
+- LLM evaluator가 `can_generate_filming_guide=true`와 `blocking_slots=[]`를 반환하면 detail-gap selector는 추가 질문을 만들지 않고 `detail_gap_state.is_sufficient=true`, `remaining_gap_count=0`, `next_question=null`을 반환한다.
+- `weak_slots`는 optional improvement로만 취급한다. MVP에서는 weak slot 때문에 최종 기획안/촬영가이드 생성을 지연하지 않는다.
 - pt.2에서 추가 질문이 없고 `planningArtifacts.ready_to_finalize=true` 또는 `planningSurface.ready_to_finalize=true`이면 `finalize_planning`을 보낼 수 있다.
 - 최종 브리프/blueprint heavy planning은 `messageType=finalize_planning`에서만 1회 실행한다.
 - 촬영가이드/스크립트 artifact는 finalize 완료 후 브리프 승인, `POST /api/v1/projects/{projectId}/generations` 순서로 생성한다.
@@ -175,6 +184,7 @@ pt.2 진입 기준은 단순 readiness level이 아니라 아래 중 하나다.
 - pt.1에서 heavy planning review / critic / repair route는 실행하지 않는다.
 - pt.2는 heavy planning route가 아니라 detail-gap evaluator + next-question selector를 사용한다.
 - pt.2 충분성 판단은 Flash Lite readiness 평가 결과와 `ready_to_finalize` surface를 기준으로 한다.
+- `can_generate_filming_guide=true`와 `blocking_slots=[]`가 동시에 성립하면 충분 상태로 본다. 이때 `core_subject` 같은 weak slot은 사용자에게 더 묻지 않고 AI가 일반 상품군 맥락으로 초안을 생성한다.
 - heavy planning route는 final generation 직전 1회만 사용한다.
 
 원칙:
@@ -188,6 +198,9 @@ pt.2 진입 기준은 단순 readiness level이 아니라 아래 중 하나다.
 - pt.2에서는 같은 field를 2회 이상 반복 질문하지 않는다.
 - 디테일이 약한 field가 여러 개여도 한 번에 1개만 묻는다.
 - `production_constraints`, `proof_source`, `main_benefit`는 generation 품질에 직접 영향이 크므로 우선순위를 높게 둔다.
+- `planning_readiness.blocking_slots`에 없는 슬롯은 selector가 임의로 blocking으로 승격하지 않는다.
+- LLM evaluator가 score=2 usable 이상으로 판단했고 해당 슬롯에 pt.2 답변이 1회 이상 있으면, selector는 blocking 목록에 남아 있어도 같은 슬롯을 다시 묻지 않는다.
+- proof 장면과 사용자 불편/효익이 함께 확인되면, 촬영 구도/감정 표현/한 문장 카피 같은 기획자 실행 디테일은 질문하지 않는다.
 
 ## 출력
 

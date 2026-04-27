@@ -35,6 +35,8 @@
   - `planning_workspace_entered`: pt.2 진입 기록. heavy planning 시작 트리거가 아니다.
   - `free_text`, `revision_note`, `refresh_request`: pt.2 detail-gap 인터뷰 응답, 기획 방향 재제안 요청
   - `finalize_planning`: pt.1/pt.2에서 수집한 정보를 바탕으로 승인 가능한 브리프와 generation blueprint를 만드는 heavy planning 트리거
+  - pt.1 질문 LLM이 target slot 일부를 빠뜨린 경우 fallback 질문은 별도 signal이 아니라 AI activity 결과 surface에서 `source=fallback`으로 보강된다.
+  - pt.2 답변 payload는 `question_text`, `raw_answer`, `slot_key`, `question_id`를 포함해야 하며, AI worker가 이를 `pt2_context_evidence`로 readiness 평가에 사용한다.
 - brief 승인 / revision
   - 기획안 확정 또는 보정
 - generation 요청

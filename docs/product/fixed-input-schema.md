@@ -50,7 +50,7 @@
 - `shootPlanned`는 UI helper로만 유지한다.
 - `shootEnvironment`는 실제 제작 가능 범위를 제한하는 핵심 supporting constraint다.
 - `coreMaterial`은 planning pt.1 질문 생성 전 LLM 선분류 대상이다.
-- 자유서술 선분류는 `pt1_text_field_classifier_prompt` LLM 호출만 canonical source다.
+- 자유서술 선분류는 `product_promotion_pt1_text_field_classifier_prompt` LLM 호출만 canonical source다.
 - 분류 결과는 `source_prefill.subject_card`, `source_prefill.slot_prefill`로 정규화하고 `canonicalSlotState.source_prefill` / planning artifacts에 보존한다.
 - 규칙 기반 분류 fallback은 사용하지 않는다. LLM 분류가 실패하면 `source_prefill`을 비운 상태로 부족 슬롯 질문을 생성한다.
 

@@ -47,6 +47,8 @@
 ## Quality
 
 - `quality/quality-score.md`
+- `quality/prompt-engineering-guidelines.md`
+- `quality/prompt-registry.md`
 - `quality/planning-eval-rubric.md`
 - `quality/generation-eval-rubric.md`
 - `quality/review-checklists.md`

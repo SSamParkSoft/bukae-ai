@@ -9,7 +9,7 @@ PT2를 "질문 표시" 수준이 아니라 "답변 누적 -> Flash Lite 충분�
 핵심 원칙:
 
 - PT2 중간 턴에서는 heavy planning pipeline을 실행하지 않는다.
-- PT2 평가는 `slot_readiness_evaluator_prompt` 기반 Flash Lite 경로를 사용한다.
+- PT2 평가는 `product_promotion_slot_readiness_evaluator_prompt` 기반 Flash Lite 경로를 사용한다.
 - 사용자 답변은 `payload.slot_key`를 기준으로 canonical field memory에 먼저 병합한다.
 - 답변 병합이 끝난 뒤 LLM readiness를 재평가한다.
 - 같은 field를 무한 반복 질문하지 않는다.

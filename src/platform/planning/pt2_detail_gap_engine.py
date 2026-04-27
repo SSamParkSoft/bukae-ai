@@ -17,6 +17,19 @@ def build_pt2_detail_gap_state(
     blocking_slots = set(_normalize_string_list(planning_readiness.get("blocking_slots")))
     weak_slots = set(_normalize_string_list(planning_readiness.get("weak_slots")))
     answer_counts = dict(pt2_answer_counts or {})
+    can_generate_filming_guide = bool(planning_readiness.get("can_generate_filming_guide"))
+    if can_generate_filming_guide and not blocking_slots:
+        return {
+            "gaps": [],
+            "next_question": None,
+            "is_sufficient": True,
+            "answered_counts": answer_counts,
+            "exhausted_slots": [],
+            "remaining_gap_count": 0,
+            "max_questions_per_slot": max_questions_per_slot,
+            "completion_reason": "filming_guide_ready_without_blocking_slots",
+        }
+
     gaps, exhausted_slots = select_pt2_detail_questions(
         missing_slots=missing_slots,
         blocking_slots=blocking_slots,
@@ -31,7 +44,7 @@ def build_pt2_detail_gap_state(
     return {
         "gaps": gaps,
         "next_question": next_gap,
-        "is_sufficient": not gaps and (bool(planning_readiness.get("can_generate_filming_guide")) or bool(exhausted_slots)),
+        "is_sufficient": not gaps and (can_generate_filming_guide or bool(exhausted_slots)),
         "answered_counts": answer_counts,
         "exhausted_slots": exhausted_slots,
         "remaining_gap_count": len(gaps),

@@ -212,7 +212,8 @@ async def classify_direct_text_fields_once(
 
 
 async def _classify_direct_text_fields_with_llm(text_fields: list[dict[str, Any]]) -> dict[str, Any]:
-    prompt_data = llm_client.load_prompt("pt1_text_field_classifier_prompt")
+    prompt_name = "product_promotion_pt1_text_field_classifier_prompt"
+    prompt_data = llm_client.load_prompt(prompt_name)
     prompt = str(prompt_data.get("prompt_template", "")).format(
         text_fields_dump=_json_dump(text_fields),
     )
@@ -267,7 +268,7 @@ async def _classify_direct_text_fields_with_llm(text_fields: list[dict[str, Any]
         schema=schema,
         route="fast",
         temperature=0.1,
-        prompt_name="pt1_text_field_classifier_prompt",
+        prompt_name=prompt_name,
     )
     return {
         "source": "llm",
@@ -406,7 +407,7 @@ async def _generate_llm_questions(
     slot_state: dict[str, Any],
     benchmark_compact: dict[str, Any],
 ) -> list[dict[str, Any]]:
-    prompt_data = llm_client.load_prompt("pt1_fast_question_prompt")
+    prompt_data = llm_client.load_prompt("product_promotion_pt1_fast_question_prompt")
     prompt = str(prompt_data.get("prompt_template", "")).format(
         profile_dump=_json_dump(product_promotion_profile()),
         user_intake_dump=_json_dump(user_intake),
@@ -470,7 +471,7 @@ async def _generate_llm_questions(
         schema=schema,
         route="fast",
         temperature=0.35,
-        prompt_name="pt1_fast_question_prompt",
+            prompt_name="product_promotion_pt1_fast_question_prompt",
     )
     return list(response.get("questions") or [])
 

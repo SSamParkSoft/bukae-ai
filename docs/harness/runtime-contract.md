@@ -153,7 +153,10 @@
 
 - pt.1 질문 생성은 `gemini_fast_model_name=gemini-3.1-flash-lite-preview` 단일 호출을 목표로 한다.
 - pt.1 prompt는 `PRODUCT_PROMOTION` 기준표, intake fixed inputs, benchmark compact context만 사용한다.
-- pt.1 LLM 실패 / timeout 시 deterministic fallback 질문을 반환한다.
+- pt.1 LLM 실패 / timeout / invalid JSON은 planning activity 실패로 남긴다.
+- 단, LLM이 정상 JSON을 반환했지만 target slot 일부를 누락하면 누락 slot만 deterministic fallback 질문으로 보강한다.
+  - 이 보강은 질문 surface 복구 전용이며 readiness/slot score를 규칙으로 올리지 않는다.
+  - fallback 질문은 `source=fallback`으로 남긴다.
 - `planning_angle_judge_prompt`, critic bundle, critic arbitration, repair prompt는 pt.1에서 실행하지 않는다.
 - pt.2부터 heavy planning route를 사용한다.
 - 더 높은 품질 검수가 필요하면 환경변수 `PLANNING_LLM_REVIEW_ROUTE=quality` 또는 `review`로 올릴 수 있다.

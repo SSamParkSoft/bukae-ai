@@ -9,7 +9,7 @@ from src.agent.sanitized_context import sanitize_for_llm
 from src.platform.planning.planning_llm_engine import is_planning_llm_available
 from src.utils.runtime_logger import logger
 
-_PROMPT_NAME = "pt2_micro_question_rewrite_prompt"
+_PROMPT_NAME = "product_promotion_pt2_micro_question_rewrite_prompt"
 _REWRITE_TIMEOUT_SECONDS = 5.0
 
 

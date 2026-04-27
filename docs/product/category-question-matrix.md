@@ -40,7 +40,7 @@ Role: planning runtime index
 
 - PT1 질문 생성에는 benchmark compact context만 사용한다.
 - 전체 benchmark raw payload를 PT1 prompt에 넣지 않는다.
-- 직접 입력 텍스트는 `pt1_text_field_classifier_prompt`로 분류한다.
+- 직접 입력 텍스트는 `product_promotion_pt1_text_field_classifier_prompt`로 분류한다.
 - 규칙 기반 분류 fallback은 사용하지 않는다.
 - `source_prefill`은 `canonicalSlotState.source_prefill`과 planning artifacts에 보존한다.
 
