@@ -56,7 +56,13 @@ def select_pt2_detail_questions(
             continue
 
         answer_count = _safe_int(answer_counts.get(slot), default=0)
-        if _is_pt2_weak_gap_already_actionable(slot=slot, score=score, severity=severity, answer_count=answer_count):
+        if _is_pt2_gap_already_actionable(
+            slot=slot,
+            score=score,
+            answer_count=answer_count,
+            slot_readiness=slot_readiness,
+            filled_slots=filled,
+        ):
             continue
         if _is_production_constraint_covered_by_proof(
             slot=slot,
@@ -86,24 +92,71 @@ def select_pt2_detail_questions(
     return gaps, exhausted_slots
 
 
-def _is_pt2_weak_gap_already_actionable(
+def _is_pt2_gap_already_actionable(
     *,
     slot: str,
     score: int,
-    severity: str,
     answer_count: int,
+    slot_readiness: dict[str, Any],
+    filled_slots: dict[str, Any],
 ) -> bool:
-    if severity != "weak" or score < 2 or answer_count < 1:
+    if answer_count < 1:
         return False
-    # PT2 is not a creative-direction workshop. Once the user gives one usable
-    # answer for these slots, the planner should infer the remaining framing.
-    return slot in {
+    # PT2 is not a creative-direction workshop. Once the LLM evaluator marks a
+    # user answer usable, the planner should infer adjacent framing instead of
+    # asking the user to write the director/copywriter layer.
+    if score >= 2 and slot in {
+        "target_audience",
+        "viewer_problem",
+        "main_benefit",
+        "proof_source",
+        "cta_goal",
+        "benchmark_transfer_intent",
+        "production_constraints",
+    }:
+        return True
+    if slot in {
         "proof_source",
         "main_benefit",
         "viewer_problem",
         "benchmark_transfer_intent",
         "production_constraints",
-    }
+    }:
+        return _is_core_story_context_actionable(slot_readiness=slot_readiness, filled_slots=filled_slots)
+    return False
+
+
+def _is_core_story_context_actionable(
+    *,
+    slot_readiness: dict[str, Any],
+    filled_slots: dict[str, Any],
+) -> bool:
+    proof_item = dict(slot_readiness.get("proof_source") or {})
+    proof_score = _safe_int(proof_item.get("score"), default=0)
+    proof_text = " ".join(
+        str(value or "")
+        for value in (
+            filled_slots.get("proof_source"),
+            filled_slots.get("product_proof"),
+            filled_slots.get("shoot_environment"),
+            filled_slots.get("pt2_context_evidence"),
+            proof_item.get("value_preview"),
+            proof_item.get("reason"),
+        )
+    )
+    if proof_score < 2 or not _looks_like_shootable_proof(proof_text):
+        return False
+    benefit_problem_text = " ".join(
+        str(value or "")
+        for value in (
+            filled_slots.get("main_benefit"),
+            filled_slots.get("viewer_problem"),
+            filled_slots.get("product_problem"),
+            filled_slots.get("core_message"),
+            filled_slots.get("pt2_context_evidence"),
+        )
+    )
+    return _looks_like_user_pain_or_benefit(benefit_problem_text)
 
 
 def _is_production_constraint_covered_by_proof(
@@ -162,6 +215,29 @@ def _looks_like_shootable_proof(value: str) -> bool:
     return sum(1 for term in scene_terms if term in text) >= 2
 
 
+def _looks_like_user_pain_or_benefit(value: str) -> bool:
+    text = str(value or "").strip().lower()
+    if not text:
+        return False
+    terms = [
+        "번거",
+        "귀찮",
+        "편",
+        "시간",
+        "스트레스",
+        "손",
+        "닿",
+        "허리",
+        "직접",
+        "매번",
+        "반복",
+        "해방",
+        "쓸어",
+        "청소",
+    ]
+    return any(term in text for term in terms)
+
+
 def _gap_severity(
     *,
     slot: str,
@@ -180,12 +256,12 @@ def _gap_severity(
 def detail_question_for_slot(slot: str, *, severity: str) -> str:
     prompts = {
         "core_subject": "상품명, 모델명, 가격대, 핵심 기능을 기획에 바로 쓸 수 있게 더 구체적으로 알려주세요.",
-        "target_audience": "이 영상을 보고 바로 반응해야 하는 사람을 한 부류로 더 좁혀 주세요. 어떤 상황의 사람인가요?",
-        "viewer_problem": "그 사람이 실제로 겪는 불편을 한 장면으로 떠오를 정도로 구체적으로 설명해 주세요.",
-        "main_benefit": "이 상품을 꼭 선택해야 하는 핵심 장점 한 가지를 일반론 말고 설득 포인트 중심으로 말해 주세요.",
+        "target_audience": "이 영상을 보고 바로 반응할 사람은 바쁜 직장인, 반려동물 가구, 아이 있는 집, 허리 숙이기 힘든 사람 중 어디에 가장 가까운가요?",
+        "viewer_problem": "사용자가 직접 겪는 불편은 시간 낭비, 몸을 숙이는 동작, 반복 청소 중 무엇에 가장 가까운가요?",
+        "main_benefit": "이 장면에서 강조할 장점은 편리함, 시간 절약, 더 깨끗한 청소 중 무엇에 가장 가까운가요?",
         "proof_source": "그 장점을 믿게 만들 실제 장면, 비교, 수치, 후기 중 무엇을 보여줄 수 있는지 구체적으로 알려주세요.",
         "cta_goal": "영상 마지막에 사용자가 실제로 어떤 행동을 하길 원하는지 한 가지로 정해 주세요.",
-        "benchmark_transfer_intent": "벤치마킹 영상의 어떤 구조를 우리 영상에 가져오고 싶은지 한 문장으로 정리해 주세요.",
+        "benchmark_transfer_intent": "벤치마킹 영상에서 가져올 요소는 훅, 전후 비교, 빠른 컷 전환, 자막 톤 중 무엇에 가장 가까운가요?",
         "production_constraints": "실제로 촬영할 수 없는 조건이 있다면 장소, 인물 노출, 사용 가능한 소스 기준으로 알려주세요.",
     }
     base = prompts.get(slot) or f"{slot_label(slot)}을(를) 더 구체적으로 설명해 주세요."

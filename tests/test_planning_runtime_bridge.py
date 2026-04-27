@@ -388,6 +388,56 @@ class PlanningRuntimeBridgeTest(unittest.TestCase):
         self.assertIn("사용자 답변: 흡입 테스트", proof_source)
         self.assertEqual(state["pt2_answer_counts"], {"proof_source": 2})
 
+    def test_pt2_related_evidence_keeps_cross_slot_context_for_llm_evaluator(self):
+        context = {
+            "projectId": "project-pt2-evidence",
+            "planningSessionId": "planning-pt2-evidence",
+            "category": "PRODUCT_PROMOTION",
+            "productFactSheet": {
+                "product_name": "테스트 로봇청소기",
+                "target_customer": "반려동물 키우는 가구",
+                "cta_goal": "상세페이지 확인",
+                "target_duration_sec": 20,
+            },
+            "messages": [
+                {
+                    "role": "user",
+                    "message_type": "free_text",
+                    "content": "소파아래의 먼지들로 하자",
+                    "payload": {
+                        "event_type": "pt2_answer",
+                        "answer_source": "planning_pt2",
+                        "slot_key": "proof_source",
+                        "question_text": "로봇청소기의 성능을 시각적으로 가장 잘 보여줄 수 있는 구체적인 상황은 무엇인가요?",
+                        "raw_answer": "소파아래의 먼지들로 하자",
+                    },
+                },
+                {
+                    "role": "user",
+                    "message_type": "free_text",
+                    "content": "손도 잘 안닿는 곳이니까 아주 편하지",
+                    "payload": {
+                        "event_type": "pt2_answer",
+                        "answer_source": "planning_pt2",
+                        "slot_key": "main_benefit",
+                        "question_text": "소파 아래 먼지를 청소할 때 기존 청소 방식에서 겪던 가장 큰 불편함은 무엇인가요?",
+                        "raw_answer": "손도 잘 안닿는 곳이니까 아주 편하지",
+                    },
+                },
+            ],
+        }
+
+        state = build_planning_bridge_state(context, planning_mode="revise", force_ready=False)
+
+        evidence = state["filled_slots"]["pt2_context_evidence"]
+        self.assertEqual(evidence["purpose"], "LLM slot evaluator cross-slot evidence")
+        self.assertEqual(len(evidence["answers"]), 2)
+        self.assertEqual(evidence["answers"][0]["slot_key"], "proof_source")
+        self.assertIn("소파아래의 먼지들", evidence["answers"][0]["raw_answer"])
+        self.assertEqual(evidence["answers"][1]["slot_key"], "main_benefit")
+        self.assertIn("손도 잘 안닿는 곳", evidence["answers"][1]["raw_answer"])
+        self.assertIn("pt2_context_evidence", state["canonical_slot_state"])
+
 
 if __name__ == "__main__":
     unittest.main()

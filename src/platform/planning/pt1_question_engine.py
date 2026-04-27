@@ -8,6 +8,7 @@ from src.agent.llm_client import llm_client
 from src.agent.sanitized_context import sanitize_for_llm
 from src.platform.planning.planning_llm_engine import is_planning_llm_available
 from src.platform.planning.pt1_question_profiles import (
+    PRODUCT_PROMOTION_FALLBACK_QUESTIONS,
     PRODUCT_PROMOTION_PRIORITY_SLOTS,
     PRODUCT_PROMOTION_REQUIRED_SLOTS,
     product_promotion_profile,
@@ -170,13 +171,21 @@ async def generate_pt1_questions_once(
         ) from error
     normalized = _normalize_questions(llm_questions, allowed_slots=set(target_slots))
     if not normalized:
-        raise FastPt1QuestionGenerationError("PT1 question generation returned no valid questions")
+        normalized = _fallback_questions_for_target_slots(target_slots)
     generated_slots = {str(item.get("slotKey") or "").strip() for item in normalized}
     missing_target_slots = [slot for slot in target_slots if slot not in generated_slots]
     if missing_target_slots:
-        raise FastPt1QuestionGenerationError(
-            f"PT1 question generation omitted target slots: {', '.join(missing_target_slots)}"
+        logger.warning(
+            "[FastPT1] LLM question generation omitted target slots; applying fallback questions: "
+            f"{', '.join(missing_target_slots)}"
         )
+        normalized.extend(_fallback_questions_for_target_slots(missing_target_slots, offset=len(normalized)))
+        generated_slots = {str(item.get("slotKey") or "").strip() for item in normalized}
+        missing_target_slots = [slot for slot in target_slots if slot not in generated_slots]
+        if missing_target_slots:
+            raise FastPt1QuestionGenerationError(
+                f"PT1 question generation omitted target slots: {', '.join(missing_target_slots)}"
+            )
     return normalized
 
 
@@ -497,6 +506,26 @@ def _hydrate_question_field_defaults(
         item["prefilledFields"] = defaults
         hydrated.append(item)
     return hydrated
+
+
+def _fallback_questions_for_target_slots(target_slots: list[str], *, offset: int = 0) -> list[dict[str, Any]]:
+    fallback_by_slot = {
+        str(item.get("slotKey") or ""): item
+        for item in PRODUCT_PROMOTION_FALLBACK_QUESTIONS
+        if isinstance(item, dict)
+    }
+    questions: list[dict[str, Any]] = []
+    for index, slot in enumerate(target_slots, start=1):
+        fallback = dict(fallback_by_slot.get(slot) or {})
+        if not fallback:
+            continue
+        item = {
+            **fallback,
+            "priority": offset + index,
+            "source": "fallback",
+        }
+        questions.append(item)
+    return questions
 
 
 def _product_field_defaults_from_classification(text_classification: dict[str, Any]) -> dict[str, str]:

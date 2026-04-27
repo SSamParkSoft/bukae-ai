@@ -242,6 +242,49 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         self.assertEqual(questions[0]["source"], "llm")
         self.assertEqual(async_mock.await_count, 1)
 
+    def test_generate_pt1_questions_fills_omitted_target_slots_with_fallback(self):
+        async_mock = AsyncMock(
+            return_value={
+                "questions": [
+                    {
+                        "question_id": "q_target_audience",
+                        "slot_key": "target_audience",
+                        "title": "누구에게 먼저 팔까요?",
+                        "question": "이 상품을 가장 먼저 설득해야 할 사람은 누구인가요?",
+                        "options": [
+                            {"id": "a", "label": "청소 시간이 부족한 1인가구", "value": "청소 시간이 부족한 1인가구"},
+                            {"id": "b", "label": "반려동물 털이 고민인 사람", "value": "반려동물 털이 고민인 사람"},
+                        ],
+                    }
+                ]
+            }
+        )
+        with patch("src.platform.planning.pt1_question_engine.is_planning_llm_available", return_value=True), patch(
+            "src.platform.planning.pt1_question_engine.llm_client.generate_json_structured_async",
+            async_mock,
+        ):
+            questions = asyncio.run(
+                generate_pt1_questions_once(
+                    user_intake={"core_material": "로봇청소기"},
+                    slot_state={
+                        "filled_slots": {"core_subject": "로봇청소기"},
+                        "missing_slots": ["target_audience", "main_benefit"],
+                        "priority_slots": ["target_audience", "main_benefit"],
+                        "blocking_slots": ["target_audience"],
+                        "slot_status": {},
+                        "readiness_level": "INSUFFICIENT",
+                    },
+                    benchmark_compact={"hook_pattern": "문제 지적형"},
+                    allow_llm=True,
+                )
+            )
+
+        by_slot = {item["slotKey"]: item for item in questions}
+        self.assertEqual(by_slot["target_audience"]["source"], "llm")
+        self.assertEqual(by_slot["main_benefit"]["source"], "fallback")
+        self.assertIn("장점", by_slot["main_benefit"]["title"])
+        self.assertEqual(async_mock.await_count, 1)
+
     def test_generate_pt1_questions_normalizes_llm_form_question(self):
         async_mock = AsyncMock(
             return_value={

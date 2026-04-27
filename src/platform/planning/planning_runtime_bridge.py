@@ -32,6 +32,7 @@ def build_planning_bridge_state(
     deep_dive_analysis = dict(analysis_raw_payload.get("deep_dive_analysis") or {})
     latest_generation_feedback = dict(context.get("latestGenerationFeedback") or {})
     slot_answers = _extract_structured_slot_answers(messages)
+    pt2_context_evidence = _extract_pt2_context_evidence(messages)
     pt2_answer_counts = _count_pt2_answer_turns(messages)
     source_prefill = _extract_source_prefill_context(context)
     revision_focus = _build_revision_focus(
@@ -91,6 +92,8 @@ def build_planning_bridge_state(
         **runtime_filled_slots,
     }
     filled_slots = {key: value for key, value in filled_slots.items() if value not in (None, "")}
+    if pt2_context_evidence:
+        filled_slots["pt2_context_evidence"] = pt2_context_evidence
 
     candidate_angles = _build_candidate_angle_summaries(
         product_name=product_name,
@@ -138,6 +141,8 @@ def build_planning_bridge_state(
         "requested_values": dict(revision_focus.get("requested_values") or {}),
         "revision_summary": _string_value(revision_focus.get("summary"), ""),
     }
+    if pt2_context_evidence:
+        canonical_slot_state["pt2_context_evidence"] = pt2_context_evidence
 
     if planning_mode in {"revise", "refresh"} and _string_value(revision_focus.get("combined_note"), ""):
         project_brief["revision_note"] = _string_value(revision_focus.get("combined_note"), "")
@@ -363,6 +368,67 @@ def _contextualize_pt2_answer(
         parts.append(f"질문 의도: {reference}")
     parts.append(f"대상 슬롯: {slot}")
     return " / ".join(part for part in parts if _has_slot_value(part))
+
+
+def _extract_pt2_context_evidence(messages: list[dict[str, Any]]) -> dict[str, Any]:
+    answers: list[dict[str, Any]] = []
+    for item in messages or []:
+        message_type = _string_value(item.get("message_type") or item.get("messageType"), "")
+        if message_type not in {"free_text", "revision_note"}:
+            continue
+        payload = dict(item.get("payload") or {})
+        answer_source = _string_value(payload.get("answer_source") or payload.get("answerSource"), "")
+        event_type = _string_value(payload.get("event_type") or payload.get("eventType"), "")
+        if event_type != "pt2_answer" and answer_source != "planning_pt2":
+            continue
+        slot_key = _string_value(payload.get("slot_key") or payload.get("slotKey"), "")
+        if not slot_key:
+            continue
+        raw_answer = _string_value(
+            payload.get("raw_answer")
+            or payload.get("rawAnswer")
+            or payload.get("custom_value")
+            or payload.get("customValue")
+            or item.get("content"),
+            "",
+        )
+        if not raw_answer:
+            continue
+        question_text = _string_value(
+            payload.get("question_text")
+            or payload.get("questionText")
+            or payload.get("question")
+            or payload.get("question_title")
+            or payload.get("questionTitle"),
+            "",
+        )
+        reference = _string_value(
+            payload.get("reference_insight")
+            or payload.get("referenceInsight")
+            or payload.get("reason_why_asked")
+            or payload.get("reasonWhyAsked"),
+            "",
+        )
+        answers.append(
+            {
+                "slot_key": slot_key,
+                "question_id": _string_value(payload.get("question_id") or payload.get("questionId"), ""),
+                "question_text": question_text,
+                "raw_answer": raw_answer,
+                "reference_insight": reference,
+            }
+        )
+    if not answers:
+        return {}
+    return {
+        "purpose": "LLM slot evaluator cross-slot evidence",
+        "instruction": (
+            "PT2 answers often contain evidence for adjacent slots. Evaluate each answer with its question_text "
+            "and use it as supporting evidence for proof_source, viewer_problem, main_benefit, target_audience, "
+            "cta_goal, benchmark_transfer_intent, and production_constraints when semantically relevant."
+        ),
+        "answers": answers[-8:],
+    }
 
 
 def _merge_slot_answer_values(previous: Any, current: Any) -> str:

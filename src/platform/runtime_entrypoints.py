@@ -30,6 +30,7 @@ from src.platform.planning.slot_readiness import evaluate_product_promotion_read
 from src.platform.runtime_surfaces import (
     build_planning_surface,
 )
+from src.utils.runtime_logger import logger
 
 __all__ = [
     "build_benchmark_analysis",
@@ -66,6 +67,19 @@ async def build_planning_detail_result_async(
     state = build_planning_bridge_state(context, planning_mode=planning_mode, force_ready=False)
     state = await _attach_llm_slot_readiness(state, context=context)
     canonical_slot_state = dict(state.get("canonical_slot_state") or {})
+    logger.info(
+        "[PT2DetailGap] selector input: %s",
+        _compact_json({
+            "project_id": context.get("projectId"),
+            "planning_session_id": context.get("planningSessionId"),
+            "planning_mode": planning_mode,
+            "filled_slots": _compact_filled_slots(dict(state.get("filled_slots") or {})),
+            "pt2_answer_counts": dict(state.get("pt2_answer_counts") or {}),
+            "missing_slots": list(canonical_slot_state.get("missing_slots") or []),
+            "slot_readiness": _compact_slot_readiness(dict(state.get("slot_readiness") or {})),
+            "planning_readiness": _compact_planning_readiness(dict(state.get("planning_readiness") or {})),
+        }),
+    )
     detail_gap_state = build_pt2_detail_gap_state(
         canonical_slot_state=canonical_slot_state,
         slot_readiness=dict(state.get("slot_readiness") or {}),
@@ -73,12 +87,35 @@ async def build_planning_detail_result_async(
         pt2_answer_counts=dict(state.get("pt2_answer_counts") or {}),
     )
     next_question = dict(detail_gap_state.get("next_question") or {})
+    logger.info(
+        "[PT2DetailGap] selector output: %s",
+        _compact_json({
+            "project_id": context.get("projectId"),
+            "planning_session_id": context.get("planningSessionId"),
+            "is_sufficient": detail_gap_state.get("is_sufficient"),
+            "remaining_gap_count": detail_gap_state.get("remaining_gap_count"),
+            "answered_counts": dict(detail_gap_state.get("answered_counts") or {}),
+            "exhausted_slots": list(detail_gap_state.get("exhausted_slots") or []),
+            "next_question": _compact_question(next_question),
+            "gaps": [_compact_question(gap) for gap in list(detail_gap_state.get("gaps") or [])[:5]],
+        }),
+    )
     if next_question:
+        before_rewrite_question = dict(next_question)
         next_question = await rewrite_pt2_detail_question(
             context=context,
             state=state,
             detail_gap_state=detail_gap_state,
             next_question=next_question,
+        )
+        logger.info(
+            "[PT2DetailGap] question rewrite result: %s",
+            _compact_json({
+                "project_id": context.get("projectId"),
+                "planning_session_id": context.get("planningSessionId"),
+                "before": _compact_question(before_rewrite_question),
+                "after": _compact_question(next_question),
+            }),
         )
         detail_gap_state = {**detail_gap_state, "next_question": next_question}
     updated_state = {
@@ -94,6 +131,68 @@ async def build_planning_detail_result_async(
         "planning_status": "WAITING_FOR_USER",
     }
     return _render_planning_result(context, planning_mode=planning_mode, state=updated_state)
+
+
+def _compact_text(value: Any, *, limit: int = 220) -> str:
+    text = str(value or "").strip()
+    if len(text) <= limit:
+        return text
+    return f"{text[:limit].rstrip()}..."
+
+
+def _compact_json(value: Any) -> str:
+    import json
+
+    return json.dumps(value, ensure_ascii=False, default=str)
+
+
+def _compact_filled_slots(filled_slots: dict[str, Any]) -> dict[str, str]:
+    return {
+        str(slot): _compact_text(value, limit=260)
+        for slot, value in sorted(filled_slots.items())
+        if _compact_text(value)
+    }
+
+
+def _compact_slot_readiness(slot_readiness: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    compact: dict[str, dict[str, Any]] = {}
+    for slot, item in sorted(slot_readiness.items()):
+        if not isinstance(item, dict):
+            continue
+        compact[str(slot)] = {
+            "score": item.get("score"),
+            "level": item.get("level"),
+            "reason": _compact_text(item.get("reason"), limit=180),
+        }
+    return compact
+
+
+def _compact_planning_readiness(planning_readiness: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "can_generate_filming_guide": planning_readiness.get("can_generate_filming_guide"),
+        "can_generate_script": planning_readiness.get("can_generate_script"),
+        "blocking_slots": list(planning_readiness.get("blocking_slots") or []),
+        "weak_slots": list(planning_readiness.get("weak_slots") or []),
+        "reason": _compact_text(planning_readiness.get("reason"), limit=240),
+    }
+
+
+def _compact_question(question: dict[str, Any]) -> dict[str, Any]:
+    if not question:
+        return {}
+    return {
+        "slot": _compact_text(question.get("slot") or question.get("slot_key") or question.get("slotKey"), limit=80),
+        "severity": _compact_text(question.get("severity"), limit=60),
+        "score": question.get("score"),
+        "answer_count": question.get("answer_count"),
+        "question": _compact_text(question.get("question"), limit=300),
+        "reference_insight": _compact_text(
+            question.get("reference_insight") or question.get("referenceInsight"),
+            limit=220,
+        ),
+        "reason": _compact_text(question.get("reason") or question.get("reason_why_asked"), limit=220),
+        "question_source": _compact_text(question.get("question_source"), limit=80),
+    }
 
 
 async def _attach_llm_slot_readiness(state: dict[str, Any], *, context: dict[str, Any]) -> dict[str, Any]:

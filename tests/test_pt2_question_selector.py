@@ -92,6 +92,57 @@ class Pt2QuestionSelectorTest(unittest.TestCase):
         self.assertEqual(gaps, [])
         self.assertEqual(exhausted, [])
 
+    def test_does_not_reask_usable_pt2_answer_even_when_marked_blocking(self):
+        gaps, exhausted = select_pt2_detail_questions(
+            missing_slots=["main_benefit"],
+            blocking_slots={"main_benefit"},
+            weak_slots=set(),
+            slot_readiness=_ready_slots({
+                "main_benefit": {
+                    "score": 2,
+                    "reason": "소파 아래처럼 손이 안 닿는 곳을 편하게 청소한다는 효익은 usable",
+                },
+            }),
+            answer_counts={"main_benefit": 1},
+            filled_slots={
+                "proof_source": "소파 아래 먼지를 흡입하는 장면",
+                "main_benefit": "손도 잘 안 닿는 곳이니까 아주 편하지",
+            },
+            max_questions_per_slot=2,
+        )
+
+        self.assertEqual(gaps, [])
+        self.assertEqual(exhausted, [])
+
+    def test_prioritizes_target_or_cta_after_core_scene_is_actionable(self):
+        gaps, exhausted = select_pt2_detail_questions(
+            missing_slots=["target_audience", "cta_goal"],
+            blocking_slots={"target_audience", "cta_goal", "viewer_problem", "main_benefit"},
+            weak_slots=set(),
+            slot_readiness=_ready_slots({
+                "proof_source": {"score": 3, "reason": "소파 아래 먼지 흡입 장면이 촬영 가능"},
+                "viewer_problem": {"score": 2, "reason": "손이 안 닿는 곳의 먼지가 번거롭다는 문제"},
+                "main_benefit": {"score": 2, "reason": "편하게 청소한다는 효익"},
+                "target_audience": {"score": 1, "reason": "귀찮은 사람들은 너무 넓음"},
+                "cta_goal": {"score": 0, "reason": "행동 유도 없음"},
+            }),
+            answer_counts={
+                "proof_source": 1,
+                "viewer_problem": 1,
+                "main_benefit": 1,
+            },
+            filled_slots={
+                "proof_source": "소파 아래 먼지를 흡입하는 장면",
+                "viewer_problem": "손도 잘 안 닿는 곳이라 직접 청소하기 번거로움",
+                "main_benefit": "아주 편함",
+            },
+            max_questions_per_slot=2,
+        )
+
+        self.assertEqual(exhausted, [])
+        self.assertEqual(gaps[0]["slot"], "target_audience")
+        self.assertIn("가장 가까운", gaps[0]["question"])
+
 
 if __name__ == "__main__":
     unittest.main()
