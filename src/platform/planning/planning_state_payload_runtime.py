@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import json
+import logging
 from typing import Any, Mapping
+
+logger = logging.getLogger("BukaeWorker")
 
 
 def _build_benchmark_dna_payload(
@@ -140,12 +144,204 @@ def _build_planning_artifacts_model(
     )
     llm_artifacts = dict(state.get("planning_llm_artifacts", {}) or {})
     if llm_artifacts:
+        base_payload = base_artifacts.model_dump(mode="python")
         merged = {
-            **base_artifacts.model_dump(mode="python"),
-            **llm_artifacts,
+            **base_payload,
+            **_sanitize_llm_artifacts(llm_artifacts, base_payload),
         }
         return planning_artifacts_factory.model_validate(merged)
     return base_artifacts
+
+
+def _sanitize_llm_artifacts(llm_artifacts: Mapping[str, Any], base_payload: Mapping[str, Any]) -> dict[str, Any]:
+    sanitized = dict(llm_artifacts)
+    if "storyboard_rewrite_plan" in sanitized:
+        raw_storyboard = sanitized.get("storyboard_rewrite_plan")
+        sanitized["storyboard_rewrite_plan"] = _sanitize_storyboard_rewrite_plan(
+            raw_storyboard,
+            base_payload.get("storyboard_rewrite_plan"),
+        )
+        logger.info(
+            "[PlanningArtifacts] sanitized storyboard_rewrite_plan: %s",
+            json.dumps(
+                _storyboard_sanitize_log_summary(
+                    raw_storyboard,
+                    sanitized["storyboard_rewrite_plan"],
+                    base_payload.get("storyboard_rewrite_plan"),
+                ),
+                ensure_ascii=False,
+                default=str,
+            ),
+        )
+    return sanitized
+
+
+def _sanitize_storyboard_rewrite_plan(raw_beats: Any, base_beats: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw_beats, list):
+        return _as_list_of_dicts(base_beats)
+
+    fallback_beats = _as_list_of_dicts(base_beats)
+    sanitized: list[dict[str, Any]] = []
+    for index, raw_beat in enumerate(raw_beats):
+        fallback = fallback_beats[index] if index < len(fallback_beats) else {}
+        sanitized.append(_sanitize_storyboard_beat(raw_beat, fallback=fallback, index=index))
+    return sanitized
+
+
+def _sanitize_storyboard_beat(raw_beat: Any, *, fallback: Mapping[str, Any], index: int) -> dict[str, Any]:
+    beat = _object_to_dict(raw_beat)
+    fallback_beat = dict(fallback)
+    spoken_intent = _first_text(
+        beat.get("spoken_intent"),
+        fallback_beat.get("spoken_intent"),
+        beat.get("subtitle_intent"),
+        beat.get("beat_goal"),
+        "핵심 메시지를 전달합니다.",
+    )
+    subtitle_intent = _first_text(
+        beat.get("subtitle_intent"),
+        fallback_beat.get("subtitle_intent"),
+        spoken_intent,
+    )
+    return {
+        **beat,
+        "beat_id": _first_text(beat.get("beat_id"), fallback_beat.get("beat_id"), f"beat_{index + 1}"),
+        "beat_goal": _first_text(beat.get("beat_goal"), fallback_beat.get("beat_goal"), "핵심 메시지 전달"),
+        "visual_intent": _first_text(
+            beat.get("visual_intent"),
+            fallback_beat.get("visual_intent"),
+            "핵심 장면을 명확히 보여줍니다.",
+        ),
+        "spoken_intent": spoken_intent,
+        "subtitle_intent": subtitle_intent,
+        "proof_insertion": _optional_text(beat.get("proof_insertion"), fallback_beat.get("proof_insertion")),
+        "transition_rule": _optional_text(beat.get("transition_rule"), fallback_beat.get("transition_rule")),
+        "reference_dimensions": _string_list(beat.get("reference_dimensions"), fallback_beat.get("reference_dimensions")),
+        "must_show": _string_list(beat.get("must_show"), fallback_beat.get("must_show")),
+        "must_say": _string_list(beat.get("must_say"), fallback_beat.get("must_say")),
+        "emotion_target": _optional_text(beat.get("emotion_target"), fallback_beat.get("emotion_target")),
+        "retention_trigger": _optional_text(beat.get("retention_trigger"), fallback_beat.get("retention_trigger")),
+        "proof_requirement": _optional_text(beat.get("proof_requirement"), fallback_beat.get("proof_requirement")),
+        "forbidden_moves": _string_list(beat.get("forbidden_moves"), fallback_beat.get("forbidden_moves")),
+        "line_budget_chars": _positive_int_or_none(
+            beat.get("line_budget_chars"),
+            fallback_beat.get("line_budget_chars"),
+        ),
+        "subtitle_budget_chars": _positive_int_or_none(
+            beat.get("subtitle_budget_chars"),
+            fallback_beat.get("subtitle_budget_chars"),
+        ),
+    }
+
+
+def _as_list_of_dicts(value: Any) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        return []
+    return [_object_to_dict(item) for item in value]
+
+
+def _object_to_dict(value: Any) -> dict[str, Any]:
+    if isinstance(value, Mapping):
+        return dict(value)
+    if hasattr(value, "model_dump"):
+        try:
+            dumped = value.model_dump(mode="python")
+            return dict(dumped) if isinstance(dumped, Mapping) else {}
+        except TypeError:
+            return {}
+    if hasattr(value, "__dict__"):
+        return dict(value.__dict__)
+    return {}
+
+
+def _first_text(*values: Any) -> str:
+    for value in values:
+        text = str(value or "").strip()
+        if text:
+            return text
+    return ""
+
+
+def _optional_text(*values: Any) -> str | None:
+    text = _first_text(*values)
+    return text or None
+
+
+def _string_list(value: Any, fallback: Any = None) -> list[str]:
+    source = value if isinstance(value, list) else fallback
+    if not isinstance(source, list):
+        return []
+    return [str(item).strip() for item in source if str(item or "").strip()]
+
+
+def _positive_int_or_none(value: Any, fallback: Any = None) -> int | None:
+    for candidate in (value, fallback):
+        try:
+            normalized = int(candidate)
+        except (TypeError, ValueError):
+            continue
+        if normalized >= 1:
+            return normalized
+    return None
+
+
+def _storyboard_sanitize_log_summary(raw_beats: Any, sanitized_beats: Any, base_beats: Any) -> dict[str, Any]:
+    raw_list = _as_list_of_dicts(raw_beats)
+    sanitized_list = _as_list_of_dicts(sanitized_beats)
+    base_list = _as_list_of_dicts(base_beats)
+    raw_first = raw_list[0] if raw_list else {}
+    sanitized_first = sanitized_list[0] if sanitized_list else {}
+    base_first = base_list[0] if base_list else {}
+    fallback_fields = [
+        field
+        for field in (
+            "beat_id",
+            "beat_goal",
+            "visual_intent",
+            "spoken_intent",
+            "subtitle_intent",
+            "line_budget_chars",
+            "subtitle_budget_chars",
+        )
+        if raw_first.get(field) != sanitized_first.get(field) and sanitized_first.get(field) == base_first.get(field)
+    ]
+    defaulted_fields = [
+        field
+        for field in (
+            "beat_id",
+            "beat_goal",
+            "visual_intent",
+            "spoken_intent",
+            "subtitle_intent",
+        )
+        if raw_first.get(field) != sanitized_first.get(field) and sanitized_first.get(field) != base_first.get(field)
+    ]
+    return {
+        "raw_count": len(raw_list),
+        "sanitized_count": len(sanitized_list),
+        "base_count": len(base_list),
+        "first_raw": _storyboard_beat_log_preview(raw_first),
+        "first_sanitized": _storyboard_beat_log_preview(sanitized_first),
+        "first_fallback_fields": fallback_fields,
+        "first_defaulted_fields": defaulted_fields,
+    }
+
+
+def _storyboard_beat_log_preview(beat: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "beat_id": _truncate_for_log(beat.get("beat_id"), limit=80),
+        "spoken_intent": _truncate_for_log(beat.get("spoken_intent"), limit=160),
+        "subtitle_intent": _truncate_for_log(beat.get("subtitle_intent"), limit=160),
+        "line_budget_chars": beat.get("line_budget_chars"),
+        "subtitle_budget_chars": beat.get("subtitle_budget_chars"),
+    }
+
+
+def _truncate_for_log(value: Any, *, limit: int = 200) -> str:
+    text = str(value or "").strip().replace("\n", "\\n")
+    if len(text) <= limit:
+        return text
+    return text[: limit - 3] + "..."
 
 
 def _build_avoid_phrases(claim_safety_report: Mapping[str, Any]) -> list[str]:

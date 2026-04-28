@@ -44,6 +44,43 @@ _PROMPT_TEMPERATURES = {
 }
 
 
+def _truncate_log_text(value: Any, *, limit: int = 180) -> str:
+    text = str(value or "").strip().replace("\n", "\\n")
+    if len(text) <= limit:
+        return text
+    return text[: limit - 3] + "..."
+
+
+def _dict_value(value: Any) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _planning_artifacts_log_summary(planning_llm_artifacts: dict[str, Any]) -> dict[str, Any]:
+    storyboard = list(planning_llm_artifacts.get("storyboard_rewrite_plan") or [])
+    first_beat = _dict_value(storyboard[0]) if storyboard else {}
+    filming_blueprint = _dict_value(planning_llm_artifacts.get("filming_guide_blueprint"))
+    script_blueprint = _dict_value(planning_llm_artifacts.get("script_blueprint"))
+    winning_angle = _dict_value(planning_llm_artifacts.get("winning_angle"))
+    return {
+        "reference_dimension_cards": len(list(planning_llm_artifacts.get("reference_dimension_cards") or [])),
+        "angle_scorecard": len(list(planning_llm_artifacts.get("angle_scorecard") or [])),
+        "evidence_pack": len(list(planning_llm_artifacts.get("evidence_pack") or [])),
+        "storyboard_beats": len(storyboard),
+        "approval_blockers": len(list(planning_llm_artifacts.get("approval_blockers") or [])),
+        "winning_angle_id": _truncate_log_text(winning_angle.get("angle_id"), limit=80),
+        "winning_angle_title": _truncate_log_text(winning_angle.get("title"), limit=120),
+        "script_blueprint_keys": sorted(script_blueprint.keys()),
+        "filming_guide_blueprint_keys": sorted(filming_blueprint.keys()),
+        "first_storyboard_beat": {
+            "beat_id": _truncate_log_text(first_beat.get("beat_id"), limit=80),
+            "spoken_intent": _truncate_log_text(first_beat.get("spoken_intent"), limit=180),
+            "subtitle_intent": _truncate_log_text(first_beat.get("subtitle_intent"), limit=180),
+            "line_budget_chars": first_beat.get("line_budget_chars"),
+            "subtitle_budget_chars": first_beat.get("subtitle_budget_chars"),
+        },
+    }
+
+
 def _planning_evidence_item_schema() -> dict[str, Any]:
     return {
         "type": "object",
@@ -398,6 +435,10 @@ async def maybe_run_llm_planning_pipeline(state: dict[str, Any]) -> dict[str, An
                 },
             },
         }
+        logger.info(
+            "[PlanningLLM] artifacts summary: %s",
+            json.dumps(_planning_artifacts_log_summary(planning_llm_artifacts), ensure_ascii=False, default=str),
+        )
         return {
             "candidate_angles": candidate_angles,
             "creative_brief_review": creative_brief_review,

@@ -63,6 +63,17 @@ class PlanningStatePayloadRuntimeModuleTest(unittest.TestCase):
                 "planning_llm_artifacts": {
                     "winning_angle": {"angle_id": "angle_llm", "title": "LLM 보정"},
                     "quality_scores": {"overall": 0.99},
+                    "storyboard_rewrite_plan": [
+                        {
+                            "beat_id": "beat_llm",
+                            "beat_goal": "LLM 목표",
+                            "visual_intent": "LLM 장면",
+                            "spoken_intent": "",
+                            "subtitle_intent": "LLM 자막",
+                            "line_budget_chars": 0,
+                            "subtitle_budget_chars": 0,
+                        }
+                    ],
                 }
             },
             updated_brief=SimpleNamespace(),
@@ -77,7 +88,17 @@ class PlanningStatePayloadRuntimeModuleTest(unittest.TestCase):
             build_selection_policy=lambda *args, **kwargs: {"priority_dimensions": ["hook_idea"]},
             build_angle_scorecard=lambda *args, **kwargs: ([SimpleNamespace(angle_id="angle_1")], {"angle_id": "angle_1", "title": "기본"}),
             build_evidence_pack=lambda *args, **kwargs: [SimpleNamespace(evidence_id="audience-fit")],
-            build_storyboard_rewrite_plan=lambda *args, **kwargs: [SimpleNamespace(beat_id="beat_1")],
+            build_storyboard_rewrite_plan=lambda *args, **kwargs: [
+                SimpleNamespace(
+                    beat_id="beat_1",
+                    beat_goal="기본 목표",
+                    visual_intent="기본 장면",
+                    spoken_intent="기본 내레이션",
+                    subtitle_intent="기본 자막",
+                    line_budget_chars=42,
+                    subtitle_budget_chars=18,
+                )
+            ],
             build_filming_guide_blueprint=lambda *args, **kwargs: {"camera_energy": "fast"},
             build_script_blueprint=lambda *args, **kwargs: {"hook_line_candidates": ["훅"]},
             build_quality_scores=lambda *args, **kwargs: {"overall": 0.88},
@@ -88,6 +109,9 @@ class PlanningStatePayloadRuntimeModuleTest(unittest.TestCase):
         self.assertEqual(artifact.winning_angle["angle_id"], "angle_llm")
         self.assertEqual(artifact.quality_scores["overall"], 0.99)
         self.assertEqual(artifact.selection_policy["priority_dimensions"], ["hook_idea"])
+        self.assertEqual(artifact.storyboard_rewrite_plan[0]["spoken_intent"], "기본 내레이션")
+        self.assertEqual(artifact.storyboard_rewrite_plan[0]["line_budget_chars"], 42)
+        self.assertEqual(artifact.storyboard_rewrite_plan[0]["subtitle_budget_chars"], 18)
 
 
 if __name__ == "__main__":
