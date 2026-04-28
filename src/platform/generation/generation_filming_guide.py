@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import logging
 from typing import Any
+
+logger = logging.getLogger("BukaeWorker")
 
 
 def build_filming_guide(
@@ -58,10 +61,21 @@ def build_filming_guide(
     scenes = []
     if storyboard_plan:
         script_outline = list(script_blueprint.get("beat_script_outline") or [])
+        original_storyboard_count = len(storyboard_plan)
+        original_script_outline_count = len(script_outline)
         storyboard_plan, script_outline = _fit_storyboard_assets_to_cut_count(
             storyboard_plan=storyboard_plan,
             script_outline=script_outline,
             target_cut_count=total_cuts,
+        )
+        logger.info(
+            "[GenerationGuide] storyboard cut count fit: benchmark_total_cuts=%s "
+            "storyboard_count=%s->%s script_outline_count=%s->%s",
+            total_cuts,
+            original_storyboard_count,
+            len(storyboard_plan),
+            original_script_outline_count,
+            len(script_outline),
         )
     beat_count = len(storyboard_plan) if storyboard_plan else total_cuts
     durations = _build_scene_durations(max(1, beat_count), target_duration_sec)
@@ -283,8 +297,14 @@ def _fit_storyboard_assets_to_cut_count(
     target_cut_count: int,
 ) -> tuple[list[Any], list[Any]]:
     target_count = max(1, int(target_cut_count or 1))
-    if len(storyboard_plan) <= target_count:
+    if len(storyboard_plan) == target_count:
         return storyboard_plan, script_outline
+    if len(storyboard_plan) < target_count:
+        return _expand_storyboard_assets_to_cut_count(
+            storyboard_plan=storyboard_plan,
+            script_outline=script_outline,
+            target_count=target_count,
+        )
 
     last_index = len(storyboard_plan) - 1
     if target_count == 1:
@@ -312,6 +332,70 @@ def _fit_storyboard_assets_to_cut_count(
         for index in deduped_indices
     ]
     return fitted_storyboard, fitted_script_outline
+
+
+def _expand_storyboard_assets_to_cut_count(
+    *,
+    storyboard_plan: list[Any],
+    script_outline: list[Any],
+    target_count: int,
+) -> tuple[list[Any], list[Any]]:
+    if not storyboard_plan:
+        return storyboard_plan, script_outline
+
+    source_last_index = len(storyboard_plan) - 1
+    fitted_storyboard = []
+    fitted_script_outline = []
+    for output_index in range(target_count):
+        if target_count == 1:
+            source_index = 0
+        else:
+            source_index = min(
+                source_last_index,
+                max(0, round(output_index * source_last_index / (target_count - 1))),
+            )
+        source_beat = _copy_mapping(storyboard_plan[source_index])
+        source_script = _copy_mapping(script_outline[source_index]) if source_index < len(script_outline) else {}
+        fitted_storyboard.append(_expanded_storyboard_beat(source_beat, output_index=output_index))
+        fitted_script_outline.append(_expanded_script_outline_item(source_script, source_beat, output_index=output_index))
+    return fitted_storyboard, fitted_script_outline
+
+
+def _expanded_storyboard_beat(source_beat: dict[str, Any], *, output_index: int) -> dict[str, Any]:
+    scene_number = output_index + 1
+    expanded = dict(source_beat)
+    original_beat_id = _string_value(source_beat.get("beat_id"), f"beat_{scene_number}")
+    expanded["beat_id"] = f"{original_beat_id}_cut_{scene_number}"
+    if output_index > 0 and output_index < 999:
+        expanded["beat_goal"] = _string_value(
+            source_beat.get("beat_goal"),
+            "벤치마크 컷 수에 맞춘 보조 장면",
+        )
+    return expanded
+
+
+def _expanded_script_outline_item(
+    source_script: dict[str, Any],
+    source_beat: dict[str, Any],
+    *,
+    output_index: int,
+) -> dict[str, Any]:
+    scene_number = output_index + 1
+    expanded = dict(source_script)
+    original_beat_id = _string_value(
+        source_script.get("beat_id"),
+        _string_value(source_beat.get("beat_id"), f"beat_{scene_number}"),
+    )
+    expanded["beat_id"] = f"{original_beat_id}_cut_{scene_number}"
+    if not _string_value(expanded.get("spoken_intent"), ""):
+        expanded["spoken_intent"] = _string_value(source_beat.get("spoken_intent"), "")
+    if not _string_value(expanded.get("subtitle_intent"), ""):
+        expanded["subtitle_intent"] = _string_value(source_beat.get("subtitle_intent"), "")
+    return expanded
+
+
+def _copy_mapping(value: Any) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
 
 
 def _build_scene_durations(total_cuts: int, target_duration_sec: int) -> list[float]:

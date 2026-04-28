@@ -156,6 +156,57 @@ class GenerationFilmingGuideTest(unittest.TestCase):
         self.assertEqual(guide["scenes"][0]["subject"], "1번 장면")
         self.assertEqual(guide["scenes"][-1]["subject"], "9번 장면")
 
+    def test_build_filming_guide_expands_short_blueprint_to_benchmark_cut_count(self):
+        storyboard = [
+            {
+                "beat_id": f"beat_{index}",
+                "beat_goal": f"{index}번 목표",
+                "visual_intent": f"{index}번 장면",
+                "spoken_intent": f"{index}번 내레이션",
+                "subtitle_intent": f"{index}번 자막",
+            }
+            for index in range(1, 4)
+        ]
+
+        guide = build_filming_guide(
+            context={
+                "projectBrief": {
+                    "hook_direction": "문제 제기형",
+                    "core_message": "구석 청소 시간을 줄이는 로봇청소기",
+                    "cta_direction": "상세페이지 클릭",
+                    "target_audience": "바쁜 직장인",
+                    "storyboard_rewrite_plan": storyboard,
+                    "script_blueprint": {"beat_script_outline": []},
+                },
+                "benchmarkProfile": {
+                    "hook_summary": "문제 제기형",
+                    "profile_summary": "느린 빌드업",
+                    "edit_pace": "medium",
+                    "subtitle_density": "medium",
+                },
+                "benchmarkDna": {"face_presence_model": "hands-only"},
+                "productFactSheet": {
+                    "product_name": "로봇청소기",
+                    "target_duration_sec": 30,
+                    "cta_goal": "상세페이지 클릭",
+                },
+            },
+            validation_context={
+                "total_cuts": 8,
+                "cps": 5.0,
+                "silence_ratio": 0.0,
+                "face_appears_in_video": False,
+            },
+            strategy_context={},
+            benchmark_breakdown={"scenes": []},
+        )
+
+        self.assertEqual(guide["production_specs"]["recommended_cut_count"], 8)
+        self.assertEqual(len(guide["scenes"]), 8)
+        self.assertEqual(len(guide["planning_blueprint"]["storyboard_rewrite_plan"]), 8)
+        self.assertEqual(guide["scenes"][0]["subject"], "1번 장면")
+        self.assertEqual(guide["scenes"][-1]["subject"], "3번 장면")
+
 
 if __name__ == "__main__":
     unittest.main()
