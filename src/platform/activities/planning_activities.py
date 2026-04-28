@@ -11,12 +11,14 @@ from src.platform.runtime_entrypoints import build_planning_detail_result_async,
 
 def _planning_context_summary(payload: dict[str, Any]) -> dict[str, Any]:
     messages = list(payload.get("messages") or [])
+    signal_message = _message_from_workflow_signal(payload.get("workflowSignalPayload"))
     return {
         "project_id": payload.get("projectId"),
         "category": payload.get("category"),
         "planning_session_id": payload.get("planningSessionId"),
         "message_count": len(messages),
         "latest_message_type": (messages[-1].get("message_type") if messages else None),
+        "signal_message_type": signal_message.get("message_type") if signal_message else None,
         "keys": sorted(payload.keys()),
     }
 
@@ -66,6 +68,54 @@ def _message_answer_log_summary(item: dict[str, Any]) -> dict[str, Any]:
         if isinstance(payload.get("field_values") or payload.get("fieldValues"), dict)
         else [],
     }
+
+
+def _message_from_workflow_signal(raw_signal: Any) -> dict[str, Any]:
+    signal = dict(raw_signal) if isinstance(raw_signal, dict) else {}
+    if not signal:
+        return {}
+    nested_payload = signal.get("payload") if isinstance(signal.get("payload"), dict) else {}
+    message_type = (
+        signal.get("messageType")
+        or signal.get("message_type")
+        or nested_payload.get("messageType")
+        or nested_payload.get("message_type")
+        or ""
+    )
+    if not message_type:
+        return {}
+    content = signal.get("message") or signal.get("content") or nested_payload.get("message") or nested_payload.get("content") or ""
+    payload = {
+        **nested_payload,
+        "event_type": (
+            signal.get("eventType")
+            or signal.get("event_type")
+            or nested_payload.get("eventType")
+            or nested_payload.get("event_type")
+            or ""
+        ),
+        "planning_session_id": (
+            signal.get("planningSessionId")
+            or signal.get("planning_session_id")
+            or nested_payload.get("planningSessionId")
+            or nested_payload.get("planning_session_id")
+            or ""
+        ),
+    }
+    return {
+        "role": signal.get("role") or "user",
+        "message_type": message_type,
+        "content": content,
+        "payload": payload,
+    }
+
+
+def _latest_message_for_planning(context: dict[str, Any]) -> dict[str, Any]:
+    signal_message = _message_from_workflow_signal(context.get("workflowSignalPayload"))
+    if signal_message:
+        return signal_message
+    latest_messages = list(context.get("messages") or [])
+    return latest_messages[-1] if latest_messages and isinstance(latest_messages[-1], dict) else {}
 
 
 def _planning_message_log_summary(context: dict[str, Any]) -> dict[str, Any]:
@@ -281,11 +331,11 @@ async def handle_planning_message(context: dict[str, Any]) -> dict[str, Any]:
             "pt1_answer_count": message_log["pt1_answer_count"],
             "pt2_answer_count": message_log["pt2_answer_count"],
             "latest_message_type": message_log["latest_message"].get("message_type"),
+            "signal_message_type": summary.get("signal_message_type"),
             "latest_slot_key": message_log["latest_message"].get("slot_key"),
         },
     )
-    latest_messages = list(context.get("messages") or [])
-    latest_message = latest_messages[-1] if latest_messages else {}
+    latest_message = _latest_message_for_planning(context)
     message_type = str(latest_message.get("message_type") or "free_text")
     if message_type == "slot_answer":
         result = await build_fast_pt1_question_result(

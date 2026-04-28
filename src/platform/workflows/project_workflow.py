@@ -226,6 +226,7 @@ class ProjectWorkflow:
                     pre_status="PLANNING_IN_PROGRESS",
                     activity_name="handle_planning_message",
                     activity_fn=handle_planning_message,
+                    signal_payload=queued_event.payload,
                 )
             elif queued_event.signal_name == SIGNAL_APPROVE_BRIEF:
                 failed_operation_name = "handle_brief_approval"
@@ -386,6 +387,7 @@ class ProjectWorkflow:
         pre_status: str,
         activity_name: str,
         activity_fn: Any,
+        signal_payload: dict[str, Any] | None = None,
     ) -> None:
         await handle_planning_step(
             state=self._state,
@@ -397,7 +399,10 @@ class ProjectWorkflow:
             run_planning=lambda planning_context: self._execute_ai_activity(
                 activity_name,
                 activity_fn,
-                planning_context,
+                {
+                    **planning_context,
+                    "workflowSignalPayload": signal_payload,
+                } if signal_payload else planning_context,
             ),
             persist_planning_result=lambda planning_result: self._execute_persistence_activity(
                 ACTIVITY_PERSIST_PLANNING_RESULT,
