@@ -228,13 +228,27 @@ def _log_pt2_questions(event_name: str, result: dict[str, Any], summary: dict[st
 async def handle_intake_submission(context: dict[str, Any]) -> dict[str, Any]:
     started_at = perf_counter()
     summary = _planning_context_summary(context)
-    activity.logger.info("planning AI activity 시작(intake)", extra=summary)
+    activity.logger.info(
+        (
+            "planning AI activity 시작(intake): "
+            f"project_id={summary.get('project_id')} category={summary.get('category')} "
+            f"planning_session_id={summary.get('planning_session_id')} "
+            f"message_count={summary.get('message_count')}"
+        ),
+        extra=summary,
+    )
     result = await build_fast_pt1_question_result(context, allow_llm=True)
     _log_pt1_questions("planning PT1 질문 생성 결과(intake)", result, summary)
     duration_ms = round((perf_counter() - started_at) * 1000, 2)
     attach_planning_latency_trace(result, total_latency_ms=duration_ms)
     activity.logger.info(
-        "planning AI activity 완료(intake)",
+        (
+            "planning AI activity 완료(intake): "
+            f"project_id={summary.get('project_id')} planning_session_id={summary.get('planning_session_id')} "
+            f"duration_ms={duration_ms} planning_status={result.get('planningStatus')} "
+            f"ready_for_approval={result.get('readyForApproval')} "
+            f"question_count={len(list(result.get('clarifyingQuestions') or []))}"
+        ),
         extra={
             **summary,
             "duration_ms": duration_ms,
@@ -249,7 +263,16 @@ async def handle_intake_submission(context: dict[str, Any]) -> dict[str, Any]:
 async def handle_planning_message(context: dict[str, Any]) -> dict[str, Any]:
     started_at = perf_counter()
     summary = _planning_context_summary(context)
-    activity.logger.info("planning AI activity 시작(message)", extra=summary)
+    activity.logger.info(
+        (
+            "planning AI activity 시작(message): "
+            f"project_id={summary.get('project_id')} category={summary.get('category')} "
+            f"planning_session_id={summary.get('planning_session_id')} "
+            f"latest_message_type={summary.get('latest_message_type')} "
+            f"message_count={summary.get('message_count')}"
+        ),
+        extra=summary,
+    )
     message_log = _planning_message_log_summary(context)
     activity.logger.info(
         f"planning message 입력 요약: {json.dumps(message_log, ensure_ascii=False, default=str)}",
@@ -289,7 +312,13 @@ async def handle_planning_message(context: dict[str, Any]) -> dict[str, Any]:
     duration_ms = round((perf_counter() - started_at) * 1000, 2)
     attach_planning_latency_trace(result, total_latency_ms=duration_ms)
     activity.logger.info(
-        "planning AI activity 완료(message)",
+        (
+            "planning AI activity 완료(message): "
+            f"project_id={summary.get('project_id')} planning_session_id={summary.get('planning_session_id')} "
+            f"resolved_planning_mode={resolved_planning_mode} duration_ms={duration_ms} "
+            f"planning_status={result.get('planningStatus')} ready_for_approval={result.get('readyForApproval')} "
+            f"question_count={len(list(result.get('clarifyingQuestions') or []))}"
+        ),
         extra={
             **summary,
             "duration_ms": duration_ms,
@@ -305,12 +334,26 @@ async def handle_planning_message(context: dict[str, Any]) -> dict[str, Any]:
 async def handle_brief_revision_request(context: dict[str, Any]) -> dict[str, Any]:
     started_at = perf_counter()
     summary = _planning_context_summary(context)
-    activity.logger.info("planning AI activity 시작(revision)", extra=summary)
+    activity.logger.info(
+        (
+            "planning AI activity 시작(revision): "
+            f"project_id={summary.get('project_id')} category={summary.get('category')} "
+            f"planning_session_id={summary.get('planning_session_id')} "
+            f"message_count={summary.get('message_count')}"
+        ),
+        extra=summary,
+    )
     result = await build_planning_result_async(context, planning_mode="revise", force_ready=False)
     duration_ms = round((perf_counter() - started_at) * 1000, 2)
     attach_planning_latency_trace(result, total_latency_ms=duration_ms)
     activity.logger.info(
-        "planning AI activity 완료(revision)",
+        (
+            "planning AI activity 완료(revision): "
+            f"project_id={summary.get('project_id')} planning_session_id={summary.get('planning_session_id')} "
+            f"duration_ms={duration_ms} planning_status={result.get('planningStatus')} "
+            f"ready_for_approval={result.get('readyForApproval')} "
+            f"question_count={len(list(result.get('clarifyingQuestions') or []))}"
+        ),
         extra={
             **summary,
             "duration_ms": duration_ms,

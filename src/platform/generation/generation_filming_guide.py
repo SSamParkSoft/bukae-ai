@@ -56,10 +56,16 @@ def build_filming_guide(
     )
 
     scenes = []
+    if storyboard_plan:
+        script_outline = list(script_blueprint.get("beat_script_outline") or [])
+        storyboard_plan, script_outline = _fit_storyboard_assets_to_cut_count(
+            storyboard_plan=storyboard_plan,
+            script_outline=script_outline,
+            target_cut_count=total_cuts,
+        )
     beat_count = len(storyboard_plan) if storyboard_plan else total_cuts
     durations = _build_scene_durations(max(1, beat_count), target_duration_sec)
     if storyboard_plan:
-        script_outline = list(script_blueprint.get("beat_script_outline") or [])
         for index, duration_sec in enumerate(durations, start=1):
             beat = storyboard_plan[index - 1] if index - 1 < len(storyboard_plan) else {}
             beat_id = _string_value(beat.get("beat_id"), f"beat_{index}")
@@ -268,6 +274,44 @@ def build_filming_guide(
         },
         "scenes": scenes,
     }
+
+
+def _fit_storyboard_assets_to_cut_count(
+    *,
+    storyboard_plan: list[Any],
+    script_outline: list[Any],
+    target_cut_count: int,
+) -> tuple[list[Any], list[Any]]:
+    target_count = max(1, int(target_cut_count or 1))
+    if len(storyboard_plan) <= target_count:
+        return storyboard_plan, script_outline
+
+    last_index = len(storyboard_plan) - 1
+    if target_count == 1:
+        selected_indices = [0]
+    else:
+        selected_indices = [
+            min(last_index, max(0, round(index * last_index / (target_count - 1))))
+            for index in range(target_count)
+        ]
+
+    deduped_indices = []
+    for index in selected_indices:
+        if index not in deduped_indices:
+            deduped_indices.append(index)
+    candidate_index = 0
+    while len(deduped_indices) < target_count and candidate_index <= last_index:
+        if candidate_index not in deduped_indices:
+            deduped_indices.append(candidate_index)
+        candidate_index += 1
+    deduped_indices = sorted(deduped_indices[:target_count])
+
+    fitted_storyboard = [storyboard_plan[index] for index in deduped_indices]
+    fitted_script_outline = [
+        script_outline[index] if index < len(script_outline) else {}
+        for index in deduped_indices
+    ]
+    return fitted_storyboard, fitted_script_outline
 
 
 def _build_scene_durations(total_cuts: int, target_duration_sec: int) -> list[float]:

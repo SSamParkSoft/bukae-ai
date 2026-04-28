@@ -124,8 +124,13 @@ class ProjectWorkflow:
 
     def _enqueue_signal(self, signal_name: str, payload: dict[str, Any]) -> None:
         self._pending_events.append(QueuedWorkflowEvent(signal_name, payload))
+        payload_summary = self._payload_log_summary(payload)
         workflow.logger.info(
-            "Project workflow signal queue 적재",
+            (
+                "Project workflow signal queue 적재: "
+                f"signal={signal_name} current_step={self._state.current_step} "
+                f"queue_depth={len(self._pending_events)} payload={payload_summary}"
+            ),
             extra={
                 "project_id": payload.get("projectId", self._state.project_id),
                 "workflow_id": workflow.info().workflow_id,
@@ -144,8 +149,14 @@ class ProjectWorkflow:
         self._state.last_rejected_signal_name = None
         self._state.last_rejected_signal_reason = None
         self._reset_failure_context()
+        payload_summary = self._payload_log_summary(queued_event.payload)
         workflow.logger.info(
-            "Project workflow signal 처리 시작",
+            (
+                "Project workflow signal 처리 시작: "
+                f"signal={queued_event.signal_name} status={previous_status} "
+                f"current_step={previous_step} remaining_queue_depth={len(self._pending_events)} "
+                f"payload={payload_summary}"
+            ),
             extra={
                 "project_id": self._state.project_id,
                 "workflow_id": workflow.info().workflow_id,
@@ -161,7 +172,11 @@ class ProjectWorkflow:
         if not is_signal_allowed(self._state.current_step, queued_event.signal_name):
             rejection_reason = build_signal_rejection_reason(self._state.current_step, queued_event.signal_name)
             workflow.logger.warning(
-                "Rejecting out-of-order project workflow signal",
+                (
+                    "Rejecting out-of-order project workflow signal: "
+                    f"signal={queued_event.signal_name} current_step={self._state.current_step} "
+                    f"status={self._state.status} reason={rejection_reason} payload={payload_summary}"
+                ),
                 extra={
                     "project_id": self._state.project_id,
                     "current_step": self._state.current_step,
@@ -280,7 +295,11 @@ class ProjectWorkflow:
                 )
             except Exception:
                 workflow.logger.warning(
-                    "Project workflow failure persistence 기록 실패",
+                    (
+                        "Project workflow failure persistence 기록 실패: "
+                        f"signal={queued_event.signal_name} operation={failed_operation_name} "
+                        f"status={self._state.status} current_step={self._state.current_step}"
+                    ),
                     extra={
                         "project_id": self._state.project_id,
                         "workflow_id": workflow.info().workflow_id,
@@ -290,7 +309,13 @@ class ProjectWorkflow:
                     },
                 )
             workflow.logger.error(
-                "Project workflow signal 처리 실패",
+                (
+                    "Project workflow signal 처리 실패: "
+                    f"signal={queued_event.signal_name} operation={failed_operation_name} "
+                    f"status={self._state.status} current_step={self._state.current_step} "
+                    f"failure_category={failure['failureCategory']} retryable={failure['retryable']} "
+                    f"summary={failure['summary']} payload={payload_summary}"
+                ),
                 extra={
                     "project_id": self._state.project_id,
                     "workflow_id": workflow.info().workflow_id,
@@ -305,7 +330,12 @@ class ProjectWorkflow:
             raise
 
         workflow.logger.info(
-            "Project workflow signal 처리 완료",
+            (
+                "Project workflow signal 처리 완료: "
+                f"signal={queued_event.signal_name} status={previous_status}->{self._state.status} "
+                f"step={previous_step}->{self._state.current_step} "
+                f"remaining_queue_depth={len(self._pending_events)} payload={payload_summary}"
+            ),
             extra={
                 "project_id": self._state.project_id,
                 "workflow_id": workflow.info().workflow_id,
@@ -318,6 +348,36 @@ class ProjectWorkflow:
                 "remaining_queue_depth": len(self._pending_events),
             },
         )
+
+    def _payload_log_summary(self, payload: dict[str, Any]) -> dict[str, Any]:
+        summary_keys = (
+            "projectId",
+            "benchmarkSubmissionId",
+            "intakeSubmissionId",
+            "planningSessionId",
+            "messageType",
+            "briefVersionId",
+            "generationRequestId",
+            "generationMode",
+            "variantCount",
+        )
+        summary = {key: payload.get(key) for key in summary_keys if payload.get(key) not in (None, "")}
+        nested_payload = payload.get("payload")
+        if isinstance(nested_payload, dict):
+            for source_key, target_key in (
+                ("event_type", "eventType"),
+                ("eventType", "eventType"),
+                ("answer_source", "answerSource"),
+                ("answerSource", "answerSource"),
+                ("slot_key", "slotKey"),
+                ("slotKey", "slotKey"),
+                ("question_id", "questionId"),
+                ("questionId", "questionId"),
+            ):
+                if nested_payload.get(source_key) not in (None, "") and target_key not in summary:
+                    summary[target_key] = nested_payload.get(source_key)
+        summary["keys"] = sorted(payload.keys())
+        return summary
 
     async def _execute_planning_signal(
         self,

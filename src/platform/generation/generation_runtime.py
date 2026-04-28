@@ -137,6 +137,7 @@ async def _review_generation_variant_candidates(
         )
         guide_content["filming_guide"] = reviewed_guide
         guide_content["script_payload"] = script_payload
+        guide_content["script_markdown"] = reviewed_script
         guide_content["output_audit_report"] = output_audit_report
         reviewed_candidate["guide_content"] = guide_content
         reviewed_candidate["script_content"] = reviewed_script
@@ -167,6 +168,7 @@ def _finalize_generation_variant_candidates(
     )
     primary_candidate = ranked_candidates[0]
     guide_content = dict(primary_candidate.get("guide_content") or {})
+    guide_content["script_markdown"] = str(primary_candidate.get("script_content") or "")
     guide_content["generation_quality_review"] = dict(primary_candidate.get("quality_review") or {})
     guide_content["generation_scorecard"] = build_variant_scorecard(primary_candidate)
     guide_content["production_surface"] = build_generation_production_surface(primary_candidate)
@@ -305,6 +307,7 @@ def _render_single_generation_result(context: dict[str, Any]) -> dict[str, Any]:
     guide_content = {
         "filming_guide": filming_guide,
         "script_payload": script_payload,
+        "script_markdown": script_content,
         "output_audit_report": output_audit_report,
         "generation_strategy_context": strategy_context,
         "generation_validation_context": validation_context,

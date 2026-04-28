@@ -6,6 +6,8 @@ from temporalio import activity
 from src.platform.latency_observability import attach_generation_latency_trace
 from src.platform.runtime_entrypoints import build_generation_result_async
 
+SCRIPT_LOG_PREVIEW_CHARS = 800
+
 
 def _generation_context_summary(payload: dict[str, Any]) -> dict[str, Any]:
     return {
@@ -18,10 +20,26 @@ def _generation_context_summary(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _script_preview(result: dict[str, Any]) -> tuple[int, str]:
+    script_content = str(result.get("scriptContent") or "")
+    if not script_content:
+        guide_content = dict(result.get("guideContent") or {})
+        script_content = str(guide_content.get("script_markdown") or "")
+        if not script_content:
+            script_payload = dict(guide_content.get("script_payload") or {})
+            script_content = str(script_payload.get("markdown_table") or "")
+    normalized_preview = script_content[:SCRIPT_LOG_PREVIEW_CHARS].replace("\n", "\\n")
+    return len(script_content), normalized_preview
+
+
 @activity.defn
 async def handle_brief_approval(payload: dict[str, Any]) -> dict[str, Any]:
     activity.logger.info(
-        "brief approval signal 수신",
+        (
+            "brief approval signal 수신: "
+            f"project_id={payload.get('projectId')} brief_version_id={payload.get('briefVersionId')} "
+            f"approved_by_user_id={payload.get('approvedByUserId')}"
+        ),
         extra={
             "project_id": payload.get("projectId"),
             "brief_version_id": payload.get("briefVersionId"),
@@ -35,18 +53,38 @@ async def handle_brief_approval(payload: dict[str, Any]) -> dict[str, Any]:
 async def handle_generation_request(context: dict[str, Any]) -> dict[str, Any]:
     started_at = perf_counter()
     summary = _generation_context_summary(context)
-    activity.logger.info("generation AI activity 시작", extra=summary)
+    activity.logger.info(
+        (
+            "generation AI activity 시작: "
+            f"project_id={summary.get('project_id')} "
+            f"generation_request_id={summary.get('generation_request_id')} "
+            f"brief_version_id={summary.get('brief_version_id')} "
+            f"generation_mode={summary.get('generation_mode')} variant_count={summary.get('variant_count')}"
+        ),
+        extra=summary,
+    )
     result = await build_generation_result_async(context)
     duration_ms = round((perf_counter() - started_at) * 1000, 2)
     attach_generation_latency_trace(result, total_latency_ms=duration_ms)
+    artifact_count = len(list(result.get("artifacts") or []))
+    has_scorecard = result.get("generationScorecard") is not None
+    script_length, script_preview = _script_preview(result)
     activity.logger.info(
-        "generation AI activity 완료",
+        (
+            "generation AI activity 완료: "
+            f"project_id={summary.get('project_id')} "
+            f"generation_request_id={summary.get('generation_request_id')} "
+            f"duration_ms={duration_ms} artifact_count={artifact_count} has_scorecard={has_scorecard} "
+            f"script_length={script_length} script_preview={script_preview}"
+        ),
         extra={
             **summary,
             "duration_ms": duration_ms,
             "result_keys": sorted(result.keys()),
-            "artifact_count": len(list(result.get("artifacts") or [])),
-            "has_scorecard": result.get("generationScorecard") is not None,
+            "artifact_count": artifact_count,
+            "has_scorecard": has_scorecard,
+            "script_length": script_length,
+            "script_preview": script_preview,
         },
     )
     return result

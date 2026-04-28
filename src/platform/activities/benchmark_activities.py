@@ -65,12 +65,24 @@ def _benchmark_result_summary(result: dict[str, Any]) -> dict[str, Any]:
 async def handle_benchmark_submission(context: dict[str, Any]) -> dict[str, Any]:
     started_at = perf_counter()
     summary = _payload_summary(context)
-    activity.logger.info("benchmark AI activity 시작", extra=summary)
+    activity.logger.info(
+        (
+            "benchmark AI activity 시작: "
+            f"project_id={summary.get('project_id')} "
+            f"benchmark_submission_id={summary.get('benchmark_submission_id')} "
+            f"platform_type={summary.get('platform_type')}"
+        ),
+        extra=summary,
+    )
     try:
         result = await build_benchmark_analysis_async(context)
     except DownloadAuthenticationRequiredError as exc:
         activity.logger.warning(
-            "benchmark 다운로드 인증 필요로 non-retryable 처리",
+            (
+                "benchmark 다운로드 인증 필요로 non-retryable 처리: "
+                f"project_id={summary.get('project_id')} "
+                f"benchmark_submission_id={summary.get('benchmark_submission_id')} error={exc}"
+            ),
             extra={**summary, "error": str(exc)},
         )
         raise ApplicationError(
@@ -88,14 +100,21 @@ async def handle_benchmark_submission(context: dict[str, Any]) -> dict[str, Any]
         source="activity+runtime" if benchmark_stage_timings else "activity",
         segments=benchmark_stage_timings,
     )
+    result_summary = _benchmark_result_summary(result)
     activity.logger.info(
-        "benchmark AI activity 완료",
+        (
+            "benchmark AI activity 완료: "
+            f"project_id={summary.get('project_id')} "
+            f"benchmark_submission_id={summary.get('benchmark_submission_id')} "
+            f"duration_ms={duration_ms} scene_count={result_summary.get('scene_count')} "
+            f"frame_bank_frames={result_summary.get('frame_bank_frames')} "
+            f"clip_category={result_summary.get('clip_category')}"
+        ),
         extra={
             **summary,
             "duration_ms": duration_ms,
             "result_keys": sorted(result.keys()),
-            **_benchmark_result_summary(result),
+            **result_summary,
         },
     )
     return make_json_safe(result)
-
