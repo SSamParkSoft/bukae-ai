@@ -6,6 +6,12 @@ from typing import Any
 from src.agent.llm_client import llm_client
 from src.agent.policy_registry import evaluate_brand_safety_policy, evaluate_public_figure_policy
 from src.agent.sanitized_context import sanitize_for_llm
+from src.platform.generation.generation_context_compactor import (
+    build_generation_context_pack,
+    compact_generation_filming_guide,
+    compact_script_markdown,
+)
+from src.platform.generation.generation_patch import apply_generation_patches
 from src.utils.artifact_validation import validate_generated_outputs
 from src.utils.settings import settings
 from src.utils.runtime_logger import logger
@@ -25,6 +31,16 @@ def is_generation_llm_available() -> bool:
     return bool(settings.generation_llm_enabled and settings.gemini_api_key)
 
 
+_POLISH_STEP_TARGETS = {
+    "generation_hook_polish_prompt": "hook",
+    "generation_proof_polish_prompt": "proof",
+    "generation_cta_polish_prompt": "cta",
+    "generation_director_polish_prompt": "director",
+}
+
+_VALID_GENERATION_ROUTES = {"fast", "quality", "review"}
+
+
 async def maybe_run_generation_quality_loop(
     *,
     job_id: str,
@@ -39,11 +55,25 @@ async def maybe_run_generation_quality_loop(
     try:
         current_guide = dict(filming_guide)
         current_script = str(script_markdown)
+        generation_context_pack = build_generation_context_pack(
+            generation_strategy_context=generation_strategy_context,
+            validation_context=validation_context,
+            filming_guide=current_guide,
+            script_markdown=current_script,
+        )
+        logger.info(
+            "[GenerationContextCompact] "
+            f"raw_strategy_chars={generation_context_pack.get('meta', {}).get('raw_strategy_chars')} "
+            f"raw_validation_chars={generation_context_pack.get('meta', {}).get('raw_validation_chars')} "
+            f"raw_guide_chars={generation_context_pack.get('meta', {}).get('raw_guide_chars')} "
+            f"script_chars={generation_context_pack.get('meta', {}).get('script_chars')} "
+            f"final_pack_chars={generation_context_pack.get('meta', {}).get('final_pack_chars')}"
+        )
         polish_trace: list[dict[str, str]] = []
         polished_guide, polished_script, polish_summary = await _run_generation_polish(
             filming_guide=current_guide,
             script=current_script,
-            generation_strategy_context=generation_strategy_context,
+            generation_context_pack=generation_context_pack,
             validation_context=validation_context,
         )
         if polished_guide and polished_script:
@@ -55,13 +85,14 @@ async def maybe_run_generation_quality_loop(
         current_guide, current_script, specialized_trace = await _run_generation_specialized_polish_steps(
             filming_guide=current_guide,
             script=current_script,
-            generation_strategy_context=generation_strategy_context,
+            generation_context_pack=generation_context_pack,
             validation_context=validation_context,
         )
         polish_trace.extend(specialized_trace)
         review = await _review_generated_output(
             filming_guide=current_guide,
             script=current_script,
+            generation_context_pack=generation_context_pack,
             generation_strategy_context=generation_strategy_context,
             validation_context=validation_context,
         )
@@ -78,7 +109,7 @@ async def maybe_run_generation_quality_loop(
                 filming_guide=current_guide,
                 script=current_script,
                 review=review,
-                generation_strategy_context=generation_strategy_context,
+                generation_context_pack=generation_context_pack,
                 validation_context=validation_context,
             )
             repaired_guide = dict(repair.get("filming_guide") or {})
@@ -89,6 +120,7 @@ async def maybe_run_generation_quality_loop(
             review = await _review_generated_output(
                 filming_guide=current_guide,
                 script=current_script,
+                generation_context_pack=generation_context_pack,
                 generation_strategy_context=generation_strategy_context,
                 validation_context=validation_context,
             )
@@ -113,7 +145,7 @@ async def _run_generation_polish(
     *,
     filming_guide: dict[str, Any],
     script: str,
-    generation_strategy_context: dict[str, Any],
+    generation_context_pack: dict[str, Any],
     validation_context: dict[str, Any],
 ) -> tuple[dict[str, Any], str, str]:
     schema = {
@@ -129,12 +161,12 @@ async def _run_generation_polish(
         prompt = _format_prompt(
             "generation_polish_prompt",
             video_type=str(validation_context.get("video_type", "미분류")),
-            generation_strategy_dump=_json_dump(generation_strategy_context),
-            validation_context_dump=_json_dump(validation_context),
-            filming_guide_dump=_json_dump(filming_guide),
-            script_dump=sanitize_for_llm(script),
+            generation_strategy_dump=_json_dump(generation_context_pack),
+            validation_context_dump=_validation_context_dump(validation_context),
+            filming_guide_dump=_filming_guide_dump(filming_guide),
+            script_dump=_script_dump("generation_polish_prompt", script),
         )
-        polished = await _generate_json("generation_polish_prompt", prompt, schema, route="quality")
+        polished = await _generate_json("generation_polish_prompt", prompt, schema, route=_route_for_prompt("generation_polish_prompt"))
         return (
             dict(polished.get("filming_guide") or {}),
             str(polished.get("script_markdown") or ""),
@@ -149,7 +181,7 @@ async def _run_generation_specialized_polish_steps(
     *,
     filming_guide: dict[str, Any],
     script: str,
-    generation_strategy_context: dict[str, Any],
+    generation_context_pack: dict[str, Any],
     validation_context: dict[str, Any],
 ) -> tuple[dict[str, Any], str, list[dict[str, str]]]:
     current_guide = dict(filming_guide)
@@ -165,7 +197,7 @@ async def _run_generation_specialized_polish_steps(
             prompt_name=prompt_name,
             filming_guide=current_guide,
             script=current_script,
-            generation_strategy_context=generation_strategy_context,
+            generation_context_pack=generation_context_pack,
             validation_context=validation_context,
         )
         if updated_guide and updated_script:
@@ -182,33 +214,37 @@ async def _run_generation_specialized_polish_step(
     prompt_name: str,
     filming_guide: dict[str, Any],
     script: str,
-    generation_strategy_context: dict[str, Any],
+    generation_context_pack: dict[str, Any],
     validation_context: dict[str, Any],
 ) -> tuple[dict[str, Any], str, str]:
     schema = {
         "type": "object",
         "properties": {
-            "filming_guide": {"type": "object"},
-            "script_markdown": {"type": "string"},
+            "scene_patches": {"type": "array", "items": {"type": "object"}},
+            "filming_guide_patches": {"type": "array", "items": {"type": "object"}},
             "polish_summary": {"type": "string"},
         },
-        "required": ["filming_guide", "script_markdown", "polish_summary"],
+        "required": ["scene_patches", "filming_guide_patches", "polish_summary"],
     }
     try:
+        target = _POLISH_STEP_TARGETS.get(prompt_name, "all")
+        target_guide = _targeted_filming_guide_dump(filming_guide, target=target)
+        target_script = _targeted_script_dump(script, filming_guide=filming_guide, target=target)
         prompt = _format_prompt(
             prompt_name,
             video_type=str(validation_context.get("video_type", "미분류")),
-            generation_strategy_dump=_json_dump(generation_strategy_context),
-            validation_context_dump=_json_dump(validation_context),
-            filming_guide_dump=_json_dump(filming_guide),
-            script_dump=sanitize_for_llm(script),
+            generation_strategy_dump=_json_dump(generation_context_pack),
+            validation_context_dump=_validation_context_dump(validation_context),
+            filming_guide_dump=target_guide,
+            script_dump=target_script,
         )
-        polished = await _generate_json(prompt_name, prompt, schema, route="quality")
-        return (
-            dict(polished.get("filming_guide") or {}),
-            str(polished.get("script_markdown") or ""),
-            str(polished.get("polish_summary") or "").strip(),
+        patch_response = await _generate_json(prompt_name, prompt, schema, route=_route_for_prompt(prompt_name))
+        updated_guide, updated_script = apply_generation_patches(
+            filming_guide=filming_guide,
+            script_markdown=script,
+            patch_response=patch_response,
         )
+        return updated_guide, updated_script, str(patch_response.get("polish_summary") or "").strip()
     except Exception as exc:
         logger.warning(f"[GenerationLLM] {prompt_name} failed, keeping current draft: {exc}")
         return filming_guide, script, ""
@@ -218,6 +254,7 @@ async def _review_generated_output(
     *,
     filming_guide: dict[str, Any],
     script: str,
+    generation_context_pack: dict[str, Any],
     generation_strategy_context: dict[str, Any],
     validation_context: dict[str, Any],
 ) -> dict[str, Any] | None:
@@ -250,12 +287,12 @@ async def _review_generated_output(
         prompt = _format_prompt(
             "output_reviewer_prompt",
             video_type=str(validation_context.get("video_type", "미분류")),
-            generation_strategy_dump=_json_dump(generation_strategy_context),
-            validation_context_dump=_json_dump(validation_context),
-            filming_guide_dump=_json_dump(filming_guide),
-            script_dump=sanitize_for_llm(script),
+            generation_strategy_dump=_json_dump(generation_context_pack),
+            validation_context_dump=_validation_context_dump(validation_context),
+            filming_guide_dump=_filming_guide_dump(filming_guide),
+            script_dump=_script_dump("output_reviewer_prompt", script),
         )
-        review = await _generate_json("output_reviewer_prompt", prompt, schema, route="review")
+        review = await _generate_json("output_reviewer_prompt", prompt, schema, route=_route_for_prompt("output_reviewer_prompt"))
         return _normalize_output_review(
             review=review,
             generation_strategy_context=generation_strategy_context,
@@ -272,7 +309,7 @@ async def _run_generation_repair(
     filming_guide: dict[str, Any],
     script: str,
     review: dict[str, Any],
-    generation_strategy_context: dict[str, Any],
+    generation_context_pack: dict[str, Any],
     validation_context: dict[str, Any],
 ) -> dict[str, Any]:
     schema = {
@@ -287,18 +324,39 @@ async def _run_generation_repair(
     prompt = _format_prompt(
         "generation_repair_prompt",
         video_type=str(validation_context.get("video_type", "미분류")),
-        generation_strategy_dump=_json_dump(generation_strategy_context),
-        validation_context_dump=_json_dump(validation_context),
-        filming_guide_dump=_json_dump(filming_guide),
-        script_dump=sanitize_for_llm(script),
-        review_dump=_json_dump(review),
+        generation_strategy_dump=_json_dump(generation_context_pack),
+        validation_context_dump=_validation_context_dump(validation_context),
+        filming_guide_dump=_filming_guide_dump(filming_guide),
+        script_dump=_script_dump("generation_repair_prompt", script),
+        review_dump=_review_dump(review),
     )
-    return await _generate_json("generation_repair_prompt", prompt, schema, route="quality")
+    return await _generate_json("generation_repair_prompt", prompt, schema, route=_route_for_prompt("generation_repair_prompt"))
 
 
 def _format_prompt(prompt_name: str, **kwargs: str) -> str:
     prompt_data = llm_client.load_prompt(prompt_name)
     return str(prompt_data.get("prompt_template", "")).format(**kwargs)
+
+
+def _route_for_prompt(prompt_name: str) -> str:
+    if prompt_name == "generation_polish_prompt":
+        configured = settings.generation_polish_route
+    elif prompt_name in _POLISH_STEP_TARGETS:
+        configured = settings.generation_targeted_polish_route
+    elif prompt_name == "output_reviewer_prompt":
+        configured = settings.generation_review_route
+    elif prompt_name == "generation_repair_prompt":
+        configured = settings.generation_repair_route
+    else:
+        configured = "quality"
+    route = str(configured or "quality").strip().lower()
+    if route not in _VALID_GENERATION_ROUTES:
+        logger.warning(
+            "[GenerationRoute] invalid route configured: "
+            f"prompt={prompt_name} route={configured} fallback=quality"
+        )
+        return "quality"
+    return route
 
 
 async def _generate_json(
@@ -310,12 +368,18 @@ async def _generate_json(
 ) -> dict[str, Any]:
     prompt_data = llm_client.load_prompt(prompt_name)
     system_instruction = str(prompt_data.get("system_instruction", ""))
+    logger.info(
+        "[GenerationRoute] "
+        f"prompt={prompt_name} route={route} prompt_chars={len(prompt)} "
+        f"system_instruction_chars={len(system_instruction)}"
+    )
     return await llm_client.generate_json_structured_async(
         system_instruction=system_instruction,
         prompt=prompt,
         schema=schema,
         route=route,  # type: ignore[arg-type]
         temperature=_PROMPT_TEMPERATURES.get(prompt_name, 0.22 if route == "review" else 0.3),
+        prompt_name=prompt_name,
     )
 
 
@@ -496,6 +560,110 @@ def _apply_brand_safety_guardrail(
 
 def _json_dump(payload: Any) -> str:
     return json.dumps(sanitize_for_llm(payload), ensure_ascii=False)
+
+
+def _validation_context_dump(validation_context: dict[str, Any]) -> str:
+    compacted = {
+        "total_cuts": validation_context.get("total_cuts"),
+        "cps": validation_context.get("cps"),
+        "silence_ratio": validation_context.get("silence_ratio"),
+        "face_appears_in_video": validation_context.get("face_appears_in_video"),
+        "video_type": validation_context.get("video_type"),
+        "must_preserve": [
+            "production_specs.recommended_cut_count must stay close to total_cuts",
+            "production_specs.target_cps must stay close to cps",
+            "production_specs.target_silence_ratio must stay close to silence_ratio",
+        ],
+    }
+    return _json_dump(compacted)
+
+
+def _filming_guide_dump(filming_guide: dict[str, Any]) -> str:
+    compacted = compact_generation_filming_guide(filming_guide)
+    return _json_dump(compacted)
+
+
+def _targeted_filming_guide_dump(filming_guide: dict[str, Any], *, target: str) -> str:
+    compacted = compact_generation_filming_guide(filming_guide)
+    scenes = list(compacted.get("scenes") or [])
+    selected = _targeted_scenes(scenes, target=target)
+    compacted["scenes"] = selected
+    return _json_dump(compacted)
+
+
+def _script_dump(prompt_name: str, script: str) -> str:
+    max_chars = {
+        "generation_polish_prompt": 9000,
+        "output_reviewer_prompt": 9000,
+        "generation_repair_prompt": 9000,
+        "generation_hook_polish_prompt": 5000,
+        "generation_proof_polish_prompt": 6500,
+        "generation_cta_polish_prompt": 5000,
+        "generation_director_polish_prompt": 6500,
+    }.get(prompt_name, 7000)
+    return compact_script_markdown(script, max_chars=max_chars)
+
+
+def _targeted_script_dump(script: str, *, filming_guide: dict[str, Any], target: str) -> str:
+    scenes = list(filming_guide.get("scenes") or [])
+    selected_numbers = {
+        int(scene.get("scene_number", 0) or 0)
+        for scene in _targeted_scenes(scenes, target=target)
+        if isinstance(scene, dict)
+    }
+    if not selected_numbers:
+        return _script_dump("generation_director_polish_prompt", script)
+    lines = str(script or "").splitlines()
+    if len(lines) <= 2:
+        return str(script or "")
+    selected_rows = lines[:2]
+    row_number = 0
+    for line in lines[2:]:
+        if not line.strip().startswith("|"):
+            continue
+        row_number += 1
+        if row_number in selected_numbers:
+            selected_rows.append(line)
+    return "\n".join(selected_rows)
+
+
+def _targeted_scenes(scenes: list[Any], *, target: str) -> list[dict[str, Any]]:
+    normalized = str(target or "").strip()
+    scene_dicts = [dict(scene) for scene in scenes if isinstance(scene, dict)]
+    if not scene_dicts:
+        return []
+    if normalized == "hook":
+        return scene_dicts[: min(2, len(scene_dicts))]
+    if normalized == "cta":
+        return scene_dicts[-min(2, len(scene_dicts)) :]
+    if normalized == "proof":
+        matches = [
+            scene for scene in scene_dicts
+            if any(
+                token in str(scene.get("scene_role") or scene.get("beat_id") or scene.get("proof_requirement") or "")
+                for token in ("proof", "demo", "solution")
+            )
+        ]
+        if matches:
+            return matches[:4]
+        middle = max(0, len(scene_dicts) // 2 - 1)
+        return scene_dicts[middle : middle + 3]
+    return scene_dicts
+
+
+def _review_dump(review: dict[str, Any]) -> str:
+    compacted = {
+        "approved": review.get("approved"),
+        "verdict": str(review.get("verdict") or "")[:600],
+        "benchmark_fit_score": review.get("benchmark_fit_score"),
+        "claim_safety_score": review.get("claim_safety_score"),
+        "shootability_score": review.get("shootability_score"),
+        "script_alignment_score": review.get("script_alignment_score"),
+        "cta_clarity_score": review.get("cta_clarity_score"),
+        "corrective_actions": list(review.get("corrective_actions") or [])[:6],
+        "risk_flags": list(review.get("risk_flags") or [])[:6],
+    }
+    return _json_dump(compacted)
 
 
 __all__ = ["is_generation_llm_available", "maybe_run_generation_quality_loop"]

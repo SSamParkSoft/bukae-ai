@@ -178,79 +178,22 @@ class GenerationLlmEngineTest(unittest.TestCase):
                     "generation_cta_polish_prompt": "CTA 행동 문장을 더 선명하게 다듬었습니다.",
                     "generation_director_polish_prompt": "연출 지시를 더 현장형으로 정리했습니다.",
                 }[prompt_name]
+                scene_number = {
+                    "generation_hook_polish_prompt": 1,
+                    "generation_proof_polish_prompt": 2,
+                    "generation_cta_polish_prompt": 3,
+                    "generation_director_polish_prompt": 2,
+                }[prompt_name]
                 return {
-                    "filming_guide": {
-                        "meta": {"target_duration_sec": 20},
-                        "production_specs": {
-                            "target_cps": 5.0,
-                            "target_silence_ratio": 0.1,
-                            "recommended_cut_count": 3,
-                            "person_appears": False,
-                        },
-                        "camera_guide": {"primary_angle": "제품/손", "movement": "fast", "face_instruction": "얼굴 절대 금지"},
-                        "layout_guide": {"subtitle_zone": "하단", "text_density": "낮음"},
-                        "differentiation": {
-                            "inspired_from_reference": "빠른 템포",
-                            "unique_to_creator": "proof를 앞당김",
-                            "target_audience": "1인가구",
-                            "core_message": "가볍게 꺼내 바로 쓰는 경험",
-                            "cta": "상세페이지 클릭 유도",
-                        },
-                        "delivery_strategy": {
-                            "visual_motif": "문제 컷의 답답함과 proof 컷의 가벼움 대비",
-                            "retention_devices": ["첫 1초 문제 자막", "문제 직후 proof"],
-                            "message_ladder": {
-                                "hook": "무거운 청소기, 아직도 참고 쓰시나요?",
-                                "proof": "초경량 설계라 바로 꺼내 쓰기 편합니다.",
-                                "cta": "상세페이지에서 지금 바로 확인해 보세요.",
+                    "scene_patches": [
+                        {
+                            "scene_number": scene_number,
+                            "updates": {
+                                "director_note": step_summary,
                             },
-                        },
-                        "scenes": [
-                            {
-                                "scene_number": 1,
-                                "time_range": "00:00~00:06",
-                                "duration_sec": 6,
-                                "shot_type": "클로즈업",
-                                "camera_action": "빠른 줌인",
-                                "subject": "문제 장면",
-                                "narration": "무거운 청소기, 아직도 참고 쓰시나요?",
-                                "subtitle_text": "꺼내기부터 버겁다",
-                                "transition": "hard_cut",
-                                "director_note": "문제를 먼저 보여준다",
-                            },
-                            {
-                                "scene_number": 2,
-                                "time_range": "00:06~00:13",
-                                "duration_sec": 7,
-                                "shot_type": "클로즈업",
-                                "camera_action": "고정샷 후 하드컷",
-                                "subject": "proof 장면",
-                                "narration": "가볍게 들어 올리는 순간 초경량 설계를 바로 체감하게 합니다.",
-                                "subtitle_text": "초경량 설계",
-                                "transition": "hard_cut",
-                                "director_note": "proof를 먼저 체감시킨다",
-                            },
-                            {
-                                "scene_number": 3,
-                                "time_range": "00:13~00:20",
-                                "duration_sec": 7,
-                                "shot_type": "미디엄 샷",
-                                "camera_action": "고정샷",
-                                "subject": "CTA 장면",
-                                "narration": "상세페이지에서 지금 바로 확인해 보세요.",
-                                "subtitle_text": "지금 바로 확인하기",
-                                "transition": "hold",
-                                "director_note": "CTA를 크게 보여준다",
-                            },
-                        ],
-                    },
-                    "script_markdown": (
-                        "| 타임라인 | 화면/피사체 | 자막 | 나레이션 | 감독 지시 |\n"
-                        "| :--- | :--- | :--- | :--- | :--- |\n"
-                        "| 00:00~00:06 | 문제 장면 | 꺼내기부터 버겁다 | 무거운 청소기, 아직도 참고 쓰시나요? | 문제를 먼저 보여준다 |\n"
-                        "| 00:06~00:13 | proof 장면 | 초경량 설계 | 가볍게 들어 올리는 순간 초경량 설계를 바로 체감하게 합니다. | proof를 먼저 체감시킨다 |\n"
-                        "| 00:13~00:20 | CTA 장면 | 지금 바로 확인하기 | 상세페이지에서 지금 바로 확인해 보세요. | CTA를 크게 보여준다 |"
-                    ),
+                        }
+                    ],
+                    "filming_guide_patches": [],
                     "polish_summary": step_summary,
                 }
             if prompt_name == "output_reviewer_prompt":

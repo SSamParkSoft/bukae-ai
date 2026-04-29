@@ -60,7 +60,9 @@ Temporal은 제품 lifecycle orchestration의 필수 경계다. Ray는 `src/pipe
 - `generation/generation_runtime.py`
 - `generation/generation_llm_engine.py`
 - `generation/generation_context.py`
+- `generation/generation_context_compactor.py`
 - `generation/generation_filming_guide.py`
+- `generation/generation_patch.py`
 - `generation/generation_variants.py`
 - `generation/generation_artifacts.py`
 - `contracts.py`
@@ -103,7 +105,9 @@ Temporal은 제품 lifecycle orchestration의 필수 경계다. Ray는 `src/pipe
 - `generation/generation_runtime.py`
 - `generation/generation_llm_engine.py`
 - `generation/generation_context.py`
+- `generation/generation_context_compactor.py`
 - `generation/generation_filming_guide.py`
+- `generation/generation_patch.py`
 - `generation/generation_variants.py`
 - `generation/generation_artifacts.py`
 

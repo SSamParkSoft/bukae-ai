@@ -15,6 +15,7 @@ from typing import Any, Dict, Optional, Literal
 from google import genai
 from google.genai import types
 
+from src.agent.gemini_costing import format_gemini_cost_summary
 from src.agent.model_armor import protect_prompt
 from src.utils.settings import settings
 from src.utils.runtime_logger import logger
@@ -211,6 +212,11 @@ class GeminiClient:
         keys = [str(key) for key in properties.keys()][:8]
         return ",".join(keys) if keys else "no-properties"
 
+    @staticmethod
+    def _usage_summary(response: Any, *, model_name: str) -> str:
+        usage = getattr(response, "usage_metadata", None)
+        return format_gemini_cost_summary(model_name, usage)
+
     def _generate_content_sync(self, *, contents, config, model_name: str):
         client = self._create_client()
         try:
@@ -344,7 +350,8 @@ class GeminiClient:
         logger.info(
             f"[GeminiClient] {resolved_model_name} 추론 시작 (Structured JSON 모드 Async) "
             f"prompt={prompt_name or 'unknown'} route={route or 'default'} "
-            f"prompt_length={len(prompt)} schema_keys={self._schema_summary(schema)}"
+            f"prompt_length={len(prompt)} system_instruction_length={len(system_instruction)} "
+            f"schema_keys={self._schema_summary(schema)}"
         )
         system_instruction, prompt = protect_prompt(
             system_instruction=system_instruction,
@@ -373,7 +380,8 @@ class GeminiClient:
                 f"[GeminiClient] {resolved_model_name} 추론 완료 "
                 f"prompt={prompt_name or 'unknown'} elapsed_ms={int((time.perf_counter() - started_at) * 1000)} "
                 f"response_length={len(getattr(response, 'text', '') or '')} "
-                f"root_keys={','.join(list(parsed.keys())[:8]) or 'none'}"
+                f"root_keys={','.join(list(parsed.keys())[:8]) or 'none'} "
+                f"{self._usage_summary(response, model_name=resolved_model_name)}"
             )
             return parsed
         except json.JSONDecodeError as je:
@@ -409,7 +417,8 @@ class GeminiClient:
                     f"[GeminiClient] {resolved_model_name} 저온 재시도 성공 "
                     f"prompt={prompt_name or 'unknown'} elapsed_ms={int((time.perf_counter() - started_at) * 1000)} "
                     f"response_length={len(getattr(retry_response, 'text', '') or '')} "
-                    f"root_keys={','.join(list(parsed.keys())[:8]) or 'none'}"
+                    f"root_keys={','.join(list(parsed.keys())[:8]) or 'none'} "
+                    f"{self._usage_summary(retry_response, model_name=resolved_model_name)}"
                 )
                 return parsed
             except json.JSONDecodeError as retry_error:

@@ -939,7 +939,7 @@ class RuntimeEntrypointsTest(unittest.TestCase):
         self.assertIn("evaluation_summary", result["qaSurface"])
         self.assertIn("scorecard_preview", result["qaSurface"])
         self.assertEqual(result["qaSurface"]["revision_focus"]["reopened_slot_count"], 2)
-        self.assertEqual(result["guideContent"]["script_payload"]["scene_count"], 3)
+        self.assertEqual(result["guideContent"]["script_payload"]["scene_count"], 6)
         self.assertEqual(result["guideContent"]["filming_guide"]["scenes"][0]["subject"], "무거운 청소기를 드는 답답한 순간")
         self.assertTrue(result["scriptContent"].startswith("| 타임라인 |"))
 

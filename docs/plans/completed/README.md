@@ -14,3 +14,4 @@
 - `2026-04-21-pt1-pt2-contract-cleanup.md`
 - `2026-04-23-pt2-detail-loop-redesign.md`
 - `2026-04-23-pt2-readiness-loop-hardening.md`
+- `2026-04-28-generation-context-compaction-and-model-routing.md`

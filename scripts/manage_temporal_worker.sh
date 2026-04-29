@@ -9,6 +9,7 @@ LOG_FILE="${WORKER_LOG_FILE:-$LOG_DIR/bukae-ai-temporal.log}"
 PID_FILE="${WORKER_PID_FILE:-$RUN_DIR/bukae-ai-temporal.pid}"
 RUN_SCRIPT="${ROOT_DIR}/scripts/run_temporal_worker.sh"
 ENV_FILE="${ROOT_DIR}/.env"
+COLORIZER="$ROOT_DIR/scripts/colorize_log_stream.awk"
 
 mkdir -p "$LOG_DIR" "$RUN_DIR"
 
@@ -26,6 +27,21 @@ log_warn() {
 
 log_error() {
   echo "[$(timestamp)] [worker][error] $*" >&2
+}
+
+should_colorize() {
+  [[ "${BUKAE_LOG_COLOR:-auto}" == "always" ]] && return 0
+  [[ "${BUKAE_LOG_COLOR:-auto}" == "never" ]] && return 1
+  [[ -n "${NO_COLOR:-}" ]] && return 1
+  [[ -t 1 ]] && [[ -f "$COLORIZER" ]]
+}
+
+tail_log_file() {
+  if should_colorize; then
+    tail "$@" -F "$LOG_FILE" | awk -f "$COLORIZER"
+  else
+    tail "$@" -F "$LOG_FILE"
+  fi
 }
 
 pid_is_running() {
@@ -188,10 +204,10 @@ tail_worker_log() {
   touch "$LOG_FILE"
   if [[ $# -eq 0 ]]; then
     log_info "tailing log file: $LOG_FILE (default: -n 100 -F)"
-    tail -n 100 -F "$LOG_FILE"
+    tail_log_file -n 100
   else
     log_info "tailing log file: $LOG_FILE (custom args: $*)"
-    tail "$@" -F "$LOG_FILE"
+    tail_log_file "$@"
   fi
 }
 

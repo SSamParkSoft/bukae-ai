@@ -25,3 +25,7 @@ prompt_template: >
   - 문제와 proof 사이 브리지가 약하면 보강해.
   - 사용자에게 추가 증거를 요구하지 말고, 현재 evidence 안에서 가장 촬영 가능한 proof를 선택해.
   - polish_summary는 proof 설득력이 어떻게 좋아졌는지 한 문장으로 적어.
+  - 전체 filming_guide나 전체 script_markdown을 다시 쓰지 말고, proof와 연결 장면만 scene_patches로 반환해.
+  - scene_patches 항목은 scene_number 또는 beat_id와 updates를 포함해. updates에는 subject, subtitle_text, narration, director_note, proof_requirement, must_show 중 필요한 필드만 넣어.
+  - 사실 확인이 필요한 수치/인증/성능 claim은 grounded/product facts에 없으면 만들지 마.
+  - filming_guide_patches는 delivery_strategy.proof_bridge_lines처럼 장면 밖 필드가 꼭 바뀔 때만 사용해. 없으면 빈 배열로 둬.

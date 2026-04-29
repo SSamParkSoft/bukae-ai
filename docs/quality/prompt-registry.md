@@ -1,7 +1,7 @@
 # Prompt Registry
 
 Status: active prompt bundle 기준
-Last updated: 2026-04-27
+Last updated: 2026-04-29
 
 이 문서는 `src/agent/prompts`에 남아 있는 프롬프트의 소유 영역과 운영 상태를 정리한다.
 호출 경로가 확인되지 않은 legacy 프롬프트는 prompt bundle에서 제거한다.
@@ -65,15 +65,19 @@ Last updated: 2026-04-27
 
 ## Generation Quality Loop
 
-| Prompt | Status | Purpose |
-| --- | --- | --- |
-| `generation_polish_prompt.yaml` | active | guide/script 전체 polish |
-| `generation_hook_polish_prompt.yaml` | active | hook polish |
-| `generation_proof_polish_prompt.yaml` | active | proof polish |
-| `generation_cta_polish_prompt.yaml` | active | CTA polish |
-| `generation_director_polish_prompt.yaml` | active | director note polish |
-| `output_reviewer_prompt.yaml` | active | guide/script 최종 reviewer |
-| `generation_repair_prompt.yaml` | active | reviewer blocker 기반 generation repair |
+| Prompt | Status | Default route | Purpose |
+| --- | --- | --- | --- |
+| `generation_polish_prompt.yaml` | active | `quality` | compact context 기반 guide/script 전체 polish |
+| `generation_hook_polish_prompt.yaml` | active | `fast` | hook 관련 scene/guide patch 생성 |
+| `generation_proof_polish_prompt.yaml` | active | `fast` | proof 관련 scene/guide patch 생성 |
+| `generation_cta_polish_prompt.yaml` | active | `fast` | CTA 관련 scene/guide patch 생성 |
+| `generation_director_polish_prompt.yaml` | active | `fast` | director note 관련 scene/guide patch 생성 |
+| `output_reviewer_prompt.yaml` | active | `review` | guide/script 최종 reviewer |
+| `generation_repair_prompt.yaml` | active | `quality` | reviewer blocker 기반 generation repair |
+
+Generation specialized polish 프롬프트는 전체 `filming_guide`와 `script_markdown`을 다시 반환하지 않는다. 반드시 `scene_patches`, `filming_guide_patches`, `polish_summary` 형태로 필요한 변경만 반환한다.
+
+Generation prompt 호출은 모두 `prompt_name`을 Gemini client에 전달해야 하며, usage 로그는 prompt/output/thoughts/cached/billable token과 estimated cost를 남긴다.
 
 ## Removed Legacy Prompts
 

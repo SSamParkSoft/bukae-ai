@@ -40,6 +40,41 @@
   - `evaluation_trace`
   - `latency_trace`
 
+## generation LLM observability
+
+generation LLM 호출은 prompt별 비용과 context 압축 효과를 추적할 수 있어야 한다.
+
+- prompt identity
+  - `prompt_name`
+  - `route`
+  - `model`
+  - `schema_keys`
+- prompt size
+  - `prompt_chars`
+  - `system_instruction_chars`
+  - `prompt_tokens`
+  - `total_tokens`
+- output / reasoning tokens
+  - `output_tokens`
+  - `thoughts_tokens`
+- cache and billing
+  - `cached_tokens`
+  - `billable_input_tokens`
+  - `billable_output_tokens`
+  - `cache_hit_ratio`
+  - `estimated_cost_usd`
+- generation compaction
+  - `source_context_chars`
+  - `compact_context_chars`
+  - `compression_ratio`
+  - `grounded_fact_count`
+  - `benchmark_total_cuts`
+  - `story_pattern_count`
+
+`prompt_name=unknown`은 운영 진단 실패로 본다. 모든 generation prompt 호출은 `generation_polish_prompt`, `generation_hook_polish_prompt`, `output_reviewer_prompt`처럼 실제 prompt name을 남겨야 한다.
+
+`cached_tokens`와 `cache_hit_ratio`는 implicit caching 관측값으로 사용한다. 명시적 context caching 도입 여부는 compaction 적용 후 실제 hit ratio, p95 latency, estimated cost를 보고 결정한다.
+
 ## latency_trace 표준
 
 - 모든 단계는 공통 `latency_trace` shape를 사용한다.
