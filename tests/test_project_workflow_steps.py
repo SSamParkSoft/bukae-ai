@@ -18,13 +18,17 @@ class ProjectWorkflowStepsTest(unittest.TestCase):
         fetch_benchmark_context = AsyncMock(return_value={"projectId": "project-1"})
         run_benchmark = AsyncMock(return_value={"benchmarkProfile": {"videoType": "상품홍보"}})
         persist_benchmark_result = AsyncMock()
+        update_benchmark_progress = AsyncMock()
 
         asyncio.run(
             handle_submit_benchmark_step(
                 state=state,
+                project_id="project-1",
+                benchmark_submission_id="benchmark-1",
                 fetch_benchmark_context=fetch_benchmark_context,
                 run_benchmark=run_benchmark,
                 persist_benchmark_result=persist_benchmark_result,
+                update_benchmark_progress=update_benchmark_progress,
             )
         )
 
@@ -33,6 +37,15 @@ class ProjectWorkflowStepsTest(unittest.TestCase):
         fetch_benchmark_context.assert_awaited_once()
         run_benchmark.assert_awaited_once_with({"projectId": "project-1"})
         persist_benchmark_result.assert_awaited_once_with({"benchmarkProfile": {"videoType": "상품홍보"}})
+        self.assertEqual(update_benchmark_progress.await_count, 4)
+        progress_stages = [
+            call.args[0]["progress"]["stage"]
+            for call in update_benchmark_progress.await_args_list
+        ]
+        self.assertEqual(
+            progress_stages,
+            ["context_fetching", "analysis_running", "analysis_persisting", "analysis_completed"],
+        )
 
     def test_handle_planning_step_applies_finalize_ready_transition(self):
         state = SimpleNamespace(status="INTAKE_READY", current_step="INTAKE_FORM")

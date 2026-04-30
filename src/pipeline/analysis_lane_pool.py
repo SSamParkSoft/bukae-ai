@@ -125,16 +125,39 @@ class AnalysisLanePool:
         return ray.get(clip_actor.classify.remote(job_id, video_path, max_frames))
 
     def run_clip_classification_from_frame_bank(self, job_id: str, frame_bank: dict, max_frames: int):
-        clip_actor = self._next_actor(self._clip_actors, "clip")
-        return ray.get(clip_actor.classify_from_frame_bank.remote(job_id, frame_bank, max_frames))
+        return ray.get(self.submit_clip_classification_from_frame_bank(job_id, frame_bank, max_frames))
 
     def run_object_detection_from_frame_bank(self, job_id: str, frame_bank: dict):
-        vision_actor = self._next_actor(self._vision_actors, "vision")
-        return ray.get(vision_actor.analyze_objects_from_frame_bank.remote(job_id, frame_bank))
+        return ray.get(self.submit_object_detection_from_frame_bank(job_id, frame_bank))
 
     def run_ocr_from_frame_bank(self, job_id: str, frame_bank: dict):
+        return ray.get(self.submit_ocr_from_frame_bank(job_id, frame_bank))
+
+    def submit_clip_classification_from_frame_bank(self, job_id: str, frame_bank: dict, max_frames: int):
+        clip_actor = self._next_actor(self._clip_actors, "clip")
+        return clip_actor.classify_from_frame_bank.remote(job_id, frame_bank, max_frames)
+
+    def submit_object_detection_from_frame_bank(self, job_id: str, frame_bank: dict):
+        vision_actor = self._next_actor(self._vision_actors, "vision")
+        return vision_actor.analyze_objects_from_frame_bank.remote(job_id, frame_bank)
+
+    def submit_ocr_from_frame_bank(self, job_id: str, frame_bank: dict):
         audio_actor = self._next_actor(self._audio_actors, "audio")
-        return ray.get(audio_actor.analyze_ocr_from_frame_bank.remote(job_id, frame_bank))
+        return audio_actor.analyze_ocr_from_frame_bank.remote(job_id, frame_bank)
+
+    def collect_framebank_enhancements(self, refs: dict[str, object]) -> dict[str, object]:
+        ordered_refs = [
+            (key, ref)
+            for key, ref in refs.items()
+            if ref is not None
+        ]
+        if not ordered_refs:
+            return {}
+        results = ray.get([ref for _, ref in ordered_refs])
+        return {
+            key: result
+            for (key, _), result in zip(ordered_refs, results)
+        }
 
     def _next_actor(self, actors, actor_type: str):
         if not actors:

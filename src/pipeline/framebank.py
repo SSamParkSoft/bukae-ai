@@ -12,23 +12,39 @@ from src.utils.runtime_logger import logger
 @dataclass(frozen=True)
 class FrameBankConfig:
     enabled: bool
+    profile: str
     hook_fps: float
     transition_fps: float
     body_fps: float
     cta_fps: float
     max_frames: int
+    cut_boundary_max_per_cut: int
     jpeg_quality: int
     max_width: int
 
     @classmethod
     def from_settings(cls) -> "FrameBankConfig":
+        profile = _normalize_framebank_profile(settings.framebank_profile)
+        hook_fps, transition_fps, body_fps, cta_fps, max_frames, cut_boundary_max_per_cut = (
+            _apply_framebank_profile(
+                profile=profile,
+                hook_fps=max(0.1, float(settings.framebank_hook_fps)),
+                transition_fps=max(0.1, float(settings.framebank_transition_fps)),
+                body_fps=max(0.1, float(settings.framebank_body_fps)),
+                cta_fps=max(0.1, float(settings.framebank_cta_fps)),
+                max_frames=max(1, int(settings.framebank_max_frames)),
+                cut_boundary_max_per_cut=max(0, int(settings.framebank_cut_boundary_max_per_cut)),
+            )
+        )
         return cls(
             enabled=bool(settings.framebank_enabled),
-            hook_fps=max(0.1, float(settings.framebank_hook_fps)),
-            transition_fps=max(0.1, float(settings.framebank_transition_fps)),
-            body_fps=max(0.1, float(settings.framebank_body_fps)),
-            cta_fps=max(0.1, float(settings.framebank_cta_fps)),
-            max_frames=max(1, int(settings.framebank_max_frames)),
+            profile=profile,
+            hook_fps=hook_fps,
+            transition_fps=transition_fps,
+            body_fps=body_fps,
+            cta_fps=cta_fps,
+            max_frames=max_frames,
+            cut_boundary_max_per_cut=cut_boundary_max_per_cut,
             jpeg_quality=max(1, min(100, int(settings.framebank_jpeg_quality))),
             max_width=max(120, int(settings.framebank_max_width)),
         )
@@ -118,11 +134,13 @@ def build_frame_bank(
                 "work_dir": work_dir,
                 "decode_ms": elapsed_ms,
                 "sampling": {
+                    "profile": cfg.profile,
                     "hook_fps": cfg.hook_fps,
                     "transition_fps": cfg.transition_fps,
                     "body_fps": cfg.body_fps,
                     "cta_fps": cfg.cta_fps,
                     "max_frames": cfg.max_frames,
+                    "cut_boundary_max_per_cut": cfg.cut_boundary_max_per_cut,
                 },
                 "frames": frames,
             }
@@ -173,7 +191,11 @@ def build_sample_points(
     for cut in cuts:
         start_sec = _float_value(cut.get("start_time_sec"), 0.0)
         end_sec = _float_value(cut.get("end_time_sec"), start_sec)
-        for timestamp_sec in (start_sec + 0.15, start_sec + 0.35, max(start_sec, end_sec - 0.2)):
+        for timestamp_sec in _cut_boundary_sample_points(
+            start_sec=start_sec,
+            end_sec=end_sec,
+            max_per_cut=config.cut_boundary_max_per_cut,
+        ):
             if 0.0 <= timestamp_sec <= duration_sec:
                 raw_points.append((timestamp_sec, "cut_boundary"))
 
@@ -245,6 +267,86 @@ def _range_points(start_sec: float, end_sec: float, fps: float, reason: str) -> 
         points.append((cursor, reason))
         cursor += step
     return points
+
+
+def _normalize_framebank_profile(raw_profile: str) -> str:
+    profile = str(raw_profile or "balanced").strip().lower().replace("_", "-")
+    aliases = {
+        "fast": "latency",
+        "lite": "latency",
+        "default": "balanced",
+        "high-quality": "quality",
+        "high_quality": "quality",
+    }
+    profile = aliases.get(profile, profile)
+    if profile not in {"latency", "balanced", "quality", "dense"}:
+        logger.warning(f"[FrameBank] unknown profile={raw_profile}; falling back to balanced")
+        return "balanced"
+    return profile
+
+
+def _apply_framebank_profile(
+    *,
+    profile: str,
+    hook_fps: float,
+    transition_fps: float,
+    body_fps: float,
+    cta_fps: float,
+    max_frames: int,
+    cut_boundary_max_per_cut: int,
+) -> tuple[float, float, float, float, int, int]:
+    normalized = _normalize_framebank_profile(profile)
+    if normalized == "latency":
+        return (
+            round(max(0.5, hook_fps * 0.65), 3),
+            round(max(0.5, transition_fps * 0.65), 3),
+            round(max(0.5, body_fps * 0.5), 3),
+            round(max(0.5, cta_fps * 0.65), 3),
+            min(max_frames, 96),
+            min(cut_boundary_max_per_cut, 2),
+        )
+    if normalized == "quality":
+        return (
+            hook_fps,
+            transition_fps,
+            body_fps,
+            cta_fps,
+            max_frames,
+            max(2, cut_boundary_max_per_cut),
+        )
+    if normalized == "dense":
+        return (
+            round(hook_fps * 1.25, 3),
+            round(transition_fps * 1.2, 3),
+            round(body_fps * 1.25, 3),
+            round(cta_fps * 1.2, 3),
+            max(max_frames, 240),
+            max(3, cut_boundary_max_per_cut),
+        )
+    return (
+        hook_fps,
+        transition_fps,
+        body_fps,
+        cta_fps,
+        max_frames,
+        cut_boundary_max_per_cut,
+    )
+
+
+def _cut_boundary_sample_points(*, start_sec: float, end_sec: float, max_per_cut: int) -> list[float]:
+    if max_per_cut <= 0:
+        return []
+    candidates = [
+        start_sec + 0.15,
+        max(start_sec, end_sec - 0.2),
+        start_sec + 0.35,
+    ]
+    ordered_unique: list[float] = []
+    for timestamp_sec in candidates:
+        rounded = round(float(timestamp_sec), 3)
+        if rounded not in ordered_unique:
+            ordered_unique.append(rounded)
+    return ordered_unique[:max_per_cut]
 
 
 def _downsample_points(
@@ -343,11 +445,13 @@ def _disabled_summary(config: FrameBankConfig) -> dict[str, Any]:
         "frame_count": 0,
         "requested_frame_count": 0,
         "sampling": {
+            "profile": config.profile,
             "hook_fps": config.hook_fps,
             "transition_fps": config.transition_fps,
             "body_fps": config.body_fps,
             "cta_fps": config.cta_fps,
             "max_frames": config.max_frames,
+            "cut_boundary_max_per_cut": config.cut_boundary_max_per_cut,
         },
         "frames": [],
     }

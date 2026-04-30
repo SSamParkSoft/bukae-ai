@@ -18,7 +18,7 @@ from typing import Any
 import ray
 
 from src.engine.vision.object_detector import analyze_objects, analyze_objects_from_frame_bank, preload_yolo_model
-from src.engine.vision.scene_analyzer import analyze_scenes
+from src.engine.vision.scene_analyzer import analyze_scenes_with_trace
 from src.utils.settings import settings
 from src.utils.runtime_logger import logger
 
@@ -32,7 +32,13 @@ def execute_vision_analysis(job_id: str, video_path: str) -> dict[str, Any]:
         raise FileNotFoundError(err_msg)
         
     try:
-        scenes_data = analyze_scenes(video_path=video_path, threshold=settings.scene_detection_threshold)
+        scene_detection_result = analyze_scenes_with_trace(
+            video_path=video_path,
+            threshold=settings.scene_detection_threshold,
+            fallback_profile=settings.scene_detection_fallback_profile,
+        )
+        scenes_data = list(scene_detection_result.get("cuts") or [])
+        scene_detection_trace = dict(scene_detection_result.get("trace") or {})
         use_frame_bank_objects = bool(settings.framebank_enabled)
         if use_frame_bank_objects:
             logger.info(
@@ -45,6 +51,7 @@ def execute_vision_analysis(job_id: str, video_path: str) -> dict[str, Any]:
         vision_metrics = {
             "cuts": scenes_data,
             "total_cuts": len(scenes_data),
+            "scene_detection_trace": scene_detection_trace,
             "person_ratio": objects_data.get("person_ratio", 0.0),
             "product_ratio": objects_data.get("product_ratio", 0.0),
             "person_detected_frame_ratio": objects_data.get("person_detected_frame_ratio", 0.0),
@@ -53,6 +60,8 @@ def execute_vision_analysis(job_id: str, video_path: str) -> dict[str, Any]:
         
         logger.info(f"[{job_id}] 👁️ Vision Analysis 완료 -> 총 {len(scenes_data)} 컷, "
                     f"인물 비중: {vision_metrics['person_ratio']}, 사물 비중: {vision_metrics['product_ratio']}, "
+                    f"scene_detection_attempts={scene_detection_trace.get('attempt_count')}, "
+                    f"scene_detection_algorithm={scene_detection_trace.get('selected_algorithm')}, "
                     f"video_sampling_yolo={'skip' if use_frame_bank_objects else 'run'}")
                     
         return vision_metrics

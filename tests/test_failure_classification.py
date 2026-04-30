@@ -23,6 +23,18 @@ class FailureClassificationTest(unittest.TestCase):
         self.assertEqual(result["failureCategory"], "connectivity")
         self.assertTrue(result["retryable"])
 
+    def test_classifies_benchmark_quality_errors_as_non_retryable(self):
+        class BenchmarkAnalysisQualityError(RuntimeError):
+            pass
+
+        result = classify_project_failure(
+            BenchmarkAnalysisQualityError("benchmark analysis quality gate failed: scene_summary fallback")
+        )
+
+        self.assertEqual(result["failureCategory"], "benchmark_quality_failed")
+        self.assertFalse(result["retryable"])
+        self.assertEqual(result["summary"], "분석 생성에 실패했습니다. 다시 시도해 주세요.")
+
 
 if __name__ == "__main__":
     unittest.main()

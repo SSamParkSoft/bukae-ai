@@ -97,6 +97,13 @@ async def summarize_scenes_with_local_vlm_async(
     clip_classification: dict[str, Any],
     frame_bank: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """Build per-scene visual summaries.
+
+    The function name and payload contract still use "local_vlm" for backward
+    compatibility, but the primary production path is Gemini scene summary.
+    A configured local VLM is only an optional backend; heuristic fallback is
+    treated by the benchmark runtime as a quality failure for paid outputs.
+    """
     started_at = perf_counter()
     requested_model = str(settings.local_vlm_model_name or "").strip()
     model_family = _resolve_local_vlm_model_family(requested_model)
@@ -148,7 +155,7 @@ async def summarize_scenes_with_local_vlm_async(
                 started_at=started_at,
             )
         except Exception as exc:
-            logger.warning(f"[LocalVLM] Gemini scene summary failed; falling back: {exc}")
+            logger.warning(f"[SceneSummary] Gemini scene summary failed; falling back: {exc}")
 
     if not bool(settings.local_vlm_enabled):
         return _heuristic_scene_payload(
@@ -214,7 +221,7 @@ async def summarize_scenes_with_local_vlm_async(
     except RuntimeError as exc:
         message = str(exc).lower()
         if "out of memory" in message or "oom" in message or "cuda" in message:
-            logger.warning(f"[LocalVLM] OOM fallback activated: {exc}")
+            logger.warning(f"[SceneSummary] OOM fallback activated: {exc}")
             return _heuristic_scene_payload(
                 scene_keyframe_packs=scene_keyframe_packs,
                 cuts=cuts,
@@ -236,7 +243,7 @@ async def summarize_scenes_with_local_vlm_async(
                 adapter_requests=adapter_requests,
                 elapsed_ms=_elapsed_ms(started_at),
             )
-        logger.info(f"[LocalVLM] backend unavailable, using heuristic payload: {exc}")
+        logger.info(f"[SceneSummary] backend unavailable, using heuristic payload: {exc}")
         return _heuristic_scene_payload(
             scene_keyframe_packs=scene_keyframe_packs,
             cuts=cuts,
@@ -259,7 +266,7 @@ async def summarize_scenes_with_local_vlm_async(
             elapsed_ms=_elapsed_ms(started_at),
         )
     except Exception as exc:
-        logger.warning(f"[LocalVLM] unexpected fallback: {exc}")
+        logger.warning(f"[SceneSummary] unexpected fallback: {exc}")
         return _heuristic_scene_payload(
             scene_keyframe_packs=scene_keyframe_packs,
             cuts=cuts,
@@ -390,6 +397,7 @@ async def _gemini_scene_payload(
             scene_visual_summaries.append(result)
 
     model_used = str(settings.gemini_fast_model_name or settings.gemini_model_name or "").strip()
+    input_metrics = _scene_summary_input_metrics(scene_prompt_packets)
     return {
         "status": "ready" if fallback_count == 0 else "partial_fallback",
         "enabled": True,
@@ -406,6 +414,7 @@ async def _gemini_scene_payload(
         "keyframeCount": _count_scene_keyframes(scene_packs),
         "summaryCount": len(scene_visual_summaries),
         "latencyMs": _elapsed_ms(started_at),
+        "inputMetrics": input_metrics,
         "adapterPlan": {
             "contractVersion": LOCAL_VLM_CONTRACT_VERSION,
             "requestedModel": requested_model,
@@ -614,6 +623,7 @@ def _heuristic_scene_payload(
         "keyframeCount": _count_scene_keyframes(scene_packs),
         "summaryCount": len(scene_visual_summaries),
         "latencyMs": elapsed_ms,
+        "inputMetrics": _scene_summary_input_metrics(scene_prompt_packets),
         "adapterPlan": adapter_plan,
         "scenePromptPackets": scene_prompt_packets,
         "adapterRequests": adapter_requests,
@@ -643,6 +653,16 @@ def _fallback_backend_meta(model_name: str, model_family: str, *, attempted: boo
         "modelFamily": model_family or _resolve_local_vlm_model_family(model_name),
         "heuristicOnly": True,
         **_adapter_meta_for_family(model_family or _resolve_local_vlm_model_family(model_name)),
+    }
+
+
+def _scene_summary_input_metrics(scene_prompt_packets: list[dict[str, Any]]) -> dict[str, Any]:
+    prompt_lengths = [len(str(packet.get("prompt") or "")) for packet in scene_prompt_packets]
+    return {
+        "scenePromptCount": len(scene_prompt_packets),
+        "promptCharTotal": sum(prompt_lengths),
+        "promptCharMax": max(prompt_lengths, default=0),
+        "inputImageCount": sum(int(packet.get("inputImageCount", 0) or 0) for packet in scene_prompt_packets),
     }
 
 
@@ -681,7 +701,7 @@ def _load_scene_image_bytes(keyframes: list[dict[str, Any]], max_images: int = 4
             with open(local_path, "rb") as image_file:
                 image_bytes_list.append(image_file.read())
         except OSError as exc:
-            logger.warning(f"[LocalVLM] scene image read failed: {local_path} | {exc}")
+            logger.warning(f"[SceneSummary] scene image read failed: {local_path} | {exc}")
     return image_bytes_list
 
 

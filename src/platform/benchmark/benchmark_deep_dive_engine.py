@@ -71,17 +71,22 @@ async def build_grounded_deep_dive_analysis(
         ocr_timeline_summary_dump=_dump(_summarize_ocr_timeline(text_events)),
         grounding_query_hints_dump=_dump(query_hints),
     )
+    input_metrics = {
+        "prompt_length": len(prompt),
+        "system_instruction_length": len(str(prompt_data.get("system_instruction") or "")),
+        "schema_keys": ",".join(list((schema.get("properties") or {}).keys())[:12]),
+        "query_hint_count": len(query_hints),
+        "benchmark_scene_count": len(list((benchmark_breakdown or {}).get("scenes") or [])),
+    }
 
     try:
         logger.info(
-            "[BenchmarkDeepDive] grounded deep dive 생성 시작",
-            extra={
-                "source_url": source_url,
-                "benchmark_submission_id": benchmark_submission_id,
-                "platform_type": platform_type,
-                "prompt_version": prompt_version,
-                "query_hint_count": len(query_hints),
-            },
+            "[BenchmarkDeepDive] grounded deep dive 생성 시작 "
+            f"benchmark_submission_id={benchmark_submission_id} platform_type={platform_type} "
+            f"prompt_version={prompt_version} prompt_length={input_metrics['prompt_length']} "
+            f"system_instruction_length={input_metrics['system_instruction_length']} "
+            f"query_hint_count={input_metrics['query_hint_count']} "
+            f"benchmark_scene_count={input_metrics['benchmark_scene_count']}"
         )
         result = await llm_client.generate_grounded_json_structured_async(
             system_instruction=str(prompt_data.get("system_instruction") or ""),
@@ -90,6 +95,7 @@ async def build_grounded_deep_dive_analysis(
             route="review",
             model_name=settings.benchmark_deep_dive_model_name,
             temperature=0.2,
+            prompt_name=prompt_name,
         )
         payload = _normalize_deep_dive_payload(
             make_json_safe(result),
@@ -104,6 +110,7 @@ async def build_grounded_deep_dive_analysis(
         payload["prompt_version"] = prompt_version
         payload["model_name"] = settings.benchmark_deep_dive_model_name
         payload["query_hints"] = query_hints
+        payload["llm_input_metrics"] = input_metrics
         payload["cache_status"] = "MISS"
         _store_cached_payload(cache_key, payload)
         return payload

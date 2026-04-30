@@ -30,6 +30,10 @@ class Settings(BaseSettings):
     temporal_persistence_retry_max_attempts: int = 5
     temporal_activity_retry_initial_interval_seconds: int = 2
     temporal_persistence_retry_initial_interval_seconds: int = 1
+    benchmark_progress_db_sink_enabled: bool = False
+    bukae_api_internal_base_url: str = ""
+    bukae_api_internal_token: str = ""
+    benchmark_progress_db_sink_timeout_seconds: float = 2.0
     workflow_lock_ttl_seconds: int = 900
     analysis_parallel_enabled: bool = True
     analysis_actor_pool_enabled: bool = True
@@ -94,6 +98,7 @@ class Settings(BaseSettings):
 
     # Analysis quality tuning
     scene_detection_threshold: float = 27.0
+    scene_detection_fallback_profile: str = "balanced"
     yolo_model_name: str = "yolov8n.pt"
     yolo_sample_fps: int = 2
     yolo_batch_size: int = 16
@@ -108,11 +113,13 @@ class Settings(BaseSettings):
     local_vlm_max_keyframes_per_scene: int = 6
     gemini_vision_max_frames: int = 10
     framebank_enabled: bool = False
+    framebank_profile: str = "balanced"
     framebank_hook_fps: float = 8.0
     framebank_transition_fps: float = 6.0
     framebank_body_fps: float = 2.0
     framebank_cta_fps: float = 4.0
     framebank_max_frames: int = 180
+    framebank_cut_boundary_max_per_cut: int = 2
     framebank_jpeg_quality: int = 86
     framebank_max_width: int = 720
 

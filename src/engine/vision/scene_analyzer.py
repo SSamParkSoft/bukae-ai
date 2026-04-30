@@ -26,6 +26,14 @@ _CONTENT_DETECTOR_THRESHOLDS = [27.0, 18.0, 12.0, 8.0]
 
 
 def analyze_scenes(video_path: str, threshold: float = 27.0) -> List[Dict[str, Any]]:
+    return analyze_scenes_with_trace(video_path=video_path, threshold=threshold)["cuts"]
+
+
+def analyze_scenes_with_trace(
+    video_path: str,
+    threshold: float = 27.0,
+    fallback_profile: str = "balanced",
+) -> Dict[str, Any]:
     """
     주어진 비디오 파일에서 컷 전환 지점(Cut List)을 추출합니다.
 
@@ -36,8 +44,7 @@ def analyze_scenes(video_path: str, threshold: float = 27.0) -> List[Dict[str, A
 
     :param video_path: 분석할 원본 비디오의 로컬 절대 경로 (ex. .mp4)
     :param threshold: ContentDetector 초기 임계값 (단계적 Fallback이 있으므로 시작점 역할만 함)
-    :return: 컷 단위의 딕셔너리 리스트
-             [{'cut_index': 1, 'start_time_sec': 0.0, 'end_time_sec': 1.5, 'duration_sec': 1.5}, ...]
+    :return: cuts와 trace를 포함한 딕셔너리
     :raises FileNotFoundError: 비디오 파일이 시스템에 존재하지 않을 경우
     """
     if not os.path.exists(video_path):
@@ -47,25 +54,36 @@ def analyze_scenes(video_path: str, threshold: float = 27.0) -> List[Dict[str, A
     logger.info(f"[SceneAnalyzer] 컷 전환(Scene Detection) 분석 시작 → {video_path}")
 
     try:
-        # 1단계: ContentDetector를 임계값을 낮춰가며 단계적으로 시도
-        # threshold 파라미터가 기본 목록에 없으면 목록 맨 앞에 추가해서 시도
-        thresholds_to_try = (
-            [threshold] + [t for t in _CONTENT_DETECTOR_THRESHOLDS if t != threshold]
-            if threshold not in _CONTENT_DETECTOR_THRESHOLDS
-            else _CONTENT_DETECTOR_THRESHOLDS
+        profile = _normalize_fallback_profile(fallback_profile)
+        thresholds_to_try = _content_thresholds_for_profile(
+            threshold=threshold,
+            fallback_profile=profile,
         )
+        use_adaptive_fallback = profile != "content-only"
 
         scene_list = []
         used_threshold = None
+        used_algorithm = ""
+        attempts: list[dict[str, Any]] = []
 
         for current_threshold in thresholds_to_try:
             logger.info(f"[SceneAnalyzer] ContentDetector 시도 (Threshold: {current_threshold})")
             candidate = detect(video_path, ContentDetector(threshold=current_threshold))
+            accepted = len(candidate) >= 2
+            attempts.append(
+                {
+                    "algorithm": "ContentDetector",
+                    "threshold": current_threshold,
+                    "scene_count": len(candidate),
+                    "accepted": accepted,
+                }
+            )
 
             # 씬이 1개인 경우는 컷 전환이 없는 것이므로 최소 2씬(=1컷) 이상이어야 유효
-            if len(candidate) >= 2:
+            if accepted:
                 scene_list = candidate
                 used_threshold = current_threshold
+                used_algorithm = "ContentDetector"
                 logger.info(
                     f"[SceneAnalyzer] ContentDetector(threshold={current_threshold})로 "
                     f"{len(candidate)}씬 감지 성공 ✅"
@@ -78,13 +96,22 @@ def analyze_scenes(video_path: str, threshold: float = 27.0) -> List[Dict[str, A
                 )
 
         # 2단계: ContentDetector 전 단계 실패 시 AdaptiveDetector로 최후 시도
-        if len(scene_list) < 2:
+        if len(scene_list) < 2 and use_adaptive_fallback:
             logger.warning(
                 "[SceneAnalyzer] ContentDetector 전 단계 실패 → "
                 "AdaptiveDetector(통계 기반 자동조정)로 최후 시도"
             )
             scene_list = detect(video_path, AdaptiveDetector())
             used_threshold = "AdaptiveDetector"
+            used_algorithm = "AdaptiveDetector"
+            attempts.append(
+                {
+                    "algorithm": "AdaptiveDetector",
+                    "threshold": "",
+                    "scene_count": len(scene_list),
+                    "accepted": len(scene_list) >= 2,
+                }
+            )
             logger.info(
                 f"[SceneAnalyzer] AdaptiveDetector 결과: {len(scene_list)}씬 감지"
             )
@@ -103,12 +130,56 @@ def analyze_scenes(video_path: str, threshold: float = 27.0) -> List[Dict[str, A
                 "duration_sec": round(end_sec - start_sec, 3)
             })
 
+        trace = {
+            "profile": profile,
+            "attempt_count": len(attempts),
+            "attempts": attempts,
+            "selected_algorithm": used_algorithm or "none",
+            "selected_threshold": used_threshold,
+            "fallback_attempt_count": max(0, len(attempts) - 1),
+            "cut_count": len(result),
+            "scene_count": len(scene_list),
+        }
         logger.info(
             f"[SceneAnalyzer] 총 {len(result)}개의 컷 분할 검출 완료 "
-            f"(사용한 알고리즘: Threshold={used_threshold})"
+            f"(profile={profile}, algorithm={trace['selected_algorithm']}, threshold={used_threshold}, "
+            f"attempts={trace['attempt_count']})"
         )
-        return result
+        return {"cuts": result, "trace": trace}
 
     except Exception as e:
         logger.error(f"[SceneAnalyzer] PySceneDetect 실행 중 런타임 에러 발생: {e}")
         raise e
+
+
+def _normalize_fallback_profile(raw_profile: str) -> str:
+    profile = str(raw_profile or "balanced").strip().lower().replace("_", "-")
+    aliases = {
+        "fast": "short",
+        "lite": "short",
+        "default": "balanced",
+        "quality": "exhaustive",
+    }
+    profile = aliases.get(profile, profile)
+    if profile not in {"short", "balanced", "exhaustive", "content-only"}:
+        logger.warning(f"[SceneAnalyzer] unknown fallback profile={raw_profile}; falling back to balanced")
+        return "balanced"
+    return profile
+
+
+def _content_thresholds_for_profile(*, threshold: float, fallback_profile: str) -> list[float]:
+    profile = _normalize_fallback_profile(fallback_profile)
+    if profile == "short":
+        base = [threshold, 18.0]
+    elif profile == "content-only":
+        base = [threshold, 18.0, 12.0]
+    else:
+        base = _CONTENT_DETECTOR_THRESHOLDS
+    if profile == "exhaustive":
+        base = [threshold] + [t for t in _CONTENT_DETECTOR_THRESHOLDS if t != threshold]
+    ordered: list[float] = []
+    for value in base:
+        normalized = float(value)
+        if normalized not in ordered:
+            ordered.append(normalized)
+    return ordered

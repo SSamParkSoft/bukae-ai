@@ -456,13 +456,21 @@ class GeminiClient:
         route: Literal["fast", "quality", "review"] | None = None,
         model_name: str | None = None,
         temperature: float | None = None,
+        prompt_name: str | None = None,
     ) -> Dict[str, Any]:
         """
         Google Search Grounding + Structured JSON Output을 동시에 사용하는 모드.
         최신 웹 맥락이 필요한 분석 결과를 JSON schema로 고정해서 받는다.
         """
         resolved_model_name = self._resolve_model_name(route=route, model_name=model_name)
-        logger.info(f"[GeminiClient] {resolved_model_name} 추론 시작 (Grounded Structured JSON 모드 Async)")
+        resolved_prompt_name = prompt_name or "grounded_structured"
+        started_at = time.perf_counter()
+        logger.info(
+            f"[GeminiClient] {resolved_model_name} 추론 시작 (Grounded Structured JSON 모드 Async) "
+            f"prompt={resolved_prompt_name} route={route or 'default'} "
+            f"prompt_length={len(prompt)} system_instruction_length={len(system_instruction)} "
+            f"schema_keys={self._schema_summary(schema)} grounding=google_search"
+        )
         system_instruction, prompt = protect_prompt(
             system_instruction=system_instruction,
             prompt=prompt,
@@ -478,20 +486,37 @@ class GeminiClient:
         )
 
         try:
-            started_at = time.perf_counter()
             response = await self._generate_content_async(
                 contents=prompt,
                 config=config,
                 model_name=resolved_model_name,
+                prompt_name=resolved_prompt_name,
             )
             parsed = self._parse_json_response_text(response.text)
-            self._log_slow_call(model_name=resolved_model_name, prompt_name="grounded_structured", started_at=started_at)
+            self._log_slow_call(model_name=resolved_model_name, prompt_name=resolved_prompt_name, started_at=started_at)
+            logger.info(
+                f"[GeminiClient] {resolved_model_name} 추론 완료 "
+                f"prompt={resolved_prompt_name} elapsed_ms={int((time.perf_counter() - started_at) * 1000)} "
+                f"response_length={len(getattr(response, 'text', '') or '')} "
+                f"root_keys={','.join(list(parsed.keys())[:8]) or 'none'} "
+                f"{self._usage_summary(response, model_name=resolved_model_name)}"
+            )
             return parsed
         except json.JSONDecodeError as je:
-            logger.error(f"[GeminiClient] Grounded JSON 응답 파싱 실패: {getattr(locals().get('response'), 'text', '')}")
+            response_text = getattr(locals().get("response"), "text", "") or ""
+            logger.error(
+                f"[GeminiClient] Grounded JSON 응답 파싱 실패: prompt={resolved_prompt_name} "
+                f"model={resolved_model_name} elapsed_ms={int((time.perf_counter() - started_at) * 1000)} "
+                f"prompt_length={len(prompt)} response_length={len(response_text)} "
+                f"preview={self._preview_text(response_text)}"
+            )
             raise je
         except Exception as e:
-            logger.error(f"[GeminiClient] Grounded Structured API 오류: {str(e)}")
+            logger.error(
+                f"[GeminiClient] Grounded Structured API 오류: prompt={resolved_prompt_name} "
+                f"model={resolved_model_name} elapsed_ms={int((time.perf_counter() - started_at) * 1000)} "
+                f"type={type(e).__name__} detail={str(e)}"
+            )
             raise e
 
     async def generate_vision_analysis_async(
@@ -782,7 +807,8 @@ class GeminiClient:
         resolved_model_name = self._resolve_model_name(route=route, model_name=model_name)
         logger.info(
             f"[GeminiClient] {resolved_model_name} Scene Vision 분석 시작 "
-            f"(scene={scene_number}, frames={len(frame_bytes_list)})"
+            f"scene={scene_number} frames={len(frame_bytes_list)} "
+            f"prompt_length={len(scene_prompt)} dominant_visual_label={dominant_visual_label or 'none'}"
         )
 
         schema = {

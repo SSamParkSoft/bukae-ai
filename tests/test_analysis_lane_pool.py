@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import Mock, patch
 
 from src.pipeline.analysis_lane_pool import build_analysis_lane_affinity_plan, build_analysis_lane_plan
 from src.pipeline.analysis_lane_pool import AnalysisLanePool
@@ -124,6 +125,35 @@ class AnalysisLanePoolPlanTest(unittest.TestCase):
         self.assertEqual(snapshot["lane_affinity"]["vision_preferred_gpu_ids"], [0])
         self.assertIn("schedulable_gpu_ids", snapshot)
         self.assertIn("vision_actor_metadata", snapshot)
+
+    def test_submit_framebank_methods_return_refs_without_waiting(self):
+        pool = AnalysisLanePool()
+        vision_actor = Mock()
+        audio_actor = Mock()
+        clip_actor = Mock()
+        vision_actor.analyze_objects_from_frame_bank.remote.return_value = "object-ref"
+        audio_actor.analyze_ocr_from_frame_bank.remote.return_value = "ocr-ref"
+        clip_actor.classify_from_frame_bank.remote.return_value = "clip-ref"
+        pool._vision_actors = [vision_actor]
+        pool._audio_actors = [audio_actor]
+        pool._clip_actors = [clip_actor]
+
+        self.assertEqual(pool.submit_object_detection_from_frame_bank("job-1", {"frames": []}), "object-ref")
+        self.assertEqual(pool.submit_ocr_from_frame_bank("job-1", {"frames": []}), "ocr-ref")
+        self.assertEqual(pool.submit_clip_classification_from_frame_bank("job-1", {"frames": []}, 8), "clip-ref")
+
+        vision_actor.analyze_objects_from_frame_bank.remote.assert_called_once_with("job-1", {"frames": []})
+        audio_actor.analyze_ocr_from_frame_bank.remote.assert_called_once_with("job-1", {"frames": []})
+        clip_actor.classify_from_frame_bank.remote.assert_called_once_with("job-1", {"frames": []}, 8)
+
+    def test_collect_framebank_enhancements_gets_refs_together(self):
+        pool = AnalysisLanePool()
+
+        with patch("src.pipeline.analysis_lane_pool.ray.get", return_value=[{"a": 1}, {"b": 2}]) as ray_get_mock:
+            result = pool.collect_framebank_enhancements({"objects": "object-ref", "ocr": "ocr-ref"})
+
+        ray_get_mock.assert_called_once_with(["object-ref", "ocr-ref"])
+        self.assertEqual(result, {"objects": {"a": 1}, "ocr": {"b": 2}})
 
 
 if __name__ == "__main__":

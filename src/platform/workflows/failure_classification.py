@@ -8,7 +8,13 @@ def classify_project_failure(exc: BaseException) -> dict[str, Any]:
     message = str(exc or "").strip()
     lowered = f"{exception_type} {message}".lower()
 
-    if exception_type in {
+    if exception_type == "BenchmarkAnalysisQualityError" or _contains_any(
+        lowered,
+        ("benchmark analysis quality gate failed", "benchmark quality gate failed"),
+    ):
+        category = "benchmark_quality_failed"
+        retryable = False
+    elif exception_type in {
         "FastPt1QuestionGenerationError",
         "FastPt1TextClassificationError",
         "SlotReadinessEvaluationError",
@@ -74,6 +80,8 @@ def _contains_any(text: str, needles: tuple[str, ...]) -> bool:
 def _build_summary(category: str, exception_type: str, message: str) -> str:
     if category == "planning_pt1_failed":
         return "PT1 질문 생성 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
+    if category == "benchmark_quality_failed":
+        return "분석 생성에 실패했습니다. 다시 시도해 주세요."
     if category == "timeout":
         return "요청 처리 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요."
     if category == "connectivity":

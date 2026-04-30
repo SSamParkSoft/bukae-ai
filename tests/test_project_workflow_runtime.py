@@ -125,6 +125,24 @@ class ProjectWorkflowRuntimeTest(unittest.TestCase):
         self.assertTrue(extra["retryable"])
         self.assertEqual(extra["exception_type"], "RuntimeError")
 
+    def test_optional_persistence_activity_logs_and_suppresses_failure(self):
+        project_workflow.workflow.execute_activity = AsyncMock(
+            side_effect=RuntimeError("progress update failed")
+        )
+
+        result = asyncio.run(
+            self.workflow._execute_optional_persistence_activity(
+                "updateBenchmarkProgress",
+                {"projectId": "project-1", "benchmarkSubmissionId": "benchmark-1"},
+            )
+        )
+
+        self.assertIsNone(result)
+        project_workflow.workflow.logger.warning.assert_called_once()
+        extra = project_workflow.workflow.logger.warning.call_args.kwargs["extra"]
+        self.assertEqual(extra["activity_name"], "updateBenchmarkProgress")
+        self.assertEqual(extra["exception_type"], "RuntimeError")
+
     def test_apply_event_records_failure_context_for_signal_pipeline(self):
         self.workflow._state.current_step = "INTAKE_FORM"
         queued_event = project_workflow.QueuedWorkflowEvent(

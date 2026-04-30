@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import os
 from time import perf_counter
-from typing import Any
+from typing import Any, Awaitable, Callable, TypedDict
 
 import ray
 
@@ -45,11 +45,37 @@ from src.utils.settings import settings
 from src.utils.runtime_logger import logger
 
 
+class BenchmarkAnalysisQualityError(RuntimeError):
+    """Raised when a required benchmark analysis stage only produced fallback-quality output."""
+
+
+BenchmarkProgressCallback = Callable[[dict[str, Any]], Awaitable[None]]
+
+
+class BenchmarkStageTrace(TypedDict, total=False):
+    name: str
+    display_name: str
+    legacy_stage_name: str
+    status: str
+    latency_ms: float
+    attempt: int
+    phase: str
+    capability: str
+    comparison_axis: str
+    comparison_lane: str
+    required: bool
+    quality_source: str
+    quality_gate: str
+
+
 def build_benchmark_analysis(context: dict[str, Any]) -> dict[str, Any]:
     return asyncio.run(build_benchmark_analysis_async(context))
 
 
-async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, Any]:
+async def build_benchmark_analysis_async(
+    context: dict[str, Any],
+    progress_callback: BenchmarkProgressCallback | None = None,
+) -> dict[str, Any]:
     project_id = _string_value(context.get("projectId"), "project")
     benchmark_submission_id = _string_value(context.get("benchmarkSubmissionId"), project_id)
     source_url = _string_value(context.get("normalizedSourceUrl"), _string_value(context.get("sourceUrl"), ""))
@@ -65,7 +91,7 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
     local_video_path = build_local_source_video_path(benchmark_submission_id)
     thumbnail_asset: dict[str, Any] = {}
     local_thumbnail_path = ""
-    benchmark_stage_timings: list[dict[str, Any]] = []
+    benchmark_stage_timings: list[BenchmarkStageTrace] = []
 
     try:
         stage_started_at = perf_counter()
@@ -91,6 +117,12 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             source_asset_status=_string_value(source_asset.get("status"), ""),
             thumbnail_asset_status=_string_value(thumbnail_asset.get("status"), ""),
         )
+        await _emit_benchmark_progress_from_last_stage(
+            benchmark_stage_timings,
+            project_id=project_id,
+            benchmark_submission_id=benchmark_submission_id,
+            progress_callback=progress_callback,
+        )
 
         stage_started_at = perf_counter()
         thumbnail_analysis = await _maybe_analyze_thumbnail_asset(
@@ -105,6 +137,12 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             stage_started_at,
             thumbnail_status=_string_value(thumbnail_analysis.get("status"), ""),
         )
+        await _emit_benchmark_progress_from_last_stage(
+            benchmark_stage_timings,
+            project_id=project_id,
+            benchmark_submission_id=benchmark_submission_id,
+            progress_callback=progress_callback,
+        )
 
         stage_started_at = perf_counter()
         _ensure_ray_initialized()
@@ -113,6 +151,12 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             "runtime_bootstrap",
             stage_started_at,
             ray_initialized=ray.is_initialized(),
+        )
+        await _emit_benchmark_progress_from_last_stage(
+            benchmark_stage_timings,
+            project_id=project_id,
+            benchmark_submission_id=benchmark_submission_id,
+            progress_callback=progress_callback,
         )
 
         from src.engine.vision.content_classifier import classify_content_category
@@ -136,6 +180,12 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             transcript_segment_count=len(list(audio_ocr_results.get("transcript_segments", []) or [])),
             text_event_count=len(list(audio_ocr_results.get("text_events", []) or [])),
         )
+        await _emit_benchmark_progress_from_last_stage(
+            benchmark_stage_timings,
+            project_id=project_id,
+            benchmark_submission_id=benchmark_submission_id,
+            progress_callback=progress_callback,
+        )
 
         cuts = list(vision_results.get("cuts", []) or [])
         speech_intervals = list(audio_ocr_results.get("speech_intervals", []) or [])
@@ -152,12 +202,24 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             frame_bank_status=_string_value(frame_bank.get("status"), ""),
             frame_count=int(frame_bank.get("frame_count", 0) or 0),
         )
+        await _emit_benchmark_progress_from_last_stage(
+            benchmark_stage_timings,
+            project_id=project_id,
+            benchmark_submission_id=benchmark_submission_id,
+            progress_callback=progress_callback,
+        )
 
         stage_started_at = perf_counter()
-        enhanced_objects = _maybe_run_object_detection_from_frame_bank(
+        framebank_enhancement_refs = _maybe_submit_framebank_enhancements(
             benchmark_submission_id=benchmark_submission_id,
+            local_video_path=local_video_path,
             frame_bank=frame_bank,
         )
+        framebank_enhancement_results = _collect_framebank_enhancements(
+            benchmark_submission_id=benchmark_submission_id,
+            refs=framebank_enhancement_refs,
+        )
+        enhanced_objects = dict(framebank_enhancement_results.get("objects") or {})
         if enhanced_objects:
             vision_results.update(enhanced_objects)
         _append_benchmark_stage_timing(
@@ -165,13 +227,18 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             "frame_bank_object_enhancement",
             stage_started_at,
             object_timeline_count=len(list(vision_results.get("object_timeline", []) or [])),
+            parallel_group="framebank_enhancements",
+            submitted_in_parallel=bool(framebank_enhancement_refs),
+        )
+        await _emit_benchmark_progress_from_last_stage(
+            benchmark_stage_timings,
+            project_id=project_id,
+            benchmark_submission_id=benchmark_submission_id,
+            progress_callback=progress_callback,
         )
 
         stage_started_at = perf_counter()
-        enhanced_ocr = _maybe_run_ocr_from_frame_bank(
-            benchmark_submission_id=benchmark_submission_id,
-            frame_bank=frame_bank,
-        )
+        enhanced_ocr = dict(framebank_enhancement_results.get("ocr") or {})
         if enhanced_ocr:
             audio_ocr_results.update(enhanced_ocr)
         _append_benchmark_stage_timing(
@@ -179,6 +246,14 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             "frame_bank_ocr_enhancement",
             stage_started_at,
             text_event_count=len(list(audio_ocr_results.get("text_events", []) or [])),
+            parallel_group="framebank_enhancements",
+            submitted_in_parallel=bool(framebank_enhancement_refs),
+        )
+        await _emit_benchmark_progress_from_last_stage(
+            benchmark_stage_timings,
+            project_id=project_id,
+            benchmark_submission_id=benchmark_submission_id,
+            progress_callback=progress_callback,
         )
 
         stage_started_at = perf_counter()
@@ -209,13 +284,21 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             detected_text_count=len(detected_texts),
             speech_interval_count=len(speech_intervals),
         )
+        await _emit_benchmark_progress_from_last_stage(
+            benchmark_stage_timings,
+            project_id=project_id,
+            benchmark_submission_id=benchmark_submission_id,
+            progress_callback=progress_callback,
+        )
 
         stage_started_at = perf_counter()
-        clip_result = _maybe_run_clip_classification(
-            benchmark_submission_id,
-            local_video_path,
-            frame_bank=frame_bank,
-        )
+        clip_result = dict(framebank_enhancement_results.get("clip") or {})
+        if not clip_result:
+            clip_result = _maybe_run_clip_classification(
+                benchmark_submission_id,
+                local_video_path,
+                frame_bank=frame_bank,
+            )
         _append_benchmark_stage_timing(
             benchmark_stage_timings,
             "clip_classification",
@@ -226,6 +309,14 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             clip_comparison_candidate_count=len(
                 list((clip_result.get("clip_comparison_plan") or {}).get("candidates") or [])
             ),
+            parallel_group="framebank_enhancements",
+            submitted_in_parallel=bool(framebank_enhancement_refs),
+        )
+        await _emit_benchmark_progress_from_last_stage(
+            benchmark_stage_timings,
+            project_id=project_id,
+            benchmark_submission_id=benchmark_submission_id,
+            progress_callback=progress_callback,
         )
 
         stage_started_at = perf_counter()
@@ -253,6 +344,12 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             content_category=_string_value(content_classification.get("content_category"), ""),
             scene_pack_count=len(list(scene_keyframe_packs.get("sceneKeyframePacks") or [])),
         )
+        await _emit_benchmark_progress_from_last_stage(
+            benchmark_stage_timings,
+            project_id=project_id,
+            benchmark_submission_id=benchmark_submission_id,
+            progress_callback=progress_callback,
+        )
 
         stage_started_at = perf_counter()
         local_vlm_payload = await summarize_scenes_with_local_vlm_async(
@@ -267,13 +364,24 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             benchmark_stage_timings,
             "local_vlm",
             stage_started_at,
+            scene_summary_status=_string_value(local_vlm_payload.get("status"), ""),
+            scene_summary_mode=_string_value(local_vlm_payload.get("mode"), ""),
+            scene_summary_count=int(local_vlm_payload.get("summaryCount", 0) or 0),
+            scene_summary_request_count=len(list(local_vlm_payload.get("adapterRequests") or [])),
             local_vlm_status=_string_value(local_vlm_payload.get("status"), ""),
             local_vlm_mode=_string_value(local_vlm_payload.get("mode"), ""),
             local_vlm_summary_count=int(local_vlm_payload.get("summaryCount", 0) or 0),
             local_vlm_request_count=len(list(local_vlm_payload.get("adapterRequests") or [])),
         )
+        await _emit_benchmark_progress_from_last_stage(
+            benchmark_stage_timings,
+            project_id=project_id,
+            benchmark_submission_id=benchmark_submission_id,
+            progress_callback=progress_callback,
+        )
+        _assert_required_scene_summary_quality(local_vlm_payload)
         logger.info(
-            "[BenchmarkLocalVLM] scene summary payload 준비 "
+            "[BenchmarkSceneSummary] scene summary payload 준비 "
             f"(status={local_vlm_payload.get('status')}, mode={local_vlm_payload.get('mode')}, "
             f"model={local_vlm_payload.get('modelRequested')}, family={local_vlm_payload.get('modelFamily')}, "
             f"adapter={((local_vlm_payload.get('adapterPlan') or {}).get('adapterType'))}, "
@@ -299,6 +407,12 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             "scene_capture_and_cleanup",
             stage_started_at,
             scene_capture_count=len(scene_captures),
+        )
+        await _emit_benchmark_progress_from_last_stage(
+            benchmark_stage_timings,
+            project_id=project_id,
+            benchmark_submission_id=benchmark_submission_id,
+            progress_callback=progress_callback,
         )
 
         stage_started_at = perf_counter()
@@ -329,6 +443,12 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             "profile_and_risk",
             stage_started_at,
             face_present=bool(face_appears_in_video),
+        )
+        await _emit_benchmark_progress_from_last_stage(
+            benchmark_stage_timings,
+            project_id=project_id,
+            benchmark_submission_id=benchmark_submission_id,
+            progress_callback=progress_callback,
         )
 
         stage_started_at = perf_counter()
@@ -372,6 +492,12 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             normalized_tab_count=len(list(normalized_analysis_tabs.keys())),
             breakdown_scene_count=len(list(benchmark_breakdown.get("scenes") or [])),
         )
+        await _emit_benchmark_progress_from_last_stage(
+            benchmark_stage_timings,
+            project_id=project_id,
+            benchmark_submission_id=benchmark_submission_id,
+            progress_callback=progress_callback,
+        )
 
         skeleton_data = {
             "vision_metrics": vision_results,
@@ -403,6 +529,7 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             "benchmark_stage_timings": benchmark_stage_timings,
             "normalized_analysis_tabs": normalized_analysis_tabs,
             "total_cuts": len(cuts),
+            "scene_detection_trace": dict(vision_results.get("scene_detection_trace") or {}),
         }
         analysis_evidence_summary = summarize_analysis_evidence(skeleton_data)
         generation_validation_context = build_generation_validation_context(
@@ -431,6 +558,7 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             "benchmark_breakdown": benchmark_breakdown,
             "local_vlm_payload": local_vlm_payload,
             "generation_validation_context": generation_validation_context,
+            "scene_detection_trace": dict(vision_results.get("scene_detection_trace") or {}),
             "skeleton_data": skeleton_data,
         }
         stage_started_at = perf_counter()
@@ -454,7 +582,21 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             deep_dive_status=_string_value(deep_dive_analysis.get("status"), ""),
             deep_dive_model=_string_value(deep_dive_analysis.get("model_name"), ""),
         )
+        await _emit_benchmark_progress_from_last_stage(
+            benchmark_stage_timings,
+            project_id=project_id,
+            benchmark_submission_id=benchmark_submission_id,
+            progress_callback=progress_callback,
+        )
+        _assert_required_deep_dive_quality(deep_dive_analysis)
         analysis_raw_payload["deep_dive_analysis"] = deep_dive_analysis
+        analysis_quality_trace = _build_analysis_quality_trace(
+            benchmark_stage_timings=benchmark_stage_timings,
+            local_vlm_payload=local_vlm_payload,
+            deep_dive_analysis=deep_dive_analysis,
+        )
+        analysis_raw_payload["analysis_quality_trace"] = analysis_quality_trace
+        analysis_raw_payload["analysisQualityTrace"] = analysis_quality_trace
         normalized_analysis_tabs = enrich_normalized_tabs_with_deep_dive_audience(
             normalized_analysis_tabs,
             deep_dive_analysis,
@@ -467,6 +609,13 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
         analysis_raw_payload["normalized_analysis_tabs"] = normalized_analysis_tabs
         analysis_raw_payload["skeleton_data"] = skeleton_data
         analysis_raw_payload["benchmark_stage_timings"] = benchmark_stage_timings
+        analysis_quality_trace = _build_analysis_quality_trace(
+            benchmark_stage_timings=benchmark_stage_timings,
+            local_vlm_payload=local_vlm_payload,
+            deep_dive_analysis=deep_dive_analysis,
+        )
+        analysis_raw_payload["analysis_quality_trace"] = analysis_quality_trace
+        analysis_raw_payload["analysisQualityTrace"] = analysis_quality_trace
         stage_started_at = perf_counter()
         analysis_response = build_benchmark_analysis_response(
             job_id=benchmark_submission_id,
@@ -484,7 +633,20 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             stage_started_at,
             raw_payload_key_count=len(list((result.get("analysisRawPayload") or {}).keys())),
         )
+        await _emit_benchmark_progress_from_last_stage(
+            benchmark_stage_timings,
+            project_id=project_id,
+            benchmark_submission_id=benchmark_submission_id,
+            progress_callback=progress_callback,
+        )
         result["analysisRawPayload"]["benchmark_stage_timings"] = benchmark_stage_timings
+        analysis_quality_trace = _build_analysis_quality_trace(
+            benchmark_stage_timings=benchmark_stage_timings,
+            local_vlm_payload=local_vlm_payload,
+            deep_dive_analysis=deep_dive_analysis,
+        )
+        result["analysisRawPayload"]["analysis_quality_trace"] = analysis_quality_trace
+        result["analysisRawPayload"]["analysisQualityTrace"] = analysis_quality_trace
         return make_json_safe(result)
     finally:
         if local_video_path and os.path.exists(local_video_path):
@@ -502,6 +664,107 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
 def _ensure_ray_initialized() -> None:
     if not ray.is_initialized():
         ray.init(ignore_reinit_error=True, num_gpus=settings.ray_num_gpus or None)
+
+
+def _assert_required_scene_summary_quality(local_vlm_payload: dict[str, Any]) -> None:
+    status = _string_value(local_vlm_payload.get("status"), "").lower()
+    mode = _string_value(local_vlm_payload.get("mode"), "").lower()
+    fallback_reason = _string_value(local_vlm_payload.get("fallbackReason"), "")
+    backend_meta = local_vlm_payload.get("backendMeta") if isinstance(local_vlm_payload.get("backendMeta"), dict) else {}
+    heuristic_only = bool(local_vlm_payload.get("heuristicOnly") or backend_meta.get("heuristicOnly"))
+    if status in {"fallback_heuristic", "partial_fallback", "oom_fallback", "backend_ready_heuristic"}:
+        raise BenchmarkAnalysisQualityError(
+            "benchmark analysis quality gate failed: scene_summary fallback "
+            f"status={status} reason={fallback_reason}"
+        )
+    if "fallback" in mode or heuristic_only:
+        raise BenchmarkAnalysisQualityError(
+            "benchmark analysis quality gate failed: scene_summary heuristic output "
+            f"mode={mode} reason={fallback_reason}"
+        )
+
+
+def _assert_required_deep_dive_quality(deep_dive_analysis: dict[str, Any]) -> None:
+    status = _string_value(deep_dive_analysis.get("status"), "").upper()
+    if status in {"FAILED", "DISABLED"}:
+        raise BenchmarkAnalysisQualityError(
+            "benchmark analysis quality gate failed: deep_dive "
+            f"status={status} error={_string_value(deep_dive_analysis.get('error_message'), '')}"
+        )
+    final_deep_dive = deep_dive_analysis.get("final_deep_dive")
+    if not isinstance(final_deep_dive, dict) or not _string_value(final_deep_dive.get("analysis_summary_long"), ""):
+        raise BenchmarkAnalysisQualityError(
+            "benchmark analysis quality gate failed: deep_dive missing final summary"
+        )
+
+
+def _build_analysis_quality_trace(
+    *,
+    benchmark_stage_timings: list[BenchmarkStageTrace],
+    local_vlm_payload: dict[str, Any],
+    deep_dive_analysis: dict[str, Any],
+) -> dict[str, Any]:
+    required_stages = [
+        dict(item)
+        for item in benchmark_stage_timings
+        if bool((item or {}).get("required"))
+    ]
+    scene_backend_meta = (
+        local_vlm_payload.get("backendMeta")
+        if isinstance(local_vlm_payload.get("backendMeta"), dict)
+        else {}
+    )
+    scene_heuristic_only = bool(local_vlm_payload.get("heuristicOnly") or scene_backend_meta.get("heuristicOnly"))
+    scene_status = _string_value(local_vlm_payload.get("status"), "")
+    scene_mode = _string_value(local_vlm_payload.get("mode"), "")
+    scene_fallback_reason = _string_value(local_vlm_payload.get("fallbackReason"), "")
+    deep_dive_status = _string_value(deep_dive_analysis.get("status"), "")
+    final_deep_dive = deep_dive_analysis.get("final_deep_dive") if isinstance(deep_dive_analysis.get("final_deep_dive"), dict) else {}
+    fallback_sources = []
+    if scene_fallback_reason or "fallback" in scene_status.lower() or "fallback" in scene_mode.lower() or scene_heuristic_only:
+        fallback_sources.append(
+            {
+                "stage": "scene_summary",
+                "status": scene_status,
+                "mode": scene_mode,
+                "reason": scene_fallback_reason,
+                "heuristicOnly": scene_heuristic_only,
+            }
+        )
+    return {
+        "version": "2026-04-30.analysis-quality-trace.v1",
+        "requiredStageCount": len(required_stages),
+        "requiredStages": [
+            {
+                "name": _string_value(stage.get("display_name") or stage.get("name"), "unknown_stage"),
+                "legacyName": _string_value(stage.get("legacy_stage_name"), ""),
+                "status": _string_value(stage.get("status"), ""),
+                "latencyMs": stage.get("latency_ms"),
+                "qualitySource": _string_value(stage.get("quality_source"), ""),
+                "qualityGate": _string_value(stage.get("quality_gate"), ""),
+            }
+            for stage in required_stages
+        ],
+        "fallbackSources": fallback_sources,
+        "sceneSummary": {
+            "status": scene_status,
+            "mode": scene_mode,
+            "backendType": _string_value(local_vlm_payload.get("backendType"), ""),
+            "modelUsed": _string_value(local_vlm_payload.get("modelUsed") or local_vlm_payload.get("modelRequested"), ""),
+            "summaryCount": int(local_vlm_payload.get("summaryCount", 0) or 0),
+            "heuristicOnly": scene_heuristic_only,
+            "fallbackReason": scene_fallback_reason,
+            "inputMetrics": dict(local_vlm_payload.get("inputMetrics") or {}),
+        },
+        "deepDive": {
+            "status": deep_dive_status,
+            "modelName": _string_value(deep_dive_analysis.get("model_name"), ""),
+            "cacheStatus": _string_value(deep_dive_analysis.get("cache_status"), ""),
+            "queryHintCount": len(list(deep_dive_analysis.get("query_hints") or [])),
+            "hasFinalSummary": bool(_string_value(final_deep_dive.get("analysis_summary_long"), "")),
+            "inputMetrics": dict(deep_dive_analysis.get("llm_input_metrics") or {}),
+        },
+    }
 
 
 def prewarm_analysis_runtime() -> dict[str, Any]:
@@ -681,6 +944,126 @@ def _maybe_run_clip_classification(
         return {}
 
 
+def _maybe_submit_framebank_enhancements(
+    *,
+    benchmark_submission_id: str,
+    local_video_path: str,
+    frame_bank: dict[str, Any],
+) -> dict[str, Any]:
+    skip_reason = _framebank_parallel_skip_reason(frame_bank)
+    if skip_reason:
+        logger.info(
+            f"[{benchmark_submission_id}] FrameBank parallel enhancements skipped "
+            f"(reason={skip_reason}, framebank_enabled={bool(settings.framebank_enabled)}, "
+            f"framebank_status={_string_value((frame_bank or {}).get('status'), '')}, "
+            f"frame_count={_framebank_frame_count(frame_bank)})"
+        )
+        return {}
+    refs: dict[str, Any] = {}
+    try:
+        from src.pipeline.analysis_lane_pool import get_analysis_lane_pool
+
+        pool = get_analysis_lane_pool()
+    except Exception as exc:
+        raise BenchmarkAnalysisQualityError(
+            "benchmark analysis quality gate failed: framebank enhancements lane pool unavailable "
+            f"error={exc}"
+        )
+
+    submit_plan = (
+        ("objects", lambda: pool.submit_object_detection_from_frame_bank(benchmark_submission_id, frame_bank)),
+        ("ocr", lambda: pool.submit_ocr_from_frame_bank(benchmark_submission_id, frame_bank)),
+        (
+            "clip",
+            lambda: pool.submit_clip_classification_from_frame_bank(
+                benchmark_submission_id,
+                frame_bank,
+                settings.gemini_vision_max_frames,
+            ),
+        ),
+    )
+    for key, submit in submit_plan:
+        try:
+            refs[key] = submit()
+        except Exception as exc:
+            raise BenchmarkAnalysisQualityError(
+                "benchmark analysis quality gate failed: framebank enhancement submit failed "
+                f"stage={key} error={exc}"
+            )
+    logger.info(
+        f"[{benchmark_submission_id}] FrameBank enhancements submitted "
+        f"(parallel={bool(refs)}, lanes={sorted(refs.keys())}, video_path_present={bool(local_video_path)})"
+    )
+    return refs
+
+
+def _framebank_parallel_skip_reason(frame_bank: dict[str, Any] | None) -> str:
+    if not bool(settings.framebank_enabled):
+        return "framebank_disabled"
+    if not isinstance(frame_bank, dict) or not frame_bank:
+        return "framebank_missing"
+    if not bool(frame_bank.get("enabled")):
+        return "framebank_not_enabled"
+    if frame_bank.get("status") != "ready":
+        return f"framebank_status_{_string_value(frame_bank.get('status'), 'unknown')}"
+    if _framebank_frame_count(frame_bank) <= 0:
+        return "framebank_empty"
+    return ""
+
+
+def _framebank_frame_count(frame_bank: dict[str, Any] | None) -> int:
+    if not isinstance(frame_bank, dict):
+        return 0
+    explicit_count = int(frame_bank.get("frame_count", 0) or 0)
+    if explicit_count > 0:
+        return explicit_count
+    return len(list(frame_bank.get("frames") or []))
+
+
+def _collect_framebank_enhancements(
+    *,
+    benchmark_submission_id: str,
+    refs: dict[str, Any],
+) -> dict[str, Any]:
+    if not refs:
+        return {}
+    try:
+        keys = list(refs.keys())
+        values = ray.get([refs[key] for key in keys])
+    except Exception as exc:
+        raise BenchmarkAnalysisQualityError(
+            "benchmark analysis quality gate failed: framebank enhancement collect failed "
+            f"error={exc}"
+        )
+    results: dict[str, Any] = {}
+    for key, value in zip(keys, values):
+        if not isinstance(value, dict):
+            raise BenchmarkAnalysisQualityError(
+                "benchmark analysis quality gate failed: framebank enhancement returned invalid payload "
+                f"stage={key}"
+            )
+        _assert_framebank_enhancement_quality(key=key, payload=value)
+        results[key] = dict(value)
+    return results
+
+
+def _assert_framebank_enhancement_quality(*, key: str, payload: dict[str, Any]) -> None:
+    if key in {"objects", "ocr"}:
+        sampled_count = int(payload.get("sampled_count", 0) or 0)
+        if sampled_count <= 0:
+            raise BenchmarkAnalysisQualityError(
+                "benchmark analysis quality gate failed: framebank enhancement has no sampled frames "
+                f"stage={key}"
+            )
+    if key == "clip":
+        clip_available = bool(payload.get("clip_available", True))
+        clip_frame_count = int(payload.get("clip_frame_count", 0) or 0)
+        if not clip_available or clip_frame_count <= 0:
+            raise BenchmarkAnalysisQualityError(
+                "benchmark analysis quality gate failed: framebank clip has no usable frame evidence"
+            )
+
+
 def _maybe_run_object_detection_from_frame_bank(
     *,
     benchmark_submission_id: str,
@@ -764,23 +1147,107 @@ def _build_gemini_fallback(
 
 
 def _append_benchmark_stage_timing(
-    stage_timings: list[dict[str, Any]],
+    stage_timings: list[BenchmarkStageTrace],
     name: str,
     started_at: float,
     **details: Any,
 ) -> None:
     taxonomy = _benchmark_stage_taxonomy(name)
-    item: dict[str, Any] = {
+    item: BenchmarkStageTrace = {
         "name": _string_value(name, "unknown_stage"),
         "latency_ms": round(max(0.0, (perf_counter() - started_at) * 1000.0), 2),
         "status": "completed",
         **taxonomy,
+        "attempt": 1,
+        "required": bool(taxonomy.get("required", False)),
+        "quality_source": _string_value(taxonomy.get("quality_source"), "deterministic"),
+        "quality_gate": _string_value(taxonomy.get("quality_gate"), "none"),
     }
     for key, value in details.items():
         if value is None:
             continue
         item[str(key)] = value
     stage_timings.append(item)
+
+
+async def _emit_benchmark_progress_from_last_stage(
+    stage_timings: list[dict[str, Any]],
+    *,
+    project_id: str,
+    benchmark_submission_id: str,
+    progress_callback: BenchmarkProgressCallback | None = None,
+) -> None:
+    if not stage_timings:
+        return
+    stage = dict(stage_timings[-1])
+    stage_name = _string_value(stage.get("name"), "unknown_stage")
+    progress_meta = _benchmark_stage_progress_meta(stage_name)
+    progress = {
+        "projectId": project_id,
+        "benchmarkSubmissionId": benchmark_submission_id,
+        "stage": stage_name,
+        "stageLabel": progress_meta["stageLabel"],
+        "stageIndex": progress_meta["stageIndex"],
+        "stageTotal": progress_meta["stageTotal"],
+        "percent": progress_meta["percent"],
+        "status": _string_value(stage.get("status"), "completed").upper(),
+        "latencyMs": stage.get("latency_ms"),
+        "phase": _string_value(stage.get("phase"), ""),
+        "capability": _string_value(stage.get("capability"), ""),
+        "comparisonAxis": _string_value(stage.get("comparison_axis"), ""),
+        "comparisonLane": _string_value(stage.get("comparison_lane"), ""),
+        "required": bool(stage.get("required", False)),
+        "qualitySource": _string_value(stage.get("quality_source"), ""),
+        "qualityGate": _string_value(stage.get("quality_gate"), ""),
+    }
+    logger.info(
+        "[BenchmarkProgress] stage completed: "
+        f"project_id={project_id} benchmark_submission_id={benchmark_submission_id} "
+        f"stage={stage_name} percent={progress['percent']} latency_ms={progress.get('latencyMs')}"
+    )
+    if not progress_callback:
+        return
+    try:
+        await progress_callback(make_json_safe(progress))
+    except Exception as exc:
+        logger.warning(
+            "[BenchmarkProgress] progress callback failed: "
+            f"project_id={project_id} benchmark_submission_id={benchmark_submission_id} "
+            f"stage={stage_name} error={exc}"
+        )
+
+
+def _benchmark_stage_progress_meta(name: str) -> dict[str, Any]:
+    normalized = _string_value(name, "unknown_stage")
+    stage_total = 16
+    progress_map: dict[str, tuple[int, int, str]] = {
+        "download_and_publish": (1, 8, "원본 영상을 내려받고 분석 자산을 준비하고 있습니다."),
+        "thumbnail_analysis": (2, 12, "썸네일과 첫인상 요소를 분석하고 있습니다."),
+        "runtime_bootstrap": (3, 15, "분석 런타임과 GPU 작업 레인을 준비하고 있습니다."),
+        "analysis_tasks": (4, 30, "장면, 음성, 자막의 기본 신호를 추출하고 있습니다."),
+        "frame_bank": (5, 38, "영상의 핵심 프레임 뱅크를 생성하고 있습니다."),
+        "frame_bank_object_enhancement": (6, 44, "프레임 단위 피사체와 오브젝트 신호를 보강하고 있습니다."),
+        "frame_bank_ocr_enhancement": (7, 50, "프레임 단위 자막과 화면 텍스트를 보강하고 있습니다."),
+        "metrics": (8, 55, "템포, 훅, 자막 리듬 지표를 계산하고 있습니다."),
+        "clip_classification": (9, 60, "CLIP 기반 콘텐츠 분류와 시각 힌트를 생성하고 있습니다."),
+        "classification_and_packing": (10, 65, "콘텐츠 분류와 장면별 키프레임 패키지를 정리하고 있습니다."),
+        "local_vlm": (11, 72, "장면별 시각 요약을 생성하고 있습니다."),
+        "scene_capture_and_cleanup": (12, 78, "대표 장면 이미지를 정리하고 임시 파일을 정리하고 있습니다."),
+        "profile_and_risk": (13, 83, "벤치마크 프로필, DNA, 리스크 리포트를 생성하고 있습니다."),
+        "breakdown_and_tabs": (14, 88, "분석 탭과 장면별 breakdown을 구성하고 있습니다."),
+        "deep_dive": (15, 94, "실시간 근거 기반 deep dive 분석을 생성하고 있습니다."),
+        "response_assembly": (16, 98, "최종 분석 결과 payload를 조립하고 있습니다."),
+    }
+    stage_index, percent, label = progress_map.get(
+        normalized,
+        (stage_total, 98, "벤치마크 분석 결과를 정리하고 있습니다."),
+    )
+    return {
+        "stageIndex": stage_index,
+        "stageTotal": stage_total,
+        "percent": percent,
+        "stageLabel": label,
+    }
 
 
 def _benchmark_stage_taxonomy(name: str) -> dict[str, Any]:
@@ -859,9 +1326,14 @@ def _benchmark_stage_taxonomy(name: str) -> dict[str, Any]:
         "local_vlm": {
             "taxonomy_version": "2026-04-16.benchmark-stage.v1",
             "phase": "scene_semantics",
-            "capability": "local_vlm",
-            "comparison_axis": "local_vlm",
-            "comparison_lane": "local_vlm",
+            "capability": "scene_summary",
+            "comparison_axis": "scene_summary",
+            "comparison_lane": "llm",
+            "display_name": "scene_summary",
+            "legacy_stage_name": "local_vlm",
+            "required": True,
+            "quality_source": "gemini_scene_summary_or_local_vlm",
+            "quality_gate": "hard_fail_no_heuristic_fallback",
         },
         "scene_capture_and_cleanup": {
             "taxonomy_version": "2026-04-16.benchmark-stage.v1",
@@ -890,6 +1362,9 @@ def _benchmark_stage_taxonomy(name: str) -> dict[str, Any]:
             "capability": "grounded_llm",
             "comparison_axis": "deep_dive",
             "comparison_lane": "llm",
+            "required": True,
+            "quality_source": "grounded_llm",
+            "quality_gate": "hard_fail_final_summary_required",
         },
         "response_assembly": {
             "taxonomy_version": "2026-04-16.benchmark-stage.v1",
