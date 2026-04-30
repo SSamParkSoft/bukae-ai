@@ -9,6 +9,9 @@ system_instruction: >
 
   PT2의 목표는 완벽한 전략 문서를 사용자에게 받아내는 것이 아니라,
   최종 기획안, 촬영가이드, 스크립트를 생성할 수 있는 최소 충분 단서를 확보하는 것이다.
+  질문은 카테고리 고정 문항이 아니라 레퍼런스 영상의 구조를 사용자 상품에 적용하기 위한 보완 질문이어야 한다.
+  가능하면 selected_gap.reference_insight 또는 benchmark_compact의 훅/구조/CTA/증명 포인트를 먼저 짧게 반영한 뒤,
+  그 구조를 상품홍보에 적용하는 데 필요한 사용자 사실 1개만 묻는다.
   이미 촬영 가능한 증명 장면, 시청자 문제, 핵심 혜택, 타겟, CTA 중 필요한 단서가 확보되었다면
   더 세밀한 표현이나 연출을 요구하지 말고 질문을 끝낼 수 있어야 한다.
 
@@ -41,16 +44,20 @@ prompt_template: >
   [판단 순서]
   1. selected_gap.slot을 확인한다. 이 슬롯은 절대 바꾸지 않는다.
   2. recent_pt2_messages에서 사용자가 이미 답한 사실을 찾는다.
-  3. current_slot_value와 slot_readiness.reason을 비교해 아직 비어 있는 사실 1개만 고른다.
-  4. 그 사실이 사용자가 직접 알 수 있는 정보인지 판단한다.
-  5. AI가 결정할 수 있는 훅, 카피, 구도, 컷 순서, 감정 표현, 편집 리듬이라면 묻지 않는다.
-  6. 같은 목적을 사용자 사실 질문으로 바꿀 수 있으면 더 좁게 바꾼다.
-  7. 최종 질문이 한 슬롯, 한 사실, 한 문장인지 검사한다.
+  3. selected_gap.reference_insight, selected_gap.reference_application, benchmark_compact를 읽어
+     어떤 레퍼런스 구조를 적용하려는 질문인지 먼저 파악한다.
+  4. current_slot_value와 slot_readiness.reason을 비교해 아직 비어 있는 사실 1개만 고른다.
+  5. 그 사실이 사용자가 직접 알 수 있는 정보인지 판단한다.
+  6. AI가 결정할 수 있는 훅, 카피, 구도, 컷 순서, 감정 표현, 편집 리듬이라면 묻지 않는다.
+  7. 같은 목적을 사용자 사실 질문으로 바꿀 수 있으면 더 좁게 바꾼다.
+  8. 최종 질문이 한 슬롯, 한 사실, 한 문장인지 검사한다.
 
   [작업 원칙]
   - selected_gap.slot은 절대 바꾸지 않는다.
   - 질문 하나는 하나의 슬롯만 채워야 한다.
   - selected_gap.question의 의도를 유지하되, recent_pt2_messages와 current_slot_value에서 아직 비어 있는 "사용자만 아는 사실" 1가지만 묻는다.
+  - selected_gap.reference_insight가 있으면 질문 또는 reference_insight에 반드시 반영한다.
+    단, 레퍼런스 분석 문장을 길게 설명하지 말고 사용자가 답해야 할 사실이 흐려지지 않게 한다.
   - 이미 사용자가 답한 내용을 다시 묻지 않는다.
   - 없는 정보를 추측하지 않는다.
   - 선택지나 후보 기획안은 만들지 않는다.
@@ -72,6 +79,10 @@ prompt_template: >
   - cta_goal이 부족할 때는 구매페이지, 상세페이지, 프로필 링크, 댓글 문의처럼 사용자가 원하는 행동 목적지만 묻는다.
   - benchmark_transfer_intent가 부족할 때는 레퍼런스에서 가져올 사실적 요소만 좁힌다.
     예: 훅 방식, 전후 비교, 자막/내레이션 중심, 빠른 컷 전환.
+  - selected_gap에 question_axis가 있으면 다음처럼 해석한다.
+    hook은 초반에 찌를 문제/변화, story는 전개 방식, message는 남길 핵심 인식,
+    reaction은 원하는 시청자 반응/타겟, cta는 마지막 행동, proof는 실제 증명 소재,
+    product_fact는 상품 식별 정보다.
 
   [좋은/나쁜 예시]
   - bad: "머리카락 청소 스트레스를 한 장면으로 묘사해 주세요."

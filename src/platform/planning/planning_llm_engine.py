@@ -505,6 +505,7 @@ async def _run_reference_forensics(state: dict[str, Any]) -> list[dict[str, Any]
                     "type": "object",
                     "properties": {
                         "dimension_id": {"type": "string"},
+                        "reference_axis": {"type": "string"},
                         "label": {"type": "string"},
                         "action": {"type": "string"},
                         "priority": {"type": "integer"},
@@ -515,6 +516,7 @@ async def _run_reference_forensics(state: dict[str, Any]) -> list[dict[str, Any]
                     },
                     "required": [
                         "dimension_id",
+                        "reference_axis",
                         "label",
                         "action",
                         "priority",

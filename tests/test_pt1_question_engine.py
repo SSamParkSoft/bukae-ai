@@ -125,6 +125,44 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         self.assertEqual(state["filled_slots"]["target_audience"], "청소 시간이 부족한 1인가구")
         self.assertNotEqual(state["filled_slots"].get("viewer_problem"), "잘못 흡수되면 안 됨")
 
+    def test_slot_state_maps_reference_axis_answers_to_canonical_slots(self):
+        state = build_product_promotion_slot_state(
+            {
+                "category": "PRODUCT_PROMOTION",
+                "productFactSheet": {
+                    "one_line_intro": "작은 집에서도 쉽게 쓰는 로봇청소기",
+                    "target_duration_sec": 30,
+                },
+                "messages": [
+                    {
+                        "message_type": "slot_answer",
+                        "content": "좁은 집에서 청소기가 공간을 차지하는 문제를 먼저 보여준다.",
+                        "payload": {
+                            "answer_source": "planning_pt1",
+                            "slot_key": "reference_hook_application",
+                            "question_axis": "hook",
+                            "custom_value": "좁은 집에서 청소기가 공간을 차지하는 문제를 먼저 보여준다.",
+                        },
+                    },
+                    {
+                        "message_type": "slot_answer",
+                        "content": "전후 비교 구조를 가져온다.",
+                        "payload": {
+                            "answer_source": "planning_pt1",
+                            "slot_key": "story",
+                            "selected_option_value": "전후 비교 구조를 가져온다.",
+                        },
+                    },
+                ],
+            }
+        )
+
+        self.assertEqual(
+            state["filled_slots"]["viewer_problem"],
+            "좁은 집에서 청소기가 공간을 차지하는 문제를 먼저 보여준다.",
+        )
+        self.assertEqual(state["filled_slots"]["benchmark_transfer_intent"], "전후 비교 구조를 가져온다.")
+
     def test_generate_pt1_questions_raises_when_llm_unavailable(self):
         with self.assertRaises(FastPt1QuestionGenerationError):
             asyncio.run(
@@ -206,6 +244,8 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
                         "title": "누구에게 먼저 팔까요?",
                         "question": "이 상품을 가장 먼저 설득해야 할 사람은 누구인가요?",
                         "reference_insight": "레퍼런스는 특정 선택 실수를 찌릅니다.",
+                        "question_axis": "reaction",
+                        "reference_application": "레퍼런스의 반응 유도 구조를 상품홍보 타겟으로 변환합니다.",
                         "reason_why_asked": "훅 문장에 쓰입니다.",
                         "options": [
                             {"id": "a", "label": "청소 시간이 부족한 1인가구", "value": "청소 시간이 부족한 1인가구"},
@@ -239,6 +279,8 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
             )
 
         self.assertEqual(questions[0]["slotKey"], "target_audience")
+        self.assertEqual(questions[0]["questionAxis"], "reaction")
+        self.assertIn("상품홍보 타겟", questions[0]["referenceApplication"])
         self.assertEqual(questions[0]["source"], "llm")
         self.assertEqual(async_mock.await_count, 1)
 
@@ -831,6 +873,11 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         self.assertEqual(compact["hook_pattern"], "TOP2로 문제를 먼저 지적")
         self.assertEqual(compact["story_pattern"], "문제 제기 후 근거를 제시")
         self.assertEqual(compact["editing_pattern"], "빠른 컷과 큰 자막")
+        self.assertIn("cta_pattern", compact)
+        self.assertIn("emotion_pattern", compact)
+        self.assertIn("retention_pattern", compact)
+        self.assertIn("proof_pattern", compact)
+        self.assertEqual([item["axis"] for item in compact["reference_question_seed"]], ["hook", "story", "message", "reaction", "cta"])
 
 
 if __name__ == "__main__":

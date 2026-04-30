@@ -109,6 +109,57 @@ class PlanningRuntimeBridgeTest(unittest.TestCase):
         self.assertEqual(state["canonical_slot_state"]["filled_slots"]["benchmark_transfer_intent"], "문제 제기형")
         self.assertNotIn("benchmark_transfer_intent", state["canonical_slot_state"]["missing_slots"])
 
+    def test_build_bridge_state_maps_reference_axis_payloads(self):
+        context = {
+            "projectId": "project-axis-payload",
+            "planningSessionId": "planning-axis-payload",
+            "category": "PRODUCT_PROMOTION",
+            "productFactSheet": {
+                "product_name": "테스트 상품",
+                "target_customer": "20대 직장인",
+                "one_line_intro": "가볍게 꺼내 바로 쓰는 경험",
+                "proof_points": ["초경량 설계"],
+                "cta_goal": "상세페이지 클릭",
+                "face_exposure_plan": "face_off",
+                "target_duration_sec": 20,
+                "upload_platforms": ["YOUTUBE"],
+            },
+            "messages": [
+                {
+                    "role": "user",
+                    "message_type": "slot_answer",
+                    "content": "좁은 집에서 무거운 청소기를 꺼내기 번거로운 문제",
+                    "payload": {
+                        "answer_source": "planning_pt1",
+                        "slot_key": "reference_hook_application",
+                        "question_axis": "hook",
+                        "custom_value": "좁은 집에서 무거운 청소기를 꺼내기 번거로운 문제",
+                    },
+                },
+                {
+                    "role": "user",
+                    "message_type": "slot_answer",
+                    "content": "전후 비교 구조를 상품 데모로 바꾼다",
+                    "payload": {
+                        "answer_source": "planning_pt1",
+                        "slot_key": "story",
+                        "selected_option_value": "전후 비교 구조를 상품 데모로 바꾼다",
+                    },
+                },
+            ],
+        }
+
+        state = build_planning_bridge_state(context, planning_mode="revise", force_ready=False)
+
+        self.assertEqual(
+            state["canonical_slot_state"]["filled_slots"]["viewer_problem"],
+            "좁은 집에서 무거운 청소기를 꺼내기 번거로운 문제",
+        )
+        self.assertEqual(
+            state["canonical_slot_state"]["filled_slots"]["benchmark_transfer_intent"],
+            "전후 비교 구조를 상품 데모로 바꾼다",
+        )
+
     def test_llm_clarifying_question_override_replaces_fallback_question(self):
         context = {
             "projectId": "project-5",

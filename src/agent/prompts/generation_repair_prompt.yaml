@@ -31,5 +31,7 @@ prompt_template: >
   - benchmark 리듬, proof, CTA 반영이 약하면 그 부분을 더 선명하게 수정해.
   - 상품명, 핵심 장점, 근거가 약하면 장면과 자막에 더 직접적으로 반영해.
   - claim, public figure, brand safety 관련 위험이 있으면 더 보수적으로 고쳐.
+  - 상품홍보 결과는 Hook, Context/Problem, Proof/Story, CTA/Closing 역할이 모두 보이게 고쳐.
+  - 각 scene의 role_purpose, planning_rationale, reference_mapping이 비어 있으면 장면 의도와 레퍼런스 구조 변환 근거를 채워.
   - scenes와 script_markdown은 서로 정확히 맞아야 한다.
   - 이전 결과를 거의 그대로 반복하지 말고, 지적된 문제를 실제로 수정한 결과만 반환해.

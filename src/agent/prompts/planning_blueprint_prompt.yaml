@@ -44,6 +44,9 @@ prompt_template: >
   - evidence_pack은 "어떤 단서를 어디에 쓸지"가 보여야 한다.
   - deep_dive_analysis의 applied_takeaways와 trend context가 있으면 beat 설계와 filming rule에 녹여.
   - storyboard_rewrite_plan은 beat_goal, visual_intent, spoken_intent, subtitle_intent를 반드시 포함한다.
+  - storyboard_rewrite_plan은 최소 hook, context_problem, proof_story, cta_closing 역할을 포함해야 한다.
+  - 각 beat는 role_purpose, planning_rationale, reference_mapping을 포함해야 한다.
+  - reference_mapping은 레퍼런스 문구 복제가 아니라 레퍼런스 작동 원리를 현재 상품홍보 장면으로 어떻게 바꿨는지 설명한다.
   - filming_guide_blueprint은 camera_energy, subtitle_system, face_exposure, must_capture_shots, editing_rules를 포함한다.
   - script_blueprint은 hook_line_candidates, beat_script_outline, cta_variants를 포함한다.
   - 직전 generation reviewer의 corrective action이 있으면 어느 beat와 어떤 filming/script rule로 해소했는지 blueprint에 드러나야 한다.

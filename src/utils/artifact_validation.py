@@ -206,8 +206,51 @@ def validate_generated_outputs(filming_guide: dict, script_markdown: str, valida
         if video_type == "상품홍보" and len(cta_text) < 3:
             raise ArtifactValidationError("product promo requires a concrete CTA")
 
+        if video_type == "상품홍보":
+            _validate_product_promo_scene_contract(scenes)
+
         if video_type in {"정보튜토리얼", "후기리뷰", "개인브랜딩"} and len(core_message) < 3:
             raise ArtifactValidationError(f"{video_type} requires a concrete core_message")
+
+
+def _validate_product_promo_scene_contract(scenes: list[dict]) -> None:
+    role_groups = [_product_promo_scene_role_group(scene) for scene in scenes]
+    required_groups = {"hook", "context_problem", "proof_story", "cta_closing"}
+    missing_groups = sorted(required_groups - set(role_groups))
+    if missing_groups:
+        raise ArtifactValidationError(
+            "product promo scenes must cover hook, context/problem, proof/story, and CTA/closing roles"
+        )
+
+    for scene in scenes:
+        role_purpose = str(scene.get("role_purpose", "")).strip()
+        planning_rationale = str(scene.get("planning_rationale", "")).strip()
+        reference_mapping = str(scene.get("reference_mapping", "")).strip()
+        if not role_purpose or not planning_rationale or not reference_mapping:
+            raise ArtifactValidationError(
+                "product promo scenes must include role_purpose, planning_rationale, and reference_mapping"
+            )
+
+
+def _product_promo_scene_role_group(scene: dict) -> str:
+    role = str(scene.get("scene_role") or scene.get("role") or scene.get("beat_role") or "").strip().lower()
+    beat_id = str(scene.get("beat_id") or "").strip().lower()
+    role_text = " ".join(
+        [
+            role,
+            beat_id,
+            str(scene.get("role_purpose") or "").strip().lower(),
+        ]
+    )
+    if any(token in role_text for token in ("cta", "closing", "close")):
+        return "cta_closing"
+    if "hook" in role_text:
+        return "hook"
+    if any(token in role_text for token in ("problem", "context", "pain")):
+        return "context_problem"
+    if any(token in role_text for token in ("proof", "story", "demo", "evidence")):
+        return "proof_story"
+    return role
 
 
 def validate_uploaded_artifact(local_file_path: str, uploaded_url: str, artifact_label: str) -> None:

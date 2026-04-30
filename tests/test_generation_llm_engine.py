@@ -89,6 +89,74 @@ class GenerationLlmEngineTest(unittest.TestCase):
     def test_maybe_run_generation_quality_loop_repairs_failed_review(self):
         review_call_count = {"count": 0}
 
+        def valid_scenes(*, proof_subject="proof 장면", proof_narration="초경량 설계라 바로 꺼내 쓰기 편합니다.", cta_narration="상세페이지에서 지금 바로 확인해 보세요."):
+            return [
+                {
+                    "scene_number": 1,
+                    "scene_role": "hook",
+                    "time_range": "00:00~00:05",
+                    "duration_sec": 5,
+                    "shot_type": "클로즈업",
+                    "camera_action": "빠른 줌인",
+                    "subject": "문제 장면",
+                    "narration": "무거운 청소기, 아직도 참고 쓰시나요?",
+                    "subtitle_text": "꺼내기부터 버겁다",
+                    "transition": "hard_cut",
+                    "director_note": "문제를 먼저 보여준다",
+                    "role_purpose": "초반 이탈 방지",
+                    "planning_rationale": "제품 사용 전 불편을 먼저 보여준다.",
+                    "reference_mapping": "레퍼런스의 후킹 구조를 제품 문제 제기로 변환",
+                },
+                {
+                    "scene_number": 2,
+                    "scene_role": "problem",
+                    "time_range": "00:05~00:10",
+                    "duration_sec": 5,
+                    "shot_type": "미디엄 샷",
+                    "camera_action": "고정샷 후 하드컷",
+                    "subject": "꺼내기 번거로운 상황",
+                    "narration": "매번 꺼내기 힘든 청소가 문제입니다.",
+                    "subtitle_text": "매번 꺼내기 번거로움",
+                    "transition": "hard_cut",
+                    "director_note": "타겟 불편을 보여준다",
+                    "role_purpose": "상황 설명과 문제 제기",
+                    "planning_rationale": "타겟의 반복 불편을 보여줘 제품 사용 이유를 만든다.",
+                    "reference_mapping": "레퍼런스의 상황 제시 구조를 상품홍보 문제 장면으로 변환",
+                },
+                {
+                    "scene_number": 3,
+                    "scene_role": "proof",
+                    "time_range": "00:10~00:15",
+                    "duration_sec": 5,
+                    "shot_type": "클로즈업",
+                    "camera_action": "고정샷 후 하드컷",
+                    "subject": proof_subject,
+                    "narration": proof_narration,
+                    "subtitle_text": "초경량 설계",
+                    "transition": "hard_cut",
+                    "director_note": "proof를 바로 보여준다",
+                    "role_purpose": "근거와 제품 장점 제시",
+                    "planning_rationale": "실제 proof 장면으로 주장보다 화면 신뢰를 만든다.",
+                    "reference_mapping": "레퍼런스의 근거 제시 구조를 제품 데모로 변환",
+                },
+                {
+                    "scene_number": 4,
+                    "scene_role": "cta",
+                    "time_range": "00:15~00:20",
+                    "duration_sec": 5,
+                    "shot_type": "미디엄 샷",
+                    "camera_action": "고정샷",
+                    "subject": "상세페이지 CTA 장면",
+                    "narration": cta_narration,
+                    "subtitle_text": "지금 바로 확인하기",
+                    "transition": "hold",
+                    "director_note": "CTA를 크게 노출한다",
+                    "role_purpose": "행동 유도와 메시지 마무리",
+                    "planning_rationale": "마지막 행동을 상세페이지 확인으로 좁힌다.",
+                    "reference_mapping": "레퍼런스의 마무리 반응 유도 구조를 상품 CTA로 변환",
+                },
+            ]
+
         async def fake_generate_json(prompt_name, prompt, schema, route):
             if prompt_name == "generation_polish_prompt":
                 return {
@@ -118,51 +186,17 @@ class GenerationLlmEngineTest(unittest.TestCase):
                                 "cta": "상세페이지에서 지금 바로 확인해 보세요.",
                             },
                         },
-                        "scenes": [
-                            {
-                                "scene_number": 1,
-                                "time_range": "00:00~00:06",
-                                "duration_sec": 6,
-                                "shot_type": "클로즈업",
-                                "camera_action": "빠른 줌인",
-                                "subject": "문제 장면",
-                                "narration": "무거운 청소기, 아직도 참고 쓰시나요?",
-                                "subtitle_text": "꺼내기부터 버겁다",
-                                "transition": "hard_cut",
-                                "director_note": "문제를 먼저 보여준다",
-                            },
-                            {
-                                "scene_number": 2,
-                                "time_range": "00:06~00:13",
-                                "duration_sec": 7,
-                                "shot_type": "클로즈업",
-                                "camera_action": "고정샷 후 하드컷",
-                                "subject": "proof 장면",
-                                "narration": "가볍게 들어 올리는 순간 초경량 설계를 바로 체감하게 합니다.",
-                                "subtitle_text": "초경량 설계",
-                                "transition": "hard_cut",
-                                "director_note": "proof를 먼저 체감시킨다",
-                            },
-                            {
-                                "scene_number": 3,
-                                "time_range": "00:13~00:20",
-                                "duration_sec": 7,
-                                "shot_type": "미디엄 샷",
-                                "camera_action": "고정샷",
-                                "subject": "CTA 장면",
-                                "narration": "상세페이지에서 지금 바로 확인해 보세요.",
-                                "subtitle_text": "지금 바로 확인하기",
-                                "transition": "hold",
-                                "director_note": "CTA를 크게 보여준다",
-                            },
-                        ],
+                        "scenes": valid_scenes(
+                            proof_narration="가볍게 들어 올리는 순간 초경량 설계를 바로 체감하게 합니다."
+                        ),
                     },
                     "script_markdown": (
                         "| 타임라인 | 화면/피사체 | 자막 | 나레이션 | 감독 지시 |\n"
                         "| :--- | :--- | :--- | :--- | :--- |\n"
-                        "| 00:00~00:06 | 문제 장면 | 꺼내기부터 버겁다 | 무거운 청소기, 아직도 참고 쓰시나요? | 문제를 먼저 보여준다 |\n"
-                        "| 00:06~00:13 | proof 장면 | 초경량 설계 | 가볍게 들어 올리는 순간 초경량 설계를 바로 체감하게 합니다. | proof를 먼저 체감시킨다 |\n"
-                        "| 00:13~00:20 | CTA 장면 | 지금 바로 확인하기 | 상세페이지에서 지금 바로 확인해 보세요. | CTA를 크게 보여준다 |"
+                        "| 00:00~00:05 | 문제 장면 | 꺼내기부터 버겁다 | 무거운 청소기, 아직도 참고 쓰시나요? | 문제를 먼저 보여준다 |\n"
+                        "| 00:05~00:10 | 꺼내기 번거로운 상황 | 매번 꺼내기 번거로움 | 매번 꺼내기 힘든 청소가 문제입니다. | 타겟 불편을 보여준다 |\n"
+                        "| 00:10~00:15 | proof 장면 | 초경량 설계 | 가볍게 들어 올리는 순간 초경량 설계를 바로 체감하게 합니다. | proof를 먼저 체감시킨다 |\n"
+                        "| 00:15~00:20 | CTA 장면 | 지금 바로 확인하기 | 상세페이지에서 지금 바로 확인해 보세요. | CTA를 크게 보여준다 |"
                     ),
                     "polish_summary": "hook/proof/cta 연결을 더 직접적으로 sharpen했습니다.",
                 }
@@ -243,51 +277,15 @@ class GenerationLlmEngineTest(unittest.TestCase):
                             "core_message": "가볍게 꺼내 바로 쓰는 경험",
                             "cta": "상세페이지 클릭 유도",
                         },
-                        "scenes": [
-                            {
-                                "scene_number": 1,
-                                "time_range": "00:00~00:06",
-                                "duration_sec": 6,
-                                "shot_type": "클로즈업",
-                                "camera_action": "빠른 줌인",
-                                "subject": "문제 장면",
-                                "narration": "무거운 청소기, 아직도 참고 쓰시나요?",
-                                "subtitle_text": "꺼내기부터 버겁다",
-                                "transition": "hard_cut",
-                                "director_note": "문제를 먼저 보여준다",
-                            },
-                            {
-                                "scene_number": 2,
-                                "time_range": "00:06~00:13",
-                                "duration_sec": 7,
-                                "shot_type": "클로즈업",
-                                "camera_action": "고정샷 후 하드컷",
-                                "subject": "가볍게 들어 올리는 proof 장면",
-                                "narration": "초경량 설계라 바로 꺼내 쓰기 편합니다.",
-                                "subtitle_text": "초경량 설계",
-                                "transition": "hard_cut",
-                                "director_note": "proof를 바로 보여준다",
-                            },
-                            {
-                                "scene_number": 3,
-                                "time_range": "00:13~00:20",
-                                "duration_sec": 7,
-                                "shot_type": "미디엄 샷",
-                                "camera_action": "고정샷",
-                                "subject": "상세페이지 CTA 장면",
-                                "narration": "상세페이지에서 지금 바로 확인해 보세요.",
-                                "subtitle_text": "지금 바로 확인하기",
-                                "transition": "hold",
-                                "director_note": "CTA를 크게 노출한다",
-                            },
-                        ],
+                        "scenes": valid_scenes(proof_subject="가볍게 들어 올리는 proof 장면"),
                     },
                     "script_markdown": (
                         "| 타임라인 | 화면/피사체 | 자막 | 나레이션 | 감독 지시 |\n"
                         "| :--- | :--- | :--- | :--- | :--- |\n"
-                        "| 00:00~00:06 | 문제 장면 | 꺼내기부터 버겁다 | 무거운 청소기, 아직도 참고 쓰시나요? | 문제를 먼저 보여준다 |\n"
-                        "| 00:06~00:13 | 가볍게 들어 올리는 proof 장면 | 초경량 설계 | 초경량 설계라 바로 꺼내 쓰기 편합니다. | proof를 바로 보여준다 |\n"
-                        "| 00:13~00:20 | 상세페이지 CTA 장면 | 지금 바로 확인하기 | 상세페이지에서 지금 바로 확인해 보세요. | CTA를 크게 노출한다 |"
+                        "| 00:00~00:05 | 문제 장면 | 꺼내기부터 버겁다 | 무거운 청소기, 아직도 참고 쓰시나요? | 문제를 먼저 보여준다 |\n"
+                        "| 00:05~00:10 | 꺼내기 번거로운 상황 | 매번 꺼내기 번거로움 | 매번 꺼내기 힘든 청소가 문제입니다. | 타겟 불편을 보여준다 |\n"
+                        "| 00:10~00:15 | 가볍게 들어 올리는 proof 장면 | 초경량 설계 | 초경량 설계라 바로 꺼내 쓰기 편합니다. | proof를 바로 보여준다 |\n"
+                        "| 00:15~00:20 | 상세페이지 CTA 장면 | 지금 바로 확인하기 | 상세페이지에서 지금 바로 확인해 보세요. | CTA를 크게 노출한다 |"
                     ),
                     "repair_summary": "proof와 CTA를 강화했다.",
                 }
@@ -315,49 +313,15 @@ class GenerationLlmEngineTest(unittest.TestCase):
                                 "core_message": "가볍게 꺼내 바로 쓰는 경험",
                                 "cta": "상세페이지 클릭 유도",
                             },
-                            "scenes": [
-                                {
-                                    "scene_number": 1,
-                                    "time_range": "00:00~00:06",
-                                    "duration_sec": 6,
-                                    "shot_type": "클로즈업",
-                                    "camera_action": "빠른 줌인",
-                                    "subject": "문제 장면",
-                                    "narration": "무거운 청소기, 아직도 참고 쓰시나요?",
-                                    "subtitle_text": "꺼내기부터 버겁다",
-                                    "transition": "hard_cut",
-                                    "director_note": "문제를 먼저 보여준다",
-                                },
-                                {
-                                    "scene_number": 2,
-                                    "time_range": "00:06~00:13",
-                                    "duration_sec": 7,
-                                    "shot_type": "클로즈업",
-                                    "camera_action": "고정샷 후 하드컷",
-                                    "subject": "제품 장면",
-                                    "narration": "가볍게 꺼내 바로 씁니다.",
-                                    "subtitle_text": "바로 사용",
-                                    "transition": "hard_cut",
-                                    "director_note": "제품을 보여준다",
-                                },
-                                {
-                                    "scene_number": 3,
-                                    "time_range": "00:13~00:20",
-                                    "duration_sec": 7,
-                                    "shot_type": "미디엄 샷",
-                                    "camera_action": "고정샷",
-                                    "subject": "마무리 장면",
-                                    "narration": "한 번 써보세요.",
-                                    "subtitle_text": "한 번 써보세요",
-                                    "transition": "hold",
-                                    "director_note": "마무리한다",
-                                },
-                            ],
+                            "scenes": valid_scenes(proof_subject="제품 장면", cta_narration="한 번 써보세요."),
                         },
                         script_markdown=(
                             "| 타임라인 | 화면/피사체 | 자막 | 나레이션 | 감독 지시 |\n"
                             "| :--- | :--- | :--- | :--- | :--- |\n"
-                            "| 00:00~00:06 | 문제 장면 | 꺼내기부터 버겁다 | 무거운 청소기, 아직도 참고 쓰시나요? | 문제를 먼저 보여준다 |"
+                            "| 00:00~00:05 | 문제 장면 | 꺼내기부터 버겁다 | 무거운 청소기, 아직도 참고 쓰시나요? | 문제를 먼저 보여준다 |\n"
+                            "| 00:05~00:10 | 꺼내기 번거로운 상황 | 매번 꺼내기 번거로움 | 매번 꺼내기 힘든 청소가 문제입니다. | 타겟 불편을 보여준다 |\n"
+                            "| 00:10~00:15 | 제품 장면 | 초경량 설계 | 초경량 설계라 바로 꺼내 쓰기 편합니다. | proof를 바로 보여준다 |\n"
+                            "| 00:15~00:20 | 상세페이지 CTA 장면 | 지금 바로 확인하기 | 한 번 써보세요. | CTA를 크게 노출한다 |"
                         ),
                         generation_strategy_context={
                             "product_facts": {
@@ -384,7 +348,7 @@ class GenerationLlmEngineTest(unittest.TestCase):
         self.assertEqual(review["repair_count"], 1)
         self.assertEqual(len(review["polish_trace"]), 5)
         self.assertIn("hook 진입을 더 빠르게 정리했습니다.", review["polish_summary"])
-        self.assertEqual(guide["scenes"][1]["subject"], "가볍게 들어 올리는 proof 장면")
+        self.assertEqual(guide["scenes"][2]["subject"], "가볍게 들어 올리는 proof 장면")
         self.assertIn("상세페이지에서 지금 바로 확인해 보세요.", script)
 
 

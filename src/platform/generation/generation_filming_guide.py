@@ -99,6 +99,7 @@ def build_filming_guide(
                     "scene_number": index,
                     "beat_id": beat_id,
                     "scene_role": role,
+                    "role_purpose": _scene_role_purpose(role),
                     "time_range": _format_time_range(sum(durations[: index - 1]), sum(durations[:index])),
                     "duration_sec": duration_sec,
                     "shot_type": _scene_shot_type(role, benchmark_dna),
@@ -121,6 +122,14 @@ def build_filming_guide(
                     "line_budget_chars": _safe_int(beat.get("line_budget_chars"), default=None),
                     "subtitle_budget_chars": _safe_int(beat.get("subtitle_budget_chars"), default=None),
                     "scene_emphasis": _scene_emphasis_for_role(role, scene_emphasis, retention_devices),
+                    "planning_rationale": _string_value(
+                        beat.get("planning_rationale"),
+                        _scene_planning_rationale(role=role, strategy_context=strategy_context),
+                    ),
+                    "reference_mapping": _string_value(
+                        beat.get("reference_mapping"),
+                        _scene_reference_mapping(role=role, benchmark_profile=benchmark_profile),
+                    ),
                     "director_note": _string_value(
                         beat.get("beat_goal"),
                         _scene_director_note(
@@ -160,6 +169,7 @@ def build_filming_guide(
                     "scene_number": index,
                     "beat_id": f"beat_{index}_{role}",
                     "scene_role": role,
+                    "role_purpose": _scene_role_purpose(role),
                     "time_range": _format_time_range(sum(durations[: index - 1]), sum(durations[:index])),
                     "duration_sec": duration_sec,
                     "shot_type": _scene_shot_type(role, benchmark_dna),
@@ -185,6 +195,8 @@ def build_filming_guide(
                     "line_budget_chars": _default_scene_line_budget(role, field_name="narration"),
                     "subtitle_budget_chars": _default_scene_line_budget(role, field_name="subtitle"),
                     "scene_emphasis": _scene_emphasis_for_role(role, scene_emphasis, retention_devices),
+                    "planning_rationale": _scene_planning_rationale(role=role, strategy_context=strategy_context),
+                    "reference_mapping": _scene_reference_mapping(role=role, benchmark_profile=benchmark_profile),
                     "director_note": _scene_director_note(
                         role=role,
                         hook_direction=hook_direction,
@@ -416,6 +428,48 @@ def _scene_role(*, index: int, total: int) -> str:
     if index <= max(3, (total * 2) // 3):
         return "demo"
     return "proof"
+
+
+def _scene_role_purpose(role: str) -> str:
+    role = str(role or "").strip()
+    if role == "hook":
+        return "초반 이탈 방지와 가장 강한 포인트 제시"
+    if role in {"problem", "context", "context_problem"}:
+        return "상황 설명, 문제 제기, 공감 유도"
+    if role in {"demo", "proof", "story", "proof_story"}:
+        return "과정, 근거, 변화, 제품 장점 제시"
+    if role in {"cta", "closing", "cta_closing"}:
+        return "댓글, 팔로우, 구매, 저장 등 행동 유도와 메시지 마무리"
+    return "레퍼런스 구조를 상품홍보 흐름에 맞게 연결"
+
+
+def _scene_planning_rationale(*, role: str, strategy_context: dict[str, Any]) -> str:
+    product_facts = dict(strategy_context.get("product_facts") or {})
+    product_name = _string_value(product_facts.get("product_name"), "제품")
+    if role == "hook":
+        return f"{product_name}의 가장 강한 문제/변화를 첫 장면에 배치해 레퍼런스의 초반 정지 구조를 적용합니다."
+    if role in {"problem", "context", "context_problem"}:
+        return "타겟이 겪는 불편을 먼저 보여줘 제품 사용 이유를 만듭니다."
+    if role in {"demo", "proof", "story", "proof_story"}:
+        return "실제 사용 장면이나 근거를 통해 주장보다 화면으로 신뢰를 만듭니다."
+    if role in {"cta", "closing", "cta_closing"}:
+        return "시청자가 다음에 할 행동을 한 가지로 좁혀 전환을 분명히 합니다."
+    return "레퍼런스의 작동 원리를 현재 상품홍보 목적에 맞게 변환합니다."
+
+
+def _scene_reference_mapping(*, role: str, benchmark_profile: dict[str, Any]) -> str:
+    hook = _string_value(benchmark_profile.get("hook_summary"), "")
+    structure = _string_value(benchmark_profile.get("structure_summary"), "")
+    cta = _string_value(benchmark_profile.get("cta_summary"), "")
+    if role == "hook":
+        return hook or "레퍼런스의 초반 후킹 구조를 제품 변화/문제 제기로 변환"
+    if role in {"problem", "context", "context_problem"}:
+        return structure or "레퍼런스의 상황 제시 구조를 상품홍보 문제 제기로 변환"
+    if role in {"demo", "proof", "story", "proof_story"}:
+        return structure or "레퍼런스의 근거/전개 구조를 제품 사용 장면으로 변환"
+    if role in {"cta", "closing", "cta_closing"}:
+        return cta or "레퍼런스의 마무리 반응 유도 구조를 상품 CTA로 변환"
+    return "레퍼런스 문구가 아니라 구조만 상품홍보 목적에 맞게 차용"
 
 
 def _build_scene_narration(

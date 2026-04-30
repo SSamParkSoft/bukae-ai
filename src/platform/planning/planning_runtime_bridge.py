@@ -13,6 +13,11 @@ from src.platform.generation.generation_context import (
     to_claim_safety_report,
     to_generation_product_facts_with_slots,
 )
+from src.platform.planning.pt1_question_profiles import (
+    PRODUCT_PROMOTION_AXIS_SLOT_MAP,
+    PRODUCT_PROMOTION_REFERENCE_AXES,
+    PRODUCT_PROMOTION_REQUIRED_SLOTS,
+)
 
 
 def build_planning_bridge_state(
@@ -297,6 +302,9 @@ def _extract_structured_slot_answers(messages: list[dict[str, Any]]) -> dict[str
             or payload.get("questionId"),
             "",
         )
+        question_axis = _normalize_reference_question_axis(
+            payload.get("question_axis") or payload.get("questionAxis")
+        )
         if not slot_key:
             continue
         answer_source = _string_value(payload.get("answer_source") or payload.get("answerSource"), "")
@@ -309,6 +317,7 @@ def _extract_structured_slot_answers(messages: list[dict[str, Any]]) -> dict[str
         if not is_pt1_answer and not is_pt2_answer:
             continue
         value = _first_non_empty(
+            _summarize_pt1_form_field_values(payload.get("field_values") or payload.get("fieldValues")),
             payload.get("custom_value"),
             payload.get("customValue"),
             payload.get("selected_option_value"),
@@ -325,8 +334,54 @@ def _extract_structured_slot_answers(messages: list[dict[str, Any]]) -> dict[str
                 payload=payload,
             )
         if _has_slot_value(value):
-            answers[slot_key] = _merge_slot_answer_values(answers.get(slot_key), value)
+            canonical_slot = _canonical_slot_for_reference_axis(slot=slot_key, axis=question_axis)
+            answers[canonical_slot] = _merge_slot_answer_values(answers.get(canonical_slot), value)
     return answers
+
+
+def _canonical_slot_for_reference_axis(*, slot: str, axis: str = "") -> str:
+    normalized_slot = _string_value(slot, "")
+    if normalized_slot in PRODUCT_PROMOTION_REQUIRED_SLOTS:
+        return normalized_slot
+    normalized_axis = _normalize_reference_question_axis(axis)
+    if normalized_axis:
+        return PRODUCT_PROMOTION_AXIS_SLOT_MAP.get(normalized_axis, normalized_slot)
+    if normalized_slot in PRODUCT_PROMOTION_REFERENCE_AXES:
+        return PRODUCT_PROMOTION_AXIS_SLOT_MAP.get(normalized_slot, normalized_slot)
+    if normalized_slot.startswith("reference_") and normalized_slot.endswith("_application"):
+        candidate_axis = normalized_slot.removeprefix("reference_").removesuffix("_application")
+        return PRODUCT_PROMOTION_AXIS_SLOT_MAP.get(candidate_axis, normalized_slot)
+    return normalized_slot
+
+
+def _normalize_reference_question_axis(value: Any) -> str:
+    axis = _string_value(value, "")
+    return axis if axis in PRODUCT_PROMOTION_REFERENCE_AXES else ""
+
+
+def _summarize_pt1_form_field_values(field_values: Any) -> str:
+    if not isinstance(field_values, dict):
+        return ""
+    labels = {
+        "product_name": "상품명",
+        "product_url": "상품 URL",
+        "price_point": "가격대",
+        "key_features": "핵심 기능",
+        "differentiator": "차별점",
+        "proof_material": "근거/장면",
+    }
+    parts = []
+    for key, label in labels.items():
+        value = _string_value(field_values.get(key), "")
+        if value:
+            parts.append(f"{label}: {value}")
+    for key, value in field_values.items():
+        if key in labels:
+            continue
+        text = _string_value(value, "")
+        if text:
+            parts.append(f"{key}: {text}")
+    return " / ".join(parts)
 
 
 def _contextualize_pt2_answer(

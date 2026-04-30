@@ -23,6 +23,37 @@ PRODUCT_PROMOTION_PRIORITY_SLOTS = [
     "proof_source",
 ]
 
+PRODUCT_PROMOTION_REFERENCE_AXES = [
+    "product_fact",
+    "hook",
+    "story",
+    "message",
+    "reaction",
+    "cta",
+    "proof",
+]
+
+PRODUCT_PROMOTION_SLOT_AXIS_MAP = {
+    "core_subject": "product_fact",
+    "target_audience": "reaction",
+    "viewer_problem": "hook",
+    "main_benefit": "message",
+    "proof_source": "proof",
+    "cta_goal": "cta",
+    "benchmark_transfer_intent": "story",
+    "production_constraints": "proof",
+}
+
+PRODUCT_PROMOTION_AXIS_SLOT_MAP = {
+    "product_fact": "core_subject",
+    "hook": "viewer_problem",
+    "story": "benchmark_transfer_intent",
+    "message": "main_benefit",
+    "reaction": "target_audience",
+    "cta": "cta_goal",
+    "proof": "proof_source",
+}
+
 
 PRODUCT_PROMOTION_SLOT_RULES: dict[str, dict[str, Any]] = {
     "core_subject": {
@@ -64,9 +95,11 @@ PRODUCT_PROMOTION_FALLBACK_QUESTIONS = [
     {
         "questionId": "q_core_subject",
         "slotKey": "core_subject",
+        "questionAxis": "product_fact",
         "title": "홍보할 상품 구체화",
         "question": "어떤 로봇청소기인지 기획에 바로 쓸 수 있게 조금만 더 구체화해 주세요.",
         "referenceInsight": "레퍼런스는 대상을 막연히 말하지 않고, 시청자가 비교할 판단 기준을 바로 잡아줍니다.",
+        "referenceApplication": "상품명, 기능, 차별점, 보여줄 근거를 받아 레퍼런스 구조를 실제 제품 중심으로 변환합니다.",
         "reasonWhyAsked": "상품의 구체 정보가 있어야 훅, 데모 장면, 신뢰 근거를 실제 제품에 맞게 쓸 수 있습니다.",
         "responseType": "form",
         "fields": [
@@ -122,9 +155,11 @@ PRODUCT_PROMOTION_FALLBACK_QUESTIONS = [
     {
         "questionId": "q_target_audience",
         "slotKey": "target_audience",
+        "questionAxis": "reaction",
         "title": "가장 먼저 설득할 시청자",
-        "question": "이 상품을 가장 먼저 설득해야 할 사람은 누구인가요?",
+        "question": "이 레퍼런스처럼 반응을 만들려면, 이 상품을 가장 먼저 설득해야 할 사람은 누구인가요?",
         "referenceInsight": "레퍼런스는 특정 시청자의 기존 선택이나 습관을 바로 찌르면서 시선을 붙잡습니다.",
+        "referenceApplication": "레퍼런스의 시청자 반응 구조를 상품홍보 타겟 세그먼트로 바꿉니다.",
         "reasonWhyAsked": "타겟이 좁아져야 훅, 문제 제기, CTA의 말투가 선명해집니다.",
         "options": [
             {
@@ -152,9 +187,11 @@ PRODUCT_PROMOTION_FALLBACK_QUESTIONS = [
     {
         "questionId": "q_viewer_problem",
         "slotKey": "viewer_problem",
+        "questionAxis": "hook",
         "title": "초반에 찌를 문제",
-        "question": "시청자가 초반 3초 안에 공감해야 할 문제는 무엇인가요?",
+        "question": "이 레퍼런스의 초반 문제 제기 구조를 상품홍보로 바꾸면, 어떤 불편을 먼저 찌를까요?",
         "referenceInsight": "레퍼런스는 잘못된 선택이나 오래된 습관을 먼저 지적해 이탈을 줄입니다.",
+        "referenceApplication": "레퍼런스의 초반 정지 장치를 제품이 해결할 실제 불편으로 변환합니다.",
         "reasonWhyAsked": "이 답변은 첫 자막과 첫 멘트의 문제 제기 문장으로 바로 쓰입니다.",
         "options": [
             {"optionId": "a", "label": "시간이나 번거로움이 크다", "value": "시간이나 번거로움이 크다"},
@@ -170,9 +207,11 @@ PRODUCT_PROMOTION_FALLBACK_QUESTIONS = [
     {
         "questionId": "q_main_benefit",
         "slotKey": "main_benefit",
+        "questionAxis": "message",
         "title": "가장 기억시킬 장점",
-        "question": "이 상품에서 시청자가 가장 기억해야 할 장점은 무엇인가요?",
+        "question": "레퍼런스처럼 한 가지 메시지를 남긴다면, 이 상품에서 가장 기억시킬 변화는 무엇인가요?",
         "referenceInsight": "레퍼런스는 핵심 판단 기준을 반복해 시청자가 한 가지 메시지를 기억하게 만듭니다.",
+        "referenceApplication": "레퍼런스의 메시지 반복 구조를 제품의 핵심 변화나 장점으로 바꿉니다.",
         "reasonWhyAsked": "이 답변은 영상 중반의 데모와 반복 자막의 중심 메시지가 됩니다.",
         "options": [
             {"optionId": "a", "label": "바로 체감되는 편리함", "value": "바로 체감되는 편리함"},
@@ -188,9 +227,11 @@ PRODUCT_PROMOTION_FALLBACK_QUESTIONS = [
     {
         "questionId": "q_cta_goal",
         "slotKey": "cta_goal",
+        "questionAxis": "cta",
         "title": "마지막 행동 유도",
-        "question": "영상 마지막에 시청자가 어떤 행동을 하길 원하나요?",
+        "question": "레퍼런스의 마무리 구조를 상품홍보로 바꾸면, 마지막에 어떤 행동을 유도할까요?",
         "referenceInsight": "레퍼런스는 설명을 마친 뒤 추천 행동을 분명하게 닫는 구조를 사용합니다.",
+        "referenceApplication": "레퍼런스의 반응 유도 구조를 상세페이지, 구매, 문의 같은 전환 행동으로 변환합니다.",
         "reasonWhyAsked": "CTA가 정해져야 마지막 멘트와 버튼형 문구를 정확히 만들 수 있습니다.",
         "options": [
             {"optionId": "a", "label": "제품 상세페이지 방문", "value": "제품 상세페이지 방문"},
@@ -206,9 +247,11 @@ PRODUCT_PROMOTION_FALLBACK_QUESTIONS = [
     {
         "questionId": "q_benchmark_transfer_intent",
         "slotKey": "benchmark_transfer_intent",
+        "questionAxis": "story",
         "title": "레퍼런스 적용 방식",
         "question": "레퍼런스의 성공 구조를 우리 상품에 어떻게 바꾸어 적용할까요?",
         "referenceInsight": "벤치마킹은 문구 복제가 아니라 훅과 전개 방식을 사용자 소재에 맞게 변환하는 과정입니다.",
+        "referenceApplication": "레퍼런스의 스토리 전개 방식을 상품의 문제, 장점, 근거 순서로 바꿉니다.",
         "reasonWhyAsked": "이 답변은 원본과 닮되 복제처럼 보이지 않는 전개 규칙이 됩니다.",
         "options": [
             {
@@ -232,9 +275,11 @@ PRODUCT_PROMOTION_FALLBACK_QUESTIONS = [
     {
         "questionId": "q_proof_source",
         "slotKey": "proof_source",
+        "questionAxis": "proof",
         "title": "믿게 만들 근거",
-        "question": "이 상품을 믿게 만들 수 있는 가장 강한 근거는 무엇인가요?",
+        "question": "레퍼런스처럼 말보다 화면으로 설득하려면, 이 상품의 어떤 근거를 보여줄 수 있나요?",
         "referenceInsight": "레퍼런스는 주장만 하지 않고 화면과 설명으로 판단 근거를 계속 보여줍니다.",
+        "referenceApplication": "레퍼런스의 신뢰 형성 구조를 실제 사용 장면, 전후 비교, 리뷰, 수치 근거로 변환합니다.",
         "reasonWhyAsked": "이 답변은 중반 데모 컷, 자막 근거, 촬영가이드의 필수 장면으로 쓰입니다.",
         "options": [
             {"optionId": "a", "label": "실제 사용 장면", "value": "실제 사용 장면"},
@@ -255,6 +300,8 @@ def product_promotion_profile() -> dict[str, Any]:
         "category": "PRODUCT_PROMOTION",
         "required_slots": list(PRODUCT_PROMOTION_REQUIRED_SLOTS),
         "priority_slots": list(PRODUCT_PROMOTION_PRIORITY_SLOTS),
+        "reference_axes": list(PRODUCT_PROMOTION_REFERENCE_AXES),
+        "slot_axis_map": dict(PRODUCT_PROMOTION_SLOT_AXIS_MAP),
         "slot_rules": dict(PRODUCT_PROMOTION_SLOT_RULES),
         "fallback_questions": [dict(item) for item in PRODUCT_PROMOTION_FALLBACK_QUESTIONS],
     }

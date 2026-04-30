@@ -63,10 +63,10 @@ MVP 기준에서는 `PRODUCT_PROMOTION`만 우선 지원한다.
 
 ## Discovery
 
-- category별 required slot을 로드한다.
-- 공통 입력과 카테고리별 field를 canonical slot state로 정리한다.
+- category는 고정 질문폼을 고르는 기준이 아니라, 레퍼런스 구조를 어떤 콘텐츠 방향으로 변환할지 정하는 보정값이다.
+- 공통 입력, 레퍼런스 분석 요약, category별 canonical 실행 슬롯을 canonical slot state로 정리한다.
 - 이미 채워진 값은 제거한다.
-- pt.1에서는 비어 있는 슬롯을 surface 한다.
+- pt.1에서는 레퍼런스의 hook/story/message/reaction/CTA/proof 구조를 사용자 콘텐츠에 적용하기 위해 부족한 사용자 사실을 surface 한다.
 - pt.2에서는 비어 있는 슬롯이 아니라 detail gap이 큰 슬롯을 surface 한다.
 - 질문 생성 중에는 frontend가 큰 `bukae.svg` 로고 인디케이터를 보여준다.
 
@@ -76,8 +76,10 @@ MVP 기준에서는 `PRODUCT_PROMOTION`만 우선 지원한다.
 
 - `questionId`
 - `slotKey`
+- `questionAxis`: `product_fact`, `hook`, `story`, `message`, `reaction`, `cta`, `proof` 중 하나. UI 그룹/라벨링에 사용할 수 있는 optional field.
 - `title`
 - `referenceInsight`
+- `referenceApplication`: 레퍼런스 작동 원리를 현재 상품홍보 질문으로 어떻게 바꿨는지 설명하는 optional field.
 - `question`
 - `responseType`: 기본 `single_select_with_custom`, 상품 구체화처럼 사용자가 직접 상세 정보를 적어야 하는 경우 `form`
 - `options`
@@ -91,7 +93,17 @@ MVP 기준에서는 `PRODUCT_PROMOTION`만 우선 지원한다.
 
 - 프론트엔드는 질문/선택지를 생성하지 않고 `clarifyingQuestions`를 그대로 렌더링한다.
 - `clarifyingQuestions`는 fast pt.1 question engine이 만든다.
-- fast pt.1 question engine은 `PRODUCT_PROMOTION` 기준표, intake fixed inputs, benchmark compact context만 사용한다.
+- fast pt.1 question engine은 `PRODUCT_PROMOTION` canonical slot, intake fixed inputs, benchmark compact context를 사용한다.
+- 질문 문구의 기준은 상품홍보 고정 문항이 아니라 레퍼런스 영상의 바이럴 구조다.
+- `slotKey`는 기존 상품홍보 실행 슬롯 호환을 위해 유지하고, `questionAxis`는 레퍼런스 구조 축을 표현한다.
+- `questionAxis` 기반 답변이 오면 runtime은 기존 상품홍보 슬롯으로 정규화한다.
+  - `hook -> viewer_problem`
+  - `story -> benchmark_transfer_intent`
+  - `message -> main_benefit`
+  - `reaction -> target_audience`
+  - `cta -> cta_goal`
+  - `proof -> proof_source`
+  - `product_fact -> core_subject`
 - 전체 benchmark raw payload를 prompt에 넣지 않는다.
 - 사용자가 직접 텍스트필드에 적은 값은 rule로 판단하지 않는다.
 - AI runtime은 pt.1 질문 생성 전에 직접 입력 텍스트들을 모아 `product_promotion_pt1_text_field_classifier_prompt` LLM 1회 호출로 분류한다.
@@ -109,6 +121,7 @@ MVP 기준에서는 `PRODUCT_PROMOTION`만 우선 지원한다.
   - LLM 호출 실패, timeout, 텍스트 분류 실패는 낮은 품질 기본값으로 대체하지 않고 실패 surface로 남긴다.
 - pt.1 선택 답변은 기존 `POST /planning/messages`를 재사용하되 `messageType=slot_answer`로 제출한다.
 - 답변 payload에는 `answer_source=planning_pt1`, `question_id`, `slot_key`, `selected_option_id`, `selected_option_label`, `selected_option_value`, 선택적으로 `custom_value`를 담는다.
+- 신규 프론트는 선택적으로 `question_axis` 또는 `questionAxis`를 함께 보낼 수 있다. 보내지 않아도 기존 `slot_key`만으로 동작한다.
 - `responseType=form` 답변은 `answer_type=form`, `field_values`를 함께 담는다. runtime은 `field_values`를 사람이 읽을 수 있는 slot summary로 병합한다.
 - AI runtime은 `message_type=slot_answer`이고 `payload.answer_source=planning_pt1`인 메시지만 pt.1 답변으로 흡수한다.
 - AI runtime은 `payload.slot_key`와 선택 값을 `filled_slots`에 반영하되, pt.1 답변마다 heavy planning pipeline을 실행하지 않는다.

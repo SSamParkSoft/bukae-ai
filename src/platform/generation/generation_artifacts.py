@@ -31,6 +31,7 @@ def build_script_payload(filming_guide: dict[str, Any], script_markdown: str) ->
             "scene_number": int(scene.get("scene_number", 0) or 0),
             "beat_id": _string_value(scene.get("beat_id"), ""),
             "scene_role": _string_value(scene.get("scene_role"), ""),
+            "role_purpose": _string_value(scene.get("role_purpose"), ""),
             "time_range": _string_value(scene.get("time_range"), ""),
             "duration_sec": scene.get("duration_sec"),
             "subject": _string_value(scene.get("subject"), ""),
@@ -50,6 +51,8 @@ def build_script_payload(filming_guide: dict[str, Any], script_markdown: str) ->
             "line_budget_chars": scene.get("line_budget_chars"),
             "subtitle_budget_chars": scene.get("subtitle_budget_chars"),
             "scene_emphasis": _string_value(scene.get("scene_emphasis"), ""),
+            "planning_rationale": _string_value(scene.get("planning_rationale"), ""),
+            "reference_mapping": _string_value(scene.get("reference_mapping"), ""),
         }
         for scene in scenes
     ]
@@ -136,6 +139,37 @@ def build_output_audit_report(
             passed_checks.append("proof_scene_present")
         else:
             failed_checks.append("proof_scene_missing")
+
+    required_role_groups = {
+        "hook": {"hook"},
+        "context_problem": {"problem", "context", "context_problem"},
+        "proof_story": {"demo", "proof", "story", "proof_story"},
+        "cta_closing": {"cta", "closing", "cta_closing"},
+    }
+    present_roles = {_string_value(beat.get("scene_role"), "") for beat in beats}
+    missing_role_groups = [
+        group
+        for group, aliases in required_role_groups.items()
+        if not any(role in aliases for role in present_roles)
+    ]
+    if missing_role_groups:
+        failed_checks.append("four_scene_role_coverage")
+        warnings.append(f"누락된 핵심 Scene 역할: {', '.join(missing_role_groups)}")
+    else:
+        passed_checks.append("four_scene_role_coverage")
+
+    rationale_missing = [
+        str(int(beat.get("scene_number", 0) or 0))
+        for beat in beats
+        if not _string_value(beat.get("planning_rationale"), "")
+        or not _string_value(beat.get("reference_mapping"), "")
+        or not _string_value(beat.get("role_purpose"), "")
+    ]
+    if rationale_missing:
+        failed_checks.append("scene_rationale_mapping")
+        warnings.append(f"기획 근거/레퍼런스 매핑 누락 Scene: {', '.join(rationale_missing[:4])}")
+    else:
+        passed_checks.append("scene_rationale_mapping")
 
     must_show_missing = []
     must_say_missing = []

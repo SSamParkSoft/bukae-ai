@@ -8,9 +8,12 @@ from src.agent.llm_client import llm_client
 from src.agent.sanitized_context import sanitize_for_llm
 from src.platform.planning.planning_llm_engine import is_planning_llm_available
 from src.platform.planning.pt1_question_profiles import (
+    PRODUCT_PROMOTION_AXIS_SLOT_MAP,
     PRODUCT_PROMOTION_FALLBACK_QUESTIONS,
     PRODUCT_PROMOTION_PRIORITY_SLOTS,
+    PRODUCT_PROMOTION_REFERENCE_AXES,
     PRODUCT_PROMOTION_REQUIRED_SLOTS,
+    PRODUCT_PROMOTION_SLOT_AXIS_MAP,
     product_promotion_profile,
 )
 from src.platform.planning.slot_readiness import evaluate_product_promotion_readiness
@@ -373,20 +376,52 @@ def build_benchmark_compact_context(context: dict[str, Any]) -> dict[str, Any]:
     structure = dict(tabs.get("structure") or {})
     evidence = dict(raw.get("analysis_evidence_summary") or {})
     deep_dive = dict(raw.get("deep_dive_analysis") or {})
+    hook_pattern = _first_text(
+        profile.get("hook_summary"),
+        dna.get("hook_model"),
+        hook.get("headline"),
+        evidence.get("hook_summary"),
+        "초반에 문제나 선택 기준을 빠르게 고정하는 훅",
+    )
+    story_pattern = _first_text(
+        profile.get("structure_summary"),
+        structure.get("overview"),
+        evidence.get("summary_lines"),
+        "문제 제기 -> 근거/데모 -> 행동 유도",
+    )
+    cta_pattern = _first_text(
+        profile.get("cta_summary"),
+        dna.get("cta_model"),
+        evidence.get("cta_summary"),
+        deep_dive.get("cta_summary"),
+        "마지막에 댓글, 저장, 구매, 문의 같은 다음 행동을 분명히 유도함",
+    )
+    emotion_pattern = _first_text(
+        profile.get("emotion_summary"),
+        dna.get("emotion_model"),
+        evidence.get("focus_points"),
+        deep_dive.get("trend_overlay"),
+        "공감, 신뢰, 구매 욕구, 댓글 반응 중 하나를 선명하게 만들도록 설계됨",
+    )
+    retention_pattern = _first_text(
+        profile.get("retention_summary"),
+        dna.get("retention_model"),
+        deep_dive.get("final_deep_dive"),
+        "초반 훅 이후 문제와 근거를 이어 붙여 끝까지 보게 만듦",
+    )
+    proof_pattern = _first_text(
+        profile.get("proof_summary"),
+        dna.get("proof_model"),
+        evidence.get("proof_summary"),
+        "주장만 하지 않고 화면, 사례, 수치, 전후 비교로 신뢰를 만듦",
+    )
     return {
-        "hook_pattern": _first_text(
-            profile.get("hook_summary"),
-            dna.get("hook_model"),
-            hook.get("headline"),
-            evidence.get("hook_summary"),
-            "초반에 문제나 선택 기준을 빠르게 고정하는 훅",
-        ),
-        "story_pattern": _first_text(
-            profile.get("structure_summary"),
-            structure.get("overview"),
-            evidence.get("summary_lines"),
-            "문제 제기 -> 근거/데모 -> 행동 유도",
-        ),
+        "hook_pattern": hook_pattern,
+        "story_pattern": story_pattern,
+        "cta_pattern": cta_pattern,
+        "emotion_pattern": emotion_pattern,
+        "retention_pattern": retention_pattern,
+        "proof_pattern": proof_pattern,
         "editing_pattern": _first_text(
             profile.get("editing_summary"),
             raw.get("edit_pace"),
@@ -417,7 +452,51 @@ def build_benchmark_compact_context(context: dict[str, Any]) -> dict[str, Any]:
                 "추천형 결말",
             ]
         ),
+        "reference_question_seed": _build_reference_question_seed(
+            hook_pattern=hook_pattern,
+            story_pattern=story_pattern,
+            cta_pattern=cta_pattern,
+            emotion_pattern=emotion_pattern,
+            proof_pattern=proof_pattern,
+        ),
     }
+
+
+def _build_reference_question_seed(
+    *,
+    hook_pattern: str,
+    story_pattern: str,
+    cta_pattern: str,
+    emotion_pattern: str,
+    proof_pattern: str,
+) -> list[dict[str, str]]:
+    return [
+        {
+            "axis": "hook",
+            "insight": hook_pattern,
+            "product_promotion_application": "제품 사용 후 가장 먼저 보여줄 변화, 장점, 문제 상황을 묻는다.",
+        },
+        {
+            "axis": "story",
+            "insight": story_pattern,
+            "product_promotion_application": "결과 먼저, 문제 후 해결, 근거 중심 중 어떤 전개가 맞는지 묻는다.",
+        },
+        {
+            "axis": "message",
+            "insight": proof_pattern,
+            "product_promotion_application": "영상이 끝난 뒤 제품에 대해 남길 핵심 인식을 묻는다.",
+        },
+        {
+            "axis": "reaction",
+            "insight": emotion_pattern,
+            "product_promotion_application": "구매 욕구, 신뢰, 공감, 댓글 반응 중 원하는 반응을 묻는다.",
+        },
+        {
+            "axis": "cta",
+            "insight": cta_pattern,
+            "product_promotion_application": "상세페이지, 구매, 문의, 댓글, 저장 등 마지막 행동을 묻는다.",
+        },
+    ]
 
 
 async def _generate_llm_questions(
@@ -446,6 +525,8 @@ async def _generate_llm_questions(
                         "title": {"type": "string"},
                         "question": {"type": "string"},
                         "reference_insight": {"type": "string"},
+                        "question_axis": {"type": "string"},
+                        "reference_application": {"type": "string"},
                         "reason_why_asked": {"type": "string"},
                         "response_type": {"type": "string"},
                         "options": {
@@ -721,9 +802,15 @@ def _normalize_questions(raw_questions: Any, *, allowed_slots: set[str]) -> list
             {
                 "questionId": str(raw.get("question_id") or raw.get("questionId") or f"q_{slot}").strip(),
                 "slotKey": slot,
+                "questionAxis": _normalize_question_axis(
+                    raw.get("question_axis") or raw.get("questionAxis") or PRODUCT_PROMOTION_SLOT_AXIS_MAP.get(slot)
+                ),
                 "title": title,
                 "question": question,
                 "referenceInsight": str(raw.get("reference_insight") or raw.get("referenceInsight") or "").strip(),
+                "referenceApplication": str(
+                    raw.get("reference_application") or raw.get("referenceApplication") or ""
+                ).strip(),
                 "reasonWhyAsked": str(raw.get("reason_why_asked") or raw.get("reasonWhyAsked") or "").strip(),
                 "responseType": response_type,
                 "fields": fields,
@@ -741,6 +828,11 @@ def _normalize_questions(raw_questions: Any, *, allowed_slots: set[str]) -> list
             }
         )
     return normalized
+
+
+def _normalize_question_axis(value: Any) -> str:
+    axis = str(value or "").strip()
+    return axis if axis in PRODUCT_PROMOTION_REFERENCE_AXES else ""
 
 
 def PRODUCT_PROMOTION_SLOT_RULES_TITLE(slot: str) -> str:
@@ -832,6 +924,7 @@ def _extract_pt1_slot_answers(messages: list[dict[str, Any]]) -> dict[str, Any]:
         if str(payload.get("answer_source") or "").strip() != "planning_pt1":
             continue
         slot = str(payload.get("slot_key") or payload.get("slotKey") or "").strip()
+        axis = _normalize_question_axis(payload.get("question_axis") or payload.get("questionAxis"))
         form_summary = _summarize_form_field_values(payload.get("field_values") or payload.get("fieldValues"))
         value = _first_text(
             form_summary,
@@ -841,8 +934,24 @@ def _extract_pt1_slot_answers(messages: list[dict[str, Any]]) -> dict[str, Any]:
             message.get("content"),
         )
         if slot and value:
-            answers[slot] = value
+            canonical_slot = _canonical_product_promotion_slot(slot=slot, axis=axis)
+            answers[canonical_slot] = value
     return answers
+
+
+def _canonical_product_promotion_slot(*, slot: str, axis: str = "") -> str:
+    normalized_slot = str(slot or "").strip()
+    if normalized_slot in PRODUCT_PROMOTION_REQUIRED_SLOTS:
+        return normalized_slot
+    normalized_axis = _normalize_question_axis(axis)
+    if normalized_axis:
+        return PRODUCT_PROMOTION_AXIS_SLOT_MAP.get(normalized_axis, normalized_slot)
+    if normalized_slot in PRODUCT_PROMOTION_REFERENCE_AXES:
+        return PRODUCT_PROMOTION_AXIS_SLOT_MAP.get(normalized_slot, normalized_slot)
+    if normalized_slot.startswith("reference_") and normalized_slot.endswith("_application"):
+        candidate_axis = normalized_slot.removeprefix("reference_").removesuffix("_application")
+        return PRODUCT_PROMOTION_AXIS_SLOT_MAP.get(candidate_axis, normalized_slot)
+    return normalized_slot
 
 
 def _summarize_form_field_values(field_values: Any) -> str:

@@ -72,7 +72,7 @@ class Settings(BaseSettings):
     gemini_fast_model_name: str = "gemini-3.1-flash-lite-preview"
     gemini_quality_model_name: str = "gemini-2.5-flash"
     gemini_review_model_name: str = "gemini-2.5-pro"
-    gemini_request_timeout_seconds: float = 90.0
+    gemini_request_timeout_seconds: float = 600.0
     gemini_slow_call_threshold_ms: int = 20000
     model_armor_enabled: bool = False
     planning_llm_enabled: bool = True
@@ -80,7 +80,7 @@ class Settings(BaseSettings):
     benchmark_deep_dive_llm_enabled: bool = True
     benchmark_deep_dive_grounding_enabled: bool = True
     benchmark_deep_dive_model_name: str = "gemini-3-flash-preview"
-    benchmark_deep_dive_timeout_seconds: float = 300.0
+    benchmark_deep_dive_timeout_seconds: float = 600.0
     benchmark_deep_dive_cache_enabled: bool = True
     planning_llm_angle_count: int = 4
     planning_llm_review_route: str = "fast"

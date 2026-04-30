@@ -15,17 +15,21 @@
     - planning에서 다시 확인해야 할 전략적 빈값
   - `input_quality`
     - completeness와 follow-up slot을 담는다.
-- planning response
-  - 질문, 선택지, 채워진 슬롯, 부족한 슬롯, 기획 방향 제안, 기획안 요약을 담는다.
-  - fast pt.1에서는 `planningMode=pt1_fast`, `sourceType=fast_pt1_questions`를 노출한다.
-  - pt.1 화면에서는 우선순위가 높은 최대 6개 질문 카드까지 surface 한다.
+  - planning response
+    - 질문, 선택지, 채워진 슬롯, 부족한 슬롯, 기획 방향 제안, 기획안 요약을 담는다.
+    - fast pt.1에서는 `planningMode=pt1_fast`, `sourceType=fast_pt1_questions`를 노출한다.
+  - pt.1 화면에서는 레퍼런스 구조 기반 질문 카드 5개, 필요 시 최대 6개까지 surface 한다.
   - `clarifyingQuestions`
-    - `questionId`, `slotKey`, `title`, `question`, `referenceInsight`, `reasonWhyAsked`, `responseType`, `options`, `allowCustom`, `fields`, `required`를 포함할 수 있다.
+    - `questionId`, `slotKey`, `questionAxis`, `title`, `question`, `referenceInsight`, `referenceApplication`, `reasonWhyAsked`, `responseType`, `options`, `allowCustom`, `fields`, `required`를 포함할 수 있다.
     - 외부 API 응답 surface는 PT1/PT2 모두 camelCase 필드를 우선 사용한다.
+    - `slotKey`는 기존 상품홍보 실행 슬롯이며, `questionAxis`는 레퍼런스 구조 축이다.
+    - `questionAxis` 값은 `product_fact`, `hook`, `story`, `message`, `reaction`, `cta`, `proof` 중 하나다.
+    - `referenceInsight`는 레퍼런스 영상의 작동 원리, `referenceApplication`은 그 원리를 사용자 상품홍보 질문으로 바꾼 설명이다.
     - `core_subject`가 상품군 수준으로 vague이면 `responseType=form`으로 상품명, URL, 가격대, 핵심 기능, 차별점, 증거/데모 필드를 받을 수 있다.
   - `canonicalSlotState`
     - `required_slots`, `priority_slots`, `filled_slots`, `missing_slots`, `blocking_slots`, `slot_status`, `slot_readiness`, `planning_readiness`를 노출한다.
     - `PRODUCT_PROMOTION` fast pt.1의 핵심 슬롯은 `core_subject`, `target_audience`, `viewer_problem`, `main_benefit`, `proof_source`, `cta_goal`, `benchmark_transfer_intent`, `production_constraints`다.
+    - axis 기반 답변은 runtime에서 기존 상품홍보 슬롯으로 정규화된다. 예: `hook -> viewer_problem`, `story -> benchmark_transfer_intent`, `cta -> cta_goal`.
     - revise 흐름에서는 `reopened_slots`, `priority_slots`, `revision_target_slots`, `requested_values`, `revision_summary`를 함께 읽는다.
   - `planningArtifacts.pt1_question_context`
     - user intake, compact benchmark context, text field classification, slot readiness report를 담는다.
@@ -41,6 +45,8 @@
   - 승인 가능한 기획안 버전과 보정 상태를 담는다.
 - generation response
   - Scene별 산출물, quality review, artifact metadata를 담는다.
+  - 상품홍보 generation guide의 scene은 최소 `hook`, `context/problem`, `proof/story`, `CTA/closing` 역할을 모두 포함해야 한다.
+  - 각 scene은 `role_purpose`, `planning_rationale`, `reference_mapping`을 포함할 수 있다.
   - `qaSurface`
     - generation quality gate, scorecard, variant overview, revision focus, output audit을 카드형으로 렌더링할 수 있게 요약한다.
   - `latencyTrace`
