@@ -228,8 +228,16 @@ class GeminiClient:
         finally:
             self._close_client(client)
 
-    async def _generate_content_async(self, *, contents, config, model_name: str, prompt_name: str | None = None):
-        timeout_seconds = float(settings.gemini_request_timeout_seconds or 90.0)
+    async def _generate_content_async(
+        self,
+        *,
+        contents,
+        config,
+        model_name: str,
+        prompt_name: str | None = None,
+        timeout_seconds: float | None = None,
+    ):
+        timeout_seconds = float(timeout_seconds or settings.gemini_request_timeout_seconds or 90.0)
         try:
             return await asyncio.wait_for(
                 asyncio.to_thread(
@@ -457,6 +465,7 @@ class GeminiClient:
         model_name: str | None = None,
         temperature: float | None = None,
         prompt_name: str | None = None,
+        timeout_seconds: float | None = None,
     ) -> Dict[str, Any]:
         """
         Google Search Grounding + Structured JSON Output을 동시에 사용하는 모드.
@@ -491,6 +500,7 @@ class GeminiClient:
                 config=config,
                 model_name=resolved_model_name,
                 prompt_name=resolved_prompt_name,
+                timeout_seconds=timeout_seconds,
             )
             parsed = self._parse_json_response_text(response.text)
             self._log_slow_call(model_name=resolved_model_name, prompt_name=resolved_prompt_name, started_at=started_at)

@@ -96,6 +96,7 @@ async def build_grounded_deep_dive_analysis(
             model_name=settings.benchmark_deep_dive_model_name,
             temperature=0.2,
             prompt_name=prompt_name,
+            timeout_seconds=settings.benchmark_deep_dive_timeout_seconds,
         )
         payload = _normalize_deep_dive_payload(
             make_json_safe(result),
