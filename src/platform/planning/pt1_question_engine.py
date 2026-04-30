@@ -15,11 +15,12 @@ from src.platform.planning.pt1_question_profiles import (
 )
 from src.platform.planning.slot_readiness import evaluate_product_promotion_readiness
 from src.utils.runtime_logger import logger
+from src.utils.settings import settings
 
 FAST_PT1_PLANNING_MODE = "pt1_fast"
 FAST_PT1_SOURCE_TYPE = "fast_pt1_questions"
-_QUESTION_TIMEOUT_SECONDS = 8.0
-_TEXT_CLASSIFICATION_TIMEOUT_SECONDS = 6.0
+_DEFAULT_QUESTION_TIMEOUT_SECONDS = 60.0
+_DEFAULT_TEXT_CLASSIFICATION_TIMEOUT_SECONDS = 30.0
 
 
 class FastPt1QuestionGenerationError(RuntimeError):
@@ -155,6 +156,10 @@ async def generate_pt1_questions_once(
         return []
     if not allow_llm or not is_planning_llm_available():
         raise FastPt1QuestionGenerationError("planning LLM is not available for PT1 question generation")
+    timeout_seconds = _positive_float(
+        getattr(settings, "fast_pt1_question_timeout_seconds", None),
+        _DEFAULT_QUESTION_TIMEOUT_SECONDS,
+    )
     try:
         llm_questions = await asyncio.wait_for(
             _generate_llm_questions(
@@ -162,10 +167,15 @@ async def generate_pt1_questions_once(
                 slot_state={**slot_state, "target_slots": target_slots},
                 benchmark_compact=benchmark_compact,
             ),
-            timeout=_QUESTION_TIMEOUT_SECONDS,
+            timeout=timeout_seconds,
         )
     except Exception as error:
-        logger.warning(f"[FastPT1] LLM question generation failed: {error}")
+        logger.warning(
+            "[FastPT1] LLM question generation failed: type=%s timeout_seconds=%.1f detail=%s",
+            type(error).__name__,
+            timeout_seconds,
+            error,
+        )
         raise FastPt1QuestionGenerationError(
             f"PT1 question generation failed: {type(error).__name__}: {error}"
         ) from error
@@ -199,13 +209,22 @@ async def classify_direct_text_fields_once(
         return {"source": "none", "fields": []}
     if not allow_llm or not is_planning_llm_available():
         raise FastPt1TextClassificationError("planning LLM is not available for PT1 text classification")
+    timeout_seconds = _positive_float(
+        getattr(settings, "fast_pt1_text_classification_timeout_seconds", None),
+        _DEFAULT_TEXT_CLASSIFICATION_TIMEOUT_SECONDS,
+    )
     try:
         return await asyncio.wait_for(
             _classify_direct_text_fields_with_llm(text_fields),
-            timeout=_TEXT_CLASSIFICATION_TIMEOUT_SECONDS,
+            timeout=timeout_seconds,
         )
     except Exception as error:
-        logger.warning(f"[FastPT1] direct text classification failed: {error}")
+        logger.warning(
+            "[FastPT1] direct text classification failed: type=%s timeout_seconds=%.1f detail=%s",
+            type(error).__name__,
+            timeout_seconds,
+            error,
+        )
         raise FastPt1TextClassificationError(
             f"PT1 text classification failed: {type(error).__name__}: {error}"
         ) from error
@@ -471,9 +490,17 @@ async def _generate_llm_questions(
         schema=schema,
         route="fast",
         temperature=0.35,
-            prompt_name="product_promotion_pt1_fast_question_prompt",
+        prompt_name="product_promotion_pt1_fast_question_prompt",
     )
     return list(response.get("questions") or [])
+
+
+def _positive_float(value: Any, fallback: float) -> float:
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError):
+        return fallback
+    return numeric if numeric > 0 else fallback
 
 
 def _target_question_slots(slot_state: dict[str, Any]) -> list[str]:
