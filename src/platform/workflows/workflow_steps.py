@@ -12,78 +12,14 @@ async def handle_submit_benchmark_step(
     fetch_benchmark_context: Callable[[], Awaitable[dict[str, Any]]],
     run_benchmark: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]],
     persist_benchmark_result: Callable[[dict[str, Any]], Awaitable[Any]],
-    update_benchmark_progress: Callable[[dict[str, Any]], Awaitable[Any]] | None = None,
 ) -> None:
     state.status = "BENCHMARK_ANALYZING"
     state.current_step = "BENCHMARK_ANALYSIS"
-    await _maybe_update_benchmark_progress(
-        update_benchmark_progress,
-        project_id=project_id,
-        benchmark_submission_id=benchmark_submission_id,
-        stage="context_fetching",
-        stage_label="벤치마크 분석 정보를 불러오고 있습니다.",
-        stage_index=1,
-        percent=5,
-    )
     benchmark_context = await fetch_benchmark_context()
-    await _maybe_update_benchmark_progress(
-        update_benchmark_progress,
-        project_id=project_id,
-        benchmark_submission_id=benchmark_submission_id,
-        stage="analysis_running",
-        stage_label="벤치마크 영상을 분석하고 있습니다.",
-        stage_index=2,
-        percent=10,
-    )
     benchmark_result = await run_benchmark(benchmark_context)
-    await _maybe_update_benchmark_progress(
-        update_benchmark_progress,
-        project_id=project_id,
-        benchmark_submission_id=benchmark_submission_id,
-        stage="analysis_persisting",
-        stage_label="분석 결과를 저장하고 있습니다.",
-        stage_index=13,
-        percent=95,
-    )
     await persist_benchmark_result(benchmark_result)
-    await _maybe_update_benchmark_progress(
-        update_benchmark_progress,
-        project_id=project_id,
-        benchmark_submission_id=benchmark_submission_id,
-        stage="analysis_completed",
-        stage_label="벤치마크 분석이 완료되었습니다.",
-        stage_index=14,
-        percent=100,
-    )
     state.status = "INTAKE_READY"
     state.current_step = "INTAKE_FORM"
-
-
-async def _maybe_update_benchmark_progress(
-    update_benchmark_progress: Callable[[dict[str, Any]], Awaitable[Any]] | None,
-    *,
-    project_id: str,
-    benchmark_submission_id: str,
-    stage: str,
-    stage_label: str,
-    stage_index: int,
-    percent: int,
-) -> None:
-    if update_benchmark_progress is None:
-        return
-    await update_benchmark_progress(
-        {
-            "projectId": project_id,
-            "benchmarkSubmissionId": benchmark_submission_id,
-            "progress": {
-                "stage": stage,
-                "stageLabel": stage_label,
-                "stageIndex": stage_index,
-                "stageTotal": 14,
-                "percent": percent,
-            },
-        }
-    )
 
 async def handle_planning_step(
     *,

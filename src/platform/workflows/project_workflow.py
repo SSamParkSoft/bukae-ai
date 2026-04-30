@@ -27,7 +27,6 @@ with workflow.unsafe.imports_passed_through():
         ACTIVITY_PERSIST_GENERATION_RESULT,
         ACTIVITY_PERSIST_PLANNING_RESULT,
         ACTIVITY_RECORD_PROJECT_FAILURE,
-        ACTIVITY_UPDATE_BENCHMARK_PROGRESS,
         PROJECT_WORKFLOW_NAME,
         SIGNAL_APPROVE_BRIEF,
         SIGNAL_REQUEST_BRIEF_REVISION,
@@ -201,10 +200,6 @@ class ProjectWorkflow:
                     fetch_benchmark_context=lambda: self._execute_persistence_activity(
                         ACTIVITY_FETCH_BENCHMARK_CONTEXT,
                         {"projectId": payload.project_id},
-                    ),
-                    update_benchmark_progress=lambda progress_payload: self._execute_optional_persistence_activity(
-                        ACTIVITY_UPDATE_BENCHMARK_PROGRESS,
-                        progress_payload,
                     ),
                     run_benchmark=lambda benchmark_context: self._execute_ai_activity(
                         "handle_benchmark_submission",
@@ -484,27 +479,6 @@ class ProjectWorkflow:
             },
         )
         return result
-
-    async def _execute_optional_persistence_activity(self, activity_name: str, payload: dict[str, Any]) -> Any:
-        try:
-            return await self._execute_persistence_activity(activity_name, payload)
-        except Exception as exc:
-            workflow.logger.warning(
-                (
-                    "Project workflow optional persistence activity 실패 무시: "
-                    f"activity={activity_name} payload={self._payload_log_summary(payload)} error={exc}"
-                ),
-                extra={
-                    "project_id": payload.get("projectId", self._state.project_id),
-                    "workflow_id": workflow.info().workflow_id,
-                    "run_id": workflow.info().run_id,
-                    "activity_name": activity_name,
-                    "payload_keys": sorted(payload.keys()),
-                    "exception_type": type(exc).__name__,
-                    "exception_message": str(exc),
-                },
-            )
-            return None
 
     async def _execute_ai_activity(self, activity_name: str, activity_fn: Any, payload: dict[str, Any]) -> Any:
         workflow.logger.info(
