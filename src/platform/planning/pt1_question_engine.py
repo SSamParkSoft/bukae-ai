@@ -1014,6 +1014,8 @@ def _readiness_level(filled_slots: dict[str, Any], blocking_slots: list[str]) ->
 def _slot_quality(value: Any, *, slot: str = "", text_classification: dict[str, Any] | None = None) -> str:
     if not _is_usable(value):
         return "missing"
+    if slot == "core_subject" and _is_explicit_core_subject_form_answer(value):
+        return "usable"
     if text_classification:
         concreteness = str(text_classification.get("concreteness") or "").strip().lower()
         text_kind = (
@@ -1040,6 +1042,15 @@ def _slot_quality(value: Any, *, slot: str = "", text_classification: dict[str, 
     if len(text) < 8 or text in {"상품", "제품", "홍보", "모든 사람", "일반 고객"}:
         return "vague"
     return "usable"
+
+
+def _is_explicit_core_subject_form_answer(value: Any) -> bool:
+    text = str(value or "").strip()
+    if not text:
+        return False
+    has_product = any(marker in text for marker in ("상품명:", "상품명 / 모델명:", "모델명:"))
+    has_detail = any(marker in text for marker in ("핵심 기능:", "차별점:", "가격대:", "상품 URL:", "근거/장면:"))
+    return has_product and has_detail
 
 
 def _extract_slots_from_text_classification(text_classification: dict[str, Any]) -> dict[str, Any]:

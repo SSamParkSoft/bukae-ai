@@ -554,6 +554,45 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         self.assertEqual(state["slot_status"]["core_subject"], "vague")
         self.assertIn("core_subject", state["blocking_slots"])
 
+    def test_core_subject_form_answer_overrides_generic_text_classifier(self):
+        state = build_product_promotion_slot_state(
+            {
+                "category": "PRODUCT_PROMOTION",
+                "productFactSheet": {"one_line_intro": "로봇청소기"},
+                "messages": [
+                    {
+                        "message_type": "slot_answer",
+                        "content": "상품명 / 모델명: 에리카로봇청소기 / 핵심 기능: 자동청소 자동세척 / 경쟁 제품 대비 차별점: 저렴한 가격",
+                        "payload": {
+                            "answer_source": "planning_pt1",
+                            "slot_key": "core_subject",
+                            "answer_type": "form",
+                            "field_values": {
+                                "product_name": "에리카로봇청소기",
+                                "key_features": "자동청소 자동세척",
+                                "differentiator": "저렴한 가격",
+                            },
+                        },
+                    }
+                ],
+            },
+            text_classification={
+                "source": "llm",
+                "fields": [
+                    {
+                        "field_key": "slot_answer.0.core_subject.product_name",
+                        "text_kind": "generic_product_category",
+                        "concreteness": "generic",
+                        "mapped_slots": {"core_subject": "로봇청소기"},
+                        "needs_detail_form": True,
+                    }
+                ],
+            },
+        )
+
+        self.assertEqual(state["slot_status"]["core_subject"], "usable")
+        self.assertNotIn("core_subject", state["blocking_slots"])
+
     def test_direct_text_classifier_raises_without_llm(self):
         with patch("src.platform.planning.pt1_question_engine.is_planning_llm_available", return_value=False):
             with self.assertRaises(FastPt1TextClassificationError):

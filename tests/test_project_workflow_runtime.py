@@ -104,6 +104,77 @@ class ProjectWorkflowRuntimeTest(unittest.TestCase):
         self.assertEqual(persistence_policy.maximum_interval, timedelta(seconds=10))
         self.assertEqual(persistence_policy.maximum_attempts, 4)
 
+    def test_enqueue_planning_slot_answer_ignores_duplicate_pending_signal(self):
+        payload = {
+            "projectId": "project-1",
+            "planningSessionId": "session-1",
+            "messageType": "slot_answer",
+            "payload": {
+                "answer_source": "planning_pt1",
+                "question_id": "q_target_audience",
+                "slot_key": "target_audience",
+                "selected_option_id": "a",
+                "selected_option_value": "맞벌이 부부",
+            },
+        }
+
+        self.workflow._enqueue_signal(project_workflow.SIGNAL_SUBMIT_PLANNING_MESSAGE, payload)
+        self.workflow._enqueue_signal(project_workflow.SIGNAL_SUBMIT_PLANNING_MESSAGE, payload)
+
+        self.assertEqual(len(self.workflow._pending_events), 1)
+
+    def test_coalesce_planning_slot_answers_processes_latest_event_once(self):
+        first = project_workflow.QueuedWorkflowEvent(
+            project_workflow.SIGNAL_SUBMIT_PLANNING_MESSAGE,
+            {
+                "projectId": "project-1",
+                "planningSessionId": "session-1",
+                "messageType": "slot_answer",
+                "payload": {
+                    "answer_source": "planning_pt1",
+                    "question_id": "q_core_subject",
+                    "slot_key": "core_subject",
+                    "field_values": {"product_name": "에리카로봇청소기", "key_features": "자동세척"},
+                },
+            },
+        )
+        second = project_workflow.QueuedWorkflowEvent(
+            project_workflow.SIGNAL_SUBMIT_PLANNING_MESSAGE,
+            {
+                "projectId": "project-1",
+                "planningSessionId": "session-1",
+                "messageType": "slot_answer",
+                "payload": {
+                    "answer_source": "planning_pt1",
+                    "question_id": "q_target_audience",
+                    "slot_key": "target_audience",
+                    "selected_option_id": "a",
+                    "selected_option_value": "청소 시간이 부족한 맞벌이 부부",
+                },
+            },
+        )
+        third = project_workflow.QueuedWorkflowEvent(
+            project_workflow.SIGNAL_SUBMIT_PLANNING_MESSAGE,
+            {
+                "projectId": "project-1",
+                "planningSessionId": "session-1",
+                "messageType": "slot_answer",
+                "payload": {
+                    "answer_source": "planning_pt1",
+                    "question_id": "q_cta_goal",
+                    "slot_key": "cta_goal",
+                    "selected_option_id": "b",
+                    "selected_option_value": "특가 구매",
+                },
+            },
+        )
+        self.workflow._pending_events = [second, third]
+
+        selected = self.workflow._coalesce_planning_slot_answer_events(first)
+
+        self.assertIs(selected, third)
+        self.assertEqual(self.workflow._pending_events, [])
+
     def test_execute_ai_activity_logs_failure_classification(self):
         project_workflow.workflow.execute_activity = AsyncMock(
             side_effect=RuntimeError("activity timed out while waiting for worker")

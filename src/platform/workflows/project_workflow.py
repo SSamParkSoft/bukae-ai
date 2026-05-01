@@ -71,6 +71,7 @@ class ProjectWorkflow:
             current_step="PROJECT_CREATED",
         )
         self._pending_events: list[QueuedWorkflowEvent] = []
+        self._processed_planning_signal_signatures: set[str] = set()
 
     @workflow.run
     async def run(self, raw_request: dict[str, Any]) -> None:
@@ -96,6 +97,7 @@ class ProjectWorkflow:
         while True:
             await workflow.wait_condition(lambda: bool(self._pending_events))
             queued_event = self._pending_events.pop(0)
+            queued_event = self._coalesce_planning_slot_answer_events(queued_event)
             await self._apply_event(queued_event)
 
     @workflow.signal(name=SIGNAL_SUBMIT_BENCHMARK)
@@ -123,6 +125,28 @@ class ProjectWorkflow:
         self._enqueue_signal(SIGNAL_REQUEST_GENERATION, payload)
 
     def _enqueue_signal(self, signal_name: str, payload: dict[str, Any]) -> None:
+        signature = self._planning_slot_answer_signature(signal_name, payload)
+        if signature and (
+            signature in self._processed_planning_signal_signatures
+            or any(self._planning_slot_answer_signature(event.signal_name, event.payload) == signature for event in self._pending_events)
+        ):
+            payload_summary = self._payload_log_summary(payload)
+            workflow.logger.info(
+                (
+                    "Project workflow duplicate planning slot_answer signal ignored: "
+                    f"signal={signal_name} current_step={self._state.current_step} payload={payload_summary}"
+                ),
+                extra={
+                    "project_id": payload.get("projectId", self._state.project_id),
+                    "workflow_id": workflow.info().workflow_id,
+                    "run_id": workflow.info().run_id,
+                    "signal_name": signal_name,
+                    "current_step": self._state.current_step,
+                    "queue_depth": len(self._pending_events),
+                    "payload_keys": sorted(payload.keys()),
+                },
+            )
+            return
         self._pending_events.append(QueuedWorkflowEvent(signal_name, payload))
         payload_summary = self._payload_log_summary(payload)
         workflow.logger.info(
@@ -141,6 +165,108 @@ class ProjectWorkflow:
                 "payload_keys": sorted(payload.keys()),
             },
         )
+
+    def _coalesce_planning_slot_answer_events(self, queued_event: QueuedWorkflowEvent) -> QueuedWorkflowEvent:
+        if not self._is_planning_slot_answer_event(queued_event):
+            return queued_event
+        project_id = self._planning_event_project_id(queued_event.payload)
+        session_id = self._planning_event_session_id(queued_event.payload)
+        latest_event = queued_event
+        retained_events: list[QueuedWorkflowEvent] = []
+        coalesced_count = 0
+        for event in self._pending_events:
+            if (
+                self._is_planning_slot_answer_event(event)
+                and self._planning_event_project_id(event.payload) == project_id
+                and self._planning_event_session_id(event.payload) == session_id
+            ):
+                latest_event = event
+                coalesced_count += 1
+                continue
+            retained_events.append(event)
+        if coalesced_count:
+            self._pending_events = retained_events
+            workflow.logger.info(
+                (
+                    "Project workflow planning slot_answer signals coalesced: "
+                    f"project_id={project_id} planning_session_id={session_id} "
+                    f"coalesced_count={coalesced_count} remaining_queue_depth={len(self._pending_events)}"
+                ),
+                extra={
+                    "project_id": project_id,
+                    "workflow_id": workflow.info().workflow_id,
+                    "run_id": workflow.info().run_id,
+                    "planning_session_id": session_id,
+                    "coalesced_count": coalesced_count,
+                    "remaining_queue_depth": len(self._pending_events),
+                },
+            )
+        return latest_event
+
+    def _is_planning_slot_answer_event(self, event: QueuedWorkflowEvent) -> bool:
+        return bool(self._planning_slot_answer_signature(event.signal_name, event.payload))
+
+    def _planning_slot_answer_signature(self, signal_name: str, payload: dict[str, Any]) -> str:
+        if signal_name != SIGNAL_SUBMIT_PLANNING_MESSAGE:
+            return ""
+        message_type = str(payload.get("messageType") or payload.get("message_type") or "").strip()
+        if message_type != "slot_answer":
+            return ""
+        nested_payload = payload.get("payload") if isinstance(payload.get("payload"), dict) else {}
+        answer_source = str(
+            nested_payload.get("answer_source")
+            or nested_payload.get("answerSource")
+            or payload.get("answerSource")
+            or payload.get("answer_source")
+            or ""
+        ).strip()
+        if answer_source != "planning_pt1":
+            return ""
+        project_id = self._planning_event_project_id(payload)
+        session_id = self._planning_event_session_id(payload)
+        question_id = str(nested_payload.get("question_id") or nested_payload.get("questionId") or payload.get("questionId") or "").strip()
+        slot_key = str(nested_payload.get("slot_key") or nested_payload.get("slotKey") or payload.get("slotKey") or "").strip()
+        selected_option_id = str(nested_payload.get("selected_option_id") or nested_payload.get("selectedOptionId") or "").strip()
+        selected_option_value = str(nested_payload.get("selected_option_value") or nested_payload.get("selectedOptionValue") or "").strip()
+        selected_option_label = str(nested_payload.get("selected_option_label") or nested_payload.get("selectedOptionLabel") or "").strip()
+        custom_value = str(nested_payload.get("custom_value") or nested_payload.get("customValue") or "").strip()
+        answer_type = str(nested_payload.get("answer_type") or nested_payload.get("answerType") or "").strip()
+        field_values = nested_payload.get("field_values") or nested_payload.get("fieldValues") or {}
+        field_signature = self._stable_payload_signature(field_values if isinstance(field_values, dict) else {})
+        return "|".join(
+            [
+                project_id,
+                session_id,
+                question_id,
+                slot_key,
+                selected_option_id,
+                selected_option_value,
+                selected_option_label,
+                custom_value,
+                answer_type,
+                field_signature,
+            ]
+        )
+
+    def _planning_event_project_id(self, payload: dict[str, Any]) -> str:
+        return str(payload.get("projectId") or payload.get("project_id") or self._state.project_id or "").strip()
+
+    def _planning_event_session_id(self, payload: dict[str, Any]) -> str:
+        nested_payload = payload.get("payload") if isinstance(payload.get("payload"), dict) else {}
+        return str(
+            payload.get("planningSessionId")
+            or payload.get("planning_session_id")
+            or nested_payload.get("planning_session_id")
+            or nested_payload.get("planningSessionId")
+            or ""
+        ).strip()
+
+    def _stable_payload_signature(self, value: Any) -> str:
+        if isinstance(value, dict):
+            return "{" + ",".join(f"{key}:{self._stable_payload_signature(value[key])}" for key in sorted(value)) + "}"
+        if isinstance(value, list):
+            return "[" + ",".join(self._stable_payload_signature(item) for item in value) + "]"
+        return str(value).strip()
 
     async def _apply_event(self, queued_event: QueuedWorkflowEvent) -> None:
         previous_status = self._state.status
@@ -331,6 +457,14 @@ class ProjectWorkflow:
                 },
             )
             raise
+
+        signature = self._planning_slot_answer_signature(queued_event.signal_name, queued_event.payload)
+        if signature:
+            self._processed_planning_signal_signatures.add(signature)
+            if len(self._processed_planning_signal_signatures) > 500:
+                self._processed_planning_signal_signatures = set(
+                    sorted(self._processed_planning_signal_signatures)[-250:]
+                )
 
         workflow.logger.info(
             (
