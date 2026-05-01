@@ -1101,7 +1101,7 @@ def _canonical_slot_for_revision_target(slot: str) -> str | None:
         "core_message": "main_benefit",
         "hook_point": "benchmark_transfer_intent",
         "story_direction": "benchmark_transfer_intent",
-        "target_reaction": "main_benefit",
+        "target_reaction": "target_reaction",
         "cta_goal": "cta_goal",
         "cta_intent": "cta_goal",
         "shoot_environment": "production_constraints",
@@ -1167,6 +1167,7 @@ def _build_canonical_slot_state(
                 _string_value(project_brief.get("core_message"), ""),
                 fact_sheet.get("one_line_intro"),
             ),
+            "target_reaction": _string_value(project_brief.get("target_reaction"), ""),
             "proof_source": _first_non_empty(
                 _first_list_item(fact_sheet.get("proof_points")),
                 _string_value(project_brief.get("proof_source"), ""),

@@ -83,7 +83,7 @@ def build_filming_guide(
         for index, duration_sec in enumerate(durations, start=1):
             beat = storyboard_plan[index - 1] if index - 1 < len(storyboard_plan) else {}
             beat_id = _string_value(beat.get("beat_id"), f"beat_{index}")
-            role = beat_id.split("_")[-1]
+            role = _storyboard_scene_role(beat=beat, beat_id=beat_id, index=index, total=beat_count)
             reference_scene = benchmark_scenes[index - 1] if index - 1 < len(benchmark_scenes) else {}
             script_item = script_outline[index - 1] if index - 1 < len(script_outline) else {}
             narration = _string_value(
@@ -207,6 +207,7 @@ def build_filming_guide(
                     ),
                 }
             )
+    _ensure_product_promo_scene_role_coverage(scenes)
 
     subtitle_density = _string_value(benchmark_profile.get("subtitle_density"), "medium")
     dominant_zone = _string_value(
@@ -428,6 +429,68 @@ def _scene_role(*, index: int, total: int) -> str:
     if index <= max(3, (total * 2) // 3):
         return "demo"
     return "proof"
+
+
+_SCENE_ROLE_ALIASES = {
+    "hook": "hook",
+    "opening": "hook",
+    "problem": "problem",
+    "context": "problem",
+    "context_problem": "problem",
+    "pain": "problem",
+    "proof": "proof",
+    "proof_story": "proof",
+    "story": "proof",
+    "demo": "demo",
+    "demonstration": "demo",
+    "evidence": "proof",
+    "solution": "proof",
+    "benefit": "proof",
+    "payoff": "proof",
+    "cta": "cta",
+    "closing": "cta",
+    "close": "cta",
+    "conversion": "cta",
+}
+
+
+def _storyboard_scene_role(*, beat: dict[str, Any], beat_id: str, index: int, total: int) -> str:
+    for key in ("scene_role", "role", "beat_role"):
+        role = _normalize_scene_role(beat.get(key))
+        if role:
+            return role
+    role = _normalize_scene_role(beat_id)
+    if role:
+        return role
+    return _scene_role(index=index, total=total)
+
+
+def _normalize_scene_role(value: Any) -> str:
+    normalized = str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if not normalized:
+        return ""
+    if normalized in _SCENE_ROLE_ALIASES:
+        return _SCENE_ROLE_ALIASES[normalized]
+    for token in reversed([part for part in normalized.split("_") if part]):
+        if token in _SCENE_ROLE_ALIASES:
+            return _SCENE_ROLE_ALIASES[token]
+    return ""
+
+
+def _ensure_product_promo_scene_role_coverage(scenes: list[dict[str, Any]]) -> None:
+    if len(scenes) < 4:
+        return
+
+    role_slots = [
+        (0, "hook"),
+        (1, "problem"),
+        (min(2, len(scenes) - 2), "proof"),
+        (len(scenes) - 1, "cta"),
+    ]
+    for scene_index, role in role_slots:
+        scene = scenes[scene_index]
+        scene["scene_role"] = role
+        scene["role_purpose"] = _scene_role_purpose(role)
 
 
 def _scene_role_purpose(role: str) -> str:

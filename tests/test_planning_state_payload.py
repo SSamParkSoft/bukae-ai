@@ -155,6 +155,51 @@ class PlanningStatePayloadTest(unittest.TestCase):
         self.assertTrue(planning_output["clarifying_questions"][0]["options"])
         self.assertFalse(planning_output["ready_for_approval"])
 
+    def test_planning_artifacts_accept_reference_axis_from_llm_forensics(self):
+        payloads = build_planning_state_payload(
+            {
+                "job_id": "550e8400-e29b-41d4-a716-446655440001",
+                "video_type": "상품홍보",
+                "current_stage": "PLANNING_IN_PROGRESS",
+                "product_facts": {
+                    "product_name": "에리카 로봇청소기",
+                    "primary_benefits": ["자동 먼지 관리"],
+                    "proof_points": ["머리카락 흡입 전후 비교"],
+                    "target_audience_hint": "바쁜 직장인",
+                    "cta_goal": "상세페이지 방문",
+                },
+                "filled_slots": {
+                    "target_audience": "바쁜 직장인",
+                    "core_message": "자동 먼지 관리",
+                    "cta_intent": "상세페이지 방문",
+                },
+                "required_slots": ["target_audience", "core_message", "cta_intent"],
+                "creative_brief": {
+                    "target_audience": "바쁜 직장인",
+                    "core_message": "자동 먼지 관리",
+                    "cta_goal": "상세페이지 방문",
+                },
+                "planning_llm_artifacts": {
+                    "reference_dimension_cards": [
+                        {
+                            "dimension_id": "hook_problem",
+                            "reference_axis": "hook",
+                            "label": "문제 훅",
+                            "action": "adapt",
+                            "priority": 1,
+                            "rationale": "초반에 문제를 먼저 찌른다.",
+                            "evidence": ["문제 제기형 훅"],
+                            "application_rule": "청소 불편을 먼저 보여준다.",
+                            "copy_risk": "원본 문구는 복제하지 않는다.",
+                        }
+                    ]
+                },
+            }
+        )
+
+        card = payloads["planning_output_payload"]["planning_artifacts"]["reference_dimension_cards"][0]
+        self.assertEqual(card["reference_axis"], "hook")
+
 
 if __name__ == "__main__":
     unittest.main()

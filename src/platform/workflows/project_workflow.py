@@ -480,6 +480,53 @@ class ProjectWorkflow:
         )
         return result
 
+    async def _execute_optional_persistence_activity(self, activity_name: str, payload: dict[str, Any]) -> Any:
+        workflow.logger.info(
+            "Project workflow optional persistence activity dispatch",
+            extra={
+                "project_id": self._state.project_id,
+                "workflow_id": workflow.info().workflow_id,
+                "run_id": workflow.info().run_id,
+                "activity_name": activity_name,
+                "task_queue": settings.temporal_project_persistence_task_queue,
+                "timeout_seconds": settings.temporal_persistence_activity_start_to_close_seconds,
+                "payload_keys": sorted(payload.keys()),
+            },
+        )
+        try:
+            result = await workflow.execute_activity(
+                activity_name,
+                payload,
+                start_to_close_timeout=self._persistence_activity_timeout,
+                task_queue=settings.temporal_project_persistence_task_queue,
+                retry_policy=self._persistence_activity_retry_policy,
+            )
+        except Exception as exc:
+            workflow.logger.warning(
+                "Project workflow optional persistence activity 실패 무시",
+                extra={
+                    "project_id": self._state.project_id,
+                    "workflow_id": workflow.info().workflow_id,
+                    "run_id": workflow.info().run_id,
+                    "activity_name": activity_name,
+                    "exception_type": type(exc).__name__,
+                    "exception_message": str(exc),
+                },
+            )
+            return None
+        workflow.logger.info(
+            "Project workflow optional persistence activity 완료",
+            extra={
+                "project_id": self._state.project_id,
+                "workflow_id": workflow.info().workflow_id,
+                "run_id": workflow.info().run_id,
+                "activity_name": activity_name,
+                "result_type": type(result).__name__,
+                "result_keys": sorted(result.keys()) if isinstance(result, dict) else None,
+            },
+        )
+        return result
+
     async def _execute_ai_activity(self, activity_name: str, activity_fn: Any, payload: dict[str, Any]) -> Any:
         workflow.logger.info(
             "Project workflow AI activity dispatch",

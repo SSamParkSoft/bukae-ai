@@ -780,6 +780,14 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
                                 "message_type": "slot_answer",
                                 "payload": {
                                     "answer_source": "planning_pt1",
+                                    "slot_key": "target_reaction",
+                                    "selected_option_value": "구매 욕구",
+                                },
+                            },
+                            {
+                                "message_type": "slot_answer",
+                                "payload": {
+                                    "answer_source": "planning_pt1",
                                     "slot_key": "cta_goal",
                                     "selected_option_value": "제품 상세페이지 방문",
                                 },
@@ -834,6 +842,14 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
                             "proof_points": ["실제 사용 장면"],
                         },
                         "messages": [
+                            {
+                                "message_type": "slot_answer",
+                                "payload": {
+                                    "answer_source": "planning_pt1",
+                                    "slot_key": "target_reaction",
+                                    "selected_option_value": "신뢰",
+                                },
+                            },
                             {
                                 "message_type": "slot_answer",
                                 "payload": {

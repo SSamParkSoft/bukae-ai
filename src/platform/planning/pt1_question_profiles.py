@@ -7,6 +7,7 @@ PRODUCT_PROMOTION_REQUIRED_SLOTS = [
     "target_audience",
     "viewer_problem",
     "main_benefit",
+    "target_reaction",
     "proof_source",
     "cta_goal",
     "benchmark_transfer_intent",
@@ -18,6 +19,7 @@ PRODUCT_PROMOTION_PRIORITY_SLOTS = [
     "target_audience",
     "viewer_problem",
     "main_benefit",
+    "target_reaction",
     "cta_goal",
     "benchmark_transfer_intent",
     "proof_source",
@@ -25,6 +27,7 @@ PRODUCT_PROMOTION_PRIORITY_SLOTS = [
 
 PRODUCT_PROMOTION_REFERENCE_AXES = [
     "product_fact",
+    "audience",
     "hook",
     "story",
     "message",
@@ -35,9 +38,10 @@ PRODUCT_PROMOTION_REFERENCE_AXES = [
 
 PRODUCT_PROMOTION_SLOT_AXIS_MAP = {
     "core_subject": "product_fact",
-    "target_audience": "reaction",
+    "target_audience": "audience",
     "viewer_problem": "hook",
     "main_benefit": "message",
+    "target_reaction": "reaction",
     "proof_source": "proof",
     "cta_goal": "cta",
     "benchmark_transfer_intent": "story",
@@ -46,10 +50,11 @@ PRODUCT_PROMOTION_SLOT_AXIS_MAP = {
 
 PRODUCT_PROMOTION_AXIS_SLOT_MAP = {
     "product_fact": "core_subject",
+    "audience": "target_audience",
     "hook": "viewer_problem",
     "story": "benchmark_transfer_intent",
     "message": "main_benefit",
-    "reaction": "target_audience",
+    "reaction": "target_reaction",
     "cta": "cta_goal",
     "proof": "proof_source",
 }
@@ -71,6 +76,10 @@ PRODUCT_PROMOTION_SLOT_RULES: dict[str, dict[str, Any]] = {
     "main_benefit": {
         "title": "핵심 장점",
         "purpose": "영상 전반에서 반복할 설득 메시지를 정한다.",
+    },
+    "target_reaction": {
+        "title": "시청자 반응",
+        "purpose": "시청자가 영상 후 느끼거나 행동하게 만들 반응을 정한다.",
     },
     "proof_source": {
         "title": "신뢰 근거",
@@ -155,11 +164,11 @@ PRODUCT_PROMOTION_FALLBACK_QUESTIONS = [
     {
         "questionId": "q_target_audience",
         "slotKey": "target_audience",
-        "questionAxis": "reaction",
+        "questionAxis": "audience",
         "title": "가장 먼저 설득할 시청자",
         "question": "이 레퍼런스처럼 반응을 만들려면, 이 상품을 가장 먼저 설득해야 할 사람은 누구인가요?",
         "referenceInsight": "레퍼런스는 특정 시청자의 기존 선택이나 습관을 바로 찌르면서 시선을 붙잡습니다.",
-        "referenceApplication": "레퍼런스의 시청자 반응 구조를 상품홍보 타겟 세그먼트로 바꿉니다.",
+        "referenceApplication": "레퍼런스의 시청자 설정 방식을 상품홍보 타겟 세그먼트로 바꿉니다.",
         "reasonWhyAsked": "타겟이 좁아져야 훅, 문제 제기, CTA의 말투가 선명해집니다.",
         "options": [
             {
@@ -225,6 +234,27 @@ PRODUCT_PROMOTION_FALLBACK_QUESTIONS = [
         "priority": 3,
     },
     {
+        "questionId": "q_target_reaction",
+        "slotKey": "target_reaction",
+        "questionAxis": "reaction",
+        "title": "원하는 시청자 반응",
+        "question": "레퍼런스가 만든 반응 구조를 적용하면, 시청자가 어떤 반응을 하길 원하시나요?",
+        "referenceInsight": "레퍼런스는 문제를 짚은 뒤 공감, 신뢰, 구매 욕구 같은 반응을 유도합니다.",
+        "referenceApplication": "레퍼런스의 감정 반응 구조를 상품홍보의 설득 톤과 CTA 강도로 변환합니다.",
+        "reasonWhyAsked": "이 답변은 훅의 강도, 중반 설득 톤, 마지막 CTA 문구를 정하는 기준이 됩니다.",
+        "options": [
+            {"optionId": "a", "label": "바로 사고 싶다", "value": "구매 욕구"},
+            {"optionId": "b", "label": "이 제품은 믿을 만하다", "value": "신뢰"},
+            {"optionId": "c", "label": "내 상황에 딱 맞다", "value": "공감"},
+            {"optionId": "d", "label": "비교 기준을 저장하고 싶다", "value": "저장/비교 욕구"},
+            {"optionId": "e", "label": "댓글로 더 물어보고 싶다", "value": "댓글 문의"},
+        ],
+        "allowCustom": True,
+        "customPlaceholder": "예: 특가가 끝나기 전에 확인해야겠다는 느낌",
+        "required": True,
+        "priority": 4,
+    },
+    {
         "questionId": "q_cta_goal",
         "slotKey": "cta_goal",
         "questionAxis": "cta",
@@ -242,7 +272,7 @@ PRODUCT_PROMOTION_FALLBACK_QUESTIONS = [
         "allowCustom": True,
         "customPlaceholder": "예: 댓글로 키워드 남기기",
         "required": True,
-        "priority": 4,
+        "priority": 5,
     },
     {
         "questionId": "q_benchmark_transfer_intent",
@@ -270,7 +300,7 @@ PRODUCT_PROMOTION_FALLBACK_QUESTIONS = [
         "allowCustom": True,
         "customPlaceholder": "예: TOP2 실수 대신 구매 전 체크포인트 2가지",
         "required": True,
-        "priority": 5,
+        "priority": 6,
     },
     {
         "questionId": "q_proof_source",
@@ -290,7 +320,7 @@ PRODUCT_PROMOTION_FALLBACK_QUESTIONS = [
         "allowCustom": True,
         "customPlaceholder": "예: 3일 사용 후 먼지통 변화 장면",
         "required": True,
-        "priority": 6,
+        "priority": 7,
     },
 ]
 

@@ -3,7 +3,6 @@ BEGIN {
   reset = esc "[0m"
   faint = esc "[2m"
   red = esc "[31m"
-  green = esc "[32m"
   yellow = esc "[33m"
   blue = esc "[34m"
   magenta = esc "[35m"
@@ -23,8 +22,6 @@ BEGIN {
     color = bold_yellow
   } else if (line ~ /(DEBUG)/) {
     color = blue
-  } else if (line ~ /(INFO)/) {
-    color = green
   }
 
   gsub(/\[PlanningLLM\]/, bold_cyan "&" reset color, line)

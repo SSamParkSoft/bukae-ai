@@ -242,6 +242,7 @@ class PlanningClarifyingQuestion(_StrictModel):
 
 class PlanningReferenceDimensionCard(_StrictModel):
     dimension_id: str = Field(min_length=1)
+    reference_axis: str | None = None
     label: str = Field(min_length=1)
     action: str = Field(min_length=1)
     priority: int = Field(ge=1)

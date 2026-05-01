@@ -647,6 +647,11 @@ class RuntimeEntrypointsTest(unittest.TestCase):
                             "target_duration_sec": 20,
                             "shoot_environment": "거실 촬영 가능",
                         },
+                        "latestBrief": {
+                            "project_brief": {
+                                "target_reaction": "신뢰",
+                            },
+                        },
                         "messages": [
                             {
                                 "role": "user",
@@ -790,6 +795,11 @@ class RuntimeEntrypointsTest(unittest.TestCase):
                             "proof_points": ["초경량 설계"],
                             "target_duration_sec": 20,
                             "shoot_environment": "거실 촬영 가능",
+                        },
+                        "latestBrief": {
+                            "project_brief": {
+                                "target_reaction": "신뢰",
+                            },
                         },
                         "messages": [
                             {

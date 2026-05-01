@@ -30,7 +30,7 @@ class CategoryProfilesTest(unittest.TestCase):
     def test_planning_required_slots_change_by_category(self):
         self.assertEqual(
             planning_required_slots_for_category("PRODUCT_PROMOTION", force_ready=False),
-            ["core_subject", "target_audience", "viewer_problem", "main_benefit", "proof_source", "cta_goal", "benchmark_transfer_intent", "production_constraints"],
+            ["core_subject", "target_audience", "viewer_problem", "main_benefit", "target_reaction", "proof_source", "cta_goal", "benchmark_transfer_intent", "production_constraints"],
         )
         self.assertEqual(
             planning_required_slots_for_category("REVIEW", force_ready=False),

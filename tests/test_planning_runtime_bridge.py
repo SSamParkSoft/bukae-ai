@@ -34,8 +34,11 @@ class PlanningRuntimeBridgeTest(unittest.TestCase):
         self.assertEqual(state["filled_slots"]["upload_platforms"], "YOUTUBE, INSTAGRAM")
         self.assertNotIn("shoot_planned", state["filled_slots"])
         self.assertIn("upload_platforms", state["canonical_slot_state"]["supporting_slots"])
-        self.assertEqual(state["open_decisions"][0]["slot"], "benchmark_transfer_intent")
-        self.assertEqual(state["canonical_slot_state"]["priority_slots"][:3], ["benchmark_transfer_intent", "production_constraints", "shoot_environment"])
+        self.assertEqual(state["open_decisions"][0]["slot"], "target_reaction")
+        self.assertEqual(
+            state["canonical_slot_state"]["priority_slots"][:3],
+            ["target_reaction", "benchmark_transfer_intent", "production_constraints"],
+        )
         self.assertIn("production_constraints", [item["slot"] for item in state["open_decisions"]])
         self.assertIn("canonical_slot_state", state)
         self.assertIn("core_subject", state["canonical_slot_state"]["required_slots"])
@@ -200,7 +203,7 @@ class PlanningRuntimeBridgeTest(unittest.TestCase):
         output = build_planning_state_payload(state)["planning_output_payload"]
         question = output["clarifying_questions"][0]
 
-        self.assertEqual(question["slot_key"], "benchmark_transfer_intent")
+        self.assertEqual(question["slot_key"], "target_reaction")
 
     def test_build_bridge_state_reopens_targeted_slot_for_revision_request(self):
         context = {

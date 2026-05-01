@@ -234,6 +234,15 @@ def _validate_product_promo_scene_contract(scenes: list[dict]) -> None:
 
 def _product_promo_scene_role_group(scene: dict) -> str:
     role = str(scene.get("scene_role") or scene.get("role") or scene.get("beat_role") or "").strip().lower()
+    if role in {"cta", "closing", "close", "cta_closing"}:
+        return "cta_closing"
+    if role == "hook":
+        return "hook"
+    if role in {"problem", "context", "pain", "context_problem"}:
+        return "context_problem"
+    if role in {"proof", "story", "demo", "evidence", "proof_story"}:
+        return "proof_story"
+
     beat_id = str(scene.get("beat_id") or "").strip().lower()
     role_text = " ".join(
         [

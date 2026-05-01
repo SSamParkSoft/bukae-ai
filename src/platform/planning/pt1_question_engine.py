@@ -333,6 +333,7 @@ def build_product_promotion_slot_state(
             product_facts.get("one_line_intro"),
             _first_list_item(product_facts.get("core_benefits")),
         ),
+        "target_reaction": _first_text(slot_answers.get("target_reaction")),
         "proof_source": _first_text(
             slot_answers.get("proof_source"),
             classification_slots.get("proof_source"),
@@ -348,6 +349,7 @@ def build_product_promotion_slot_state(
     slot_status = {
         slot: _slot_quality(
             filled_slots.get(slot),
+            slot=slot,
             text_classification=_classification_for_slot(text_classification or {}, slot),
         )
         for slot in PRODUCT_PROMOTION_REQUIRED_SLOTS
@@ -841,6 +843,7 @@ def PRODUCT_PROMOTION_SLOT_RULES_TITLE(slot: str) -> str:
         "target_audience": "타겟 시청자",
         "viewer_problem": "시청자 문제",
         "main_benefit": "핵심 장점",
+        "target_reaction": "시청자 반응",
         "cta_goal": "CTA 목표",
         "benchmark_transfer_intent": "레퍼런스 적용 방식",
         "proof_source": "신뢰 근거",
@@ -1008,7 +1011,7 @@ def _readiness_level(filled_slots: dict[str, Any], blocking_slots: list[str]) ->
     return "INSUFFICIENT"
 
 
-def _slot_quality(value: Any, *, text_classification: dict[str, Any] | None = None) -> str:
+def _slot_quality(value: Any, *, slot: str = "", text_classification: dict[str, Any] | None = None) -> str:
     if not _is_usable(value):
         return "missing"
     if text_classification:
@@ -1024,6 +1027,16 @@ def _slot_quality(value: Any, *, text_classification: dict[str, Any] | None = No
         if concreteness in {"concrete", "specific"}:
             return "usable"
     text = str(value).strip()
+    if slot == "target_reaction" and text in {
+        "구매 욕구",
+        "신뢰",
+        "공감",
+        "저장/비교 욕구",
+        "댓글 문의",
+        "저장 욕구",
+        "공유 욕구",
+    }:
+        return "usable"
     if len(text) < 8 or text in {"상품", "제품", "홍보", "모든 사람", "일반 고객"}:
         return "vague"
     return "usable"
