@@ -532,7 +532,8 @@ def _build_reference_axis_observations(
     structure = dict(tabs.get("structure") or {})
     source = dict(tabs.get("source") or {})
     metadata = dict(source.get("metadata") or {})
-    description = _compact_reference_sentence(metadata.get("description"), limit=160)
+    metadata_description = metadata.get("description")
+    description = _compact_reference_sentence(metadata_description, limit=160)
 
     hook = _first_text(
         _compact_reference_sentence(intrinsic.get("hook_breakdown"), limit=180),
@@ -553,8 +554,9 @@ def _build_reference_axis_observations(
         _compact_reference_sentence(evidence.get("headline"), limit=150),
     )
     reaction = _first_text(
-        _compact_reference_sentence(intrinsic.get("target_audience_profile"), limit=160),
         _compact_reference_sentence(intrinsic.get("viral_point_breakdown"), limit=170),
+        _compact_reference_sentence(evidence.get("focus_points"), limit=160),
+        _compact_reference_sentence(intrinsic.get("target_audience_profile"), limit=160),
         _join_strings(intrinsic.get("target_audience_keywords")),
         profile.get("target_audience_guess"),
     )
@@ -565,6 +567,16 @@ def _build_reference_axis_observations(
         dna.get("proof_style"),
     )
     cta = _first_text(
+        _extract_reference_action_phrase(
+            metadata_description,
+            description,
+            evidence.get("cta_summary"),
+            profile.get("cta_summary"),
+            dna.get("cta_model"),
+            dna.get("cta_style"),
+            cta_scene,
+            deep_dive.get("final_deep_dive"),
+        ),
         _compact_reference_sentence(evidence.get("cta_summary"), limit=150),
         _compact_reference_sentence(description, limit=150),
         cta_scene,
@@ -636,6 +648,58 @@ def _compact_reference_sentence(value: Any, *, limit: int = 180) -> str:
         if 20 <= index <= limit:
             return text[: index + len(separator)].strip()
     return f"{text[:limit].rstrip()}..."
+
+
+_CTA_KEYWORDS = (
+    "저장",
+    "공유",
+    "댓글",
+    "팔로우",
+    "구매",
+    "문의",
+    "상담",
+    "신청",
+    "예약",
+    "확인",
+    "클릭",
+    "링크",
+    "dm",
+    "DM",
+)
+
+
+def _extract_reference_action_phrase(*values: Any) -> str:
+    candidates: list[str] = []
+    for value in values:
+        text = _first_text(value)
+        if not text:
+            continue
+        normalized = text.replace("\\n", "\n")
+        for separator in (".", "!", "?", "\n", " / ", ";"):
+            normalized = normalized.replace(separator, "|")
+        candidates.extend(part.strip(" '\"“”‘’()[]{}") for part in normalized.split("|"))
+    scored: list[tuple[int, str]] = []
+    for candidate in candidates:
+        compact = " ".join(candidate.split())
+        if not compact or len(compact) < 4 or len(compact) > 90:
+            continue
+        if not any(keyword in compact for keyword in _CTA_KEYWORDS):
+            continue
+        if compact in {"틈", "저장 가치"}:
+            continue
+        score = 0
+        if any(keyword in compact for keyword in ("저장", "공유", "댓글", "팔로우")):
+            score += 5
+        if any(keyword in compact for keyword in ("구매", "문의", "상담", "신청", "예약", "확인", "클릭", "링크", "DM", "dm")):
+            score += 4
+        if any(keyword in compact for keyword in ("꼭", "바로", "마지막", "CTA", "행동")):
+            score += 1
+        score += min(len(compact), 40) // 10
+        scored.append((score, compact))
+    if not scored:
+        return ""
+    scored.sort(key=lambda item: (-item[0], len(item[1])))
+    return scored[0][1]
 
 
 def _build_reference_question_seed(

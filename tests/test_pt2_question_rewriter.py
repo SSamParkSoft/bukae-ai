@@ -75,14 +75,15 @@ class Pt2QuestionRewriterTest(unittest.TestCase):
         self.assertEqual(async_mock.await_count, 1)
 
     def test_keeps_template_question_when_llm_unavailable(self):
-        result = asyncio.run(
-            rewrite_pt2_detail_question(
-                context={},
-                state={},
-                detail_gap_state={},
-                next_question={"slot": "proof_source", "question": "기본 질문입니다."},
+        with patch("src.platform.planning.pt2_question_rewriter.is_planning_llm_available", return_value=False):
+            result = asyncio.run(
+                rewrite_pt2_detail_question(
+                    context={},
+                    state={},
+                    detail_gap_state={},
+                    next_question={"slot": "proof_source", "question": "기본 질문입니다."},
+                )
             )
-        )
 
         self.assertEqual(result["question"], "기본 질문입니다.")
         self.assertEqual(result["question_source"], "template")

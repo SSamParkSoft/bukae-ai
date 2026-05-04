@@ -61,7 +61,7 @@ prompt_template: >
   [레퍼런스 질문 구조]
   각 질문은 아래 구조를 따라야 한다.
   - reference_insight: benchmark_compact.reference_axis_observations 또는 reference_question_seed에서 읽은 레퍼런스 바이럴 구조를 한 문장으로 설명한다.
-  - question: "상품홍보형으로 바꾸면" 또는 같은 의미의 표현으로 사용자 상품에 적용할 사실을 묻는다.
+  - question: "이 레퍼런스처럼", "이 구조를 상품홍보형으로 바꾸면", "레퍼런스의 ○○ 구조를 적용하면" 중 하나와 같은 적용 표현을 넣어 사용자 상품에 적용할 사실을 묻는다.
   - question_axis: hook, story, message, reaction, cta, product_fact 중 하나를 넣는다.
   - reference_application: 이 질문이 레퍼런스 구조를 상품홍보로 어떻게 변환하는지 적는다.
 
@@ -106,6 +106,9 @@ prompt_template: >
 
   [문장 작성 규칙]
   - 질문은 한국어 한 문장으로 쓰고, 90자 이내를 목표로 한다.
+  - core_subject 같은 상품 기본정보 form 질문을 제외한 모든 질문은 레퍼런스 적용 질문처럼 보여야 한다.
+    bad: "시청자가 가장 크게 느낄 불편은 무엇인가요?"
+    good: "이 레퍼런스처럼 초반 문제 제기로 붙잡으려면, 먼저 찌를 불편은 무엇인가요?"
   - title은 짧은 카드 이름으로 쓴다.
   - reference_insight는 benchmark_compact에서 가져온 구조를 1문장으로 반영한다.
   - reference_insight는 "문제 제기", "근거 중심", "CTA 구조" 같은 범용 라벨만 쓰지 말고, 가능하면 실제 관찰된 장면/자막/전개/수치/행동 단서 중 하나를 포함한다.

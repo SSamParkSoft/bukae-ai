@@ -966,10 +966,17 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
                     "cta_model": "저장 유도",
                 },
                 "analysisRawPayload": {
+                    "normalized_analysis_tabs": {
+                        "source": {
+                            "metadata": {
+                                "description": "맛있게 먹는 방법을 알려드립니다.\n꼭 저장하고 드셔보세유!!!",
+                            }
+                        }
+                    },
                     "analysis_evidence_summary": {
                         "hook_summary": "초반 훅 컷 2개와 자막 이벤트 58개로 첫 메시지를 고정합니다.",
                         "proof_summary": "중반 설명/근거 자막 이벤트 30개와 dense 보이스 리듬으로 이해를 밀어줍니다.",
-                        "cta_summary": "마지막 CTA 자막 이벤트 22개, 대표 문구는 '저장하고 드셔보세요'입니다.",
+                        "cta_summary": "마지막 CTA 자막 이벤트 22개, 대표 문구는 '틈'입니다.",
                     },
                     "deep_dive_analysis": {
                         "intrinsic_analysis": {
@@ -994,7 +1001,8 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         observations = {item["axis"]: item["insight"] for item in compact["reference_axis_observations"]}
         self.assertIn("첫 1.6초", observations["hook"])
         self.assertIn("시각적 혐오감", observations["message"])
-        self.assertIn("저장하고 드셔보세요", observations["cta"])
+        self.assertIn("저장 욕구", observations["reaction"])
+        self.assertIn("저장하고", observations["cta"])
         self.assertIn("첫 1.6초", compact["reference_question_seed"][0]["insight"])
 
 
