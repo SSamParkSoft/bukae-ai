@@ -24,6 +24,7 @@ FAST_PT1_PLANNING_MODE = "pt1_fast"
 FAST_PT1_SOURCE_TYPE = "fast_pt1_questions"
 _DEFAULT_QUESTION_TIMEOUT_SECONDS = 60.0
 _DEFAULT_TEXT_CLASSIFICATION_TIMEOUT_SECONDS = 30.0
+_MAX_QUESTION_GENERATION_ATTEMPTS = 2
 
 
 class FastPt1QuestionGenerationError(RuntimeError):
@@ -163,33 +164,56 @@ async def generate_pt1_questions_once(
         getattr(settings, "fast_pt1_question_timeout_seconds", None),
         _DEFAULT_QUESTION_TIMEOUT_SECONDS,
     )
-    try:
-        llm_questions = await asyncio.wait_for(
-            _generate_llm_questions(
-                user_intake=user_intake,
-                slot_state={**slot_state, "target_slots": target_slots},
-                benchmark_compact=benchmark_compact,
-            ),
-            timeout=timeout_seconds,
+    normalized: list[dict[str, Any]] = []
+    missing_target_slots = list(target_slots)
+    for attempt in range(1, _MAX_QUESTION_GENERATION_ATTEMPTS + 1):
+        attempt_slots = list(missing_target_slots)
+        try:
+            llm_questions = await asyncio.wait_for(
+                _generate_llm_questions(
+                    user_intake=user_intake,
+                    slot_state={**slot_state, "target_slots": attempt_slots},
+                    benchmark_compact=benchmark_compact,
+                ),
+                timeout=timeout_seconds,
+            )
+        except Exception as error:
+            logger.warning(
+                "[FastPT1] LLM question generation failed: attempt=%d/%d type=%s timeout_seconds=%.1f detail=%s",
+                attempt,
+                _MAX_QUESTION_GENERATION_ATTEMPTS,
+                type(error).__name__,
+                timeout_seconds,
+                error,
+            )
+            if attempt == 1 and not normalized:
+                raise FastPt1QuestionGenerationError(
+                    f"PT1 question generation failed: {type(error).__name__}: {error}"
+                ) from error
+            break
+        attempt_questions = _normalize_questions(llm_questions, allowed_slots=set(attempt_slots))
+        existing_slots = {str(item.get("slotKey") or "").strip() for item in normalized}
+        normalized.extend(
+            item
+            for item in attempt_questions
+            if str(item.get("slotKey") or "").strip() not in existing_slots
         )
-    except Exception as error:
-        logger.warning(
-            "[FastPT1] LLM question generation failed: type=%s timeout_seconds=%.1f detail=%s",
-            type(error).__name__,
-            timeout_seconds,
-            error,
-        )
-        raise FastPt1QuestionGenerationError(
-            f"PT1 question generation failed: {type(error).__name__}: {error}"
-        ) from error
-    normalized = _normalize_questions(llm_questions, allowed_slots=set(target_slots))
+        generated_slots = {str(item.get("slotKey") or "").strip() for item in normalized}
+        missing_target_slots = [slot for slot in target_slots if slot not in generated_slots]
+        if not missing_target_slots:
+            break
+        if attempt < _MAX_QUESTION_GENERATION_ATTEMPTS:
+            logger.warning(
+                "[FastPT1] LLM question generation omitted target slots; retrying missing slots: "
+                f"{', '.join(missing_target_slots)}"
+            )
     if not normalized:
         normalized = _fallback_questions_for_target_slots(target_slots, benchmark_compact=benchmark_compact)
     generated_slots = {str(item.get("slotKey") or "").strip() for item in normalized}
     missing_target_slots = [slot for slot in target_slots if slot not in generated_slots]
     if missing_target_slots:
         logger.warning(
-            "[FastPT1] LLM question generation omitted target slots; applying fallback questions: "
+            "[FastPT1] LLM question generation omitted target slots after retry; applying fallback questions: "
             f"{', '.join(missing_target_slots)}"
         )
         normalized.extend(

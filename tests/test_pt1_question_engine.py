@@ -260,8 +260,8 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
             return_value={
                 "questions": [
                     {
-                        "question_id": "q_target_audience",
-                        "slot_key": "target_audience",
+                        "question_id": "q_target_reaction",
+                        "slot_key": "target_reaction",
                         "title": "누구에게 먼저 팔까요?",
                         "question": "이 상품을 가장 먼저 설득해야 할 사람은 누구인가요?",
                         "reference_insight": "레퍼런스는 특정 선택 실수를 찌릅니다.",
@@ -288,9 +288,9 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
                     user_intake={"core_material": "로봇청소기"},
                     slot_state={
                         "filled_slots": {"core_subject": "로봇청소기"},
-                        "missing_slots": ["target_audience"],
-                        "priority_slots": ["target_audience"],
-                        "blocking_slots": ["target_audience"],
+                        "missing_slots": ["target_reaction"],
+                        "priority_slots": ["target_reaction"],
+                        "blocking_slots": ["target_reaction"],
                         "slot_status": {},
                         "readiness_level": "INSUFFICIENT",
                     },
@@ -299,19 +299,79 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
                 )
             )
 
-        self.assertEqual(questions[0]["slotKey"], "target_audience")
+        self.assertEqual(questions[0]["slotKey"], "target_reaction")
         self.assertEqual(questions[0]["questionAxis"], "reaction")
         self.assertIn("상품홍보 타겟", questions[0]["referenceApplication"])
         self.assertEqual(questions[0]["source"], "llm")
         self.assertEqual(async_mock.await_count, 1)
 
-    def test_generate_pt1_questions_fills_omitted_target_slots_with_fallback(self):
+    def test_generate_pt1_questions_retries_omitted_target_slots_before_fallback(self):
+        async_mock = AsyncMock(
+            side_effect=[
+                {
+                    "questions": [
+                        {
+                            "question_id": "q_target_reaction",
+                            "slot_key": "target_reaction",
+                            "title": "누구에게 먼저 팔까요?",
+                            "question": "이 상품을 가장 먼저 설득해야 할 사람은 누구인가요?",
+                            "options": [
+                                {"id": "a", "label": "청소 시간이 부족한 1인가구", "value": "청소 시간이 부족한 1인가구"},
+                                {"id": "b", "label": "반려동물 털이 고민인 사람", "value": "반려동물 털이 고민인 사람"},
+                            ],
+                        }
+                    ]
+                },
+                {
+                    "questions": [
+                        {
+                            "question_id": "q_cta_goal",
+                            "slot_key": "cta_goal",
+                            "title": "마지막 행동 유도",
+                            "question": "레퍼런스처럼 마지막에 어떤 행동을 유도할까요?",
+                            "reference_insight": "레퍼런스는 한 가지 판단 기준을 반복합니다.",
+                            "options": [
+                                {"id": "a", "label": "저장 유도", "value": "저장 유도"},
+                                {"id": "b", "label": "구매 유도", "value": "구매 유도"},
+                            ],
+                        }
+                    ]
+                },
+            ]
+        )
+        with patch("src.platform.planning.pt1_question_engine.is_planning_llm_available", return_value=True), patch(
+            "src.platform.planning.pt1_question_engine.llm_client.generate_json_structured_async",
+            async_mock,
+        ):
+            questions = asyncio.run(
+                generate_pt1_questions_once(
+                    user_intake={"core_material": "로봇청소기"},
+                    slot_state={
+                        "filled_slots": {"core_subject": "로봇청소기"},
+                        "missing_slots": ["target_reaction", "cta_goal"],
+                        "priority_slots": ["target_reaction", "cta_goal"],
+                        "blocking_slots": ["target_reaction"],
+                        "slot_status": {},
+                        "readiness_level": "INSUFFICIENT",
+                    },
+                    benchmark_compact={"hook_pattern": "문제 지적형"},
+                    allow_llm=True,
+                )
+            )
+
+        by_slot = {item["slotKey"]: item for item in questions}
+        self.assertEqual(by_slot["target_reaction"]["source"], "llm")
+        self.assertEqual(by_slot["cta_goal"]["source"], "llm")
+        self.assertIn("행동", by_slot["cta_goal"]["title"])
+        self.assertEqual(async_mock.await_count, 2)
+
+    def test_generate_pt1_questions_falls_back_when_retry_still_omits_target_slots(self):
         async_mock = AsyncMock(
             return_value={
                 "questions": [
                     {
-                        "question_id": "q_target_audience",
-                        "slot_key": "target_audience",
+                        "question_id": "q_target_reaction",
+                        "slot_key": "target_reaction",
                         "title": "누구에게 먼저 팔까요?",
                         "question": "이 상품을 가장 먼저 설득해야 할 사람은 누구인가요?",
                         "options": [
@@ -331,9 +391,9 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
                     user_intake={"core_material": "로봇청소기"},
                     slot_state={
                         "filled_slots": {"core_subject": "로봇청소기"},
-                        "missing_slots": ["target_audience", "main_benefit"],
-                        "priority_slots": ["target_audience", "main_benefit"],
-                        "blocking_slots": ["target_audience"],
+                        "missing_slots": ["target_reaction", "cta_goal"],
+                        "priority_slots": ["target_reaction", "cta_goal"],
+                        "blocking_slots": ["target_reaction"],
                         "slot_status": {},
                         "readiness_level": "INSUFFICIENT",
                     },
@@ -343,10 +403,9 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
             )
 
         by_slot = {item["slotKey"]: item for item in questions}
-        self.assertEqual(by_slot["target_audience"]["source"], "llm")
-        self.assertEqual(by_slot["main_benefit"]["source"], "fallback")
-        self.assertIn("장점", by_slot["main_benefit"]["title"])
-        self.assertEqual(async_mock.await_count, 1)
+        self.assertEqual(by_slot["target_reaction"]["source"], "llm")
+        self.assertEqual(by_slot["cta_goal"]["source"], "fallback")
+        self.assertEqual(async_mock.await_count, 2)
 
     def test_generate_pt1_questions_normalizes_llm_form_question(self):
         async_mock = AsyncMock(
