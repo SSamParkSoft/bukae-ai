@@ -60,14 +60,17 @@ async def build_fast_pt1_question_result(
             "text_field_classification": text_classification,
         },
     )
-    questions = await generate_pt1_questions_once(
-        user_intake=user_intake,
-        slot_state=slot_state,
-        benchmark_compact=benchmark_compact,
-        allow_llm=allow_llm,
-    )
-    questions = _hydrate_question_field_defaults(questions, text_classification)
     planning_readiness = dict(readiness_report["planning_readiness"])
+    if bool(planning_readiness.get("can_generate_filming_guide")) and not planning_readiness.get("blocking_slots"):
+        questions = []
+    else:
+        questions = await generate_pt1_questions_once(
+            user_intake=user_intake,
+            slot_state=slot_state,
+            benchmark_compact=benchmark_compact,
+            allow_llm=allow_llm,
+        )
+    questions = _hydrate_question_field_defaults(questions, text_classification)
     ready_to_finalize = bool(planning_readiness.get("can_generate_filming_guide")) and not questions
     planning_status = "WAITING_FOR_USER"
     latest_summary = (
@@ -865,6 +868,7 @@ async def _generate_llm_questions(
                         "reference_application": {"type": "string"},
                         "reason_why_asked": {"type": "string"},
                         "response_type": {"type": "string"},
+                        "custom_placeholder": {"type": "string"},
                         "options": {
                             "type": "array",
                             "items": {
@@ -1008,7 +1012,7 @@ def _apply_compact_reference_to_fallback(fallback: dict[str, Any], *, axis: str,
     item = dict(fallback)
     item["referenceInsight"] = insight
     if axis == "hook":
-        item["question"] = "이 레퍼런스처럼 초반에 시선을 붙잡으려면, 먼저 보여줄 문제 상황이나 반전은 무엇인가요?"
+        item["question"] = "이 레퍼런스처럼 초반 문제 제기로 붙잡으려면, 먼저 어떤 방향을 찌르는 게 좋을까요?"
         item["referenceApplication"] = "레퍼런스의 초반 정지 장치를 제품이 해결할 불편이나 변화 장면으로 변환합니다."
     elif axis == "story":
         item["question"] = "레퍼런스의 전개 구조를 상품홍보형으로 바꾸면, 어떤 흐름이 가장 적합할까요?"
@@ -1175,7 +1179,7 @@ def _normalize_questions(raw_questions: Any, *, allowed_slots: set[str]) -> list
         )
         fields = _normalize_form_fields(raw.get("fields"))
         options = _normalize_options(raw.get("options"))
-        if response_type in {"form", "multi_field_form"} or fields:
+        if slot == "core_subject" and (response_type in {"form", "multi_field_form"} or fields):
             response_type = "form"
         else:
             response_type = "single_select_with_custom"

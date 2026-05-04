@@ -61,6 +61,74 @@ ssh -N -R 7233:127.0.0.1:7233 <ec2-user>@<ec2-host>
 
 이 방식은 GPU 서버의 7233 인바운드를 열지 않아도 되므로, 방화벽을 손댈 수 없는 환경에서 가장 현실적인 우회책이다.
 
+### 2.5 benchmark progress HTTP tunnel
+
+`analysisProgress` polling은 Temporal heartbeat만으로 갱신되지 않는다. 현재 단기 운영 경로는 AI worker가 Spring internal progress API로 HTTP POST를 보내고, Spring이 `benchmark_submissions.progress_detail`을 저장하는 방식이다.
+
+따라서 터널 운영 시에는 Temporal reverse tunnel과 API HTTP forward tunnel을 함께 유지해야 한다.
+
+```bash
+ssh -N \
+  -i /home/bukae/bukae-API.pem \
+  -o IdentitiesOnly=yes \
+  -o BatchMode=yes \
+  -o ExitOnForwardFailure=yes \
+  -o ServerAliveInterval=30 \
+  -o ServerAliveCountMax=3 \
+  -R 7233:127.0.0.1:7233 \
+  -L 8080:127.0.0.1:8080 \
+  ubuntu@<api-ec2-host>
+```
+
+GPU 서버의 worker env:
+
+```env
+BENCHMARK_PROGRESS_DB_SINK_ENABLED=true
+BUKAE_API_INTERNAL_BASE_URL=http://127.0.0.1:8080
+BUKAE_API_INTERNAL_TOKEN=<APP_INTERNAL_WORKER_PROGRESS_TOKEN과 동일>
+BENCHMARK_PROGRESS_DB_SINK_TIMEOUT_SECONDS=2.0
+```
+
+API 컨테이너 env:
+
+```env
+APP_INTERNAL_WORKER_PROGRESS_TOKEN=<shared-progress-token>
+```
+
+현재 운영 서버에서는 user systemd로 통합 터널을 관리한다.
+
+```bash
+systemctl --user status bukae-api-tunnel.service --no-pager
+systemctl --user restart bukae-api-tunnel.service
+systemctl --user is-enabled bukae-api-tunnel.service
+loginctl show-user bukae -p Linger
+```
+
+정상 기준:
+
+- `bukae-api-tunnel.service`가 `active`
+- `Linger=yes`
+- GPU 서버에서 `127.0.0.1:8080`이 ssh 프로세스로 listen
+- API EC2에서 `127.0.0.1:7233`이 ssh reverse tunnel로 listen
+
+점검:
+
+```bash
+ss -ltnp | grep -E ':8080|:7233'
+curl -i \
+  -X POST "http://127.0.0.1:8080/api/internal/project-runtime/projects/00000000-0000-0000-0000-000000000000/benchmark-submissions/00000000-0000-0000-0000-000000000000/progress" \
+  -H "X-Bukae-Internal-Token: <shared-progress-token>" \
+  -H "Content-Type: application/json" \
+  -d '{"stage":"test","percent":1}'
+```
+
+판정:
+
+- `503`: API 컨테이너에 `APP_INTERNAL_WORKER_PROGRESS_TOKEN` 미주입
+- `401`: token 불일치
+- `404` 또는 `BusinessException`: token 통과 및 Spring service 도달 정상
+- connection refused: HTTP tunnel 미동작
+
 ## 3. GPU 서버에서 실제로 필요한 전제
 
 ### 3.1 Python / conda
@@ -239,6 +307,14 @@ cd /home/bukae/bukae-ai
 ./scripts/tail_temporal_stack.sh
 ```
 
+SSH나 파이프 환경에서 로그 색상이 빠지면 `BUKAE_LOG_COLOR=always`를 붙여 강제로 컬러라이저를 켠다.
+
+```bash
+cd /home/bukae/bukae-ai
+BUKAE_LOG_COLOR=always ./scripts/manage_temporal_worker.sh tail
+BUKAE_LOG_COLOR=always ./scripts/tail_temporal_stack.sh
+```
+
 재배포:
 
 ```bash
@@ -258,6 +334,13 @@ cd /home/bukae/bukae-ai
 
 ```bash
 tail -n 100 -F /home/bukae/temporal/logs/temporal.log /home/bukae/bukae-ai/logs/bukae-ai-temporal.log
+```
+
+가독성이 필요하면 helper script의 컬러 모드를 사용한다.
+
+```bash
+cd /home/bukae/bukae-ai
+BUKAE_LOG_COLOR=always ./scripts/tail_temporal_stack.sh
 ```
 
 worker만 따로 볼 때:

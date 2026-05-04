@@ -107,8 +107,9 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         )
 
         self.assertEqual(state["readiness_level"], "INSUFFICIENT")
-        self.assertIn("target_audience", state["priority_slots"])
-        self.assertIn("viewer_problem", state["priority_slots"])
+        self.assertIn("hook_point", state["priority_slots"])
+        self.assertIn("story_direction", state["priority_slots"])
+        self.assertIn("core_message", state["priority_slots"])
         self.assertIn("cta_goal", state["blocking_slots"])
         self.assertEqual(state["slot_status"]["core_subject"], "usable")
 
@@ -363,6 +364,56 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         self.assertEqual(by_slot["target_reaction"]["source"], "llm")
         self.assertEqual(by_slot["cta_goal"]["source"], "llm")
         self.assertIn("행동", by_slot["cta_goal"]["title"])
+        self.assertEqual(async_mock.await_count, 2)
+
+    def test_non_core_pt1_form_question_is_rejected_and_falls_back_to_options(self):
+        async_mock = AsyncMock(
+            return_value={
+                "questions": [
+                    {
+                        "question_id": "q_hook_point",
+                        "slot_key": "hook_point",
+                        "title": "초반 시선 고정 소재",
+                        "question": "초반에 찌를 불편 상황을 적어 주세요.",
+                        "response_type": "form",
+                        "fields": [
+                            {
+                                "field_key": "hook_point",
+                                "label": "초반에 찌를 불편 상황",
+                                "required": True,
+                                "input_type": "textarea",
+                            }
+                        ],
+                    }
+                ]
+            }
+        )
+        with patch("src.platform.planning.pt1_question_engine.is_planning_llm_available", return_value=True), patch(
+            "src.platform.planning.pt1_question_engine.llm_client.generate_json_structured_async",
+            async_mock,
+        ):
+            questions = asyncio.run(
+                generate_pt1_questions_once(
+                    user_intake={"core_material": "식칼"},
+                    slot_state={
+                        "filled_slots": {"core_subject": "식칼"},
+                        "missing_slots": ["hook_point"],
+                        "priority_slots": ["hook_point"],
+                        "blocking_slots": ["hook_point"],
+                        "slot_status": {},
+                        "readiness_level": "INSUFFICIENT",
+                    },
+                    benchmark_compact={"hook_pattern": "초반 문제 제기형"},
+                    allow_llm=True,
+                )
+            )
+
+        self.assertEqual(questions[0]["slotKey"], "hook_point")
+        self.assertEqual(questions[0]["source"], "fallback")
+        self.assertNotEqual(questions[0].get("responseType"), "form")
+        self.assertGreaterEqual(len(questions[0]["options"]), 3)
+        self.assertTrue(questions[0]["allowCustom"])
+        self.assertIn("어떤 방향", questions[0]["question"])
         self.assertEqual(async_mock.await_count, 2)
 
     def test_generate_pt1_questions_falls_back_when_retry_still_omits_target_slots(self):

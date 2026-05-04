@@ -108,11 +108,25 @@ cd /home/bukae/bukae-ai
 ./scripts/manage_temporal_worker.sh tail
 ```
 
+Force colored log output when tailing through SSH or a non-interactive shell:
+
+```bash
+cd /home/bukae/bukae-ai
+BUKAE_LOG_COLOR=always ./scripts/manage_temporal_worker.sh tail
+```
+
 ## Tail both logs together
 
 ```bash
 cd /home/bukae/bukae-ai
 ./scripts/tail_temporal_stack.sh
+```
+
+Force colored stack logs:
+
+```bash
+cd /home/bukae/bukae-ai
+BUKAE_LOG_COLOR=always ./scripts/tail_temporal_stack.sh
 ```
 
 ## Typical workflow
