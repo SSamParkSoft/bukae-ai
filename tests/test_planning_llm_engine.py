@@ -173,6 +173,57 @@ class PlanningLlmEngineTest(unittest.TestCase):
         self.assertIn("저장/공유 유도", storyboard[3]["subtitle_intent"])
         self.assertEqual(result["clarifying_question_overrides"], [])
 
+    def test_fast_product_promotion_finalize_sanitizes_contextual_slot_values_for_summary(self):
+        state = {
+            "category": "PRODUCT_PROMOTION",
+            "planning_mode": "finalize",
+            "canonical_slot_state": {
+                "missing_slots": [],
+                "filled_slots": {
+                    "core_subject": "불닭볶음면",
+                    "hook_point": "불닭, 계란, 냉면육수 조합",
+                    "story_direction": (
+                        "질문 맥락: 불닭볶음면의 매력을 어떤 순서로 보여주는 것이 가장 효과적일까요? "
+                        "/ 사용자 답변: 결과 먼저 보여주기 / 질문 의도: 레퍼런스는 균형 잡힌 템포를 사용합니다. "
+                        "/ 대상 슬롯: story_direction"
+                    ),
+                    "core_message": "시원하고 자극적인 여름 레시피",
+                    "target_reaction": "댓글로 따라 해보고 싶다는 반응",
+                    "cta_goal": (
+                        "질문 맥락: 영상의 마지막에 시청자가 어떤 행동을 하길 원하시나요? "
+                        "/ 사용자 답변: 댓글로 레시피 문의하기 / 질문 의도: 명확한 행동 추천을 유도합니다. "
+                        "/ 대상 슬롯: cta_goal"
+                    ),
+                    "proof_source": "완성 비주얼과 실제 먹는 반응",
+                },
+            },
+            "product_facts": {
+                "product_name": "불닭볶음면",
+                "proof_points": ["완성 비주얼과 실제 먹는 반응"],
+            },
+            "planning_llm_context": {
+                "benchmark_summary": {
+                    "hook_summary": "초반에 결과를 먼저 보여주는 구조",
+                    "structure_summary": "문제 제기 후 근거와 해결을 빠르게 보여줍니다.",
+                    "cta_summary": "마지막에 댓글 행동을 유도합니다.",
+                }
+            },
+        }
+
+        with patch("src.platform.planning.planning_llm_engine.is_planning_llm_available", return_value=True):
+            result = asyncio.run(maybe_run_llm_planning_pipeline(state))
+
+        review = result["creative_brief_review"]
+        summary = review["proposed_summary"]
+        self.assertIn("결과 먼저 보여주기 구조", summary)
+        self.assertIn("댓글로 레시피 문의하기", summary)
+        self.assertNotIn("질문 맥락", summary)
+        self.assertNotIn("질문 의도", summary)
+        self.assertNotIn("대상 슬롯", summary)
+        artifacts = result["planning_llm_artifacts"]
+        self.assertNotIn("질문 맥락", artifacts["winning_angle"]["summary"])
+        self.assertIn("댓글로 레시피 문의하기", artifacts["script_blueprint"]["cta_variants"][0])
+
     def test_maybe_run_llm_planning_pipeline_logs_failed_stage(self):
         async def fake_generate_json(prompt_name, prompt, schema, route):
             if prompt_name == "planning_blueprint_prompt":

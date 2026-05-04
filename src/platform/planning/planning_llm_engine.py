@@ -1485,33 +1485,37 @@ def _build_fast_product_promotion_finalize_updates(state: dict[str, Any]) -> dic
     deep_dive_summary = dict(_first_non_empty_payload(llm_context.get("deep_dive_summary"), {}))
     benchmark_scene_summary = dict(_first_non_empty_payload(llm_context.get("benchmark_scene_summary"), {}))
 
-    product_name = _first_text(
+    product_name = _first_display_text(
         product_facts.get("product_name"),
         creative_brief.get("product_name"),
         filled_slots.get("core_subject"),
         "상품",
     )
-    hook_point = _first_text(
+    hook_point = _first_display_text(
         filled_slots.get("hook_point"),
         product_facts.get("problem_statement"),
         product_facts.get("core_problem"),
         "초반에 바로 보여줄 문제/변화",
     )
-    story_direction = _first_text(filled_slots.get("story_direction"), "문제 제기 후 해결")
-    core_message = _first_text(
+    story_direction = _first_display_text(filled_slots.get("story_direction"), "문제 제기 후 해결")
+    core_message = _first_display_text(
         filled_slots.get("core_message"),
         creative_brief.get("core_message"),
         product_facts.get("summary"),
         product_name,
     )
-    target_reaction = _first_text(filled_slots.get("target_reaction"), creative_brief.get("target_reaction"), "저장하고 따라 해보고 싶다는 반응")
-    cta_goal = _first_text(
+    target_reaction = _first_display_text(
+        filled_slots.get("target_reaction"),
+        creative_brief.get("target_reaction"),
+        "저장하고 따라 해보고 싶다는 반응",
+    )
+    cta_goal = _first_display_text(
         filled_slots.get("cta_goal"),
         creative_brief.get("cta_intent"),
         product_facts.get("cta_goal"),
         "저장/공유 유도",
     )
-    proof_source = _first_text(
+    proof_source = _first_display_text(
         filled_slots.get("proof_source"),
         _first_list_text(product_facts.get("proof_points")),
         creative_brief.get("product_proof"),
@@ -1894,6 +1898,33 @@ def _first_text(*values: Any) -> str:
         if text:
             return text
     return ""
+
+
+def _first_display_text(*values: Any) -> str:
+    for value in values:
+        if isinstance(value, list):
+            candidates = [_display_slot_text(item) for item in value]
+            text = next((item for item in candidates if item), "")
+        else:
+            text = _display_slot_text(value)
+        if text:
+            return text
+    return ""
+
+
+def _display_slot_text(value: Any) -> str:
+    text = _string_value(value, "")
+    if not text:
+        return ""
+    if "사용자 답변:" in text:
+        text = text.split("사용자 답변:", 1)[1]
+    for marker in (" / 질문 의도:", " / 대상 슬롯:", " / 질문 맥락:"):
+        if marker in text:
+            text = text.split(marker, 1)[0]
+    for marker in ("질문 의도:", "대상 슬롯:", "질문 맥락:"):
+        if marker in text:
+            text = text.split(marker, 1)[0]
+    return text.strip(" /")
 
 
 def _first_list_text(values: Any) -> str:
