@@ -184,7 +184,7 @@ async def generate_pt1_questions_once(
         ) from error
     normalized = _normalize_questions(llm_questions, allowed_slots=set(target_slots))
     if not normalized:
-        normalized = _fallback_questions_for_target_slots(target_slots)
+        normalized = _fallback_questions_for_target_slots(target_slots, benchmark_compact=benchmark_compact)
     generated_slots = {str(item.get("slotKey") or "").strip() for item in normalized}
     missing_target_slots = [slot for slot in target_slots if slot not in generated_slots]
     if missing_target_slots:
@@ -192,7 +192,13 @@ async def generate_pt1_questions_once(
             "[FastPT1] LLM question generation omitted target slots; applying fallback questions: "
             f"{', '.join(missing_target_slots)}"
         )
-        normalized.extend(_fallback_questions_for_target_slots(missing_target_slots, offset=len(normalized)))
+        normalized.extend(
+            _fallback_questions_for_target_slots(
+                missing_target_slots,
+                offset=len(normalized),
+                benchmark_compact=benchmark_compact,
+            )
+        )
         generated_slots = {str(item.get("slotKey") or "").strip() for item in normalized}
         missing_target_slots = [slot for slot in target_slots if slot not in generated_slots]
         if missing_target_slots:
@@ -923,17 +929,25 @@ def _hydrate_question_field_defaults(
     return hydrated
 
 
-def _fallback_questions_for_target_slots(target_slots: list[str], *, offset: int = 0) -> list[dict[str, Any]]:
+def _fallback_questions_for_target_slots(
+    target_slots: list[str],
+    *,
+    offset: int = 0,
+    benchmark_compact: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
     fallback_by_slot = {
         str(item.get("slotKey") or ""): item
         for item in PRODUCT_PROMOTION_FALLBACK_QUESTIONS
         if isinstance(item, dict)
     }
+    axis_insights = _benchmark_axis_insights(benchmark_compact or {})
     questions: list[dict[str, Any]] = []
     for index, slot in enumerate(target_slots, start=1):
         fallback = dict(fallback_by_slot.get(slot) or {})
         if not fallback:
             continue
+        axis = _normalize_question_axis(fallback.get("questionAxis") or PRODUCT_PROMOTION_SLOT_AXIS_MAP.get(slot))
+        fallback = _apply_compact_reference_to_fallback(fallback, axis=axis, insight=axis_insights.get(axis, ""))
         item = {
             **fallback,
             "priority": offset + index,
@@ -941,6 +955,50 @@ def _fallback_questions_for_target_slots(target_slots: list[str], *, offset: int
         }
         questions.append(item)
     return questions
+
+
+def _benchmark_axis_insights(benchmark_compact: dict[str, Any]) -> dict[str, str]:
+    insights: dict[str, str] = {}
+    for item in benchmark_compact.get("reference_axis_observations") or []:
+        if not isinstance(item, dict):
+            continue
+        axis = _normalize_question_axis(item.get("axis"))
+        insight = _compact_reference_sentence(item.get("insight"), limit=130)
+        if axis and insight:
+            insights[axis] = insight
+    fallback_map = {
+        "hook": benchmark_compact.get("hook_pattern"),
+        "story": benchmark_compact.get("story_pattern"),
+        "message": benchmark_compact.get("message_pattern"),
+        "reaction": benchmark_compact.get("emotion_pattern"),
+        "cta": benchmark_compact.get("cta_pattern"),
+    }
+    for axis, value in fallback_map.items():
+        insights.setdefault(axis, _compact_reference_sentence(value, limit=130))
+    return {axis: insight for axis, insight in insights.items() if insight}
+
+
+def _apply_compact_reference_to_fallback(fallback: dict[str, Any], *, axis: str, insight: str) -> dict[str, Any]:
+    if not insight or axis == "product_fact":
+        return fallback
+    item = dict(fallback)
+    item["referenceInsight"] = insight
+    if axis == "hook":
+        item["question"] = "이 레퍼런스처럼 초반에 시선을 붙잡으려면, 먼저 보여줄 문제 상황이나 반전은 무엇인가요?"
+        item["referenceApplication"] = "레퍼런스의 초반 정지 장치를 제품이 해결할 불편이나 변화 장면으로 변환합니다."
+    elif axis == "story":
+        item["question"] = "레퍼런스의 전개 구조를 상품홍보형으로 바꾸면, 어떤 흐름이 가장 적합할까요?"
+        item["referenceApplication"] = "레퍼런스의 전개 순서를 제품의 문제, 장점, 근거 순서로 재배치합니다."
+    elif axis == "message":
+        item["question"] = "레퍼런스가 강한 인식을 남긴 것처럼, 제품에 대해 무엇을 가장 기억시키고 싶나요?"
+        item["referenceApplication"] = "레퍼런스의 인식 형성 구조를 제품의 핵심 변화나 장점으로 변환합니다."
+    elif axis == "reaction":
+        item["question"] = "레퍼런스의 반응 유도 구조를 적용하면, 시청자가 어떤 감정이나 행동을 보이길 원하시나요?"
+        item["referenceApplication"] = "레퍼런스의 댓글, 공감, 저장 반응 구조를 상품홍보의 설득 톤과 CTA 강도로 변환합니다."
+    elif axis == "cta":
+        item["question"] = "레퍼런스의 마지막 행동 유도처럼, 영상 끝에서 어떤 행동을 유도할까요?"
+        item["referenceApplication"] = "레퍼런스의 명확한 행동 요청을 구매, 문의, 저장, 공유 같은 전환 행동으로 변환합니다."
+    return item
 
 
 def _product_field_defaults_from_classification(text_classification: dict[str, Any]) -> dict[str, str]:
