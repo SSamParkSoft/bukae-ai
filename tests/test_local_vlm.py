@@ -53,9 +53,11 @@ class LocalVlmTest(unittest.TestCase):
     def test_summarize_scenes_with_local_vlm_uses_heuristic_fallback(self):
         original_enabled = settings.local_vlm_enabled
         original_model_name = settings.local_vlm_model_name
+        original_gemini_api_key = settings.gemini_api_key
         try:
             settings.local_vlm_enabled = True
             settings.local_vlm_model_name = "Qwen/Qwen2.5-VL-3B-Instruct"
+            settings.gemini_api_key = ""
 
             payload = summarize_scenes_with_local_vlm(
                 scene_keyframe_packs={
@@ -119,6 +121,7 @@ class LocalVlmTest(unittest.TestCase):
         finally:
             settings.local_vlm_enabled = original_enabled
             settings.local_vlm_model_name = original_model_name
+            settings.gemini_api_key = original_gemini_api_key
 
     def test_summarize_scenes_with_local_vlm_prefers_gemini_scene_summary(self):
         original_enabled = settings.local_vlm_enabled
