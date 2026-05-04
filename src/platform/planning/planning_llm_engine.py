@@ -1485,7 +1485,7 @@ def _build_fast_product_promotion_finalize_updates(state: dict[str, Any]) -> dic
     deep_dive_summary = dict(_first_non_empty_payload(llm_context.get("deep_dive_summary"), {}))
     benchmark_scene_summary = dict(_first_non_empty_payload(llm_context.get("benchmark_scene_summary"), {}))
 
-    product_name = _first_display_text(
+    product_name = _first_product_name_text(
         product_facts.get("product_name"),
         creative_brief.get("product_name"),
         filled_slots.get("core_subject"),
@@ -1642,7 +1642,7 @@ def _build_fast_product_promotion_finalize_updates(state: dict[str, Any]) -> dic
             beat_id="scene_1_hook",
             role="hook",
             visual=f"{hook_point}가 바로 이해되는 완성/문제 장면 클로즈업",
-            spoken=f"{hook_point}, 이 조합이면 바로 달라집니다.",
+            spoken=f"{hook_point}, 바로 달라집니다.",
             subtitle=hook_point,
             goal="초반 3초 안에 레퍼런스처럼 시청자를 멈춰 세웁니다.",
             rationale=f"레퍼런스 후킹 포인트 '{reference_hook}'를 사용자 훅 소재 '{hook_point}'로 변환했습니다.",
@@ -1859,13 +1859,16 @@ def _fast_storyboard_beat(
     reference_dimensions: list[str],
     proof_insertion: str = "",
 ) -> dict[str, Any]:
+    line_budget = {"hook": 34, "problem": 36, "proof": 34, "cta": 30}.get(role, 34)
+    subtitle_budget = {"hook": 16, "problem": 18, "proof": 16, "cta": 16}.get(role, 16)
+    safe_proof = proof_insertion if role == "proof" else ""
     return {
         "beat_id": beat_id,
         "beat_goal": goal,
         "visual_intent": visual,
-        "spoken_intent": spoken,
-        "subtitle_intent": subtitle,
-        "proof_insertion": proof_insertion,
+        "spoken_intent": _budget_display_text(spoken, line_budget),
+        "subtitle_intent": _budget_display_text(subtitle, subtitle_budget),
+        "proof_insertion": safe_proof,
         "transition_rule": "hold" if role == "cta" else "hard_cut",
         "reference_dimensions": reference_dimensions,
         "must_show": must_show,
@@ -1882,10 +1885,10 @@ def _fast_storyboard_beat(
             "proof": "화면 근거",
             "cta": "행동 문장",
         }.get(role, "흐름 유지"),
-        "proof_requirement": proof_insertion,
-        "forbidden_moves": ["레퍼런스 문구 복제 금지", "다른 Scene 역할과 섞지 않기"],
-        "line_budget_chars": {"hook": 34, "problem": 36, "proof": 34, "cta": 30}.get(role, 34),
-        "subtitle_budget_chars": {"hook": 16, "problem": 18, "proof": 16, "cta": 16}.get(role, 16),
+        "proof_requirement": safe_proof,
+        "forbidden_moves": ["레퍼런스 문구 복제 금지", *_role_forbidden_moves(role)],
+        "line_budget_chars": line_budget,
+        "subtitle_budget_chars": subtitle_budget,
     }
 
 
@@ -1912,6 +1915,36 @@ def _first_display_text(*values: Any) -> str:
     return ""
 
 
+def _first_product_name_text(*values: Any) -> str:
+    for value in values:
+        text = _display_product_name_text(value)
+        if text:
+            return text
+    return ""
+
+
+def _display_product_name_text(value: Any) -> str:
+    text = _display_slot_text(value)
+    if not text:
+        return ""
+    label_markers = (
+        "상품명 / 모델명:",
+        "상품명/모델명:",
+        "상품명:",
+        "모델명:",
+        "product_name:",
+        "productName:",
+    )
+    for marker in label_markers:
+        if marker in text:
+            text = text.split(marker, 1)[1].strip()
+            break
+    for delimiter in (" / ", "\n", "|", ", 핵심", " 핵심 기능", " 차별점", " target_customer:"):
+        if delimiter in text:
+            text = text.split(delimiter, 1)[0].strip()
+    return text.strip(" /")
+
+
 def _display_slot_text(value: Any) -> str:
     text = _string_value(value, "")
     if not text:
@@ -1925,6 +1958,32 @@ def _display_slot_text(value: Any) -> str:
         if marker in text:
             text = text.split(marker, 1)[0]
     return text.strip(" /")
+
+
+def _budget_display_text(value: Any, budget: int) -> str:
+    text = _display_slot_text(value)
+    if not text or budget <= 0 or len(text) <= budget:
+        return text
+    for separator in (" / ", ". ", ", ", " - ", " 그리고 ", " 하지만 "):
+        if separator in text:
+            candidate = text.split(separator, 1)[0].strip()
+            if candidate and len(candidate) <= budget:
+                return candidate
+    if budget <= 1:
+        return text[:budget]
+    return text[: budget - 1].rstrip() + "…"
+
+
+def _role_forbidden_moves(role: str) -> list[str]:
+    if role == "hook":
+        return ["첫 장면에서 긴 설명 금지"]
+    if role == "problem":
+        return ["초반 문제 없이 근거만 제시 금지"]
+    if role == "proof":
+        return ["근거 없는 과장 금지"]
+    if role == "cta":
+        return ["모호한 행동 유도 금지"]
+    return ["generic 문장 금지"]
 
 
 def _first_list_text(values: Any) -> str:

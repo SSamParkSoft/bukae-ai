@@ -296,6 +296,11 @@ class GenerationFilmingGuideTest(unittest.TestCase):
         self.assertIn("저장/공유 유도", scenes[3]["subject"])
         self.assertIn("저장/공유 유도", scenes[3]["narration"])
         self.assertIn("저장/공유 유도", scenes[3]["subtitle_text"])
+        self.assertEqual(scenes[3].get("proof_insertion"), "")
+        self.assertEqual(scenes[3].get("proof_requirement"), "")
+        for scene in scenes:
+            self.assertLessEqual(len(scene.get("narration", "")), scene["line_budget_chars"])
+            self.assertLessEqual(len(scene.get("subtitle_text", "")), scene["subtitle_budget_chars"])
 
 
 if __name__ == "__main__":

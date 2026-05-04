@@ -10,6 +10,7 @@ from src.platform.planning.planning_llm_engine import is_planning_llm_available
 from src.platform.planning.pt1_question_profiles import (
     PRODUCT_PROMOTION_AXIS_SLOT_MAP,
     PRODUCT_PROMOTION_FALLBACK_QUESTIONS,
+    PRODUCT_PROMOTION_PT1_COLLECTION_SLOTS,
     PRODUCT_PROMOTION_PRIORITY_SLOTS,
     PRODUCT_PROMOTION_REFERENCE_AXES,
     PRODUCT_PROMOTION_REQUIRED_SLOTS,
@@ -409,9 +410,11 @@ def build_product_promotion_slot_state(
             slot=slot,
             text_classification=_classification_for_slot(text_classification or {}, slot),
         )
-        for slot in PRODUCT_PROMOTION_REQUIRED_SLOTS
+        for slot in PRODUCT_PROMOTION_PT1_COLLECTION_SLOTS
     }
-    missing_slots = [slot for slot in PRODUCT_PROMOTION_REQUIRED_SLOTS if slot_status.get(slot) in {"missing", "vague"}]
+    missing_slots = [
+        slot for slot in PRODUCT_PROMOTION_PT1_COLLECTION_SLOTS if slot_status.get(slot) in {"missing", "vague"}
+    ]
     blocking_slots = [
         slot
         for slot in ("core_subject", "hook_point", "story_direction", "core_message", "cta_goal")
@@ -928,7 +931,11 @@ def _target_question_slots(slot_state: dict[str, Any]) -> list[str]:
     priority = [slot for slot in slot_state.get("priority_slots", []) if slot in PRODUCT_PROMOTION_PRIORITY_SLOTS]
     if priority:
         return priority
-    missing = [slot for slot in PRODUCT_PROMOTION_PRIORITY_SLOTS if slot in set(slot_state.get("missing_slots", []))]
+    missing = [
+        slot
+        for slot in PRODUCT_PROMOTION_PT1_COLLECTION_SLOTS
+        if slot in set(slot_state.get("missing_slots", []))
+    ]
     return missing
 
 
@@ -1321,7 +1328,19 @@ def _extract_pt1_slot_answers(messages: list[dict[str, Any]]) -> dict[str, Any]:
             continue
         slot = str(payload.get("slot_key") or payload.get("slotKey") or "").strip()
         axis = _normalize_question_axis(payload.get("question_axis") or payload.get("questionAxis"))
-        form_summary = _summarize_form_field_values(payload.get("field_values") or payload.get("fieldValues"))
+        field_values = payload.get("field_values") or payload.get("fieldValues")
+        if slot == "core_subject" and isinstance(field_values, dict):
+            core_summary = _summarize_core_subject_field_values(field_values)
+            target_customer = _first_text(field_values.get("target_customer"))
+            proof_material = _first_text(field_values.get("proof_material"))
+            if core_summary:
+                answers["core_subject"] = core_summary
+            if target_customer and "target_audience" not in answers:
+                answers["target_audience"] = target_customer
+            if proof_material and "proof_source" not in answers:
+                answers["proof_source"] = proof_material
+            continue
+        form_summary = _summarize_form_field_values(field_values)
         value = _first_text(
             form_summary,
             payload.get("custom_value"),
@@ -1344,7 +1363,7 @@ def _canonical_product_promotion_slot(*, slot: str, axis: str = "") -> str:
     }
     if normalized_slot in legacy_slot_map:
         return legacy_slot_map[normalized_slot]
-    if normalized_slot in PRODUCT_PROMOTION_REQUIRED_SLOTS:
+    if normalized_slot in PRODUCT_PROMOTION_PT1_COLLECTION_SLOTS:
         return normalized_slot
     normalized_axis = _normalize_question_axis(axis)
     if normalized_axis:
@@ -1376,6 +1395,30 @@ def _summarize_form_field_values(field_values: Any) -> str:
             parts.append(f"{label}: {value}")
     for key, value in field_values.items():
         if key in labels:
+            continue
+        text = _first_text(value)
+        if text:
+            parts.append(f"{key}: {text}")
+    return " / ".join(parts)
+
+
+def _summarize_core_subject_field_values(field_values: Any) -> str:
+    if not isinstance(field_values, dict):
+        return ""
+    labels = {
+        "product_name": "상품명",
+        "product_url": "상품 URL",
+        "price_point": "가격대",
+        "key_features": "핵심 기능",
+        "differentiator": "차별점",
+    }
+    parts = []
+    for key, label in labels.items():
+        value = _first_text(field_values.get(key))
+        if value:
+            parts.append(f"{label}: {value}")
+    for key, value in field_values.items():
+        if key in labels or key in {"target_customer", "proof_material"}:
             continue
         text = _first_text(value)
         if text:

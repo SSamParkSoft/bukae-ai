@@ -224,6 +224,46 @@ class PlanningLlmEngineTest(unittest.TestCase):
         self.assertNotIn("질문 맥락", artifacts["winning_angle"]["summary"])
         self.assertIn("댓글로 레시피 문의하기", artifacts["script_blueprint"]["cta_variants"][0])
 
+    def test_fast_product_promotion_finalize_extracts_short_product_name_from_core_subject_summary(self):
+        state = {
+            "category": "PRODUCT_PROMOTION",
+            "planning_mode": "finalize",
+            "canonical_slot_state": {
+                "missing_slots": [],
+                "filled_slots": {
+                    "core_subject": (
+                        "상품명: 불닭볶음면 / 핵심 기능: 매운 볶음면 / 차별점: 냉면육수 조합 "
+                        "/ target_customer: 매번 같은 메뉴가 지겨운 사람"
+                    ),
+                    "hook_point": "불닭, 계란, 냉면육수 조합",
+                    "story_direction": "결과 먼저 보여주기",
+                    "core_message": "시원하고 자극적인 여름 레시피",
+                    "target_reaction": "댓글로 따라 해보고 싶다는 반응",
+                    "cta_goal": "댓글로 레시피 문의하기",
+                    "proof_source": "완성 비주얼과 실제 먹는 반응",
+                },
+            },
+            "product_facts": {"proof_points": ["완성 비주얼과 실제 먹는 반응"]},
+            "planning_llm_context": {
+                "benchmark_summary": {
+                    "hook_summary": "초반에 결과를 먼저 보여주는 구조",
+                    "structure_summary": "문제 제기 후 근거와 해결을 빠르게 보여줍니다.",
+                    "cta_summary": "마지막에 댓글 행동을 유도합니다.",
+                }
+            },
+        }
+
+        with patch("src.platform.planning.planning_llm_engine.is_planning_llm_available", return_value=True):
+            result = asyncio.run(maybe_run_llm_planning_pipeline(state))
+
+        artifacts = result["planning_llm_artifacts"]
+        rendered = str(artifacts["winning_angle"]) + str(artifacts["storyboard_rewrite_plan"])
+        self.assertIn("불닭볶음면", artifacts["winning_angle"]["title"])
+        self.assertNotIn("target_customer", rendered)
+        self.assertNotIn("핵심 기능:", rendered)
+        self.assertNotIn("차별점:", rendered)
+        self.assertIn("불닭볶음면", artifacts["storyboard_rewrite_plan"][0]["must_show"])
+
     def test_maybe_run_llm_planning_pipeline_logs_failed_stage(self):
         async def fake_generate_json(prompt_name, prompt, schema, route):
             if prompt_name == "planning_blueprint_prompt":

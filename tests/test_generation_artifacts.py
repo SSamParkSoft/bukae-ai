@@ -132,6 +132,94 @@ class GenerationArtifactsTest(unittest.TestCase):
         self.assertIn("proof_scene_missing", report["failed_checks"])
         self.assertEqual(report["coverage"]["required_cut_count"], 2)
 
+    def test_output_audit_forbidden_moves_requires_full_forbidden_phrase_match(self):
+        filming_guide = {"scenes": []}
+        script_payload = {
+            "beats": [
+                {
+                    "scene_number": 1,
+                    "scene_role": "hook",
+                    "subject": "문제 장면",
+                    "narration": "문제를 먼저 보여줍니다.",
+                    "subtitle_text": "문제 먼저",
+                    "must_show": ["문제"],
+                    "must_say": ["문제"],
+                    "forbidden_moves": ["첫 장면에서 긴 설명 금지"],
+                    "line_budget_chars": 30,
+                    "subtitle_budget_chars": 12,
+                    "proof_insertion": "",
+                    "proof_requirement": "",
+                    "planning_rationale": "레퍼런스의 초반 문제 제기 구조를 반영",
+                    "reference_mapping": "초반 후킹 구조",
+                    "role_purpose": "초반 이탈 방지",
+                },
+                {
+                    "scene_number": 2,
+                    "scene_role": "problem",
+                    "subject": "상품 문제",
+                    "narration": "문제 제기 후 해결.",
+                    "subtitle_text": "문제 해결",
+                    "must_show": ["상품"],
+                    "must_say": ["문제"],
+                    "forbidden_moves": [],
+                    "line_budget_chars": 30,
+                    "subtitle_budget_chars": 12,
+                    "proof_insertion": "",
+                    "proof_requirement": "",
+                    "planning_rationale": "사용자 문제 맥락 반영",
+                    "reference_mapping": "상황 제시 구조",
+                    "role_purpose": "문제 제기",
+                },
+                {
+                    "scene_number": 3,
+                    "scene_role": "proof",
+                    "subject": "초경량 설계",
+                    "narration": "근거를 바로 보여줍니다.",
+                    "subtitle_text": "초경량 설계",
+                    "must_show": ["초경량"],
+                    "must_say": ["초경량"],
+                    "forbidden_moves": [],
+                    "line_budget_chars": 30,
+                    "subtitle_budget_chars": 12,
+                    "proof_insertion": "초경량 설계",
+                    "proof_requirement": "초경량 설계",
+                    "planning_rationale": "사용자 근거 반영",
+                    "reference_mapping": "근거 제시 구조",
+                    "role_purpose": "근거 제시",
+                },
+                {
+                    "scene_number": 4,
+                    "scene_role": "cta",
+                    "subject": "지금 확인",
+                    "narration": "지금 확인하세요.",
+                    "subtitle_text": "지금 확인",
+                    "must_show": ["확인"],
+                    "must_say": ["확인"],
+                    "forbidden_moves": ["모호한 행동 유도 금지"],
+                    "line_budget_chars": 30,
+                    "subtitle_budget_chars": 12,
+                    "proof_insertion": "",
+                    "proof_requirement": "",
+                    "planning_rationale": "CTA 반영",
+                    "reference_mapping": "행동 유도 구조",
+                    "role_purpose": "행동 유도",
+                },
+            ]
+        }
+
+        report = build_output_audit_report(
+            filming_guide=filming_guide,
+            script_payload=script_payload,
+            generation_strategy_context={
+                "selection_policy": {"priority_dimensions": ["proof"]},
+                "product_facts": {"product_name": "상품", "proof_points": ["초경량 설계"]},
+            },
+            validation_context={"total_cuts": 4},
+        )
+
+        self.assertIn("forbidden_moves", report["passed_checks"])
+        self.assertNotIn("forbidden_moves", report["failed_checks"])
+
 
 if __name__ == "__main__":
     unittest.main()

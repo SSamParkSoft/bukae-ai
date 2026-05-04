@@ -200,7 +200,8 @@ def build_output_audit_report(
             budget_violations.append(f"{scene_number}:subtitle")
         for forbidden in beat.get("forbidden_moves", []) or []:
             forbidden_text = _string_value(forbidden, "")
-            if forbidden_text and any(keyword in scene_text for keyword in _extract_audit_keywords(forbidden_text)):
+            forbidden_keywords = _extract_audit_keywords(forbidden_text)
+            if forbidden_text and forbidden_keywords and all(keyword in scene_text for keyword in forbidden_keywords):
                 forbidden_violations.append(f"{scene_number}:{forbidden_text}")
 
     if must_show_missing:

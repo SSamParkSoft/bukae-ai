@@ -553,10 +553,25 @@ def _polish_product_promo_scene_contract(
                 strategy_context=strategy_context,
             )
         seen_subjects.add(_string_value(scene.get("subject"), ""))
-        if not _normalize_string_list(scene.get("must_show")):
-            scene["must_show"] = _build_default_scene_must_show(role, product_name, fact_sheet)
-        if not _normalize_string_list(scene.get("must_say")):
-            scene["must_say"] = _build_default_scene_must_say(role, "", core_message, cta_direction, fact_sheet)
+        scene["must_show"] = _product_promo_scene_must_show(
+            role=role,
+            product_name=product_name,
+            core_message=core_message,
+            cta_direction=cta_direction,
+            fact_sheet=fact_sheet,
+            strategy_context=strategy_context,
+        )
+        scene["must_say"] = _product_promo_scene_must_say(
+            role=role,
+            product_name=product_name,
+            core_message=core_message,
+            cta_direction=cta_direction,
+            fact_sheet=fact_sheet,
+            strategy_context=strategy_context,
+        )
+        if role != "proof":
+            scene["proof_insertion"] = ""
+            scene["proof_requirement"] = ""
         narration = _string_value(scene.get("narration"), "")
         subtitle = _string_value(scene.get("subtitle_text"), "")
         if role == "cta" or _product_promo_text_is_role_misaligned(text=narration, role=role):
@@ -587,6 +602,12 @@ def _polish_product_promo_scene_contract(
                 fact_sheet=fact_sheet,
                 silent=False,
             )
+        line_budget = _default_scene_line_budget(role, field_name="narration")
+        subtitle_budget = _default_scene_line_budget(role, field_name="subtitle")
+        scene["line_budget_chars"] = line_budget
+        scene["subtitle_budget_chars"] = subtitle_budget
+        scene["narration"] = _budget_scene_text(scene.get("narration"), line_budget)
+        scene["subtitle_text"] = _budget_scene_text(scene.get("subtitle_text"), subtitle_budget)
 
 
 def _product_promo_scene_subject(
@@ -679,6 +700,59 @@ def _product_promo_scene_subtitle(
     return core_message or product_name
 
 
+def _product_promo_scene_must_show(
+    *,
+    role: str,
+    product_name: str,
+    core_message: str,
+    cta_direction: str,
+    fact_sheet: dict[str, Any],
+    strategy_context: dict[str, Any],
+) -> list[str]:
+    filled_slots = dict(strategy_context.get("filled_slots") or {})
+    hook_point = _string_value(filled_slots.get("hook_point") or fact_sheet.get("core_problem"), "초반 문제")
+    proof_source = _string_value(
+        filled_slots.get("proof_source") or _first_list_item(fact_sheet.get("proof_points")),
+        "실제 사용 장면",
+    )
+    if role == "hook":
+        return [_budget_scene_text(hook_point, 18)]
+    if role == "problem":
+        return [_budget_scene_text(product_name, 18)]
+    if role == "proof":
+        return [_budget_scene_text(proof_source, 18)]
+    if role == "cta":
+        return [_budget_scene_text(cta_direction, 18)]
+    return [_budget_scene_text(core_message or product_name, 18)]
+
+
+def _product_promo_scene_must_say(
+    *,
+    role: str,
+    product_name: str,
+    core_message: str,
+    cta_direction: str,
+    fact_sheet: dict[str, Any],
+    strategy_context: dict[str, Any],
+) -> list[str]:
+    filled_slots = dict(strategy_context.get("filled_slots") or {})
+    hook_point = _string_value(filled_slots.get("hook_point") or fact_sheet.get("core_problem"), "초반 문제")
+    story_direction = _string_value(filled_slots.get("story_direction"), "문제 제기 후 해결")
+    proof_source = _string_value(
+        filled_slots.get("proof_source") or _first_list_item(fact_sheet.get("proof_points")),
+        core_message or product_name,
+    )
+    if role == "hook":
+        return [_budget_scene_text(hook_point, _default_scene_line_budget(role, field_name="subtitle"))]
+    if role == "problem":
+        return [_budget_scene_text(story_direction, _default_scene_line_budget(role, field_name="narration"))]
+    if role == "proof":
+        return [_budget_scene_text(proof_source or core_message, _default_scene_line_budget(role, field_name="subtitle"))]
+    if role == "cta":
+        return [_budget_scene_text(cta_direction, _default_scene_line_budget(role, field_name="subtitle"))]
+    return [_budget_scene_text(core_message or product_name, 18)]
+
+
 def _product_promo_subject_is_role_misaligned(*, subject: str, role: str) -> bool:
     normalized = str(subject or "").strip()
     if not normalized:
@@ -728,6 +802,20 @@ def _product_promo_text_is_role_misaligned(*, text: str, role: str) -> bool:
     if role == "proof":
         return any(token in normalized for token in cta_tokens) and not any(token in normalized for token in proof_tokens)
     return False
+
+
+def _budget_scene_text(value: Any, budget: int) -> str:
+    text = _string_value(value, "")
+    if not text or budget <= 0 or len(text) <= budget:
+        return text
+    for separator in (" / ", ". ", ", ", " - ", " 그리고 ", " 하지만 "):
+        if separator in text:
+            candidate = text.split(separator, 1)[0].strip()
+            if candidate and len(candidate) <= budget:
+                return candidate
+    if budget <= 1:
+        return text[:budget]
+    return text[: budget - 1].rstrip() + "…"
 
 
 def _scene_role_purpose(role: str) -> str:

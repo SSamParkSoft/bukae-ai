@@ -56,7 +56,11 @@ def build_planning_bridge_state(
 
     product_name = _string_value(fact_sheet.get("product_name"), "")
     target_audience = _string_value(fact_sheet.get("target_customer"), "")
-    core_message = _string_value(project_brief.get("core_message"), "")
+    core_message = _first_non_empty(
+        _string_value(project_brief.get("core_message"), ""),
+        _first_list_item(fact_sheet.get("core_benefits")),
+        fact_sheet.get("one_line_intro"),
+    )
     product_problem = _string_value(fact_sheet.get("core_problem"), "")
     product_proof = _first_list_item(fact_sheet.get("proof_points"))
     cta_intent = _string_value(fact_sheet.get("cta_goal"), "")
@@ -1204,6 +1208,8 @@ def _build_canonical_slot_state(
             ),
             "core_message": _first_non_empty(
                 _string_value(project_brief.get("core_message"), ""),
+                _first_list_item(fact_sheet.get("core_benefits")),
+                fact_sheet.get("one_line_intro"),
             ),
             "viewer_problem": _string_value(fact_sheet.get("core_problem"), ""),
             "main_benefit": _first_non_empty(

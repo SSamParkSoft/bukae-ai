@@ -110,6 +110,8 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         self.assertIn("hook_point", state["priority_slots"])
         self.assertIn("story_direction", state["priority_slots"])
         self.assertIn("core_message", state["priority_slots"])
+        self.assertIn("target_audience", state["priority_slots"])
+        self.assertIn("proof_source", state["priority_slots"])
         self.assertIn("cta_goal", state["blocking_slots"])
         self.assertEqual(state["slot_status"]["core_subject"], "usable")
 
@@ -532,6 +534,39 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         self.assertEqual(state["slot_status"]["core_subject"], "usable")
         self.assertIn("로보락 Q Revo S", state["filled_slots"]["core_subject"])
         self.assertIn("30만원대", state["filled_slots"]["core_subject"])
+
+    def test_core_subject_form_splits_target_and_proof_into_adjacent_slots(self):
+        state = build_product_promotion_slot_state(
+            {
+                "category": "PRODUCT_PROMOTION",
+                "productFactSheet": {},
+                "messages": [
+                    {
+                        "message_type": "slot_answer",
+                        "payload": {
+                            "answer_source": "planning_pt1",
+                            "slot_key": "core_subject",
+                            "answer_type": "form",
+                            "field_values": {
+                                "product_name": "에리카 장미식칼",
+                                "target_customer": "무뎌진 칼 때문에 조리가 느린 사람",
+                                "key_features": "굉장히 날카로움",
+                                "differentiator": "가격이 저렴",
+                                "proof_material": "과일 썰기 시연",
+                            },
+                        },
+                    }
+                ],
+            }
+        )
+
+        self.assertIn("에리카 장미식칼", state["filled_slots"]["core_subject"])
+        self.assertNotIn("주요 타겟", state["filled_slots"]["core_subject"])
+        self.assertNotIn("근거/장면", state["filled_slots"]["core_subject"])
+        self.assertEqual(state["filled_slots"]["target_audience"], "무뎌진 칼 때문에 조리가 느린 사람")
+        self.assertEqual(state["filled_slots"]["proof_source"], "과일 썰기 시연")
+        self.assertNotIn("target_audience", state["missing_slots"])
+        self.assertNotIn("proof_source", state["missing_slots"])
 
     def test_product_promotion_readiness_uses_llm_scores(self):
         async_mock = AsyncMock(return_value=fake_readiness_result(core_score=3, can_generate_concept=True, can_generate_filming_guide=True))

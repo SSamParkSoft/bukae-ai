@@ -13,39 +13,62 @@ PRODUCT_PROMOTION_REQUIRED_SLOTS = [
 
 PRODUCT_PROMOTION_PRIORITY_SLOTS = [
     "core_subject",
+    "target_audience",
     "hook_point",
     "story_direction",
     "core_message",
     "target_reaction",
+    "proof_source",
     "cta_goal",
+    "production_constraints",
+]
+
+PRODUCT_PROMOTION_PT1_COLLECTION_SLOTS = [
+    "core_subject",
+    "target_audience",
+    "hook_point",
+    "story_direction",
+    "core_message",
+    "target_reaction",
+    "proof_source",
+    "cta_goal",
+    "production_constraints",
 ]
 
 PRODUCT_PROMOTION_REFERENCE_AXES = [
     "product_fact",
+    "audience",
     "hook",
     "story",
     "message",
     "reaction",
     "cta",
     "proof",
+    "production",
 ]
 
 PRODUCT_PROMOTION_SLOT_AXIS_MAP = {
     "core_subject": "product_fact",
+    "target_audience": "audience",
     "hook_point": "hook",
     "story_direction": "story",
     "core_message": "message",
     "target_reaction": "reaction",
     "cta_goal": "cta",
+    "proof_source": "proof",
+    "production_constraints": "production",
 }
 
 PRODUCT_PROMOTION_AXIS_SLOT_MAP = {
     "product_fact": "core_subject",
+    "audience": "target_audience",
     "hook": "hook_point",
     "story": "story_direction",
     "message": "core_message",
     "reaction": "target_reaction",
     "cta": "cta_goal",
+    "proof": "proof_source",
+    "production": "production_constraints",
 }
 
 
@@ -324,6 +347,26 @@ PRODUCT_PROMOTION_FALLBACK_QUESTIONS = [
         "required": True,
         "priority": 7,
     },
+    {
+        "questionId": "q_production_constraints",
+        "slotKey": "production_constraints",
+        "questionAxis": "production",
+        "title": "촬영 가능 조건",
+        "question": "레퍼런스처럼 실제 화면으로 설득하려면, 지금 바로 촬영하거나 활용할 수 있는 소스는 무엇인가요?",
+        "referenceInsight": "레퍼런스는 설명보다 화면에 잡히는 장면과 편집 리듬으로 설득력을 만듭니다.",
+        "referenceApplication": "촬영 가능한 장소, 얼굴 노출 여부, 제품 클로즈업, 캡처 소스를 기준으로 실행 가능한 씬을 설계합니다.",
+        "reasonWhyAsked": "촬영 조건이 정해져야 최종 기획안의 장면 설명과 촬영가이드가 실제 촬영 지시로 바뀝니다.",
+        "options": [
+            {"optionId": "a", "label": "직접 촬영 가능한 사용 장면", "value": "직접 촬영 가능한 사용 장면"},
+            {"optionId": "b", "label": "제품/음식 클로즈업만 촬영 가능", "value": "제품/음식 클로즈업만 촬영 가능"},
+            {"optionId": "c", "label": "후기/이미지/캡처 소스 중심", "value": "후기/이미지/캡처 소스 중심"},
+            {"optionId": "d", "label": "얼굴 없이 손과 제품만 노출", "value": "얼굴 없이 손과 제품만 노출"},
+        ],
+        "allowCustom": True,
+        "customPlaceholder": "예: 집 주방에서 손만 나오게 촬영, 제품 패키지와 사용 장면 가능",
+        "required": False,
+        "priority": 8,
+    },
 ]
 
 
@@ -332,6 +375,7 @@ def product_promotion_profile() -> dict[str, Any]:
         "category": "PRODUCT_PROMOTION",
         "required_slots": list(PRODUCT_PROMOTION_REQUIRED_SLOTS),
         "priority_slots": list(PRODUCT_PROMOTION_PRIORITY_SLOTS),
+        "pt1_collection_slots": list(PRODUCT_PROMOTION_PT1_COLLECTION_SLOTS),
         "reference_axes": list(PRODUCT_PROMOTION_REFERENCE_AXES),
         "slot_axis_map": dict(PRODUCT_PROMOTION_SLOT_AXIS_MAP),
         "slot_rules": dict(PRODUCT_PROMOTION_SLOT_RULES),
