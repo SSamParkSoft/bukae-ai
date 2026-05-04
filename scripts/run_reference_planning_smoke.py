@@ -19,6 +19,10 @@ DEFAULT_OUT_DIR = REPO_ROOT / "temp" / "reference_planning_smoke"
 
 def _ensure_repo_on_path() -> None:
     os.chdir(REPO_ROOT)
+    python_bin_dir = str(Path(sys.executable).resolve().parent)
+    current_path = os.environ.get("PATH", "")
+    if python_bin_dir and python_bin_dir not in current_path.split(os.pathsep):
+        os.environ["PATH"] = os.pathsep.join([python_bin_dir, current_path]) if current_path else python_bin_dir
     repo_root = str(REPO_ROOT)
     if repo_root not in sys.path:
         sys.path.insert(0, repo_root)

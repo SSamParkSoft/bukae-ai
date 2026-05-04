@@ -229,7 +229,9 @@ def validate_generated_outputs(filming_guide: dict, script_markdown: str, valida
         target_cps = float(production_specs.get("target_cps", 0.0))
         target_silence_ratio = float(production_specs.get("target_silence_ratio", 0.0))
 
-        if abs(recommended_cut_count - benchmark_cut_count) > 3:
+        product_promo_four_scene_contract = video_type == "상품홍보" and _uses_product_promo_four_scene_contract(scenes)
+
+        if not product_promo_four_scene_contract and abs(recommended_cut_count - benchmark_cut_count) > 3:
             raise ArtifactValidationError("recommended_cut_count is too far from benchmark total_cuts")
 
         if abs(target_cps - benchmark_cps) > 1.0:
@@ -283,6 +285,14 @@ def _validate_product_promo_scene_contract(scenes: list[dict]) -> None:
             raise ArtifactValidationError(
                 "product promo scenes must include role_purpose, planning_rationale, and reference_mapping"
             )
+
+
+def _uses_product_promo_four_scene_contract(scenes: list[dict]) -> bool:
+    if len(scenes) != 4:
+        return False
+    role_groups = [_product_promo_scene_role_group(scene) for scene in scenes]
+    required_groups = {"hook", "context_problem", "proof_story", "cta_closing"}
+    return required_groups.issubset(set(role_groups))
 
 
 def _product_promo_scene_role_group(scene: dict) -> str:

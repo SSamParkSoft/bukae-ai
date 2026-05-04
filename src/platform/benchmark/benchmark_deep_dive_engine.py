@@ -56,19 +56,34 @@ async def build_grounded_deep_dive_analysis(
         cached["cache_status"] = "HIT"
         return cached
 
+    clip_evidence_summary = _summarize_clip_evidence(clip_classification)
     object_evidence_summary = _summarize_object_evidence(benchmark_breakdown)
+    ocr_timeline_summary = _summarize_ocr_timeline(text_events)
+    compact_evidence = _build_deep_dive_compact_evidence(
+        benchmark_profile=benchmark_profile,
+        benchmark_breakdown=benchmark_breakdown,
+        content_classification=content_classification,
+        clip_evidence_summary=clip_evidence_summary,
+        object_evidence_summary=object_evidence_summary,
+        analysis_evidence_summary=analysis_evidence_summary,
+        transcript_segments=transcript_segments,
+        text_events=text_events,
+        ocr_timeline_summary=ocr_timeline_summary,
+        query_hints=query_hints,
+    )
     prompt = prompt_data.get("prompt_template", "").format(
         source_url=source_url,
         platform_type=platform_type,
-        benchmark_profile_dump=_dump(benchmark_profile),
-        benchmark_breakdown_dump=_dump(benchmark_breakdown),
-        content_classification_dump=_dump(content_classification),
-        clip_evidence_summary_dump=_dump(_summarize_clip_evidence(clip_classification)),
+        benchmark_compact_evidence_dump=_dump(compact_evidence),
+        benchmark_profile_dump=_dump(compact_evidence.get("benchmark_profile")),
+        benchmark_breakdown_dump=_dump(compact_evidence.get("reference_structure")),
+        content_classification_dump=_dump(compact_evidence.get("content_classification")),
+        clip_evidence_summary_dump=_dump(clip_evidence_summary),
         object_evidence_summary_dump=_dump(object_evidence_summary),
-        analysis_evidence_dump=_dump(analysis_evidence_summary),
-        transcript_dump=_dump((transcript_segments or [])[:12]),
-        text_events_dump=_dump((text_events or [])[:20]),
-        ocr_timeline_summary_dump=_dump(_summarize_ocr_timeline(text_events)),
+        analysis_evidence_dump=_dump(compact_evidence.get("analysis_evidence")),
+        transcript_dump=_dump(compact_evidence.get("transcript_summary")),
+        text_events_dump=_dump(compact_evidence.get("text_event_summary")),
+        ocr_timeline_summary_dump=_dump(ocr_timeline_summary),
         grounding_query_hints_dump=_dump(query_hints),
     )
     input_metrics = {
@@ -77,6 +92,10 @@ async def build_grounded_deep_dive_analysis(
         "schema_keys": ",".join(list((schema.get("properties") or {}).keys())[:12]),
         "query_hint_count": len(query_hints),
         "benchmark_scene_count": len(list((benchmark_breakdown or {}).get("scenes") or [])),
+        "compact_scene_count": len(
+            list((compact_evidence.get("reference_structure") or {}).get("representative_scenes") or [])
+        ),
+        "compact_evidence_length": len(_dump(compact_evidence)),
     }
 
     try:
@@ -142,6 +161,253 @@ def _dump(value: Any) -> str:
     return json.dumps(make_json_safe(value), ensure_ascii=False, indent=2)
 
 
+def _build_deep_dive_compact_evidence(
+    *,
+    benchmark_profile: dict[str, Any],
+    benchmark_breakdown: dict[str, Any],
+    content_classification: dict[str, Any],
+    clip_evidence_summary: dict[str, Any],
+    object_evidence_summary: dict[str, Any],
+    analysis_evidence_summary: dict[str, Any],
+    transcript_segments: list[dict[str, Any]],
+    text_events: list[dict[str, Any]],
+    ocr_timeline_summary: dict[str, Any],
+    query_hints: list[str],
+) -> dict[str, Any]:
+    scenes = list((benchmark_breakdown or {}).get("scenes") or [])
+    overview = dict((benchmark_breakdown or {}).get("overview") or {})
+    return {
+        "benchmark_profile": _compact_mapping(
+            benchmark_profile,
+            keys=[
+                "benchmark_cluster",
+                "profile_summary",
+                "hook_summary",
+                "target_audience_guess",
+                "video_type_guess",
+                "edit_pace",
+                "subtitle_density",
+                "narration_mode",
+                "recommended_focus_points",
+            ],
+            max_items=12,
+        ),
+        "reference_structure": {
+            "overview": _compact_mapping(
+                overview,
+                keys=[
+                    "core_summary",
+                    "hook_strategy",
+                    "story_structure",
+                    "persuasion_structure",
+                    "cta_strategy",
+                    "estimated_audience",
+                    "editing_style",
+                    "subtitle_style",
+                ],
+                max_items=10,
+            ),
+            "scene_count": len(scenes),
+            "representative_scenes": _compact_representative_scenes(scenes),
+        },
+        "content_classification": _compact_mapping(
+            content_classification,
+            keys=["content_category", "category", "confidence", "reason", "matched_keywords"],
+            max_items=8,
+        ),
+        "clip_evidence_summary": clip_evidence_summary,
+        "object_evidence_summary": object_evidence_summary,
+        "analysis_evidence": _compact_mapping(
+            analysis_evidence_summary,
+            keys=[
+                "headline",
+                "hook_summary",
+                "visual_summary",
+                "object_summary",
+                "text_area_summary",
+                "cta_summary",
+                "proof_summary",
+                "focus_points",
+                "key_points",
+                "summary_lines",
+            ],
+            max_items=12,
+            max_text=360,
+        ),
+        "transcript_summary": _compact_transcript_summary(transcript_segments),
+        "text_event_summary": _compact_text_event_summary(text_events),
+        "ocr_timeline_summary": ocr_timeline_summary,
+        "grounding_query_hints": list(query_hints or [])[:6],
+    }
+
+
+def _compact_representative_scenes(scenes: list[dict[str, Any]], *, max_count: int = 8) -> list[dict[str, Any]]:
+    selected_indexes: list[int] = []
+    for index, scene in enumerate(scenes):
+        role = str(scene.get("scene_role") or scene.get("role") or "").strip().lower()
+        if role in {"hook", "problem", "context", "proof", "story", "demo", "cta", "closing"}:
+            selected_indexes.append(index)
+    selected_indexes.extend(range(min(3, len(scenes))))
+    if scenes:
+        selected_indexes.append(len(scenes) - 1)
+
+    unique_indexes: list[int] = []
+    for index in selected_indexes:
+        if 0 <= index < len(scenes) and index not in unique_indexes:
+            unique_indexes.append(index)
+        if len(unique_indexes) >= max_count:
+            break
+
+    return [_compact_scene_for_deep_dive(scenes[index], fallback_number=index + 1) for index in unique_indexes]
+
+
+def _compact_scene_for_deep_dive(scene: dict[str, Any], *, fallback_number: int) -> dict[str, Any]:
+    subtitle_texts = [
+        _clip_text(item, limit=80)
+        for item in list(scene.get("subtitle_texts") or scene.get("ocr_texts") or [])[:4]
+        if str(item).strip()
+    ]
+    return {
+        "scene_number": int(scene.get("scene_number") or fallback_number),
+        "scene_role": _clip_text(scene.get("scene_role") or scene.get("role"), limit=40),
+        "time_range": _clip_text(scene.get("time_range"), limit=60),
+        "scene_summary": _first_non_empty_text(
+            scene.get("scene_summary"),
+            scene.get("visual_summary"),
+            scene.get("summary"),
+            limit=260,
+        ),
+        "why_it_works": _clip_text(scene.get("why_it_works"), limit=240),
+        "transfer_note": _clip_text(scene.get("transfer_note"), limit=220),
+        "quoted_ocr": subtitle_texts,
+        "quoted_transcript": _clip_text(
+            scene.get("narration_excerpt") or scene.get("transcript_excerpt") or scene.get("spoken_text"),
+            limit=180,
+        ),
+        "object_summary": _clip_text(scene.get("object_summary"), limit=220),
+    }
+
+
+def _compact_transcript_summary(transcript_segments: list[dict[str, Any]], *, max_count: int = 8) -> dict[str, Any]:
+    segments = []
+    for segment in list(transcript_segments or [])[:max_count]:
+        text = _clip_text(segment.get("text") or segment.get("transcript") or segment.get("sentence"), limit=180)
+        if not text:
+            continue
+        segments.append(
+            {
+                "start_sec": _round_float(segment.get("start") or segment.get("start_time") or segment.get("start_time_sec")),
+                "end_sec": _round_float(segment.get("end") or segment.get("end_time") or segment.get("end_time_sec")),
+                "text": text,
+            }
+        )
+    return {
+        "segment_count": len(list(transcript_segments or [])),
+        "representative_segments": segments,
+    }
+
+
+def _compact_text_event_summary(text_events: list[dict[str, Any]]) -> dict[str, Any]:
+    events = []
+    prioritized = [
+        event
+        for event in list(text_events or [])
+        if str(event.get("emphasis") or "").strip().lower() in {"hook", "cta"}
+    ]
+    prioritized.extend(list(text_events or [])[:4])
+    seen_texts: set[str] = set()
+    for event in prioritized:
+        text = _event_text(event)
+        if not text or text in seen_texts:
+            continue
+        seen_texts.add(text)
+        events.append(
+            {
+                "text": _clip_text(text, limit=100),
+                "emphasis": _clip_text(event.get("emphasis"), limit=40),
+                "start_sec": _round_float(event.get("start_time_sec") or event.get("time_sec")),
+                "duration_sec": _round_float(event.get("duration_sec")),
+                "large_text": bool(event.get("large_text")),
+                "has_number": bool(event.get("has_number")),
+                "number_tokens": list(event.get("number_tokens") or [])[:6],
+            }
+        )
+        if len(events) >= 8:
+            break
+    return {
+        "event_count": len(list(text_events or [])),
+        "representative_events": events,
+    }
+
+
+def _compact_mapping(
+    value: dict[str, Any],
+    *,
+    keys: list[str],
+    max_items: int,
+    max_text: int = 260,
+) -> dict[str, Any]:
+    source = dict(value or {})
+    compact: dict[str, Any] = {}
+    for key in keys:
+        if key not in source:
+            continue
+        compact_value = _compact_value(source.get(key), max_text=max_text)
+        if compact_value not in ("", [], {}):
+            compact[key] = compact_value
+        if len(compact) >= max_items:
+            break
+    if compact:
+        return compact
+    for key, raw_value in source.items():
+        compact_value = _compact_value(raw_value, max_text=max_text)
+        if compact_value not in ("", [], {}):
+            compact[str(key)] = compact_value
+        if len(compact) >= max_items:
+            break
+    return compact
+
+
+def _compact_value(value: Any, *, max_text: int) -> Any:
+    if isinstance(value, str):
+        return _clip_text(value, limit=max_text)
+    if isinstance(value, (int, float, bool)) or value is None:
+        return value
+    if isinstance(value, list):
+        compact_list = []
+        for item in value[:8]:
+            if isinstance(item, dict):
+                compact_list.append(_compact_mapping(item, keys=list(item.keys())[:8], max_items=8, max_text=max_text))
+            else:
+                compact_list.append(_compact_value(item, max_text=max_text))
+        return compact_list
+    if isinstance(value, dict):
+        return _compact_mapping(value, keys=list(value.keys())[:8], max_items=8, max_text=max_text)
+    return _clip_text(value, limit=max_text)
+
+
+def _first_non_empty_text(*values: Any, limit: int) -> str:
+    for value in values:
+        text = _clip_text(value, limit=limit)
+        if text:
+            return text
+    return ""
+
+
+def _clip_text(value: Any, *, limit: int) -> str:
+    text = " ".join(str(value or "").split()).strip()
+    if len(text) <= limit:
+        return text
+    return f"{text[:limit].rstrip()}..."
+
+
+def _round_float(value: Any) -> float:
+    try:
+        return round(float(value or 0.0), 3)
+    except Exception:
+        return 0.0
+
+
 def _summarize_ocr_timeline(text_events: list[dict[str, Any]]) -> dict[str, Any]:
     hook_events = [event for event in text_events or [] if str(event.get("emphasis", "")).strip().lower() == "hook"]
     body_events = [event for event in text_events or [] if str(event.get("emphasis", "")).strip().lower() == "body"]
@@ -164,7 +430,7 @@ def _summarize_ocr_timeline(text_events: list[dict[str, Any]]) -> dict[str, Any]
         "cta_duration_total_sec": round(sum(float(event.get("duration_sec", 0.0) or 0.0) for event in cta_events), 3),
         "representative_events": [
             {
-                "text": _event_text(event),
+                "text": _clip_text(_event_text(event), limit=140),
                 "emphasis": str(event.get("emphasis", "")).strip(),
                 "start_time_sec": round(float(event.get("start_time_sec", event.get("time_sec", 0.0)) or 0.0), 3),
                 "end_time_sec": round(float(event.get("end_time_sec", event.get("time_sec", 0.0)) or 0.0), 3),

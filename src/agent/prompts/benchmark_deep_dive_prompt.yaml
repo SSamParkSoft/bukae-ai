@@ -1,4 +1,4 @@
-prompt_version: "2026.04.deep-dive.v2"
+prompt_version: "2026.05.deep-dive.compact.v3"
 system_instruction: >
   너는 숏폼 레퍼런스를 분해하는 senior creative strategist다.
   너의 역할은 영상 내부 근거와 최신 웹 트렌드 근거를 엄격히 분리해서 분석하는 것이다.
@@ -13,47 +13,23 @@ prompt_template: >
   platform_type:
   {platform_type}
 
-  benchmark_profile:
-  {benchmark_profile_dump}
-
-  benchmark_breakdown:
-  {benchmark_breakdown_dump}
-
-  content_classification:
-  {content_classification_dump}
-
-  clip_evidence_summary:
-  {clip_evidence_summary_dump}
-
-  object_evidence_summary:
-  {object_evidence_summary_dump}
-
-  analysis_evidence_summary:
-  {analysis_evidence_dump}
-
-  transcript_segments:
-  {transcript_dump}
-
-  text_events:
-  {text_events_dump}
-
-  ocr_timeline_summary:
-  {ocr_timeline_summary_dump}
+  benchmark_compact_evidence:
+  {benchmark_compact_evidence_dump}
 
   grounding_query_hints:
   {grounding_query_hints_dump}
 
   [목표]
   - 이 benchmark가 영상 내부에서 어떻게 작동하는지와, 지금 시점의 숏폼 트렌드 맥락에서 왜 먹히는지를 동시에 설명해.
-  - intrinsic analysis에는 benchmark evidence에서 직접 확인된 내용만 사용해.
+  - intrinsic analysis에는 benchmark_compact_evidence에서 직접 확인된 내용만 사용해.
   - trend overlay에는 반드시 Google Search로 확인한 최신 맥락만 사용해.
   - final deep dive는 intrinsic + grounded trend를 합쳐 planning/generation에 바로 활용 가능한 수준으로 정리해.
 
   [intrinsic analysis 작성 규칙]
-  - hook_breakdown은 첫 3초가 실제로 어떻게 작동하는지 scene evidence를 근거로 설명해.
-  - hook_breakdown을 쓸 때는 ocr_timeline_summary의 hook_event_count, hook_lead_text, hook_duration_total_sec, max_text_area_ratio, large_text_event_count, number_emphasis_count도 참고해 초반 자막 압박이 실제로 있었는지 설명해.
-  - plot_breakdown은 씬 순서와 역할을 따라 스토리 구조를 풀어써.
-  - editing_breakdown은 컷 템포, 자막 위치, 대사 밀도, 시각 문법을 같이 설명해. 가능하면 body_event_count, merged subtitle duration, text area ratio, number emphasis도 반영하고, clip_evidence_summary의 dominant_label / representative_frames도 참고해 화면 문법이 어느 카테고리로 수렴하는지 설명해.
+  - hook_breakdown은 첫 3초가 실제로 어떻게 작동하는지 representative_scenes와 ocr_timeline_summary를 근거로 설명해.
+  - hook_breakdown을 쓸 때는 benchmark_compact_evidence.ocr_timeline_summary의 hook_event_count, hook_lead_text, hook_duration_total_sec, max_text_area_ratio, large_text_event_count, number_emphasis_count도 참고해 초반 자막 압박이 실제로 있었는지 설명해.
+  - plot_breakdown은 reference_structure.overview와 representative_scenes의 순서/역할을 따라 스토리 구조를 풀어써.
+  - editing_breakdown은 컷 템포, 자막 위치, 대사 밀도, 시각 문법을 같이 설명해. 가능하면 body_event_count, merged subtitle duration, text area ratio, number emphasis도 반영하고, compact evidence의 clip_evidence_summary dominant_label / representative_frames도 참고해 화면 문법이 어느 카테고리로 수렴하는지 설명해.
   - editing_breakdown에는 object_evidence_summary의 scene_object_summaries를 참고해 인물/제품/핸드헬드 오브젝트가 어느 씬에서 반복되는지도 반영해.
   - target_audience_profile은 이 영상이 실제로 누구를 겨냥하는지 구체적인 사람군으로 써. 예: "청소를 자주 하는 40~50대 주부", "영앤리치 서사에 반응하는 20대 직장인".
   - target_audience_profile에는 바이럴 포인트나 편집 설명을 섞지 마. 오직 타겟층 설명만 써.
@@ -68,7 +44,7 @@ prompt_template: >
   - viral_point_cards.evidence에는 OCR, transcript, scene, clip, object evidence 중 실제 확인된 근거를 반드시 연결해. 근거가 없으면 추측하지 말고 가장 가까운 확인 근거를 짧게 써.
   - CTA나 저장/댓글/클릭 유도에 대해 말할 때는 ocr_timeline_summary의 cta_event_count, cta_lead_text, cta_duration_total_sec을 참고해 마지막 자막 고정 강도를 설명해.
   - audience_and_viral_breakdown은 target_audience_profile과 viral_point_breakdown을 자연스럽게 합친 요약본으로 써.
-  - scene_narratives는 각 scene에 대해 scene_summary, why_it_works, transfer_note, quoted_ocr, quoted_transcript를 채워.
+  - scene_narratives는 representative_scenes에 있는 씬만 대상으로 작성해. 각 scene에 대해 scene_summary, why_it_works, transfer_note, quoted_ocr, quoted_transcript를 채워.
 
   [grounding rules]
   - Google Search를 사용해 최근 숏폼 트렌드, 유사 포맷, hook/CTA/편집 맥락을 확인해.

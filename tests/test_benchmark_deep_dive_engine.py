@@ -201,6 +201,91 @@ class BenchmarkDeepDiveEngineTest(unittest.TestCase):
         self.assertIn("오브젝트 타임라인 기준으로는", result["intrinsic_analysis"]["editing_breakdown"])
         self.assertIn("마지막에는 '지금 30% 할인 확인'", result["final_deep_dive"]["analysis_summary_long"])
 
+    def test_deep_dive_prompt_uses_compact_natural_language_evidence_instead_of_raw_scene_payload(self):
+        mock_result = {
+            "schema_version": "2026.04.deep-dive.v2",
+            "intrinsic_analysis": {
+                "analysis_summary_long": "compact analysis",
+                "hook_breakdown": "hook",
+                "plot_breakdown": "plot",
+                "editing_breakdown": "editing",
+                "target_audience_profile": "간편식 관심층",
+                "target_audience_keywords": ["간편식", "레시피"],
+                "viral_point_breakdown": "viral",
+                "viral_point_cards": [],
+                "audience_and_viral_breakdown": "audience",
+                "scene_narratives": [],
+            },
+            "trend_overlay": {},
+            "grounding": {"queries": [], "sources": [], "grounded_claims": []},
+            "final_deep_dive": {
+                "analysis_summary_long": "compact summary",
+                "benchmark_deep_dive_long": "compact long",
+                "applied_takeaways": ["takeaway"],
+            },
+        }
+        heavy_frame_payload = "RAW_FRAME_PAYLOAD_SHOULD_NOT_APPEAR" * 200
+        scenes = [
+            {
+                "scene_number": index + 1,
+                "scene_role": "hook" if index == 0 else ("cta" if index == 31 else "body"),
+                "time_range": f"{index}.0s - {index + 1}.0s",
+                "visual_summary": f"{index + 1}번 씬 핵심 요약",
+                "why_it_works": f"{index + 1}번 씬 작동 이유",
+                "transfer_note": f"{index + 1}번 씬 전환 메모",
+                "subtitle_texts": [f"{index + 1}번 자막"],
+                "narration_excerpt": f"{index + 1}번 대사",
+                "frame_bank_frames": [{"raw": heavy_frame_payload}],
+                "object_events": [{"raw": heavy_frame_payload}],
+            }
+            for index in range(32)
+        ]
+
+        with patch("src.platform.benchmark.benchmark_deep_dive_engine.settings.benchmark_deep_dive_llm_enabled", True), \
+             patch("src.platform.benchmark.benchmark_deep_dive_engine.settings.vertex_ai_enabled", False), \
+             patch("src.platform.benchmark.benchmark_deep_dive_engine.settings.gemini_api_key", "test-key"), \
+             patch("src.platform.benchmark.benchmark_deep_dive_engine.settings.benchmark_deep_dive_cache_enabled", False), \
+             patch("src.platform.benchmark.benchmark_deep_dive_engine.llm_client.resolve_prompt_version", return_value="2026.05.deep-dive.compact.v3"), \
+             patch("src.platform.benchmark.benchmark_deep_dive_engine.llm_client.load_prompt", return_value={
+                 "system_instruction": "system",
+                 "prompt_template": "compact={benchmark_compact_evidence_dump}",
+             }), \
+             patch("src.platform.benchmark.benchmark_deep_dive_engine.llm_client.generate_grounded_json_structured_async", new=AsyncMock(return_value=mock_result)) as mocked_call:
+            result = asyncio.run(
+                build_grounded_deep_dive_analysis(
+                    benchmark_submission_id="benchmark-compact",
+                    source_url="https://www.youtube.com/shorts/compact",
+                    platform_type="YOUTUBE",
+                    benchmark_profile={"hook_summary": "결과 선공개 훅"},
+                    benchmark_breakdown={
+                        "overview": {"core_summary": "핵심 구조", "hook_strategy": "결과 선공개"},
+                        "scenes": scenes,
+                    },
+                    content_classification={"content_category": "상품홍보"},
+                    clip_classification={"clip_category": "상품홍보", "clip_evidence_summary": {}},
+                    analysis_evidence_summary={"headline": "핵심 자연어 요약"},
+                    transcript_segments=[
+                        {"start": index, "end": index + 1, "text": f"{index}번 대표 대사"}
+                        for index in range(20)
+                    ],
+                    text_events=[
+                        {"text": f"{index}번 대표 OCR", "emphasis": "body"}
+                        for index in range(20)
+                    ],
+                )
+            )
+
+        prompt = mocked_call.await_args.kwargs["prompt"]
+        self.assertIn("benchmark_profile", prompt)
+        self.assertIn("representative_scenes", prompt)
+        self.assertIn("핵심 자연어 요약", prompt)
+        self.assertNotIn("RAW_FRAME_PAYLOAD_SHOULD_NOT_APPEAR", prompt)
+        self.assertNotIn("frame_bank_frames", prompt)
+        self.assertNotIn("object_events", prompt)
+        self.assertGreater(result["llm_input_metrics"]["compact_scene_count"], 0)
+        self.assertLess(result["llm_input_metrics"]["compact_scene_count"], 9)
+        self.assertLess(result["llm_input_metrics"]["compact_evidence_length"], 30000)
+
     def test_returns_failed_payload_with_intrinsic_fallback(self):
         with patch("src.platform.benchmark.benchmark_deep_dive_engine.settings.benchmark_deep_dive_llm_enabled", True), \
              patch("src.platform.benchmark.benchmark_deep_dive_engine.settings.vertex_ai_enabled", False), \
