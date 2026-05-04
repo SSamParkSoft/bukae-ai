@@ -4,30 +4,24 @@ from typing import Any
 
 PRODUCT_PROMOTION_REQUIRED_SLOTS = [
     "core_subject",
-    "target_audience",
-    "viewer_problem",
-    "main_benefit",
+    "hook_point",
+    "story_direction",
+    "core_message",
     "target_reaction",
-    "proof_source",
     "cta_goal",
-    "benchmark_transfer_intent",
-    "production_constraints",
 ]
 
 PRODUCT_PROMOTION_PRIORITY_SLOTS = [
     "core_subject",
-    "target_audience",
-    "viewer_problem",
-    "main_benefit",
+    "hook_point",
+    "story_direction",
+    "core_message",
     "target_reaction",
     "cta_goal",
-    "benchmark_transfer_intent",
-    "proof_source",
 ]
 
 PRODUCT_PROMOTION_REFERENCE_AXES = [
     "product_fact",
-    "audience",
     "hook",
     "story",
     "message",
@@ -38,25 +32,20 @@ PRODUCT_PROMOTION_REFERENCE_AXES = [
 
 PRODUCT_PROMOTION_SLOT_AXIS_MAP = {
     "core_subject": "product_fact",
-    "target_audience": "audience",
-    "viewer_problem": "hook",
-    "main_benefit": "message",
+    "hook_point": "hook",
+    "story_direction": "story",
+    "core_message": "message",
     "target_reaction": "reaction",
-    "proof_source": "proof",
     "cta_goal": "cta",
-    "benchmark_transfer_intent": "story",
-    "production_constraints": "proof",
 }
 
 PRODUCT_PROMOTION_AXIS_SLOT_MAP = {
     "product_fact": "core_subject",
-    "audience": "target_audience",
-    "hook": "viewer_problem",
-    "story": "benchmark_transfer_intent",
-    "message": "main_benefit",
+    "hook": "hook_point",
+    "story": "story_direction",
+    "message": "core_message",
     "reaction": "target_reaction",
     "cta": "cta_goal",
-    "proof": "proof_source",
 }
 
 
@@ -68,6 +57,18 @@ PRODUCT_PROMOTION_SLOT_RULES: dict[str, dict[str, Any]] = {
     "target_audience": {
         "title": "타겟 시청자",
         "purpose": "누구의 문제를 찌르는 훅인지 좁힌다.",
+    },
+    "hook_point": {
+        "title": "후킹 소재",
+        "purpose": "초반 3초에서 무엇으로 시선을 잡을지 정한다.",
+    },
+    "story_direction": {
+        "title": "스토리 구조",
+        "purpose": "레퍼런스의 전개 방식을 사용자 상품에 맞게 변환한다.",
+    },
+    "core_message": {
+        "title": "핵심 메시지",
+        "purpose": "영상이 끝난 뒤 시청자에게 남길 인식을 정한다.",
     },
     "viewer_problem": {
         "title": "시청자 문제",
@@ -134,6 +135,13 @@ PRODUCT_PROMOTION_FALLBACK_QUESTIONS = [
                 "inputType": "text",
             },
             {
+                "fieldKey": "target_customer",
+                "label": "주요 타겟",
+                "required": False,
+                "placeholder": "예: 청소 시간이 부족한 맞벌이 부부",
+                "inputType": "text",
+            },
+            {
                 "fieldKey": "key_features",
                 "label": "핵심 기능",
                 "required": True,
@@ -194,31 +202,56 @@ PRODUCT_PROMOTION_FALLBACK_QUESTIONS = [
         "priority": 1,
     },
     {
-        "questionId": "q_viewer_problem",
-        "slotKey": "viewer_problem",
+        "questionId": "q_hook_point",
+        "slotKey": "hook_point",
         "questionAxis": "hook",
-        "title": "초반에 찌를 문제",
-        "question": "이 레퍼런스의 초반 문제 제기 구조를 상품홍보로 바꾸면, 어떤 불편을 먼저 찌를까요?",
+        "title": "후킹 소재",
+        "question": "이 레퍼런스 영상은 초반에 문제나 선택 기준을 빠르게 고정해 시청자를 붙잡습니다. 사용자님 콘텐츠에서는 초반 3초에 어떤 성취, 변화, 반전, 문제 상황을 먼저 보여주고 싶나요?",
         "referenceInsight": "레퍼런스는 잘못된 선택이나 오래된 습관을 먼저 지적해 이탈을 줄입니다.",
         "referenceApplication": "레퍼런스의 초반 정지 장치를 제품이 해결할 실제 불편으로 변환합니다.",
         "reasonWhyAsked": "이 답변은 첫 자막과 첫 멘트의 문제 제기 문장으로 바로 쓰입니다.",
-        "options": [
-            {"optionId": "a", "label": "시간이나 번거로움이 크다", "value": "시간이나 번거로움이 크다"},
-            {"optionId": "b", "label": "기존 제품/방식의 만족도가 낮다", "value": "기존 제품/방식의 만족도가 낮다"},
-            {"optionId": "c", "label": "좋은 선택 기준을 잘 모른다", "value": "좋은 선택 기준을 잘 모른다"},
-            {"optionId": "d", "label": "비용 대비 효과가 걱정된다", "value": "비용 대비 효과가 걱정된다"},
+        "responseType": "form",
+        "fields": [
+            {
+                "fieldKey": "hook_point",
+                "label": "초반에 강조할 소재",
+                "required": True,
+                "placeholder": "예: 청소를 미루다 먼지가 쌓이는 스트레스, 사용 전후 차이",
+                "inputType": "textarea",
+            }
         ],
-        "allowCustom": True,
-        "customPlaceholder": "예: 청소를 미루다 먼지가 쌓이는 스트레스",
+        "options": [],
+        "allowCustom": False,
+        "submitLabel": "후킹 소재 반영",
         "required": True,
         "priority": 2,
     },
     {
-        "questionId": "q_main_benefit",
-        "slotKey": "main_benefit",
+        "questionId": "q_story_direction",
+        "slotKey": "story_direction",
+        "questionAxis": "story",
+        "title": "스토리 구조",
+        "question": "이 레퍼런스 영상은 문제를 먼저 잡고 근거로 설득하는 흐름을 사용합니다. 사용자님 상품에는 어떤 전개 방식이 가장 맞을까요?",
+        "referenceInsight": "레퍼런스는 결과, 문제, 근거, 행동 유도를 순서 있게 배치해 시청자가 끝까지 보게 만듭니다.",
+        "referenceApplication": "레퍼런스의 스토리 전개 방식을 상품의 문제, 장점, 근거 순서로 바꿉니다.",
+        "reasonWhyAsked": "이 답변은 Scene 1~4의 순서와 장면 역할을 결정합니다.",
+        "options": [
+            {"optionId": "a", "label": "결과 먼저 보여주기", "value": "결과 먼저"},
+            {"optionId": "b", "label": "문제 제기 후 해결", "value": "문제 제기 후 해결"},
+            {"optionId": "c", "label": "구매 전 체크포인트 제시", "value": "구매 전 체크포인트 제시"},
+            {"optionId": "d", "label": "AI 추천", "value": "AI 추천"},
+        ],
+        "allowCustom": True,
+        "customPlaceholder": "예: TOP2 실수 대신 구매 전 체크포인트 2가지",
+        "required": True,
+        "priority": 3,
+    },
+    {
+        "questionId": "q_core_message",
+        "slotKey": "core_message",
         "questionAxis": "message",
-        "title": "가장 기억시킬 장점",
-        "question": "레퍼런스처럼 한 가지 메시지를 남긴다면, 이 상품에서 가장 기억시킬 변화는 무엇인가요?",
+        "title": "핵심 메시지",
+        "question": "이 레퍼런스 영상은 한 가지 판단 기준을 반복해 시청자에게 남깁니다. 사용자님 콘텐츠에서는 어떤 메시지를 가장 남기고 싶나요?",
         "referenceInsight": "레퍼런스는 핵심 판단 기준을 반복해 시청자가 한 가지 메시지를 기억하게 만듭니다.",
         "referenceApplication": "레퍼런스의 메시지 반복 구조를 제품의 핵심 변화나 장점으로 바꿉니다.",
         "reasonWhyAsked": "이 답변은 영상 중반의 데모와 반복 자막의 중심 메시지가 됩니다.",
@@ -231,7 +264,7 @@ PRODUCT_PROMOTION_FALLBACK_QUESTIONS = [
         "allowCustom": True,
         "customPlaceholder": "예: 좁은 공간에서도 자동으로 청소되는 편리함",
         "required": True,
-        "priority": 3,
+        "priority": 4,
     },
     {
         "questionId": "q_target_reaction",
@@ -252,7 +285,7 @@ PRODUCT_PROMOTION_FALLBACK_QUESTIONS = [
         "allowCustom": True,
         "customPlaceholder": "예: 특가가 끝나기 전에 확인해야겠다는 느낌",
         "required": True,
-        "priority": 4,
+        "priority": 5,
     },
     {
         "questionId": "q_cta_goal",
@@ -271,34 +304,6 @@ PRODUCT_PROMOTION_FALLBACK_QUESTIONS = [
         ],
         "allowCustom": True,
         "customPlaceholder": "예: 댓글로 키워드 남기기",
-        "required": True,
-        "priority": 5,
-    },
-    {
-        "questionId": "q_benchmark_transfer_intent",
-        "slotKey": "benchmark_transfer_intent",
-        "questionAxis": "story",
-        "title": "레퍼런스 적용 방식",
-        "question": "레퍼런스의 성공 구조를 우리 상품에 어떻게 바꾸어 적용할까요?",
-        "referenceInsight": "벤치마킹은 문구 복제가 아니라 훅과 전개 방식을 사용자 소재에 맞게 변환하는 과정입니다.",
-        "referenceApplication": "레퍼런스의 스토리 전개 방식을 상품의 문제, 장점, 근거 순서로 바꿉니다.",
-        "reasonWhyAsked": "이 답변은 원본과 닮되 복제처럼 보이지 않는 전개 규칙이 됩니다.",
-        "options": [
-            {
-                "optionId": "a",
-                "label": "잘못된 선택을 지적하는 방식으로 시작",
-                "value": "잘못된 선택을 지적하는 방식으로 시작",
-            },
-            {"optionId": "b", "label": "TOP 리스트처럼 선택 기준을 정리", "value": "TOP 리스트처럼 선택 기준을 정리"},
-            {"optionId": "c", "label": "사용 전후 차이를 빠르게 비교", "value": "사용 전후 차이를 빠르게 비교"},
-            {
-                "optionId": "d",
-                "label": "기존 습관을 바꿔야 하는 이유 제시",
-                "value": "기존 습관을 바꿔야 하는 이유 제시",
-            },
-        ],
-        "allowCustom": True,
-        "customPlaceholder": "예: TOP2 실수 대신 구매 전 체크포인트 2가지",
         "required": True,
         "priority": 6,
     },

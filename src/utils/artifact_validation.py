@@ -63,6 +63,7 @@ def build_generation_strategy_context(
     session_memory = session_memory or {}
     long_term_memory = long_term_memory or {}
     person_identity_hint = person_identity_hint or {}
+    benchmark_scene_focus = _compact_benchmark_scene_focus(benchmark_breakdown)
 
     tone_rules = {
         "상품홍보": "강한 CTA와 핵심 장점 압축이 중요합니다.",
@@ -90,11 +91,8 @@ def build_generation_strategy_context(
         "creative_brief": creative_brief,
         "creative_brief_review": creative_brief_review,
         "benchmark_dna": benchmark_dna,
-        "benchmark_breakdown": benchmark_breakdown,
-        "benchmark_scene_focus": {
-            "overview": benchmark_breakdown.get("overview", {}),
-            "scenes": (benchmark_breakdown.get("scenes", []) or [])[:5],
-        },
+        "benchmark_breakdown": benchmark_scene_focus,
+        "benchmark_scene_focus": benchmark_scene_focus,
         "candidate_angles": candidate_angles,
         "product_facts": product_facts,
         "product_fact_focus": {
@@ -114,6 +112,61 @@ def build_generation_strategy_context(
         "shot_strategy": shot_strategy,
         "revision_hints": revision_hints,
     }
+
+
+def _compact_benchmark_scene_focus(benchmark_breakdown: dict) -> dict:
+    scenes = []
+    for scene in list(benchmark_breakdown.get("scenes") or [])[:4]:
+        if not isinstance(scene, dict):
+            continue
+        scenes.append(
+            {
+                "scene_role": scene.get("scene_role") or scene.get("role") or "",
+                "summary": _clip_text(
+                    scene.get("summary")
+                    or scene.get("description")
+                    or scene.get("visual_summary")
+                    or scene.get("narrative_summary")
+                    or "",
+                    220,
+                ),
+                "hook_or_turn": _clip_text(
+                    scene.get("hook")
+                    or scene.get("turning_point")
+                    or scene.get("retention_device")
+                    or "",
+                    160,
+                ),
+                "cta_or_proof": _clip_text(
+                    scene.get("cta")
+                    or scene.get("proof")
+                    or scene.get("evidence")
+                    or "",
+                    160,
+                ),
+            }
+        )
+    return {
+        "overview": _compact_mapping(benchmark_breakdown.get("overview") or {}, max_items=6, max_chars=220),
+        "scenes": scenes,
+    }
+
+
+def _compact_mapping(value: dict, *, max_items: int, max_chars: int) -> dict:
+    if not isinstance(value, dict):
+        return {}
+    compact: dict = {}
+    for key, item in list(value.items())[:max_items]:
+        if isinstance(item, (str, int, float, bool)) or item is None:
+            compact[key] = _clip_text(item, max_chars)
+    return compact
+
+
+def _clip_text(value: object, max_chars: int) -> str:
+    text = str(value or "").strip()
+    if len(text) <= max_chars:
+        return text
+    return text[: max_chars - 3].rstrip() + "..."
 
 
 def validate_generated_outputs(filming_guide: dict, script_markdown: str, validation_context: dict | None = None) -> None:

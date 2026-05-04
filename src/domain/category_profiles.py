@@ -42,14 +42,11 @@ _BASE_REQUIRED_SLOTS = [
 
 _PRODUCT_PROMOTION_REQUIRED_SLOTS = [
     "core_subject",
-    "target_audience",
-    "viewer_problem",
-    "main_benefit",
+    "hook_point",
+    "story_direction",
+    "core_message",
     "target_reaction",
-    "proof_source",
     "cta_goal",
-    "benchmark_transfer_intent",
-    "production_constraints",
 ]
 
 _CATEGORY_REQUIRED_SLOTS = {
@@ -74,14 +71,11 @@ _CATEGORY_QA_FOCUS = {
 
 _PRODUCT_PROMOTION_PRIORITY_SLOTS = [
     "core_subject",
-    "target_audience",
-    "viewer_problem",
-    "main_benefit",
+    "hook_point",
+    "story_direction",
+    "core_message",
     "target_reaction",
     "cta_goal",
-    "benchmark_transfer_intent",
-    "proof_source",
-    "production_constraints",
 ]
 
 _LEGACY_PRODUCT_PRIORITY_SLOTS = [

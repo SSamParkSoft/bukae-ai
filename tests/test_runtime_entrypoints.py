@@ -129,6 +129,43 @@ class RuntimeEntrypointsTest(unittest.TestCase):
         self.assertIn("credibility", result["categoryProfile"]["qa_focus"])
         self.assertIn(result["planningStatus"], {"WAITING_FOR_USER", "READY_FOR_APPROVAL"})
 
+    def test_build_planning_result_finalize_forces_internal_approval_surface(self):
+        result = build_planning_result(
+            {
+                "projectId": "project-finalize",
+                "planningSessionId": "session-finalize",
+                "category": "PRODUCT_PROMOTION",
+                "currentStep": "PLANNING",
+                "productFactSheet": {
+                    "product_name": "테스트 상품",
+                    "core_problem": "매번 같은 메뉴가 지겹다",
+                    "core_benefits": ["새로운 레시피"],
+                    "target_customer": "간편식을 자주 먹는 사람",
+                    "cta_goal": "댓글 문의",
+                    "one_line_intro": "새로운 조합으로 즐기는 경험",
+                    "proof_points": ["후기 캡처"],
+                    "target_duration_sec": 30,
+                },
+                "benchmarkProfile": {
+                    "profile_summary": "비밀 폭로형 훅",
+                    "hook_summary": "숨겨진 팁을 앞세움",
+                },
+                "benchmarkDna": {
+                    "hook_model": "secret_reveal",
+                },
+                "benchmarkRiskReport": {"risk_items": []},
+                "messages": [],
+            },
+            planning_mode="finalize",
+            force_ready=True,
+        )
+
+        self.assertEqual(result["planningStatus"], "READY_FOR_APPROVAL")
+        self.assertTrue(result["readyForApproval"])
+        self.assertEqual(result["candidateAngles"], [])
+        self.assertEqual(result["decisionCards"], [])
+        self.assertEqual(result["clarifyingQuestions"], [])
+
     def test_build_planning_result_surfaces_revision_target_slots(self):
         result = build_planning_result(
             {
@@ -578,6 +615,12 @@ class RuntimeEntrypointsTest(unittest.TestCase):
                             "proof_points": ["초경량 설계"],
                             "target_duration_sec": 20,
                         },
+                        "latestBrief": {
+                            "project_brief": {
+                                "story_direction": "문제 제기 후 해결",
+                                "target_reaction": "신뢰",
+                            },
+                        },
                         "messages": [
                             {"role": "user", "message_type": "planning_workspace_entered", "content": "pt2 시작", "payload": {}}
                         ],
@@ -649,6 +692,7 @@ class RuntimeEntrypointsTest(unittest.TestCase):
                         },
                         "latestBrief": {
                             "project_brief": {
+                                "story_direction": "문제 제기 후 해결",
                                 "target_reaction": "신뢰",
                             },
                         },
@@ -798,6 +842,7 @@ class RuntimeEntrypointsTest(unittest.TestCase):
                         },
                         "latestBrief": {
                             "project_brief": {
+                                "story_direction": "문제 제기 후 해결",
                                 "target_reaction": "신뢰",
                             },
                         },
@@ -949,7 +994,7 @@ class RuntimeEntrypointsTest(unittest.TestCase):
         self.assertIn("evaluation_summary", result["qaSurface"])
         self.assertIn("scorecard_preview", result["qaSurface"])
         self.assertEqual(result["qaSurface"]["revision_focus"]["reopened_slot_count"], 2)
-        self.assertEqual(result["guideContent"]["script_payload"]["scene_count"], 6)
+        self.assertEqual(result["guideContent"]["script_payload"]["scene_count"], 4)
         self.assertEqual(result["guideContent"]["filming_guide"]["scenes"][0]["subject"], "무거운 청소기를 드는 답답한 순간")
         self.assertTrue(result["scriptContent"].startswith("| 타임라인 |"))
 

@@ -322,14 +322,38 @@ def build_product_promotion_slot_state(
             classification_slots.get("target_audience"),
             product_facts.get("target_customer"),
         ),
+        "hook_point": _first_text(
+            slot_answers.get("hook_point"),
+            slot_answers.get("viewer_problem"),
+            classification_slots.get("hook_point"),
+            classification_slots.get("viewer_problem"),
+            product_facts.get("core_problem"),
+        ),
+        "story_direction": _first_text(
+            slot_answers.get("story_direction"),
+            slot_answers.get("benchmark_transfer_intent"),
+            classification_slots.get("story_direction"),
+        ),
+        "core_message": _first_text(
+            slot_answers.get("core_message"),
+            slot_answers.get("main_benefit"),
+            classification_slots.get("core_message"),
+            classification_slots.get("main_benefit"),
+            product_facts.get("one_line_intro"),
+            _first_list_item(product_facts.get("core_benefits")),
+        ),
         "viewer_problem": _first_text(
             slot_answers.get("viewer_problem"),
+            slot_answers.get("hook_point"),
             classification_slots.get("viewer_problem"),
+            classification_slots.get("hook_point"),
             product_facts.get("core_problem"),
         ),
         "main_benefit": _first_text(
             slot_answers.get("main_benefit"),
+            slot_answers.get("core_message"),
             classification_slots.get("main_benefit"),
+            classification_slots.get("core_message"),
             product_facts.get("one_line_intro"),
             _first_list_item(product_facts.get("core_benefits")),
         ),
@@ -342,7 +366,9 @@ def build_product_promotion_slot_state(
         "cta_goal": _first_text(
             slot_answers.get("cta_goal"), classification_slots.get("cta_goal"), product_facts.get("cta_goal")
         ),
-        "benchmark_transfer_intent": _first_text(slot_answers.get("benchmark_transfer_intent")),
+        "benchmark_transfer_intent": _first_text(
+            slot_answers.get("benchmark_transfer_intent"), slot_answers.get("story_direction")
+        ),
         "production_constraints": _production_constraints_value(intake, product_facts, slot_answers),
     }
     filled_slots = {key: value for key, value in filled_slots.items() if _is_usable(value)}
@@ -356,7 +382,9 @@ def build_product_promotion_slot_state(
     }
     missing_slots = [slot for slot in PRODUCT_PROMOTION_REQUIRED_SLOTS if slot_status.get(slot) in {"missing", "vague"}]
     blocking_slots = [
-        slot for slot in ("core_subject", "target_audience", "viewer_problem", "cta_goal") if slot in missing_slots
+        slot
+        for slot in ("core_subject", "hook_point", "story_direction", "core_message", "cta_goal")
+        if slot in missing_slots
     ]
     readiness_level = _readiness_level(filled_slots, blocking_slots)
     return {
@@ -841,6 +869,9 @@ def PRODUCT_PROMOTION_SLOT_RULES_TITLE(slot: str) -> str:
     return {
         "core_subject": "홍보할 상품 구체화",
         "target_audience": "타겟 시청자",
+        "hook_point": "후킹 소재",
+        "story_direction": "스토리 구조",
+        "core_message": "핵심 메시지",
         "viewer_problem": "시청자 문제",
         "main_benefit": "핵심 장점",
         "target_reaction": "시청자 반응",
@@ -944,6 +975,13 @@ def _extract_pt1_slot_answers(messages: list[dict[str, Any]]) -> dict[str, Any]:
 
 def _canonical_product_promotion_slot(*, slot: str, axis: str = "") -> str:
     normalized_slot = str(slot or "").strip()
+    legacy_slot_map = {
+        "viewer_problem": "hook_point",
+        "benchmark_transfer_intent": "story_direction",
+        "main_benefit": "core_message",
+    }
+    if normalized_slot in legacy_slot_map:
+        return legacy_slot_map[normalized_slot]
     if normalized_slot in PRODUCT_PROMOTION_REQUIRED_SLOTS:
         return normalized_slot
     normalized_axis = _normalize_question_axis(axis)
@@ -964,6 +1002,7 @@ def _summarize_form_field_values(field_values: Any) -> str:
         "product_name": "상품명",
         "product_url": "상품 URL",
         "price_point": "가격대",
+        "target_customer": "주요 타겟",
         "key_features": "핵심 기능",
         "differentiator": "차별점",
         "proof_material": "근거/장면",
@@ -1004,9 +1043,9 @@ def _readiness_level(filled_slots: dict[str, Any], blocking_slots: list[str]) ->
     if len(blocking_slots) >= 2:
         return "INSUFFICIENT"
     filled_count = sum(1 for slot in PRODUCT_PROMOTION_REQUIRED_SLOTS if _is_usable(filled_slots.get(slot)))
-    if filled_count >= 7:
+    if filled_count >= 6:
         return "ACTIONABLE"
-    if filled_count >= 5:
+    if filled_count >= 4:
         return "DRAFTABLE"
     return "INSUFFICIENT"
 

@@ -193,17 +193,16 @@ def build_planning_bridge_state(
             revision_focus=revision_focus,
         ),
         "benchmark_dna": benchmark_dna,
-        "analysis_evidence_summary": dict(analysis_raw_payload.get("analysis_evidence_summary") or {}),
-        "deep_dive_analysis": deep_dive_analysis,
+        "analysis_evidence_summary": dict(planning_llm_context.get("analysis_evidence_summary") or {}),
+        "deep_dive_analysis": dict(planning_llm_context.get("deep_dive_summary") or {}),
         "claim_safety_report": to_claim_safety_report(risk_report),
         "latest_generation_feedback": latest_generation_feedback,
         "revision_focus": revision_focus,
         "planning_llm_context": planning_llm_context,
         "skeleton_data": {
-            **dict(analysis_raw_payload.get("skeleton_data") or {}),
-            "benchmark_profile": benchmark_profile,
-            "benchmark_breakdown": dict(analysis_raw_payload.get("benchmark_breakdown") or {}),
-            "deep_dive_analysis": deep_dive_analysis,
+            "benchmark_profile": dict(planning_llm_context.get("benchmark_summary") or {}),
+            "benchmark_breakdown": dict(planning_llm_context.get("benchmark_scene_summary") or {}),
+            "deep_dive_analysis": dict(planning_llm_context.get("deep_dive_summary") or {}),
         },
         "filled_slots": filled_slots,
         "pt2_answer_counts": pt2_answer_counts,
@@ -532,12 +531,22 @@ def _apply_structured_slot_answers(
                 product_url = _string_value(value.get("product_url") or value.get("productUrl"), "")
                 proof_material = _string_value(value.get("proof_material") or value.get("proofMaterial"), "")
                 differentiator = _string_value(value.get("differentiator"), "")
+                key_features = _string_value(value.get("key_features") or value.get("keyFeatures"), "")
+                target_customer = _string_value(value.get("target_customer") or value.get("targetCustomer"), "")
+                price_point = _string_value(value.get("price_point") or value.get("pricePoint"), "")
                 if product_name:
                     fact_sheet["product_name"] = product_name
                 elif _has_slot_value(normalized):
                     fact_sheet["product_name"] = normalized
                 if product_url:
                     fact_sheet["product_url"] = product_url
+                if target_customer:
+                    fact_sheet["target_customer"] = target_customer
+                    project_brief.setdefault("target_audience", target_customer)
+                if price_point:
+                    fact_sheet["price_point"] = price_point
+                if key_features and not _has_slot_value(fact_sheet.get("core_benefits")):
+                    fact_sheet["core_benefits"] = [key_features]
                 if proof_material and not _has_slot_value(fact_sheet.get("proof_points")):
                     fact_sheet["proof_points"] = [proof_material]
                 if differentiator and not _has_slot_value(fact_sheet.get("core_benefits")):
@@ -552,6 +561,7 @@ def _apply_structured_slot_answers(
                 fact_sheet["target_customer"] = normalized
         elif slot == "viewer_problem":
             fact_sheet["core_problem"] = normalized
+            project_brief.setdefault("hook_direction", normalized)
         elif slot == "main_benefit":
             fact_sheet["core_benefits"] = [normalized]
             if not _has_slot_value(project_brief.get("core_message")):
@@ -561,16 +571,23 @@ def _apply_structured_slot_answers(
         elif slot == "benchmark_transfer_intent":
             project_brief["style_direction"] = normalized
             project_brief.setdefault("reference_transfer_intent", normalized)
+            project_brief.setdefault("story_direction", normalized)
         elif slot == "production_constraints":
             fact_sheet["shoot_environment"] = normalized
         elif slot == "hook_point":
             project_brief["hook_direction"] = normalized
+            if not _has_slot_value(fact_sheet.get("core_problem")):
+                fact_sheet["core_problem"] = normalized
         elif slot == "story_direction":
             project_brief["story_direction"] = normalized
+            project_brief.setdefault("editing_direction", normalized)
+            project_brief.setdefault("reference_transfer_intent", normalized)
         elif slot == "core_message":
             project_brief["core_message"] = normalized
             if not _has_slot_value(fact_sheet.get("one_line_intro")):
                 fact_sheet["one_line_intro"] = normalized
+            if not _has_slot_value(fact_sheet.get("core_benefits")):
+                fact_sheet["core_benefits"] = [normalized]
         elif slot == "target_reaction":
             project_brief["target_reaction"] = normalized
         elif slot == "product_problem":
@@ -1096,11 +1113,14 @@ def _build_priority_slots(*, category: str, missing_slots: list[str], revision_t
 def _canonical_slot_for_revision_target(slot: str) -> str | None:
     mapping = {
         "product_name": "core_subject",
-        "product_problem": "viewer_problem",
+        "product_problem": "hook_point",
         "product_proof": "proof_source",
-        "core_message": "main_benefit",
-        "hook_point": "benchmark_transfer_intent",
-        "story_direction": "benchmark_transfer_intent",
+        "core_message": "core_message",
+        "main_benefit": "core_message",
+        "viewer_problem": "hook_point",
+        "hook_point": "hook_point",
+        "benchmark_transfer_intent": "story_direction",
+        "story_direction": "story_direction",
         "target_reaction": "target_reaction",
         "cta_goal": "cta_goal",
         "cta_intent": "cta_goal",
@@ -1154,13 +1174,39 @@ def _build_canonical_slot_state(
 ) -> dict[str, Any]:
     if category == "PRODUCT_PROMOTION":
         required_slots = [] if force_ready else planning_required_slots_for_category(category, force_ready=False)
-        supporting_slots = [] if force_ready else ["target_duration_sec", "face_plan", "upload_platforms", "product_url"]
+        supporting_slots = (
+            []
+            if force_ready
+            else [
+                "target_audience",
+                "proof_source",
+                "production_constraints",
+                "target_duration_sec",
+                "face_plan",
+                "upload_platforms",
+                "product_url",
+            ]
+        )
         filled_slots = {
             "core_subject": _string_value(
                 fact_sheet.get("product_name"),
                 _string_value(project_brief.get("product_name"), ""),
             ),
             "target_audience": _string_value(project_brief.get("target_audience"), fact_sheet.get("target_customer") or ""),
+            "hook_point": _first_non_empty(
+                _string_value(project_brief.get("hook_direction"), ""),
+                _string_value(fact_sheet.get("core_problem"), ""),
+            ),
+            "story_direction": _first_non_empty(
+                _string_value(project_brief.get("story_direction"), ""),
+                _string_value(project_brief.get("editing_direction"), ""),
+                _string_value(project_brief.get("reference_transfer_intent"), ""),
+            ),
+            "core_message": _first_non_empty(
+                _string_value(project_brief.get("core_message"), ""),
+                fact_sheet.get("one_line_intro"),
+                _first_list_item(fact_sheet.get("core_benefits")),
+            ),
             "viewer_problem": _string_value(fact_sheet.get("core_problem"), ""),
             "main_benefit": _first_non_empty(
                 _first_list_item(fact_sheet.get("core_benefits")),

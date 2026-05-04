@@ -3,19 +3,22 @@ from __future__ import annotations
 from typing import Any
 
 from src.agent.interview_slots import slot_label
-from src.platform.planning.pt1_question_profiles import PRODUCT_PROMOTION_REQUIRED_SLOTS
-
 DETAIL_PRIORITY = [
     "proof_source",
     "main_benefit",
+    "core_message",
     "target_reaction",
     "viewer_problem",
+    "hook_point",
     "target_audience",
     "cta_goal",
     "benchmark_transfer_intent",
+    "story_direction",
     "production_constraints",
     "core_subject",
 ]
+
+DETAIL_ELIGIBLE_SLOTS = set(DETAIL_PRIORITY)
 
 DETAIL_CRITICAL_SLOTS = {
     "proof_source",
@@ -43,7 +46,7 @@ def select_pt2_detail_questions(
     filled = dict(filled_slots or {})
 
     for slot in DETAIL_PRIORITY:
-        if slot not in PRODUCT_PROMOTION_REQUIRED_SLOTS or slot in seen_slots:
+        if slot not in DETAIL_ELIGIBLE_SLOTS or slot in seen_slots:
             continue
         slot_item = dict(slot_readiness.get(slot) or {})
         score = _safe_int(slot_item.get("score"), default=0)

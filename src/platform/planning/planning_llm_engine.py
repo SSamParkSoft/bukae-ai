@@ -464,7 +464,7 @@ async def _run_reference_forensics(state: dict[str, Any]) -> list[dict[str, Any]
             "benchmark_profile_dump",
             _first_non_empty_payload(
                 llm_context.get("benchmark_summary"),
-                state.get("skeleton_data", {}).get("benchmark_profile", {}),
+                {},
             ),
         ),
         benchmark_dna_dump=_prompt_dump(
@@ -478,7 +478,7 @@ async def _run_reference_forensics(state: dict[str, Any]) -> list[dict[str, Any]
             "analysis_evidence_dump",
             _first_non_empty_payload(
                 llm_context.get("analysis_evidence_summary"),
-                state.get("analysis_evidence_summary", {}),
+                {},
             ),
         ),
         deep_dive_dump=_prompt_dump(
@@ -486,7 +486,7 @@ async def _run_reference_forensics(state: dict[str, Any]) -> list[dict[str, Any]
             "deep_dive_dump",
             _first_non_empty_payload(
                 llm_context.get("deep_dive_summary"),
-                state.get("deep_dive_analysis", {}),
+                {},
             ),
         ),
         product_facts_dump=_prompt_dump(
@@ -558,7 +558,7 @@ async def _run_selection_policy(
             "deep_dive_dump",
             _first_non_empty_payload(
                 llm_context.get("deep_dive_summary"),
-                state.get("deep_dive_analysis", {}),
+                {},
             ),
         ),
         risk_report_dump=_prompt_dump(
@@ -632,7 +632,7 @@ async def _run_angle_explorer(
                 "benchmark_profile_dump",
                 _first_non_empty_payload(
                     llm_context.get("benchmark_summary"),
-                    state.get("skeleton_data", {}).get("benchmark_profile", {}),
+                    {},
                 ),
             ),
             reference_dimension_cards_dump=_prompt_dump(
@@ -646,7 +646,7 @@ async def _run_angle_explorer(
                 "deep_dive_dump",
                 _first_non_empty_payload(
                     llm_context.get("deep_dive_summary"),
-                    state.get("deep_dive_analysis", {}),
+                    {},
                 ),
             ),
             latest_generation_feedback_dump=_prompt_dump(
@@ -708,7 +708,7 @@ async def _run_angle_judge(
             "deep_dive_dump",
             _first_non_empty_payload(
                 llm_context.get("deep_dive_summary"),
-                state.get("deep_dive_analysis", {}),
+                {},
             ),
         ),
         latest_generation_feedback_dump=_prompt_dump(
@@ -828,7 +828,7 @@ async def _run_blueprint_builder(
             "benchmark_breakdown_dump",
             _first_non_empty_payload(
                 llm_context.get("benchmark_scene_summary"),
-                (state.get("skeleton_data", {}) or {}).get("benchmark_breakdown", {}),
+                {},
             ),
         ),
         deep_dive_dump=_prompt_dump(
@@ -836,7 +836,7 @@ async def _run_blueprint_builder(
             "deep_dive_dump",
             _first_non_empty_payload(
                 llm_context.get("deep_dive_summary"),
-                state.get("deep_dive_analysis", {}),
+                {},
             ),
         ),
         latest_generation_feedback_dump=_prompt_dump(
@@ -908,7 +908,7 @@ async def _run_quality_critic(
             "benchmark_breakdown_dump",
             _first_non_empty_payload(
                 llm_context.get("benchmark_scene_summary"),
-                (state.get("skeleton_data", {}) or {}).get("benchmark_breakdown", {}),
+                {},
             ),
         ),
         "analysis_evidence_dump": _prompt_dump(
@@ -916,7 +916,7 @@ async def _run_quality_critic(
             "analysis_evidence_dump",
             _first_non_empty_payload(
                 llm_context.get("analysis_evidence_summary"),
-                state.get("analysis_evidence_summary", {}),
+                {},
             ),
         ),
         "deep_dive_dump": _prompt_dump(
@@ -924,7 +924,7 @@ async def _run_quality_critic(
             "deep_dive_dump",
             _first_non_empty_payload(
                 llm_context.get("deep_dive_summary"),
-                state.get("deep_dive_analysis", {}),
+                {},
             ),
         ),
         "claim_safety_report_dump": _prompt_dump(
@@ -1069,7 +1069,7 @@ async def _run_blueprint_repair(
             "deep_dive_dump",
             _first_non_empty_payload(
                 llm_context.get("deep_dive_summary"),
-                state.get("deep_dive_analysis", {}),
+                {},
             ),
         ),
         latest_generation_feedback_dump=_prompt_dump(
@@ -1175,7 +1175,7 @@ async def _run_execution_polish(
             "deep_dive_dump",
             _first_non_empty_payload(
                 llm_context.get("deep_dive_summary"),
-                state.get("deep_dive_analysis", {}),
+                {},
             ),
         ),
         latest_generation_feedback_dump=_prompt_dump(
@@ -1245,7 +1245,7 @@ async def _run_clarifying_question_polish(
             "benchmark_summary_dump",
             _first_non_empty_payload(
                 llm_context.get("benchmark_summary"),
-                (state.get("skeleton_data") or {}).get("benchmark_profile", {}),
+                {},
             ),
         ),
         deep_dive_dump=_prompt_dump(
@@ -1253,7 +1253,7 @@ async def _run_clarifying_question_polish(
             "deep_dive_dump",
             _first_non_empty_payload(
                 llm_context.get("deep_dive_summary"),
-                state.get("deep_dive_analysis", {}),
+                {},
             ),
         ),
         winning_angle_dump=_prompt_dump(
@@ -1567,6 +1567,7 @@ async def _run_critic_arbitration(
     critic_bundle: dict[str, dict[str, Any]],
     state: dict[str, Any],
 ) -> dict[str, Any]:
+    llm_context = _llm_context(state)
     prompt = _format_prompt(
         "planning_critic_arbitration_prompt",
         reference_dimension_cards_dump=_json_dump(reference_dimension_cards),
@@ -1576,9 +1577,11 @@ async def _run_critic_arbitration(
         blueprint_dump=_json_dump(blueprint),
         critic_bundle_dump=_json_dump(critic_bundle),
         product_facts_dump=_json_dump(state.get("product_facts", {})),
-        deep_dive_dump=_json_dump(state.get("deep_dive_analysis", {})),
-        latest_generation_feedback_dump=_json_dump(state.get("latest_generation_feedback", {})),
-        revision_focus_dump=_json_dump(state.get("revision_focus", {})),
+        deep_dive_dump=_json_dump(_first_non_empty_payload(llm_context.get("deep_dive_summary"), {})),
+        latest_generation_feedback_dump=_json_dump(
+            _first_non_empty_payload(llm_context.get("generation_feedback_summary"), {})
+        ),
+        revision_focus_dump=_json_dump(_first_non_empty_payload(llm_context.get("revision_focus_summary"), {})),
     )
     schema = {
         "type": "object",

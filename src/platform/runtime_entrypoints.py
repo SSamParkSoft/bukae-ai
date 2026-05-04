@@ -225,12 +225,19 @@ def _render_planning_result(
 ) -> dict[str, Any]:
     payload = build_planning_state_payload(state)
     output = dict(payload.get("planning_output_payload") or {})
+    finalize_mode = str(planning_mode or "").strip().lower() == "finalize"
     detail_gap_mode = bool(state.get("detail_gap_state")) and str(planning_mode or "").strip().lower() != "finalize"
     if detail_gap_mode:
         output["candidate_angles"] = []
         output["decision_cards"] = []
         output["planning_status"] = "WAITING_FOR_USER"
         output["ready_for_approval"] = False
+    elif finalize_mode and output.get("planning_status") != "FAILED":
+        output["candidate_angles"] = []
+        output["decision_cards"] = []
+        output["clarifying_questions"] = []
+        output["planning_status"] = "READY_FOR_APPROVAL"
+        output["ready_for_approval"] = True
     planning_artifacts = dict(output.get("planning_artifacts") or {})
     project_brief = dict(output.get("updated_brief_draft") or {})
     adaptation_rules = dict(output.get("updated_adaptation_rules") or {})

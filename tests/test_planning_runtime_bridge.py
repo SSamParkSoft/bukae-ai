@@ -34,16 +34,16 @@ class PlanningRuntimeBridgeTest(unittest.TestCase):
         self.assertEqual(state["filled_slots"]["upload_platforms"], "YOUTUBE, INSTAGRAM")
         self.assertNotIn("shoot_planned", state["filled_slots"])
         self.assertIn("upload_platforms", state["canonical_slot_state"]["supporting_slots"])
-        self.assertEqual(state["open_decisions"][0]["slot"], "target_reaction")
+        self.assertEqual(state["open_decisions"][0]["slot"], "story_direction")
         self.assertEqual(
             state["canonical_slot_state"]["priority_slots"][:3],
-            ["target_reaction", "benchmark_transfer_intent", "production_constraints"],
+            ["story_direction", "target_reaction", "shoot_environment"],
         )
-        self.assertIn("production_constraints", [item["slot"] for item in state["open_decisions"]])
+        self.assertIn("shoot_environment", [item["slot"] for item in state["open_decisions"]])
         self.assertIn("canonical_slot_state", state)
         self.assertIn("core_subject", state["canonical_slot_state"]["required_slots"])
         self.assertEqual(state["filled_slots"]["core_subject"], "테스트 상품")
-        self.assertIn("benchmark_transfer_intent", state["canonical_slot_state"]["missing_slots"])
+        self.assertIn("story_direction", state["canonical_slot_state"]["missing_slots"])
 
     def test_build_bridge_state_prioritizes_hook_first_for_personal_branding(self):
         context = {
@@ -180,6 +180,7 @@ class PlanningRuntimeBridgeTest(unittest.TestCase):
                 "upload_platforms": ["YOUTUBE"],
             },
             "messages": [],
+            "latestBrief": {"project_brief": {"story_direction": "문제 제기 후 해결"}},
         }
         state = build_planning_bridge_state(context, planning_mode="draft", force_ready=False)
         state["clarifying_question_overrides"] = [

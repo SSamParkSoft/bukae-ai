@@ -19,7 +19,8 @@ def build_filming_guide(
     fact_sheet = dict(context.get("productFactSheet") or {})
     product_name = _string_value(fact_sheet.get("product_name"), "상품")
     target_duration_sec = _safe_int(fact_sheet.get("target_duration_sec"), default=30)
-    total_cuts = max(1, int(validation_context.get("total_cuts") or 6))
+    source_total_cuts = max(1, int(validation_context.get("total_cuts") or 6))
+    total_cuts = 4 if _is_product_promotion_context(context=context, strategy_context=strategy_context) else source_total_cuts
     cps = max(0.1, float(validation_context.get("cps") or 4.5))
     silence_ratio = min(0.95, max(0.0, float(validation_context.get("silence_ratio") or 0.15)))
     face_appears_in_video = bool(validation_context.get("face_appears_in_video"))
@@ -71,7 +72,7 @@ def build_filming_guide(
         logger.info(
             "[GenerationGuide] storyboard cut count fit: benchmark_total_cuts=%s "
             "storyboard_count=%s->%s script_outline_count=%s->%s",
-            total_cuts,
+            source_total_cuts,
             original_storyboard_count,
             len(storyboard_plan),
             original_script_outline_count,
@@ -207,7 +208,19 @@ def build_filming_guide(
                     ),
                 }
             )
-    _ensure_product_promo_scene_role_coverage(scenes)
+    if _is_product_promotion_context(context=context, strategy_context=strategy_context):
+        _ensure_product_promo_scene_role_coverage(scenes)
+        _polish_product_promo_scene_contract(
+            scenes=scenes,
+            product_name=product_name,
+            core_message=core_message,
+            cta_direction=cta_direction,
+            fact_sheet=fact_sheet,
+            strategy_context=strategy_context,
+            benchmark_profile=benchmark_profile,
+        )
+    else:
+        _ensure_product_promo_scene_role_coverage(scenes)
 
     subtitle_density = _string_value(benchmark_profile.get("subtitle_density"), "medium")
     dominant_zone = _string_value(
@@ -419,6 +432,12 @@ def _build_scene_durations(total_cuts: int, target_duration_sec: int) -> list[fl
     return durations
 
 
+def _is_product_promotion_context(*, context: dict[str, Any], strategy_context: dict[str, Any]) -> bool:
+    category = _string_value(context.get("category"), "")
+    video_type = _string_value(strategy_context.get("video_type"), "")
+    return category == "PRODUCT_PROMOTION" or video_type == "상품홍보"
+
+
 def _scene_role(*, index: int, total: int) -> str:
     if index == 1:
         return "hook"
@@ -444,9 +463,9 @@ _SCENE_ROLE_ALIASES = {
     "demo": "demo",
     "demonstration": "demo",
     "evidence": "proof",
-    "solution": "proof",
-    "benefit": "proof",
-    "payoff": "proof",
+    "solution": "demo",
+    "benefit": "demo",
+    "payoff": "cta",
     "cta": "cta",
     "closing": "cta",
     "close": "cta",
@@ -493,6 +512,40 @@ def _ensure_product_promo_scene_role_coverage(scenes: list[dict[str, Any]]) -> N
         scene["role_purpose"] = _scene_role_purpose(role)
 
 
+def _polish_product_promo_scene_contract(
+    *,
+    scenes: list[dict[str, Any]],
+    product_name: str,
+    core_message: str,
+    cta_direction: str,
+    fact_sheet: dict[str, Any],
+    strategy_context: dict[str, Any],
+    benchmark_profile: dict[str, Any],
+) -> None:
+    canonical_roles = ["hook", "problem", "proof", "cta"]
+    for index, scene in enumerate(scenes[:4]):
+        role = canonical_roles[index]
+        scene["scene_role"] = role
+        scene["role_purpose"] = _scene_role_purpose(role)
+        scene["reference_dimensions"] = [role if role != "problem" else "story"]
+        scene["planning_rationale"] = _scene_planning_rationale(role=role, strategy_context=strategy_context)
+        scene["reference_mapping"] = _scene_reference_mapping(role=role, benchmark_profile=benchmark_profile)
+        if not _normalize_string_list(scene.get("must_show")):
+            scene["must_show"] = _build_default_scene_must_show(role, product_name, fact_sheet)
+        if not _normalize_string_list(scene.get("must_say")):
+            scene["must_say"] = _build_default_scene_must_say(role, "", core_message, cta_direction, fact_sheet)
+        narration = _string_value(scene.get("narration"), "")
+        subtitle = _string_value(scene.get("subtitle_text"), "")
+        if narration and subtitle and narration == subtitle:
+            scene["subtitle_text"] = _build_scene_subtitle(
+                role=role,
+                product_name=product_name,
+                core_message=core_message,
+                fact_sheet=fact_sheet,
+                silent=False,
+            )
+
+
 def _scene_role_purpose(role: str) -> str:
     role = str(role or "").strip()
     if role == "hook":
@@ -509,14 +562,19 @@ def _scene_role_purpose(role: str) -> str:
 def _scene_planning_rationale(*, role: str, strategy_context: dict[str, Any]) -> str:
     product_facts = dict(strategy_context.get("product_facts") or {})
     product_name = _string_value(product_facts.get("product_name"), "제품")
+    filled_slots = dict(strategy_context.get("filled_slots") or {})
+    hook_point = _string_value(filled_slots.get("hook_point") or product_facts.get("core_problem"), "")
+    story_direction = _string_value(filled_slots.get("story_direction"), "")
+    core_message = _string_value(filled_slots.get("core_message") or product_facts.get("summary"), "")
+    cta_goal = _string_value(filled_slots.get("cta_goal") or product_facts.get("cta_goal"), "")
     if role == "hook":
-        return f"{product_name}의 가장 강한 문제/변화를 첫 장면에 배치해 레퍼런스의 초반 정지 구조를 적용합니다."
+        return f"레퍼런스의 초반 정지 구조를 적용해 {product_name}의 첫 장면에 '{hook_point or '가장 강한 문제/변화'}'를 배치합니다."
     if role in {"problem", "context", "context_problem"}:
-        return "타겟이 겪는 불편을 먼저 보여줘 제품 사용 이유를 만듭니다."
+        return f"사용자 입력의 문제 맥락을 '{story_direction or '문제 제기 후 해결'}' 흐름으로 풀어 제품 사용 이유를 만듭니다."
     if role in {"demo", "proof", "story", "proof_story"}:
-        return "실제 사용 장면이나 근거를 통해 주장보다 화면으로 신뢰를 만듭니다."
+        return f"'{core_message or '핵심 메시지'}'가 주장으로 끝나지 않도록 실제 사용 장면이나 근거 컷으로 신뢰를 만듭니다."
     if role in {"cta", "closing", "cta_closing"}:
-        return "시청자가 다음에 할 행동을 한 가지로 좁혀 전환을 분명히 합니다."
+        return f"레퍼런스의 마무리 행동 유도 구조를 '{cta_goal or '하나의 CTA'}'로 좁혀 전환을 분명히 합니다."
     return "레퍼런스의 작동 원리를 현재 상품홍보 목적에 맞게 변환합니다."
 
 

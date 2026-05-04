@@ -30,7 +30,7 @@ class CategoryProfilesTest(unittest.TestCase):
     def test_planning_required_slots_change_by_category(self):
         self.assertEqual(
             planning_required_slots_for_category("PRODUCT_PROMOTION", force_ready=False),
-            ["core_subject", "target_audience", "viewer_problem", "main_benefit", "target_reaction", "proof_source", "cta_goal", "benchmark_transfer_intent", "production_constraints"],
+            ["core_subject", "hook_point", "story_direction", "core_message", "target_reaction", "cta_goal"],
         )
         self.assertEqual(
             planning_required_slots_for_category("REVIEW", force_ready=False),
@@ -46,12 +46,12 @@ class CategoryProfilesTest(unittest.TestCase):
 
         product_profile = build_category_profile("PRODUCT_PROMOTION")
         self.assertIn("core_subject", product_profile["required_slots"])
-        self.assertEqual(product_profile["priority_slots"][:3], ["core_subject", "target_audience", "viewer_problem"])
+        self.assertEqual(product_profile["priority_slots"][:3], ["core_subject", "hook_point", "story_direction"])
 
     def test_planning_priority_slots_change_by_category(self):
         self.assertEqual(
             planning_priority_slots_for_category("PRODUCT_PROMOTION", force_ready=False)[:3],
-            ["core_subject", "target_audience", "viewer_problem"],
+            ["core_subject", "hook_point", "story_direction"],
         )
         self.assertEqual(
             planning_priority_slots_for_category("PERSONAL_BRANDING", force_ready=False)[:3],
