@@ -2,10 +2,42 @@ import asyncio
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from src.platform.benchmark.benchmark_deep_dive_engine import build_grounded_deep_dive_analysis
+from src.platform.benchmark.benchmark_deep_dive_engine import (
+    _build_cache_key,
+    _hash_payload,
+    build_grounded_deep_dive_analysis,
+)
 
 
 class BenchmarkDeepDiveEngineTest(unittest.TestCase):
+    def test_deep_dive_cache_key_uses_source_and_evidence_not_submission_id(self):
+        source_url = "https://www.youtube.com/shorts/abcd1234"
+        evidence_hash = _hash_payload({"hook": "문제 제기", "scenes": [1, 2, 3]})
+        first_key = _build_cache_key(
+            source_url=source_url,
+            platform_type="YOUTUBE",
+            prompt_version="2026.05.deep-dive.compact.v3",
+            model_name="gemini-3-flash-preview",
+            compact_evidence_hash=evidence_hash,
+        )
+        second_key = _build_cache_key(
+            source_url=source_url,
+            platform_type="youtube",
+            prompt_version="2026.05.deep-dive.compact.v3",
+            model_name="gemini-3-flash-preview",
+            compact_evidence_hash=evidence_hash,
+        )
+        changed_evidence_key = _build_cache_key(
+            source_url=source_url,
+            platform_type="YOUTUBE",
+            prompt_version="2026.05.deep-dive.compact.v3",
+            model_name="gemini-3-flash-preview",
+            compact_evidence_hash=_hash_payload({"hook": "결과 선공개", "scenes": [1, 2, 3]}),
+        )
+
+        self.assertEqual(first_key, second_key)
+        self.assertNotEqual(first_key, changed_evidence_key)
+
     def test_returns_disabled_payload_when_feature_is_off(self):
         with patch("src.platform.benchmark.benchmark_deep_dive_engine.settings.benchmark_deep_dive_llm_enabled", False):
             result = asyncio.run(

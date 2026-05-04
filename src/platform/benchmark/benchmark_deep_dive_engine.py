@@ -44,18 +44,6 @@ async def build_grounded_deep_dive_analysis(
         benchmark_breakdown=benchmark_breakdown,
         content_classification=content_classification,
     )
-    cache_key = _build_cache_key(
-        benchmark_submission_id=benchmark_submission_id,
-        source_url=source_url,
-        platform_type=platform_type,
-        prompt_version=prompt_version,
-        model_name=settings.benchmark_deep_dive_model_name,
-    )
-    cached = None if force_refresh else _load_cached_payload(cache_key)
-    if cached is not None:
-        cached["cache_status"] = "HIT"
-        return cached
-
     clip_evidence_summary = _summarize_clip_evidence(clip_classification)
     object_evidence_summary = _summarize_object_evidence(benchmark_breakdown)
     ocr_timeline_summary = _summarize_ocr_timeline(text_events)
@@ -71,6 +59,21 @@ async def build_grounded_deep_dive_analysis(
         ocr_timeline_summary=ocr_timeline_summary,
         query_hints=query_hints,
     )
+    compact_evidence_hash = _hash_payload(compact_evidence)
+    cache_key = _build_cache_key(
+        source_url=source_url,
+        platform_type=platform_type,
+        prompt_version=prompt_version,
+        model_name=settings.benchmark_deep_dive_model_name,
+        compact_evidence_hash=compact_evidence_hash,
+    )
+    cached = None if force_refresh else _load_cached_payload(cache_key)
+    if cached is not None:
+        cached["cache_status"] = "HIT"
+        cached["cache_key_version"] = "source_evidence_v1"
+        cached["compact_evidence_hash"] = compact_evidence_hash
+        return cached
+
     prompt = prompt_data.get("prompt_template", "").format(
         source_url=source_url,
         platform_type=platform_type,
@@ -132,6 +135,8 @@ async def build_grounded_deep_dive_analysis(
         payload["query_hints"] = query_hints
         payload["llm_input_metrics"] = input_metrics
         payload["cache_status"] = "MISS"
+        payload["cache_key_version"] = "source_evidence_v1"
+        payload["compact_evidence_hash"] = compact_evidence_hash
         _store_cached_payload(cache_key, payload)
         return payload
     except Exception as error:
@@ -159,6 +164,11 @@ async def build_grounded_deep_dive_analysis(
 
 def _dump(value: Any) -> str:
     return json.dumps(make_json_safe(value), ensure_ascii=False, indent=2)
+
+
+def _hash_payload(value: Any) -> str:
+    raw = json.dumps(make_json_safe(value), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 def _build_deep_dive_compact_evidence(
@@ -1279,14 +1289,27 @@ def _cache_dir() -> str:
 
 def _build_cache_key(
     *,
-    benchmark_submission_id: str,
     source_url: str,
     platform_type: str,
     prompt_version: str,
     model_name: str,
+    compact_evidence_hash: str,
 ) -> str:
-    raw = "|".join([benchmark_submission_id, source_url, platform_type, prompt_version, model_name])
+    raw = "|".join(
+        [
+            "source_evidence_v1",
+            _normalize_cache_source_url(source_url),
+            str(platform_type or "").strip().upper(),
+            str(prompt_version or "").strip(),
+            str(model_name or "").strip(),
+            str(compact_evidence_hash or "").strip(),
+        ]
+    )
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _normalize_cache_source_url(source_url: str) -> str:
+    return str(source_url or "").strip()
 
 
 def _cache_path(cache_key: str) -> str:

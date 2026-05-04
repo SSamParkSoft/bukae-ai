@@ -52,6 +52,30 @@ def _elapsed_ms(started_at: float) -> int:
     return int((time.perf_counter() - started_at) * 1000)
 
 
+def _non_empty_text(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def _non_empty_list(*values: Any) -> list[str]:
+    result: list[str] = []
+    for value in values:
+        text = _non_empty_text(value)
+        if text:
+            result.append(text)
+    return result
+
+
+def _infer_platform_type(url: str) -> str:
+    lowered = str(url or "").lower()
+    if "instagram.com" in lowered:
+        return "INSTAGRAM"
+    if "tiktok.com" in lowered:
+        return "TIKTOK"
+    if "youtube.com" in lowered or "youtu.be" in lowered:
+        return "YOUTUBE"
+    return "UNKNOWN"
+
+
 def _stage(label: str) -> float:
     print(f"\n[smoke] {label} 시작", flush=True)
     return time.perf_counter()
@@ -69,19 +93,21 @@ def _benchmark_context(args: argparse.Namespace, run_id: str) -> dict[str, Any]:
         "benchmarkSubmissionId": benchmark_submission_id,
         "sourceUrl": args.url,
         "normalizedSourceUrl": args.url,
-        "platformType": "YOUTUBE",
+        "platformType": _infer_platform_type(args.url),
     }
 
 
 def _product_fact_sheet(args: argparse.Namespace) -> dict[str, Any]:
+    core_benefits = _non_empty_list(args.core_message, args.key_features, args.differentiator)
+    proof_points = _non_empty_list(args.proof_source)
     return {
         "product_name": args.product_name,
         "core_problem": args.hook_point,
-        "core_benefits": [args.core_message],
+        "core_benefits": core_benefits or ["사용자 답변을 통해 구체화 필요"],
         "target_customer": args.target_customer,
         "cta_goal": args.cta_goal,
         "one_line_intro": args.core_message,
-        "proof_points": [args.proof_source],
+        "proof_points": proof_points,
         "target_duration_sec": args.duration_sec,
     }
 

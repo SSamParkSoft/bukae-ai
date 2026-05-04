@@ -142,7 +142,7 @@ class Pt2QuestionSelectorTest(unittest.TestCase):
 
         self.assertEqual(exhausted, [])
         self.assertEqual(gaps[0]["slot"], "target_audience")
-        self.assertIn("가장 가까운", gaps[0]["question"])
+        self.assertIn("어떤 상황", gaps[0]["question"])
 
     def test_detail_gap_sufficient_when_filming_guide_ready_without_blockers(self):
         state = build_pt2_detail_gap_state(
