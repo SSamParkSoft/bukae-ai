@@ -608,6 +608,9 @@ def _polish_product_promo_scene_contract(
         scene["subtitle_budget_chars"] = subtitle_budget
         scene["narration"] = _budget_scene_text(scene.get("narration"), line_budget)
         scene["subtitle_text"] = _budget_scene_text(scene.get("subtitle_text"), subtitle_budget)
+        scene["must_say"] = [
+            _string_value(scene.get("subtitle_text"), _string_value(scene.get("narration"), ""))
+        ]
 
 
 def _product_promo_scene_subject(
@@ -808,7 +811,7 @@ def _budget_scene_text(value: Any, budget: int) -> str:
     text = _string_value(value, "")
     if not text or budget <= 0 or len(text) <= budget:
         return text
-    for separator in (" / ", ". ", ", ", " - ", " 그리고 ", " 하지만 "):
+    for separator in (" / ", ". ", " - ", " 그리고 ", " 하지만 "):
         if separator in text:
             candidate = text.split(separator, 1)[0].strip()
             if candidate and len(candidate) <= budget:

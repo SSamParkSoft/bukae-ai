@@ -191,6 +191,17 @@ def _sanitize_storyboard_rewrite_plan(raw_beats: Any, base_beats: Any) -> list[d
 def _sanitize_storyboard_beat(raw_beat: Any, *, fallback: Mapping[str, Any], index: int) -> dict[str, Any]:
     beat = _object_to_dict(raw_beat)
     fallback_beat = dict(fallback)
+    role_hint = " ".join(
+        [
+            str(beat.get("scene_role") or ""),
+            str(beat.get("role") or ""),
+            str(beat.get("beat_id") or ""),
+            str(fallback_beat.get("scene_role") or ""),
+            str(fallback_beat.get("role") or ""),
+            str(fallback_beat.get("beat_id") or ""),
+        ]
+    ).lower()
+    allows_proof = "proof" in role_hint
     spoken_intent = _first_text(
         beat.get("spoken_intent"),
         fallback_beat.get("spoken_intent"),
@@ -213,14 +224,22 @@ def _sanitize_storyboard_beat(raw_beat: Any, *, fallback: Mapping[str, Any], ind
         ),
         "spoken_intent": spoken_intent,
         "subtitle_intent": subtitle_intent,
-        "proof_insertion": _optional_text(beat.get("proof_insertion"), fallback_beat.get("proof_insertion")),
+        "proof_insertion": (
+            _optional_text(beat.get("proof_insertion"), fallback_beat.get("proof_insertion"))
+            if allows_proof
+            else None
+        ),
         "transition_rule": _optional_text(beat.get("transition_rule"), fallback_beat.get("transition_rule")),
         "reference_dimensions": _string_list(beat.get("reference_dimensions"), fallback_beat.get("reference_dimensions")),
         "must_show": _string_list(beat.get("must_show"), fallback_beat.get("must_show")),
         "must_say": _string_list(beat.get("must_say"), fallback_beat.get("must_say")),
         "emotion_target": _optional_text(beat.get("emotion_target"), fallback_beat.get("emotion_target")),
         "retention_trigger": _optional_text(beat.get("retention_trigger"), fallback_beat.get("retention_trigger")),
-        "proof_requirement": _optional_text(beat.get("proof_requirement"), fallback_beat.get("proof_requirement")),
+        "proof_requirement": (
+            _optional_text(beat.get("proof_requirement"), fallback_beat.get("proof_requirement"))
+            if allows_proof
+            else None
+        ),
         "forbidden_moves": _string_list(beat.get("forbidden_moves"), fallback_beat.get("forbidden_moves")),
         "line_budget_chars": _positive_int_or_none(
             beat.get("line_budget_chars"),

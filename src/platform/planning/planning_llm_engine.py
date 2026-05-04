@@ -1964,7 +1964,7 @@ def _budget_display_text(value: Any, budget: int) -> str:
     text = _display_slot_text(value)
     if not text or budget <= 0 or len(text) <= budget:
         return text
-    for separator in (" / ", ". ", ", ", " - ", " 그리고 ", " 하지만 "):
+    for separator in (" / ", ". ", " - ", " 그리고 ", " 하지만 "):
         if separator in text:
             candidate = text.split(separator, 1)[0].strip()
             if candidate and len(candidate) <= budget:
