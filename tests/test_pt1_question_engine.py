@@ -72,6 +72,27 @@ def fake_question(*, slot="target_audience", response_type="single_select_with_c
 
 
 class FastPt1QuestionEngineTest(unittest.TestCase):
+    def test_slot_state_does_not_treat_product_benefit_as_core_message(self):
+        state = build_product_promotion_slot_state(
+            {
+                "category": "PRODUCT_PROMOTION",
+                "productFactSheet": {
+                    "product_name": "제로소다",
+                    "core_problem": "단 음료는 마시고 싶지만 당이 걱정됨",
+                    "core_benefits": ["무설탕 탄산음료"],
+                    "target_customer": "단 음료를 좋아하는 사람",
+                    "cta_goal": "구매 링크 확인",
+                    "proof_points": ["얼음컵에 따르는 장면"],
+                    "target_duration_sec": 30,
+                },
+                "messages": [],
+            }
+        )
+
+        self.assertEqual(state["filled_slots"].get("main_benefit"), "무설탕 탄산음료")
+        self.assertNotIn("core_message", state["filled_slots"])
+        self.assertIn("core_message", state["missing_slots"])
+
     def test_slot_state_prioritizes_product_promotion_missing_slots(self):
         state = build_product_promotion_slot_state(
             {

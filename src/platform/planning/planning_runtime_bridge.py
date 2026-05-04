@@ -56,7 +56,7 @@ def build_planning_bridge_state(
 
     product_name = _string_value(fact_sheet.get("product_name"), "")
     target_audience = _string_value(fact_sheet.get("target_customer"), "")
-    core_message = _string_value(fact_sheet.get("one_line_intro"), "")
+    core_message = _string_value(project_brief.get("core_message"), "")
     product_problem = _string_value(fact_sheet.get("core_problem"), "")
     product_proof = _first_list_item(fact_sheet.get("proof_points"))
     cta_intent = _string_value(fact_sheet.get("cta_goal"), "")
@@ -75,7 +75,7 @@ def build_planning_bridge_state(
         "target_audience": target_audience or _string_value(project_brief.get("target_audience"), ""),
         "hook_point": _string_value(canonical_slot_state["filled_slots"].get("hook_point"), ""),
         "story_direction": _string_value(canonical_slot_state["filled_slots"].get("story_direction"), ""),
-        "core_message": core_message or _string_value(project_brief.get("core_message"), ""),
+        "core_message": core_message,
         "target_reaction": _string_value(canonical_slot_state["filled_slots"].get("target_reaction"), ""),
         "product_problem": product_problem,
         "product_proof": product_proof,
@@ -1204,8 +1204,6 @@ def _build_canonical_slot_state(
             ),
             "core_message": _first_non_empty(
                 _string_value(project_brief.get("core_message"), ""),
-                fact_sheet.get("one_line_intro"),
-                _first_list_item(fact_sheet.get("core_benefits")),
             ),
             "viewer_problem": _string_value(fact_sheet.get("core_problem"), ""),
             "main_benefit": _first_non_empty(
@@ -1253,7 +1251,7 @@ def _build_canonical_slot_state(
             "story_direction": _string_value(
                 project_brief.get("story_direction"), _string_value(project_brief.get("editing_direction"), "")
             ),
-            "core_message": _string_value(project_brief.get("core_message"), fact_sheet.get("one_line_intro") or ""),
+            "core_message": _string_value(project_brief.get("core_message"), ""),
             "target_reaction": _string_value(project_brief.get("target_reaction"), ""),
             "cta_goal": _string_value(project_brief.get("cta_direction"), fact_sheet.get("cta_goal") or ""),
             "target_duration_sec": fact_sheet.get("target_duration_sec"),

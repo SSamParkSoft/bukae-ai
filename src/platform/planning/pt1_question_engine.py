@@ -339,8 +339,6 @@ def build_product_promotion_slot_state(
             slot_answers.get("main_benefit"),
             classification_slots.get("core_message"),
             classification_slots.get("main_benefit"),
-            product_facts.get("one_line_intro"),
-            _first_list_item(product_facts.get("core_benefits")),
         ),
         "viewer_problem": _first_text(
             slot_answers.get("viewer_problem"),
