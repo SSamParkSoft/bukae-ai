@@ -554,8 +554,17 @@ def _build_reference_axis_observations(
         _compact_reference_sentence(evidence.get("headline"), limit=150),
     )
     reaction = _first_text(
-        _compact_reference_sentence(intrinsic.get("viral_point_breakdown"), limit=170),
+        _extract_reference_reaction_phrase(
+            profile.get("emotion_summary"),
+            dna.get("emotion_model"),
+            evidence.get("focus_points"),
+            deep_dive.get("final_deep_dive"),
+            intrinsic.get("viral_point_breakdown"),
+            intrinsic.get("target_audience_profile"),
+            profile.get("target_audience_guess"),
+        ),
         _compact_reference_sentence(evidence.get("focus_points"), limit=160),
+        _compact_reference_sentence(intrinsic.get("viral_point_breakdown"), limit=170),
         _compact_reference_sentence(intrinsic.get("target_audience_profile"), limit=160),
         _join_strings(intrinsic.get("target_audience_keywords")),
         profile.get("target_audience_guess"),
@@ -668,6 +677,59 @@ _CTA_KEYWORDS = (
 )
 
 
+_REACTION_KEYWORDS = (
+    "댓글",
+    "논쟁",
+    "공감",
+    "반응",
+    "참여",
+    "저장",
+    "공유",
+    "구매 욕구",
+    "구매욕구",
+    "신뢰",
+    "궁금",
+    "호기심",
+    "대리만족",
+)
+
+
+def _extract_reference_reaction_phrase(*values: Any) -> str:
+    candidates: list[str] = []
+    for value in values:
+        text = _first_text(value)
+        if not text:
+            continue
+        normalized = text.replace("\\n", "\n")
+        for separator in (".", "!", "?", "\n", " / ", ";"):
+            normalized = normalized.replace(separator, "|")
+        candidates.extend(part.strip(" '\"“”‘’()[]{}") for part in normalized.split("|"))
+    scored: list[tuple[int, str]] = []
+    for candidate in candidates:
+        compact = " ".join(candidate.split())
+        if not compact or len(compact) < 6 or len(compact) > 120:
+            continue
+        if not any(keyword in compact for keyword in _REACTION_KEYWORDS):
+            continue
+        score = 0
+        if any(keyword in compact for keyword in ("댓글", "논쟁", "공감", "반응", "참여")):
+            score += 6
+        if any(keyword in compact for keyword in ("저장", "공유")):
+            score += 4
+        if any(keyword in compact for keyword in ("구매 욕구", "구매욕구", "신뢰", "대리만족")):
+            score += 3
+        if any(keyword in compact for keyword in ("유도", "이끌", "높입니다", "자극")):
+            score += 2
+        if any(keyword in compact for keyword in ("가장 큰 바이럴 포인트", "타겟", "세대", "층")):
+            score -= 2
+        score += min(len(compact), 50) // 12
+        scored.append((score, compact))
+    if not scored:
+        return ""
+    scored.sort(key=lambda item: (-item[0], len(item[1])))
+    return scored[0][1]
+
+
 def _extract_reference_action_phrase(*values: Any) -> str:
     candidates: list[str] = []
     for value in values:
@@ -694,6 +756,10 @@ def _extract_reference_action_phrase(*values: Any) -> str:
             score += 4
         if any(keyword in compact for keyword in ("꼭", "바로", "마지막", "CTA", "행동")):
             score += 1
+        if any(keyword in compact for keyword in ("하세요", "해보", "드셔보", "방문", "문의", "구매")):
+            score += 2
+        if any(keyword in compact for keyword in ("저장 수", "저장률", "알고리즘", "지표", "중반")):
+            score -= 4
         score += min(len(compact), 40) // 10
         scored.append((score, compact))
     if not scored:

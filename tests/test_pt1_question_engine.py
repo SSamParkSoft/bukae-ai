@@ -979,6 +979,10 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
                         "cta_summary": "마지막 CTA 자막 이벤트 22개, 대표 문구는 '틈'입니다.",
                     },
                     "deep_dive_analysis": {
+                        "final_deep_dive": (
+                            "초반에는 시각적 충돌로 메시지를 고정합니다. "
+                            "중반 이후에는 댓글창에서의 논쟁과 공감을 유도하고 저장 수를 높입니다."
+                        ),
                         "intrinsic_analysis": {
                             "hook_breakdown": "첫 1.6초 동안 58개의 자막 이벤트가 집중적으로 쏟아지며 시각적 압박을 줍니다.",
                             "viral_point_breakdown": "시각적 혐오감과 미각적 만족감의 충돌로 저장 욕구를 만듭니다.",
@@ -1001,7 +1005,8 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         observations = {item["axis"]: item["insight"] for item in compact["reference_axis_observations"]}
         self.assertIn("첫 1.6초", observations["hook"])
         self.assertIn("시각적 혐오감", observations["message"])
-        self.assertIn("저장 욕구", observations["reaction"])
+        self.assertIn("댓글창", observations["reaction"])
+        self.assertIn("공감", observations["reaction"])
         self.assertIn("저장하고", observations["cta"])
         self.assertIn("첫 1.6초", compact["reference_question_seed"][0]["insight"])
 
