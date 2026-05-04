@@ -204,7 +204,6 @@ def _sanitize_storyboard_beat(raw_beat: Any, *, fallback: Mapping[str, Any], ind
         spoken_intent,
     )
     return {
-        **beat,
         "beat_id": _first_text(beat.get("beat_id"), fallback_beat.get("beat_id"), f"beat_{index + 1}"),
         "beat_goal": _first_text(beat.get("beat_goal"), fallback_beat.get("beat_goal"), "핵심 메시지 전달"),
         "visual_intent": _first_text(

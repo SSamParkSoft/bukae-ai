@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from src.platform.planning import planning_llm_engine
 from src.platform.planning.planning_llm_engine import maybe_run_llm_planning_pipeline
+from src.platform.planning.planning_state_payload import PlanningArtifacts
 
 
 class PlanningLlmEngineTest(unittest.TestCase):
@@ -163,10 +164,11 @@ class PlanningLlmEngineTest(unittest.TestCase):
             result = asyncio.run(maybe_run_llm_planning_pipeline(state))
 
         artifacts = result["planning_llm_artifacts"]
+        PlanningArtifacts.model_validate(artifacts)
         storyboard = artifacts["storyboard_rewrite_plan"]
         self.assertEqual(result["candidate_angles"], [])
         self.assertTrue(artifacts["planning_trace"]["fast_finalize"])
-        self.assertEqual([beat["scene_role"] for beat in storyboard], ["hook", "problem", "proof", "cta"])
+        self.assertEqual([beat["beat_id"] for beat in storyboard], ["scene_1_hook", "scene_2_problem", "scene_3_proof", "scene_4_cta"])
         self.assertIn("불닭, 계란, 냉면육수", storyboard[0]["visual_intent"])
         self.assertIn("저장/공유 유도", storyboard[3]["subtitle_intent"])
         self.assertEqual(result["clarifying_question_overrides"], [])

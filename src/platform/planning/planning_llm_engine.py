@@ -1603,7 +1603,8 @@ def _build_fast_product_promotion_finalize_updates(state: dict[str, Any]) -> dic
             "title": winning_angle["title"],
             "overall": 0.9,
             "scores": dict(winning_angle["score_breakdown"]),
-            "rationale": "사용자 답변과 레퍼런스 구조를 바로 4씬 제작 구조로 변환합니다.",
+            "recommended": True,
+            "verdict": "사용자 답변과 레퍼런스 구조를 바로 4씬 제작 구조로 변환합니다.",
         }
     ]
     evidence_pack = [
@@ -1856,7 +1857,6 @@ def _fast_storyboard_beat(
 ) -> dict[str, Any]:
     return {
         "beat_id": beat_id,
-        "scene_role": role,
         "beat_goal": goal,
         "visual_intent": visual,
         "spoken_intent": spoken,
@@ -1864,8 +1864,6 @@ def _fast_storyboard_beat(
         "proof_insertion": proof_insertion,
         "transition_rule": "hold" if role == "cta" else "hard_cut",
         "reference_dimensions": reference_dimensions,
-        "planning_rationale": rationale,
-        "reference_mapping": reference_mapping,
         "must_show": must_show,
         "must_say": must_say,
         "emotion_target": {
