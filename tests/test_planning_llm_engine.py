@@ -121,6 +121,56 @@ class PlanningLlmEngineTest(unittest.TestCase):
 
         self.assertEqual(result, {})
 
+    def test_fast_product_promotion_finalize_skips_heavy_llm_chain_when_slots_are_ready(self):
+        async def fail_generate_json(prompt_name, prompt, schema, route):
+            raise AssertionError(f"heavy LLM stage should not run: {prompt_name}")
+
+        state = {
+            "category": "PRODUCT_PROMOTION",
+            "planning_mode": "finalize",
+            "canonical_slot_state": {
+                "missing_slots": [],
+                "filled_slots": {
+                    "core_subject": "불닭볶음면",
+                    "hook_point": "불닭, 계란, 냉면육수 조합",
+                    "story_direction": "문제 제기 후 해결",
+                    "core_message": "시원하고 자극적인 여름 레시피",
+                    "target_reaction": "저장하고 따라 해보고 싶다는 반응",
+                    "cta_goal": "저장/공유 유도",
+                    "proof_source": "완성 비주얼과 실제 먹는 반응",
+                },
+            },
+            "product_facts": {
+                "product_name": "불닭볶음면",
+                "proof_points": ["완성 비주얼과 실제 먹는 반응"],
+                "cta_goal": "저장/공유 유도",
+            },
+            "creative_brief": {
+                "target_audience": "매번 같은 불닭 조합이 지겨운 숏폼 시청자",
+                "core_message": "시원하고 자극적인 여름 레시피",
+            },
+            "planning_llm_context": {
+                "benchmark_summary": {
+                    "hook_summary": "레퍼런스는 초반에 비밀을 폭로하는 훅으로 멈춰 세웁니다.",
+                    "structure_summary": "문제 제기 후 근거와 해결을 빠르게 보여줍니다.",
+                    "cta_summary": "마지막에 저장/댓글 행동을 유도합니다.",
+                }
+            },
+        }
+
+        with patch("src.platform.planning.planning_llm_engine.is_planning_llm_available", return_value=True), \
+             patch("src.platform.planning.planning_llm_engine._generate_json", side_effect=fail_generate_json):
+            result = asyncio.run(maybe_run_llm_planning_pipeline(state))
+
+        artifacts = result["planning_llm_artifacts"]
+        storyboard = artifacts["storyboard_rewrite_plan"]
+        self.assertEqual(result["candidate_angles"], [])
+        self.assertTrue(artifacts["planning_trace"]["fast_finalize"])
+        self.assertEqual([beat["scene_role"] for beat in storyboard], ["hook", "problem", "proof", "cta"])
+        self.assertIn("불닭, 계란, 냉면육수", storyboard[0]["visual_intent"])
+        self.assertIn("저장/공유 유도", storyboard[3]["subtitle_intent"])
+        self.assertEqual(result["clarifying_question_overrides"], [])
+
     def test_maybe_run_llm_planning_pipeline_logs_failed_stage(self):
         async def fake_generate_json(prompt_name, prompt, schema, route):
             if prompt_name == "planning_blueprint_prompt":

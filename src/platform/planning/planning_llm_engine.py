@@ -266,6 +266,18 @@ async def maybe_run_llm_planning_pipeline(state: dict[str, Any]) -> dict[str, An
     if not is_planning_llm_available():
         return {}
 
+    if _should_use_fast_product_promotion_finalize(state):
+        result = _build_fast_product_promotion_finalize_updates(state)
+        logger.info(
+            "[PlanningLLM] fast product promotion finalize used: %s",
+            json.dumps(
+                _planning_artifacts_log_summary(dict(result.get("planning_llm_artifacts") or {})),
+                ensure_ascii=False,
+                default=str,
+            ),
+        )
+        return result
+
     current_stage = "bootstrap"
     stage_started_at = time.perf_counter()
     pipeline_started_at = stage_started_at
@@ -1434,6 +1446,473 @@ def _build_creative_brief_review_from_llm(
         brief_review.setdefault("hook_line", str(first_beat.get("spoken_intent") or ""))
         brief_review.setdefault("shot_focus", str(first_beat.get("visual_intent") or ""))
     return brief_review
+
+
+def _should_use_fast_product_promotion_finalize(state: dict[str, Any]) -> bool:
+    if not bool(getattr(settings, "planning_llm_fast_finalize_enabled", True)):
+        return False
+    if str(state.get("planning_mode") or "").strip().lower() != "finalize":
+        return False
+    category = str(state.get("category") or "").strip().upper()
+    if category and category != "PRODUCT_PROMOTION":
+        return False
+    canonical_slot_state = dict(state.get("canonical_slot_state") or {})
+    blocking_slots = list(
+        canonical_slot_state.get("blocking_slots")
+        or canonical_slot_state.get("missing_slots")
+        or []
+    )
+    required_slots = [
+        "core_subject",
+        "hook_point",
+        "story_direction",
+        "core_message",
+        "target_reaction",
+        "cta_goal",
+    ]
+    filled_slots = _state_filled_slots(state)
+    if any(str(slot).strip() for slot in blocking_slots):
+        return False
+    return all(_string_value(filled_slots.get(slot), "") for slot in required_slots)
+
+
+def _build_fast_product_promotion_finalize_updates(state: dict[str, Any]) -> dict[str, Any]:
+    filled_slots = _state_filled_slots(state)
+    product_facts = dict(state.get("product_facts") or {})
+    creative_brief = dict(state.get("creative_brief") or {})
+    llm_context = _llm_context(state)
+    benchmark_summary = dict(_first_non_empty_payload(llm_context.get("benchmark_summary"), {}))
+    deep_dive_summary = dict(_first_non_empty_payload(llm_context.get("deep_dive_summary"), {}))
+    benchmark_scene_summary = dict(_first_non_empty_payload(llm_context.get("benchmark_scene_summary"), {}))
+
+    product_name = _first_text(
+        product_facts.get("product_name"),
+        creative_brief.get("product_name"),
+        filled_slots.get("core_subject"),
+        "상품",
+    )
+    hook_point = _first_text(
+        filled_slots.get("hook_point"),
+        product_facts.get("problem_statement"),
+        product_facts.get("core_problem"),
+        "초반에 바로 보여줄 문제/변화",
+    )
+    story_direction = _first_text(filled_slots.get("story_direction"), "문제 제기 후 해결")
+    core_message = _first_text(
+        filled_slots.get("core_message"),
+        creative_brief.get("core_message"),
+        product_facts.get("summary"),
+        product_name,
+    )
+    target_reaction = _first_text(filled_slots.get("target_reaction"), creative_brief.get("target_reaction"), "저장하고 따라 해보고 싶다는 반응")
+    cta_goal = _first_text(
+        filled_slots.get("cta_goal"),
+        creative_brief.get("cta_intent"),
+        product_facts.get("cta_goal"),
+        "저장/공유 유도",
+    )
+    proof_source = _first_text(
+        filled_slots.get("proof_source"),
+        _first_list_text(product_facts.get("proof_points")),
+        creative_brief.get("product_proof"),
+        "실제 사용 장면",
+    )
+    reference_hook = _first_text(
+        benchmark_summary.get("hook_summary"),
+        deep_dive_summary.get("hook_summary"),
+        deep_dive_summary.get("headline"),
+        "초반에 강한 문제/결과를 먼저 보여주는 구조",
+    )
+    reference_structure = _first_text(
+        benchmark_summary.get("structure_summary"),
+        deep_dive_summary.get("structure_summary"),
+        benchmark_scene_summary.get("summary"),
+        "문제 제기, 해결 과정, 근거, 행동 유도로 이어지는 구조",
+    )
+    reference_cta = _first_text(
+        benchmark_summary.get("cta_summary"),
+        deep_dive_summary.get("cta_summary"),
+        "마지막에 행동을 분명히 닫는 구조",
+    )
+
+    reference_dimension_cards = [
+        _fast_reference_card(
+            "hook",
+            "후킹",
+            reference_hook,
+            f"{product_name}에서는 '{hook_point}'를 첫 장면에 배치합니다.",
+            1,
+        ),
+        _fast_reference_card(
+            "story",
+            "스토리 구조",
+            reference_structure,
+            f"사용자 선택 전개는 '{story_direction}'입니다.",
+            2,
+        ),
+        _fast_reference_card(
+            "message",
+            "핵심 메시지",
+            f"레퍼런스의 메시지 압축 방식을 '{core_message}'로 변환합니다.",
+            "장점 나열보다 시청자에게 남길 한 문장을 우선합니다.",
+            3,
+        ),
+        _fast_reference_card(
+            "proof",
+            "근거",
+            f"주장을 화면 근거로 뒷받침하는 구조를 '{proof_source}'로 변환합니다.",
+            "말보다 촬영 가능한 증거를 먼저 배치합니다.",
+            4,
+        ),
+        _fast_reference_card(
+            "cta",
+            "CTA",
+            reference_cta,
+            f"마지막 행동은 '{cta_goal}'로 좁힙니다.",
+            5,
+        ),
+    ]
+    selection_policy = {
+        "priority_dimensions": ["hook", "story", "proof", "cta"],
+        "preferred_dimensions": ["hook", "story", "proof", "cta"],
+        "avoided_dimensions": ["copy", "fixed_category_form"],
+        "dimension_priorities": {"hook": 1, "story": 2, "proof": 3, "cta": 4},
+        "dimension_strengths": {"hook": "high", "story": "high", "proof": "high", "cta": "high"},
+        "transfer_principle": "레퍼런스의 문구가 아니라 바이럴 구조만 사용자 상품 맥락으로 변환합니다.",
+        "note_interpretation": "PT1/PT2 답변을 최종 장면, 자막, 촬영지시에 직접 반영합니다.",
+        "borrow_rules": ["초반 후킹 방식", "문제-해결-근거-CTA 흐름", "행동을 닫는 마무리 구조"],
+        "adapt_rules": ["상품명, 재료, 효익, CTA는 사용자 답변 기준으로 새로 작성"],
+        "avoid_rules": ["레퍼런스 문구 복제 금지", "씬별 역할 중복 금지", "CTA 장면에 proof 행동 섞기 금지"],
+        "originality_rule": "표현과 촬영 소재는 사용자 상품/레시피에 맞게 새로 만든다.",
+    }
+    winning_angle = {
+        "angle_id": "fast_product_promotion_reference_transfer",
+        "title": f"{product_name} 레퍼런스 구조 변환형",
+        "summary": f"{hook_point}로 멈춰 세우고, {story_direction} 흐름으로 {core_message}를 설득한 뒤 {cta_goal}로 닫습니다.",
+        "recommended": True,
+        "overall": 0.9,
+        "score_breakdown": {
+            "selection_fidelity": 0.9,
+            "production_feasibility": 0.9,
+            "script_readiness": 0.9,
+        },
+    }
+    angle_scorecard = [
+        {
+            "angle_id": winning_angle["angle_id"],
+            "title": winning_angle["title"],
+            "overall": 0.9,
+            "scores": dict(winning_angle["score_breakdown"]),
+            "rationale": "사용자 답변과 레퍼런스 구조를 바로 4씬 제작 구조로 변환합니다.",
+        }
+    ]
+    evidence_pack = [
+        {
+            "evidence_id": "reference-hook",
+            "source": "benchmark_analysis",
+            "insight": reference_hook,
+            "usage_rule": "Scene 1 Hook의 정지 이유로 사용합니다.",
+        },
+        {
+            "evidence_id": "user-hook",
+            "source": "pt1_answer",
+            "insight": hook_point,
+            "usage_rule": "첫 자막과 첫 화면 소재에 직접 반영합니다.",
+        },
+        {
+            "evidence_id": "user-proof",
+            "source": "pt1_answer",
+            "insight": proof_source,
+            "usage_rule": "Scene 3 Proof의 실제 촬영 장면으로 사용합니다.",
+        },
+        {
+            "evidence_id": "user-cta",
+            "source": "pt1_answer",
+            "insight": cta_goal,
+            "usage_rule": "Scene 4 CTA의 행동 문장으로 사용합니다.",
+        },
+    ]
+    storyboard = [
+        _fast_storyboard_beat(
+            beat_id="scene_1_hook",
+            role="hook",
+            visual=f"{hook_point}가 바로 이해되는 완성/문제 장면 클로즈업",
+            spoken=f"{hook_point}, 이 조합이면 바로 달라집니다.",
+            subtitle=hook_point,
+            goal="초반 3초 안에 레퍼런스처럼 시청자를 멈춰 세웁니다.",
+            rationale=f"레퍼런스 후킹 포인트 '{reference_hook}'를 사용자 훅 소재 '{hook_point}'로 변환했습니다.",
+            reference_mapping=reference_hook,
+            must_show=[hook_point, product_name],
+            must_say=[hook_point],
+            reference_dimensions=["hook"],
+        ),
+        _fast_storyboard_beat(
+            beat_id="scene_2_problem",
+            role="problem",
+            visual=f"{product_name}을 기존 방식으로 소비할 때의 아쉬움과 문제 상황",
+            spoken=f"매번 비슷하게 끝났다면, 이번에는 {story_direction} 흐름으로 보여줍니다.",
+            subtitle="맨날 같은 조합이 지겹다면",
+            goal="상황 설명과 문제 공감으로 시청자가 자기 상황을 떠올리게 합니다.",
+            rationale=f"사용자가 선택한 스토리 방향 '{story_direction}'를 문제 맥락으로 배치했습니다.",
+            reference_mapping=reference_structure,
+            must_show=[product_name, "기존 방식의 아쉬움"],
+            must_say=[story_direction],
+            reference_dimensions=["story"],
+        ),
+        _fast_storyboard_beat(
+            beat_id="scene_3_proof",
+            role="proof",
+            visual=f"{proof_source}를 한 컷씩 보여주는 실제 시연",
+            spoken=f"핵심은 {core_message}. 화면으로 바로 확인되게 보여줍니다.",
+            subtitle=core_message,
+            goal="주장을 실제 촬영 가능한 장면으로 증명합니다.",
+            rationale=f"사용자 근거 입력 '{proof_source}'를 proof scene의 핵심 촬영 지시로 반영했습니다.",
+            reference_mapping=reference_structure,
+            must_show=[proof_source],
+            must_say=[core_message],
+            reference_dimensions=["proof"],
+            proof_insertion=proof_source,
+        ),
+        _fast_storyboard_beat(
+            beat_id="scene_4_cta",
+            role="cta",
+            visual=f"{cta_goal} 행동이 보이는 마지막 화면과 저장/공유 유도 자막",
+            spoken=f"따라 해보고 싶다면 {cta_goal}.",
+            subtitle=cta_goal,
+            goal="마지막 2초를 행동 유도에만 사용합니다.",
+            rationale=f"사용자 CTA 입력 '{cta_goal}'를 마지막 행동으로 좁혀 전환을 분명히 합니다.",
+            reference_mapping=reference_cta,
+            must_show=[cta_goal],
+            must_say=[cta_goal],
+            reference_dimensions=["cta"],
+        ),
+    ]
+    script_outline = [
+        {
+            "beat_id": beat["beat_id"],
+            "spoken_intent": beat["spoken_intent"],
+            "subtitle_intent": beat["subtitle_intent"],
+        }
+        for beat in storyboard
+    ]
+    filming_blueprint = {
+        "camera_energy": "빠른 하드컷과 핵심 장면 클로즈업",
+        "subtitle_system": "초반은 큰 문제/변화 자막, 중반은 재료/근거 키워드, 마지막은 CTA 한 줄",
+        "face_exposure": _first_text(filled_slots.get("face_plan"), product_facts.get("face_exposure_plan"), "제품/손 위주"),
+        "must_capture_shots": [
+            storyboard[0]["visual_intent"],
+            storyboard[1]["visual_intent"],
+            storyboard[2]["visual_intent"],
+            storyboard[3]["visual_intent"],
+        ],
+        "editing_rules": [
+            "Scene 1은 1.5초 안에 핵심 훅을 보여줍니다.",
+            "Scene 2는 문제만 설명하고 proof 행동을 섞지 않습니다.",
+            "Scene 3은 실제 근거 장면만 보여줍니다.",
+            "Scene 4는 CTA 문장과 행동 화면만 남깁니다.",
+        ],
+        "scene_emphasis": {
+            "hook": hook_point,
+            "problem": story_direction,
+            "proof": proof_source,
+            "cta": cta_goal,
+        },
+        "execution_guardrails": [
+            "Scene 1~4의 역할을 합치지 않습니다.",
+            "자막과 오디오는 같은 문장을 그대로 반복하지 않습니다.",
+            "CTA scene에는 조리/시연/proof 행동을 넣지 않습니다.",
+        ],
+    }
+    script_blueprint = {
+        "hook_line_candidates": [storyboard[0]["spoken_intent"]],
+        "beat_script_outline": script_outline,
+        "cta_variants": [cta_goal, f"{cta_goal}하고 나중에 따라 해보세요."],
+        "message_ladder": {
+            "hook": hook_point,
+            "problem": story_direction,
+            "proof": proof_source,
+            "cta": cta_goal,
+        },
+        "subtitle_keywords": _dedupe([product_name, hook_point, core_message, proof_source, cta_goal])[:6],
+        "proof_bridge_lines": [f"{proof_source}를 화면으로 보여줘 '{core_message}'를 증명합니다."],
+        "tone_anchors": [target_reaction, "레퍼런스 구조 기반", "사용자 답변 직접 반영"],
+        "risk_watchouts": ["레퍼런스 문구 복제 금지", "씬별 역할 중복 금지"],
+    }
+    brief_review = {
+        "confirmed_summary": "PT1/PT2 입력이 충분해 추가 질문 없이 최종 기획안 생성이 가능합니다.",
+        "proposed_summary": f"{product_name}을 {story_direction} 구조로 전개하고, {cta_goal}로 닫는 4씬 상품홍보 기획입니다.",
+        "pending_summary": "",
+        "final_angle": str(winning_angle["title"]),
+        "hook_line": storyboard[0]["spoken_intent"],
+        "tone_direction": target_reaction,
+        "audience_frame": _first_text(filled_slots.get("target_audience"), creative_brief.get("target_audience"), "핵심 타겟"),
+        "core_promise": core_message,
+        "shot_focus": proof_source,
+        "differentiation_note": "레퍼런스 구조만 차용하고 장면/문구는 사용자 상품 맥락으로 새로 작성합니다.",
+        "must_keep_signals": [hook_point, story_direction, proof_source, cta_goal],
+        "risk_checks": ["씬 중복 금지", "CTA 오염 금지", "근거 없는 과장 금지"],
+    }
+    planning_llm_artifacts = {
+        "reference_dimension_cards": reference_dimension_cards,
+        "selection_policy": selection_policy,
+        "angle_scorecard": angle_scorecard,
+        "winning_angle": winning_angle,
+        "evidence_pack": evidence_pack,
+        "storyboard_rewrite_plan": storyboard,
+        "filming_guide_blueprint": filming_blueprint,
+        "script_blueprint": script_blueprint,
+        "quality_scores": {
+            "selection_fidelity": 0.9,
+            "evidence_coverage": 0.9,
+            "persuasion_potential": 0.88,
+            "production_feasibility": 0.92,
+            "originality": 0.86,
+            "script_readiness": 0.9,
+            "hook_strength": 0.9,
+            "proof_clarity": 0.9,
+            "cta_force": 0.9,
+            "brand_voice_fit": 0.86,
+            "overall": 0.892,
+        },
+        "approval_blockers": [],
+        "planning_trace": {
+            "fast_finalize": True,
+            "skipped_llm_stages": [
+                "reference_forensics",
+                "selection_policy",
+                "angle_explorer",
+                "angle_judge",
+                "blueprint_builder",
+                "quality_critic",
+                "execution_polish",
+                "clarifying_question_polish",
+            ],
+            "critic_bundle": {},
+            "critic_arbitration": {
+                "approval_blockers": [],
+                "execution_must_haves": list(filming_blueprint["execution_guardrails"]),
+                "risk_watchouts": list(script_blueprint["risk_watchouts"]),
+                "summary": "fast finalize contract generated deterministic product promotion artifacts.",
+            },
+            "repair_summaries": [],
+            "execution_polish_summary": "",
+            "selection_profile": {
+                "preferred_dimensions": selection_policy["preferred_dimensions"],
+                "avoided_dimensions": selection_policy["avoided_dimensions"],
+                "dimension_strengths": selection_policy["dimension_strengths"],
+                "dimension_priorities": selection_policy["dimension_priorities"],
+            },
+        },
+    }
+    return {
+        "candidate_angles": [],
+        "creative_brief_review": brief_review,
+        "planning_llm_artifacts": planning_llm_artifacts,
+        "clarifying_question_overrides": [],
+    }
+
+
+def _state_filled_slots(state: dict[str, Any]) -> dict[str, Any]:
+    canonical_slot_state = dict(state.get("canonical_slot_state") or {})
+    return {
+        **dict(canonical_slot_state.get("filled_slots") or {}),
+        **dict(state.get("filled_slots") or {}),
+    }
+
+
+def _fast_reference_card(
+    dimension_id: str,
+    label: str,
+    evidence: str,
+    application_rule: str,
+    priority: int,
+) -> dict[str, Any]:
+    return {
+        "dimension_id": dimension_id,
+        "label": label,
+        "action": "adapt",
+        "priority": priority,
+        "rationale": evidence,
+        "evidence": [evidence],
+        "application_rule": application_rule,
+        "copy_risk": "문구는 복제하지 않고 현재 상품/사용자 답변 기준으로 새로 작성합니다.",
+    }
+
+
+def _fast_storyboard_beat(
+    *,
+    beat_id: str,
+    role: str,
+    visual: str,
+    spoken: str,
+    subtitle: str,
+    goal: str,
+    rationale: str,
+    reference_mapping: str,
+    must_show: list[str],
+    must_say: list[str],
+    reference_dimensions: list[str],
+    proof_insertion: str = "",
+) -> dict[str, Any]:
+    return {
+        "beat_id": beat_id,
+        "scene_role": role,
+        "beat_goal": goal,
+        "visual_intent": visual,
+        "spoken_intent": spoken,
+        "subtitle_intent": subtitle,
+        "proof_insertion": proof_insertion,
+        "transition_rule": "hold" if role == "cta" else "hard_cut",
+        "reference_dimensions": reference_dimensions,
+        "planning_rationale": rationale,
+        "reference_mapping": reference_mapping,
+        "must_show": must_show,
+        "must_say": must_say,
+        "emotion_target": {
+            "hook": "호기심",
+            "problem": "공감",
+            "proof": "납득",
+            "cta": "즉시 행동",
+        }.get(role, "이해"),
+        "retention_trigger": {
+            "hook": "첫 장면 정지",
+            "problem": "문제 공감",
+            "proof": "화면 근거",
+            "cta": "행동 문장",
+        }.get(role, "흐름 유지"),
+        "proof_requirement": proof_insertion,
+        "forbidden_moves": ["레퍼런스 문구 복제 금지", "다른 Scene 역할과 섞지 않기"],
+        "line_budget_chars": {"hook": 34, "problem": 36, "proof": 34, "cta": 30}.get(role, 34),
+        "subtitle_budget_chars": {"hook": 16, "problem": 18, "proof": 16, "cta": 16}.get(role, 16),
+    }
+
+
+def _first_text(*values: Any) -> str:
+    for value in values:
+        if isinstance(value, list):
+            text = _first_list_text(value)
+        else:
+            text = _string_value(value, "")
+        if text:
+            return text
+    return ""
+
+
+def _first_list_text(values: Any) -> str:
+    if not isinstance(values, list):
+        return ""
+    for value in values:
+        text = _string_value(value, "")
+        if text:
+            return text
+    return ""
+
+
+def _string_value(value: Any, fallback: str) -> str:
+    if value is None:
+        return fallback
+    text = str(value).strip()
+    return text if text else fallback
 
 
 def _needs_repair(critic: dict[str, Any]) -> bool:

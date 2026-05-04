@@ -523,6 +523,7 @@ def _polish_product_promo_scene_contract(
     benchmark_profile: dict[str, Any],
 ) -> None:
     canonical_roles = ["hook", "problem", "proof", "cta"]
+    seen_subjects: set[str] = set()
     for index, scene in enumerate(scenes[:4]):
         role = canonical_roles[index]
         scene["scene_role"] = role
@@ -530,12 +531,54 @@ def _polish_product_promo_scene_contract(
         scene["reference_dimensions"] = [role if role != "problem" else "story"]
         scene["planning_rationale"] = _scene_planning_rationale(role=role, strategy_context=strategy_context)
         scene["reference_mapping"] = _scene_reference_mapping(role=role, benchmark_profile=benchmark_profile)
+        subject = _string_value(scene.get("subject"), "")
+        if (
+            not subject
+            or subject in seen_subjects
+            or _product_promo_subject_is_role_misaligned(subject=subject, role=role)
+            or _product_promo_subject_missing_role_anchor(
+                subject=subject,
+                role=role,
+                fact_sheet=fact_sheet,
+                strategy_context=strategy_context,
+            )
+            or role == "cta"
+        ):
+            scene["subject"] = _product_promo_scene_subject(
+                role=role,
+                product_name=product_name,
+                core_message=core_message,
+                cta_direction=cta_direction,
+                fact_sheet=fact_sheet,
+                strategy_context=strategy_context,
+            )
+        seen_subjects.add(_string_value(scene.get("subject"), ""))
         if not _normalize_string_list(scene.get("must_show")):
             scene["must_show"] = _build_default_scene_must_show(role, product_name, fact_sheet)
         if not _normalize_string_list(scene.get("must_say")):
             scene["must_say"] = _build_default_scene_must_say(role, "", core_message, cta_direction, fact_sheet)
         narration = _string_value(scene.get("narration"), "")
         subtitle = _string_value(scene.get("subtitle_text"), "")
+        if role == "cta" or _product_promo_text_is_role_misaligned(text=narration, role=role):
+            scene["narration"] = _product_promo_scene_narration(
+                role=role,
+                product_name=product_name,
+                core_message=core_message,
+                cta_direction=cta_direction,
+                fact_sheet=fact_sheet,
+                strategy_context=strategy_context,
+            )
+            narration = _string_value(scene.get("narration"), "")
+        if role == "cta" or _product_promo_text_is_role_misaligned(text=subtitle, role=role):
+            scene["subtitle_text"] = _product_promo_scene_subtitle(
+                role=role,
+                product_name=product_name,
+                core_message=core_message,
+                cta_direction=cta_direction,
+                fact_sheet=fact_sheet,
+                strategy_context=strategy_context,
+            )
+            subtitle = _string_value(scene.get("subtitle_text"), "")
         if narration and subtitle and narration == subtitle:
             scene["subtitle_text"] = _build_scene_subtitle(
                 role=role,
@@ -544,6 +587,147 @@ def _polish_product_promo_scene_contract(
                 fact_sheet=fact_sheet,
                 silent=False,
             )
+
+
+def _product_promo_scene_subject(
+    *,
+    role: str,
+    product_name: str,
+    core_message: str,
+    cta_direction: str,
+    fact_sheet: dict[str, Any],
+    strategy_context: dict[str, Any],
+) -> str:
+    filled_slots = dict(strategy_context.get("filled_slots") or {})
+    hook_point = _string_value(
+        filled_slots.get("hook_point") or fact_sheet.get("core_problem"),
+        "초반에 보여줄 문제/변화",
+    )
+    story_direction = _string_value(filled_slots.get("story_direction"), "문제 제기 후 해결")
+    proof_source = _string_value(
+        filled_slots.get("proof_source") or _first_list_item(fact_sheet.get("proof_points")),
+        "실제 사용 장면",
+    )
+    if role == "hook":
+        return f"{hook_point}가 한눈에 보이는 첫 화면 클로즈업"
+    if role == "problem":
+        return f"{product_name}을 기존 방식으로 소비할 때의 아쉬움과 {story_direction} 전환 장면"
+    if role == "proof":
+        return f"{proof_source}를 직접 보여주는 근거/시연 클로즈업"
+    if role == "cta":
+        return f"{cta_direction} 행동을 남기는 마지막 화면과 저장/공유 유도 자막"
+    return core_message or f"{product_name} 상품홍보 장면"
+
+
+def _product_promo_scene_narration(
+    *,
+    role: str,
+    product_name: str,
+    core_message: str,
+    cta_direction: str,
+    fact_sheet: dict[str, Any],
+    strategy_context: dict[str, Any],
+) -> str:
+    filled_slots = dict(strategy_context.get("filled_slots") or {})
+    hook_point = _string_value(
+        filled_slots.get("hook_point") or fact_sheet.get("core_problem"),
+        "이 문제",
+    )
+    story_direction = _string_value(filled_slots.get("story_direction"), "문제 제기 후 해결")
+    proof_source = _string_value(
+        filled_slots.get("proof_source") or _first_list_item(fact_sheet.get("proof_points")),
+        "실제 장면",
+    )
+    if role == "hook":
+        return f"{hook_point}, 그냥 넘기면 손해입니다."
+    if role == "problem":
+        return f"매번 비슷하게 끝났다면, 이번에는 {story_direction} 흐름으로 보세요."
+    if role == "proof":
+        return f"핵심은 {core_message or product_name}. {proof_source}로 바로 보여줍니다."
+    if role == "cta":
+        return f"따라 해보고 싶다면 {cta_direction}."
+    return core_message or product_name
+
+
+def _product_promo_scene_subtitle(
+    *,
+    role: str,
+    product_name: str,
+    core_message: str,
+    cta_direction: str,
+    fact_sheet: dict[str, Any],
+    strategy_context: dict[str, Any],
+) -> str:
+    filled_slots = dict(strategy_context.get("filled_slots") or {})
+    hook_point = _string_value(
+        filled_slots.get("hook_point") or fact_sheet.get("core_problem"),
+        "이 문제 아직 그대로?",
+    )
+    story_direction = _string_value(filled_slots.get("story_direction"), "문제 제기 후 해결")
+    proof_source = _string_value(
+        filled_slots.get("proof_source") or _first_list_item(fact_sheet.get("proof_points")),
+        core_message,
+    )
+    if role == "hook":
+        return hook_point
+    if role == "problem":
+        return story_direction
+    if role == "proof":
+        return proof_source or core_message or product_name
+    if role == "cta":
+        return cta_direction
+    return core_message or product_name
+
+
+def _product_promo_subject_is_role_misaligned(*, subject: str, role: str) -> bool:
+    normalized = str(subject or "").strip()
+    if not normalized:
+        return True
+    proof_tokens = ("시연", "조리", "섞", "비교", "근거", "흡입", "사용 장면", "클로즈업")
+    cta_tokens = ("저장", "공유", "구매", "문의", "댓글", "팔로우", "확인", "CTA", "행동")
+    if role == "cta":
+        return not any(token in normalized for token in cta_tokens)
+    if role == "problem":
+        return any(token in normalized for token in [*cta_tokens, *proof_tokens])
+    if role == "proof":
+        return any(token in normalized for token in cta_tokens)
+    if role == "hook":
+        return False
+    return any(token in normalized for token in proof_tokens)
+
+
+def _product_promo_subject_missing_role_anchor(
+    *,
+    subject: str,
+    role: str,
+    fact_sheet: dict[str, Any],
+    strategy_context: dict[str, Any],
+) -> bool:
+    if role != "proof":
+        return False
+    filled_slots = dict(strategy_context.get("filled_slots") or {})
+    proof_source = _string_value(
+        filled_slots.get("proof_source") or _first_list_item(fact_sheet.get("proof_points")),
+        "",
+    )
+    if not proof_source:
+        return False
+    return proof_source not in str(subject or "")
+
+
+def _product_promo_text_is_role_misaligned(*, text: str, role: str) -> bool:
+    normalized = str(text or "").strip()
+    if not normalized:
+        return True
+    cta_tokens = ("저장", "공유", "구매", "문의", "댓글", "팔로우", "확인")
+    proof_tokens = ("보여", "시연", "근거", "증명", "비교", "섞", "완성", "흡입")
+    if role == "cta":
+        return not any(token in normalized for token in cta_tokens)
+    if role in {"hook", "problem"}:
+        return any(token in normalized for token in cta_tokens)
+    if role == "proof":
+        return any(token in normalized for token in cta_tokens) and not any(token in normalized for token in proof_tokens)
+    return False
 
 
 def _scene_role_purpose(role: str) -> str:

@@ -207,6 +207,96 @@ class GenerationFilmingGuideTest(unittest.TestCase):
         self.assertEqual(guide["scenes"][0]["subject"], "1번 장면")
         self.assertEqual(guide["scenes"][-1]["subject"], "3번 장면")
 
+    def test_product_promotion_four_scene_contract_rewrites_duplicate_subjects_by_role(self):
+        repeated_visual = "핵심 재료(불닭, 계란, 냉면육수)를 빠르게 클로즈업"
+        guide = build_filming_guide(
+            context={
+                "category": "PRODUCT_PROMOTION",
+                "projectBrief": {
+                    "hook_direction": "비밀 폭로형",
+                    "core_message": "시원하고 자극적인 여름 레시피",
+                    "cta_direction": "저장/공유 유도",
+                    "target_audience": "불닭 조합이 지겨운 시청자",
+                    "storyboard_rewrite_plan": [
+                        {
+                            "beat_id": "scene_1_hook",
+                            "scene_role": "hook",
+                            "visual_intent": "불닭, 계란, 냉면육수 조합 완성샷",
+                            "spoken_intent": "이 조합 모르면 손해입니다.",
+                            "subtitle_intent": "불닭 여름 조합",
+                        },
+                        {
+                            "beat_id": "scene_2_problem",
+                            "scene_role": "problem",
+                            "visual_intent": repeated_visual,
+                            "spoken_intent": "맨날 같은 불닭이 지겹다면",
+                            "subtitle_intent": "맨날 같은 조합?",
+                        },
+                        {
+                            "beat_id": "scene_3_proof",
+                            "scene_role": "proof",
+                            "visual_intent": repeated_visual,
+                            "spoken_intent": "계란과 냉면육수로 바로 달라집니다.",
+                            "subtitle_intent": "계란+냉면육수",
+                        },
+                        {
+                            "beat_id": "scene_4_cta",
+                            "scene_role": "cta",
+                            "visual_intent": "핸드헬드 시연으로 계란과 냉면육수가 섞이는 순간을 클로즈업",
+                            "spoken_intent": "계란과 냉면육수가 섞이는 순간을 보여줍니다.",
+                            "subtitle_intent": "계란+냉면육수",
+                        },
+                    ],
+                    "script_blueprint": {
+                        "beat_script_outline": [
+                            {"spoken_intent": "이 조합 모르면 손해입니다.", "subtitle_intent": "불닭 여름 조합"},
+                            {"spoken_intent": "맨날 같은 불닭이 지겹다면", "subtitle_intent": "맨날 같은 조합?"},
+                            {"spoken_intent": "계란과 냉면육수로 바로 달라집니다.", "subtitle_intent": "계란+냉면육수"},
+                            {"spoken_intent": "계란과 냉면육수가 섞이는 순간을 보여줍니다.", "subtitle_intent": "계란+냉면육수"},
+                        ]
+                    },
+                },
+                "benchmarkProfile": {
+                    "hook_summary": "비밀 폭로형 훅",
+                    "structure_summary": "문제 후 해결",
+                    "cta_summary": "저장 유도",
+                },
+                "benchmarkDna": {"face_presence_model": "hands-only"},
+                "productFactSheet": {
+                    "product_name": "불닭볶음면",
+                    "core_problem": "불닭, 계란, 냉면육수 조합",
+                    "proof_points": ["완성 비주얼과 실제 먹는 반응"],
+                    "target_duration_sec": 30,
+                    "cta_goal": "저장/공유 유도",
+                },
+            },
+            validation_context={
+                "total_cuts": 32,
+                "cps": 5.0,
+                "silence_ratio": 0.0,
+                "face_appears_in_video": False,
+            },
+            strategy_context={
+                "video_type": "상품홍보",
+                "filled_slots": {
+                    "hook_point": "불닭, 계란, 냉면육수 조합",
+                    "story_direction": "문제 제기 후 해결",
+                    "proof_source": "완성 비주얼과 실제 먹는 반응",
+                    "cta_goal": "저장/공유 유도",
+                },
+            },
+            benchmark_breakdown={"scenes": []},
+        )
+
+        scenes = guide["scenes"]
+        self.assertEqual([scene["scene_role"] for scene in scenes], ["hook", "problem", "proof", "cta"])
+        self.assertEqual(len({scene["subject"] for scene in scenes}), 4)
+        self.assertIn("기존 방식", scenes[1]["subject"])
+        self.assertIn("근거/시연", scenes[2]["subject"])
+        self.assertIn("저장/공유 유도", scenes[3]["subject"])
+        self.assertIn("저장/공유 유도", scenes[3]["narration"])
+        self.assertIn("저장/공유 유도", scenes[3]["subtitle_text"])
+
 
 if __name__ == "__main__":
     unittest.main()

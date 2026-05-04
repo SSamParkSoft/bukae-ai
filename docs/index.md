@@ -21,6 +21,7 @@
 
 - `operations/gpu-server-deployment.md`
 - `operations/download-auth-cookies.md`
+- `operations/gpu-reference-planning-smoke.md`
 
 ## Harness
 

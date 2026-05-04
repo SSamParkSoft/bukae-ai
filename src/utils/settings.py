@@ -85,6 +85,7 @@ class Settings(BaseSettings):
     planning_llm_angle_count: int = 4
     planning_llm_review_route: str = "fast"
     planning_llm_repair_max: int = 1
+    planning_llm_fast_finalize_enabled: bool = True
     fast_pt1_question_timeout_seconds: float = 60.0
     fast_pt1_text_classification_timeout_seconds: float = 30.0
     generation_variant_max_count: int = 4

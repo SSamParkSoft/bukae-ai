@@ -270,12 +270,22 @@ def validate_generated_outputs(filming_guide: dict, script_markdown: str, valida
 
 def _validate_product_promo_scene_contract(scenes: list[dict]) -> None:
     role_groups = [_product_promo_scene_role_group(scene) for scene in scenes]
+    canonical_groups = ["hook", "context_problem", "proof_story", "cta_closing"]
+    if len(scenes) == 4 and role_groups != canonical_groups:
+        raise ArtifactValidationError(
+            "product promo four-scene contract must use hook, context/problem, proof/story, and CTA/closing in order"
+        )
+
     required_groups = {"hook", "context_problem", "proof_story", "cta_closing"}
     missing_groups = sorted(required_groups - set(role_groups))
     if missing_groups:
         raise ArtifactValidationError(
             "product promo scenes must cover hook, context/problem, proof/story, and CTA/closing roles"
         )
+
+    normalized_subjects = [str(scene.get("subject", "")).strip() for scene in scenes]
+    if len([subject for subject in normalized_subjects if subject]) != len(set(normalized_subjects)):
+        raise ArtifactValidationError("product promo scenes must not reuse the same scene subject")
 
     for scene in scenes:
         role_purpose = str(scene.get("role_purpose", "")).strip()
