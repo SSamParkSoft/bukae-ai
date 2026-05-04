@@ -229,7 +229,8 @@ def validate_generated_outputs(filming_guide: dict, script_markdown: str, valida
         target_cps = float(production_specs.get("target_cps", 0.0))
         target_silence_ratio = float(production_specs.get("target_silence_ratio", 0.0))
 
-        product_promo_four_scene_contract = video_type == "상품홍보" and _uses_product_promo_four_scene_contract(scenes)
+        product_promo_video = _is_product_promo_video_type(video_type)
+        product_promo_four_scene_contract = product_promo_video and _uses_product_promo_four_scene_contract(scenes)
 
         if not product_promo_four_scene_contract and abs(recommended_cut_count - benchmark_cut_count) > 3:
             raise ArtifactValidationError("recommended_cut_count is too far from benchmark total_cuts")
@@ -258,10 +259,10 @@ def validate_generated_outputs(filming_guide: dict, script_markdown: str, valida
         cta_text = str(differentiation.get("cta", "")).strip()
         core_message = str(differentiation.get("core_message", "")).strip()
 
-        if video_type == "상품홍보" and len(cta_text) < 3:
+        if product_promo_video and len(cta_text) < 3:
             raise ArtifactValidationError("product promo requires a concrete CTA")
 
-        if video_type == "상품홍보":
+        if product_promo_video:
             _validate_product_promo_scene_contract(scenes)
 
         if video_type in {"정보튜토리얼", "후기리뷰", "개인브랜딩"} and len(core_message) < 3:
@@ -293,8 +294,13 @@ def _validate_product_promo_scene_contract(scenes: list[dict]) -> None:
         reference_mapping = str(scene.get("reference_mapping", "")).strip()
         if not role_purpose or not planning_rationale or not reference_mapping:
             raise ArtifactValidationError(
-                "product promo scenes must include role_purpose, planning_rationale, and reference_mapping"
+            "product promo scenes must include role_purpose, planning_rationale, and reference_mapping"
             )
+
+
+def _is_product_promo_video_type(video_type: str) -> bool:
+    normalized = str(video_type or "").strip().upper()
+    return normalized in {"상품홍보", "PRODUCT_PROMOTION"}
 
 
 def _uses_product_promo_four_scene_contract(scenes: list[dict]) -> bool:
