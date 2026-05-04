@@ -57,6 +57,8 @@ prompt_template: >
   - 질문 하나는 하나의 슬롯만 채워야 한다.
   - selected_gap.question의 의도를 유지하되, recent_pt2_messages와 current_slot_value에서 아직 비어 있는 "사용자만 아는 사실" 1가지만 묻는다.
   - selected_gap.reference_insight가 있으면 질문 또는 reference_insight에 반드시 반영한다.
+  - benchmark_compact.reference_axis_observations가 있으면 selected_gap.slot과 가까운 축의 실제 관찰 단서(장면, 자막, 전개, 수치, CTA)를 우선 사용한다.
+  - "문제 제기 구조", "근거 중심 구조" 같은 범용 라벨만 반복하지 말고, 가능하면 실제 레퍼런스의 화면/자막/행동 단서를 한 가지 붙인다.
     단, 레퍼런스 분석 문장을 길게 설명하지 말고 사용자가 답해야 할 사실이 흐려지지 않게 한다.
   - 이미 사용자가 답한 내용을 다시 묻지 않는다.
   - 없는 정보를 추측하지 않는다.

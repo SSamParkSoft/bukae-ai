@@ -404,7 +404,21 @@ def build_benchmark_compact_context(context: dict[str, Any]) -> dict[str, Any]:
     structure = dict(tabs.get("structure") or {})
     evidence = dict(raw.get("analysis_evidence_summary") or {})
     deep_dive = dict(raw.get("deep_dive_analysis") or {})
+    reference_axis_observations = _build_reference_axis_observations(
+        profile=profile,
+        dna=dna,
+        raw=raw,
+        tabs=tabs,
+        evidence=evidence,
+        deep_dive=deep_dive,
+    )
+    observations_by_axis = {
+        str(item.get("axis") or ""): str(item.get("insight") or "").strip()
+        for item in reference_axis_observations
+        if isinstance(item, dict)
+    }
     hook_pattern = _first_text(
+        observations_by_axis.get("hook"),
         profile.get("hook_summary"),
         dna.get("hook_model"),
         hook.get("headline"),
@@ -412,12 +426,14 @@ def build_benchmark_compact_context(context: dict[str, Any]) -> dict[str, Any]:
         "초반에 문제나 선택 기준을 빠르게 고정하는 훅",
     )
     story_pattern = _first_text(
+        observations_by_axis.get("story"),
         profile.get("structure_summary"),
         structure.get("overview"),
         evidence.get("summary_lines"),
         "문제 제기 -> 근거/데모 -> 행동 유도",
     )
     cta_pattern = _first_text(
+        observations_by_axis.get("cta"),
         profile.get("cta_summary"),
         dna.get("cta_model"),
         evidence.get("cta_summary"),
@@ -425,6 +441,7 @@ def build_benchmark_compact_context(context: dict[str, Any]) -> dict[str, Any]:
         "마지막에 댓글, 저장, 구매, 문의 같은 다음 행동을 분명히 유도함",
     )
     emotion_pattern = _first_text(
+        observations_by_axis.get("reaction"),
         profile.get("emotion_summary"),
         dna.get("emotion_model"),
         evidence.get("focus_points"),
@@ -438,10 +455,16 @@ def build_benchmark_compact_context(context: dict[str, Any]) -> dict[str, Any]:
         "초반 훅 이후 문제와 근거를 이어 붙여 끝까지 보게 만듦",
     )
     proof_pattern = _first_text(
+        observations_by_axis.get("proof"),
         profile.get("proof_summary"),
         dna.get("proof_model"),
         evidence.get("proof_summary"),
         "주장만 하지 않고 화면, 사례, 수치, 전후 비교로 신뢰를 만듦",
+    )
+    message_pattern = _first_text(
+        observations_by_axis.get("message"),
+        proof_pattern,
+        "영상이 끝난 뒤 하나의 제품 인식이나 변화 메시지를 남김",
     )
     return {
         "hook_pattern": hook_pattern,
@@ -450,6 +473,7 @@ def build_benchmark_compact_context(context: dict[str, Any]) -> dict[str, Any]:
         "emotion_pattern": emotion_pattern,
         "retention_pattern": retention_pattern,
         "proof_pattern": proof_pattern,
+        "message_pattern": message_pattern,
         "editing_pattern": _first_text(
             profile.get("editing_summary"),
             raw.get("edit_pace"),
@@ -485,9 +509,133 @@ def build_benchmark_compact_context(context: dict[str, Any]) -> dict[str, Any]:
             story_pattern=story_pattern,
             cta_pattern=cta_pattern,
             emotion_pattern=emotion_pattern,
-            proof_pattern=proof_pattern,
+            message_pattern=message_pattern,
         ),
+        "reference_axis_observations": reference_axis_observations,
     }
+
+
+def _build_reference_axis_observations(
+    *,
+    profile: dict[str, Any],
+    dna: dict[str, Any],
+    raw: dict[str, Any],
+    tabs: dict[str, Any],
+    evidence: dict[str, Any],
+    deep_dive: dict[str, Any],
+) -> list[dict[str, str]]:
+    intrinsic = dict(deep_dive.get("intrinsic_analysis") or {})
+    scene_visuals = _scene_visual_highlights(raw)
+    hook_scene = _first_text(scene_visuals.get("hook"), scene_visuals.get("first"))
+    proof_scene = _first_text(scene_visuals.get("demo"), scene_visuals.get("proof"))
+    cta_scene = _first_text(scene_visuals.get("cta"), scene_visuals.get("last"))
+    structure = dict(tabs.get("structure") or {})
+    source = dict(tabs.get("source") or {})
+    metadata = dict(source.get("metadata") or {})
+    description = _compact_reference_sentence(metadata.get("description"), limit=160)
+
+    hook = _first_text(
+        _compact_reference_sentence(intrinsic.get("hook_breakdown"), limit=180),
+        _compact_reference_sentence(evidence.get("hook_summary"), limit=150),
+        hook_scene,
+        profile.get("hook_summary"),
+        dna.get("hook_model"),
+    )
+    story = _first_text(
+        _compact_reference_sentence(intrinsic.get("plot_breakdown"), limit=180),
+        _compact_reference_sentence(structure.get("overview"), limit=150),
+        _join_strings(profile.get("persuasion_structure")),
+        dna.get("story_arc"),
+    )
+    message = _first_text(
+        _compact_reference_sentence(intrinsic.get("viral_point_breakdown"), limit=180),
+        _compact_reference_sentence(description, limit=150),
+        _compact_reference_sentence(evidence.get("headline"), limit=150),
+    )
+    reaction = _first_text(
+        _compact_reference_sentence(intrinsic.get("target_audience_profile"), limit=160),
+        _compact_reference_sentence(intrinsic.get("viral_point_breakdown"), limit=170),
+        _join_strings(intrinsic.get("target_audience_keywords")),
+        profile.get("target_audience_guess"),
+    )
+    proof = _first_text(
+        proof_scene,
+        _compact_reference_sentence(intrinsic.get("editing_breakdown"), limit=170),
+        _compact_reference_sentence(evidence.get("proof_summary"), limit=150),
+        dna.get("proof_style"),
+    )
+    cta = _first_text(
+        _compact_reference_sentence(evidence.get("cta_summary"), limit=150),
+        _compact_reference_sentence(description, limit=150),
+        cta_scene,
+        dna.get("cta_style"),
+    )
+    items = [
+        ("hook", hook, "초반 정지 훅"),
+        ("story", story, "전개 구조"),
+        ("message", message, "남길 인식"),
+        ("reaction", reaction, "유도 반응"),
+        ("proof", proof, "신뢰 근거"),
+        ("cta", cta, "마무리 행동"),
+    ]
+    return [
+        {"axis": axis, "label": label, "insight": insight}
+        for axis, insight, label in items
+        if insight
+    ]
+
+
+def _scene_visual_highlights(raw: dict[str, Any]) -> dict[str, str]:
+    local_vlm = dict(raw.get("local_vlm_payload") or {})
+    summaries = [
+        item
+        for item in local_vlm.get("sceneVisualSummaries") or []
+        if isinstance(item, dict)
+    ]
+    highlights: dict[str, str] = {}
+    if not summaries:
+        return highlights
+    sorted_summaries = sorted(
+        summaries,
+        key=lambda item: _safe_float(item.get("sceneNumber"), default=9999.0),
+    )
+    highlights["first"] = _scene_summary_sentence(sorted_summaries[0])
+    highlights["last"] = _scene_summary_sentence(sorted_summaries[-1])
+    for item in sorted_summaries:
+        contribution = str(item.get("hookContribution") or "").lower()
+        summary_text = _scene_summary_sentence(item)
+        if not summary_text:
+            continue
+        if "hook" in contribution or "훅" in contribution:
+            highlights.setdefault("hook", summary_text)
+        if any(term in contribution for term in ("demo", "proof", "데모", "근거", "proof")):
+            highlights.setdefault("demo", summary_text)
+        if "cta" in contribution or "closing" in contribution or "마무리" in contribution:
+            highlights.setdefault("cta", summary_text)
+    return highlights
+
+
+def _scene_summary_sentence(item: dict[str, Any]) -> str:
+    summary = _compact_reference_sentence(item.get("summary"), limit=130)
+    evidence_items = _normalize_string_list(item.get("evidence"))[:2]
+    evidence_text = _compact_reference_sentence(" / ".join(evidence_items), limit=110)
+    if summary and evidence_text:
+        return f"{summary} 화면 근거: {evidence_text}"
+    return summary or evidence_text
+
+
+def _compact_reference_sentence(value: Any, *, limit: int = 180) -> str:
+    text = _first_text(value)
+    if not text:
+        return ""
+    text = " ".join(text.replace("\n", " ").split())
+    if len(text) <= limit:
+        return text
+    for separator in (". ", "다. ", "요. ", "! ", "? "):
+        index = text.find(separator)
+        if 20 <= index <= limit:
+            return text[: index + len(separator)].strip()
+    return f"{text[:limit].rstrip()}..."
 
 
 def _build_reference_question_seed(
@@ -496,7 +644,7 @@ def _build_reference_question_seed(
     story_pattern: str,
     cta_pattern: str,
     emotion_pattern: str,
-    proof_pattern: str,
+    message_pattern: str,
 ) -> list[dict[str, str]]:
     return [
         {
@@ -511,7 +659,7 @@ def _build_reference_question_seed(
         },
         {
             "axis": "message",
-            "insight": proof_pattern,
+            "insight": message_pattern,
             "product_promotion_application": "영상이 끝난 뒤 제품에 대해 남길 핵심 인식을 묻는다.",
         },
         {

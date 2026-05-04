@@ -955,6 +955,48 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         self.assertIn("proof_pattern", compact)
         self.assertEqual([item["axis"] for item in compact["reference_question_seed"]], ["hook", "story", "message", "reaction", "cta"])
 
+    def test_benchmark_compact_builds_specific_reference_axis_observations(self):
+        compact = build_benchmark_compact_context(
+            {
+                "benchmarkProfile": {
+                    "hook_summary": "문제 제기 후 데모로 빠르게 진입",
+                },
+                "benchmarkDna": {
+                    "proof_model": "caption_proof",
+                    "cta_model": "저장 유도",
+                },
+                "analysisRawPayload": {
+                    "analysis_evidence_summary": {
+                        "hook_summary": "초반 훅 컷 2개와 자막 이벤트 58개로 첫 메시지를 고정합니다.",
+                        "proof_summary": "중반 설명/근거 자막 이벤트 30개와 dense 보이스 리듬으로 이해를 밀어줍니다.",
+                        "cta_summary": "마지막 CTA 자막 이벤트 22개, 대표 문구는 '저장하고 드셔보세요'입니다.",
+                    },
+                    "deep_dive_analysis": {
+                        "intrinsic_analysis": {
+                            "hook_breakdown": "첫 1.6초 동안 58개의 자막 이벤트가 집중적으로 쏟아지며 시각적 압박을 줍니다.",
+                            "viral_point_breakdown": "시각적 혐오감과 미각적 만족감의 충돌로 저장 욕구를 만듭니다.",
+                        }
+                    },
+                    "local_vlm_payload": {
+                        "sceneVisualSummaries": [
+                            {
+                                "sceneNumber": 1,
+                                "summary": "젓가락으로 면과 밥을 들어 올리는 클로즈업",
+                                "hookContribution": "훅",
+                                "evidence": ["'비주얼은 최악인데 맛은 최고' 자막", "음식 클로즈업"],
+                            }
+                        ]
+                    },
+                },
+            }
+        )
+
+        observations = {item["axis"]: item["insight"] for item in compact["reference_axis_observations"]}
+        self.assertIn("첫 1.6초", observations["hook"])
+        self.assertIn("시각적 혐오감", observations["message"])
+        self.assertIn("저장하고 드셔보세요", observations["cta"])
+        self.assertIn("첫 1.6초", compact["reference_question_seed"][0]["insight"])
+
 
 if __name__ == "__main__":
     unittest.main()

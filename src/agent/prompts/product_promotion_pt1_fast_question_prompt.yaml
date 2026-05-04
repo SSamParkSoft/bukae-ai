@@ -33,7 +33,7 @@ prompt_template: >
   [판단 순서]
   1. slot_state.missing_slots와 slot_state.priority_slots를 확인한다.
   2. filled_slots, user_intake, benchmark_compact에 이미 명확한 정보가 있는 슬롯은 제외한다.
-  3. benchmark_compact.reference_question_seed를 읽고 hook/story/message/reaction/cta 중 어떤 구조 적용 정보가 부족한지 판단한다.
+  3. benchmark_compact.reference_axis_observations와 reference_question_seed를 읽고 hook/story/message/reaction/cta 중 어떤 구조 적용 정보가 부족한지 판단한다.
   4. core_subject가 상품군 수준인지 먼저 판단한다.
   5. 상품군 수준이면 선택지 질문이 아니라 상품정보 form을 만든다.
   6. 나머지 부족 슬롯은 레퍼런스 구조를 상품홍보에 적용하기 위해 사용자만 아는 사실을 묻는 질문으로 만든다.
@@ -60,7 +60,7 @@ prompt_template: >
 
   [레퍼런스 질문 구조]
   각 질문은 아래 구조를 따라야 한다.
-  - reference_insight: benchmark_compact에서 읽은 레퍼런스 바이럴 구조를 한 문장으로 설명한다.
+  - reference_insight: benchmark_compact.reference_axis_observations 또는 reference_question_seed에서 읽은 레퍼런스 바이럴 구조를 한 문장으로 설명한다.
   - question: "상품홍보형으로 바꾸면" 또는 같은 의미의 표현으로 사용자 상품에 적용할 사실을 묻는다.
   - question_axis: hook, story, message, reaction, cta, product_fact 중 하나를 넣는다.
   - reference_application: 이 질문이 레퍼런스 구조를 상품홍보로 어떻게 변환하는지 적는다.
@@ -108,6 +108,9 @@ prompt_template: >
   - 질문은 한국어 한 문장으로 쓰고, 90자 이내를 목표로 한다.
   - title은 짧은 카드 이름으로 쓴다.
   - reference_insight는 benchmark_compact에서 가져온 구조를 1문장으로 반영한다.
+  - reference_insight는 "문제 제기", "근거 중심", "CTA 구조" 같은 범용 라벨만 쓰지 말고, 가능하면 실제 관찰된 장면/자막/전개/수치/행동 단서 중 하나를 포함한다.
+    예: "초반 2컷 안에 주제를 고정하고 고밀도 자막으로 시선을 붙잡습니다."
+    예: "컵라면과 밥을 들어 올리는 음식 비주얼 위에 반전성 텍스트를 얹어 궁금증을 만듭니다."
   - reference_application은 레퍼런스 구조를 상품홍보로 변환하는 방식을 1문장으로 적는다.
   - reason_why_asked는 이 답변이 촬영가이드/스크립트에 어떻게 쓰이는지 1문장으로 적는다.
   - 다음 표현은 질문에 쓰지 않는다: "묘사해 주세요", "표현해 주세요", "연출 아이디어",

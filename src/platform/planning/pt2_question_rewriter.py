@@ -6,6 +6,7 @@ from typing import Any
 
 from src.agent.llm_client import llm_client
 from src.agent.sanitized_context import sanitize_for_llm
+from src.platform.planning.pt1_question_engine import build_benchmark_compact_context
 from src.platform.planning.planning_llm_engine import is_planning_llm_available
 from src.utils.runtime_logger import logger
 
@@ -138,12 +139,16 @@ def _product_context(context: dict[str, Any], state: dict[str, Any]) -> dict[str
 
 
 def _benchmark_compact(context: dict[str, Any]) -> dict[str, Any]:
-    benchmark_profile = dict(context.get("benchmarkProfile") or {})
-    benchmark_dna = dict(context.get("benchmarkDna") or {})
+    compact = build_benchmark_compact_context(context)
     return {
-        "hook": benchmark_profile.get("hook_summary") or benchmark_dna.get("hook_model"),
-        "structure": benchmark_profile.get("structure_summary"),
-        "editing": benchmark_profile.get("editing_summary") or benchmark_dna.get("edit_rhythm"),
+        "hook": compact.get("hook_pattern"),
+        "structure": compact.get("story_pattern"),
+        "message": compact.get("message_pattern"),
+        "reaction": compact.get("emotion_pattern"),
+        "proof": compact.get("proof_pattern"),
+        "cta": compact.get("cta_pattern"),
+        "editing": compact.get("editing_pattern"),
+        "reference_axis_observations": compact.get("reference_axis_observations"),
     }
 
 
