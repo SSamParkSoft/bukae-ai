@@ -124,6 +124,7 @@ class LocalVlmTest(unittest.TestCase):
         original_enabled = settings.local_vlm_enabled
         original_model_name = settings.local_vlm_model_name
         original_gemini_api_key = settings.gemini_api_key
+        original_max_scenes = settings.benchmark_scene_summary_max_scenes
         temp_image = tempfile.NamedTemporaryFile(suffix=".jpg", delete=False)
         try:
             temp_image.write(b"fake-image-bytes")
@@ -131,6 +132,7 @@ class LocalVlmTest(unittest.TestCase):
             settings.local_vlm_enabled = False
             settings.local_vlm_model_name = "Qwen/Qwen2.5-VL-3B-Instruct"
             settings.gemini_api_key = "test-key"
+            settings.benchmark_scene_summary_max_scenes = 12
 
             with patch(
                 "src.agent.llm_client.llm_client.generate_scene_visual_summary_async",
@@ -191,8 +193,100 @@ class LocalVlmTest(unittest.TestCase):
             settings.local_vlm_enabled = original_enabled
             settings.local_vlm_model_name = original_model_name
             settings.gemini_api_key = original_gemini_api_key
+            settings.benchmark_scene_summary_max_scenes = original_max_scenes
             if os.path.exists(temp_image.name):
                 os.remove(temp_image.name)
+
+    def test_gemini_scene_summary_samples_representative_scenes(self):
+        original_enabled = settings.local_vlm_enabled
+        original_model_name = settings.local_vlm_model_name
+        original_gemini_api_key = settings.gemini_api_key
+        original_max_scenes = settings.benchmark_scene_summary_max_scenes
+        temp_images = [tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) for _ in range(16)]
+        try:
+            for image in temp_images:
+                image.write(b"fake-image-bytes")
+                image.close()
+            settings.local_vlm_enabled = False
+            settings.local_vlm_model_name = ""
+            settings.gemini_api_key = "test-key"
+            settings.benchmark_scene_summary_max_scenes = 6
+
+            scene_packs = []
+            frame_bank_frames = []
+            cuts = []
+            for index, image in enumerate(temp_images, start=1):
+                start_sec = float(index - 1)
+                end_sec = start_sec + 0.8
+                frame_id = f"frame_{index:06d}"
+                scene_packs.append(
+                    {
+                        "sceneNumber": index,
+                        "startSec": start_sec,
+                        "endSec": end_sec,
+                        "keyframes": [
+                            {
+                                "frameId": frame_id,
+                                "timestampSec": start_sec + 0.2,
+                                "qualityScore": 0.7,
+                                "qualityGrade": "medium",
+                            }
+                        ],
+                    }
+                )
+                frame_bank_frames.append({"frame_id": frame_id, "local_path": image.name})
+                cuts.append({"start_time_sec": start_sec, "end_time_sec": end_sec, "duration_sec": 0.8})
+
+            text_events = [
+                {"start_time_sec": 0.1, "end_time_sec": 0.6, "text": "아직도 이렇게 청소하세요?"},
+                {"start_time_sec": 7.1, "end_time_sec": 7.6, "text": "구매 전 꼭 확인"},
+                {"start_time_sec": 14.1, "end_time_sec": 14.6, "text": "댓글로 문의하세요"},
+            ]
+
+            async_mock = AsyncMock(
+                side_effect=lambda **kwargs: {
+                    "summary": f"Gemini scene {kwargs['scene_number']}",
+                    "hookContribution": "대표 씬 근거",
+                    "dominantVisualLabel": "상품홍보",
+                    "evidence": ["대표 프레임"],
+                }
+            )
+            with patch("src.agent.llm_client.llm_client.generate_scene_visual_summary_async", new=async_mock):
+                payload = summarize_scenes_with_local_vlm(
+                    scene_keyframe_packs={"sceneKeyframePacks": scene_packs},
+                    cuts=cuts,
+                    text_events=text_events,
+                    object_timeline=[{"timestamp_sec": 8.2, "product_present": True, "object_count": 3}],
+                    clip_classification={"clip_category": "상품홍보"},
+                    frame_bank={"frames": frame_bank_frames},
+                )
+
+            sampling = payload["sceneSummarySampling"]
+            self.assertTrue(sampling["enabled"])
+            self.assertEqual(sampling["totalSceneCount"], 16)
+            self.assertEqual(sampling["selectedSceneCount"], 6)
+            self.assertEqual(async_mock.await_count, 6)
+            self.assertEqual(len(payload["adapterRequests"]), 6)
+            self.assertEqual(payload["adapterPlan"]["scenePromptCount"], 6)
+            self.assertEqual(payload["adapterPlan"]["totalScenePromptCount"], 16)
+            self.assertEqual(payload["summaryCount"], 16)
+            self.assertIn(1, sampling["selectedSceneNumbers"])
+            self.assertIn(16, sampling["selectedSceneNumbers"])
+            unsampled = [
+                summary
+                for summary in payload["sceneVisualSummaries"]
+                if summary["summarySource"] == "heuristic_unsampled"
+            ]
+            self.assertTrue(unsampled)
+            self.assertFalse(payload["heuristicOnly"])
+        finally:
+            settings.local_vlm_enabled = original_enabled
+            settings.local_vlm_model_name = original_model_name
+            settings.gemini_api_key = original_gemini_api_key
+            settings.benchmark_scene_summary_max_scenes = original_max_scenes
+            for image in temp_images:
+                if os.path.exists(image.name):
+                    os.remove(image.name)
 
 
 if __name__ == "__main__":

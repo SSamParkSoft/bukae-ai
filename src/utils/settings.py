@@ -82,6 +82,7 @@ class Settings(BaseSettings):
     benchmark_deep_dive_model_name: str = "gemini-3-flash-preview"
     benchmark_deep_dive_timeout_seconds: float = 600.0
     benchmark_deep_dive_cache_enabled: bool = True
+    benchmark_scene_summary_max_scenes: int = 12
     planning_llm_angle_count: int = 4
     planning_llm_review_route: str = "fast"
     planning_llm_repair_max: int = 1
