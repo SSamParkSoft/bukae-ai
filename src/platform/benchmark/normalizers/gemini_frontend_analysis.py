@@ -50,6 +50,7 @@ def build_gemini_direct_analysis_raw_payload(
     benchmark_profile = dict(normalized_payload.get("benchmarkProfile") or {})
     benchmark_dna = dict(normalized_payload.get("benchmarkDna") or {})
     risk_report = dict(normalized_payload.get("riskReport") or {})
+    analysis_evidence_summary = _build_analysis_evidence_summary(normalized_payload, tabs)
     scenes = list((tabs.get("structure") or {}).get("scenes") or [])
 
     return {
@@ -65,12 +66,44 @@ def build_gemini_direct_analysis_raw_payload(
         "benchmark_profile": benchmark_profile,
         "benchmark_dna": benchmark_dna,
         "risk_report": risk_report,
+        "analysis_evidence_summary": analysis_evidence_summary,
         "benchmark_breakdown": {
             "overview": {
                 "core_summary": _string((tabs.get("structure") or {}).get("overview")),
                 "story_structure": _string((tabs.get("structure") or {}).get("storyStructure")),
             },
             "scenes": scenes,
+        },
+        "skeleton_data": {
+            "normalized_analysis_tabs": tabs,
+            "analysis_evidence_summary": analysis_evidence_summary,
+            "audio_metrics": {
+                "narration_summary": _string(
+                    ((tabs.get("structure") or {}).get("audioNarrationAnalysis") or {}).get("speechRole")
+                ),
+                "transcript_preview": _join_sentence_parts(
+                    [_string(scene.get("narration_excerpt")) for scene in scenes[:5]]
+                ),
+                "transcript_segments": [
+                    {
+                        "start": scene.get("start_time_sec"),
+                        "end": scene.get("end_time_sec"),
+                        "text": _string(scene.get("narration_excerpt")),
+                    }
+                    for scene in scenes
+                    if _string(scene.get("narration_excerpt"))
+                ],
+                "text_events": [],
+            },
+            "vision_metrics": {
+                "scene_count": len(scenes),
+                "object_timeline": [],
+            },
+            "clip_classification": {
+                "clip_category": _string(benchmark_profile.get("content_category"))
+                or _string(normalized_payload.get("videoTypeGuess")),
+                "clip_frame_evidence": [],
+            },
         },
         "generation_validation_context": {
             "total_cuts": max(1, len(scenes)),
@@ -122,6 +155,27 @@ def _normalize_structure(tabs: dict[str, Any]) -> None:
     cta_analysis = _normalize_cta_analysis(structure.get("ctaAnalysis"))
     structure["ctaAnalysis"] = cta_analysis
     structure["ctaStrategy"] = _normalize_cta_strategy(structure.get("ctaStrategy"), cta_analysis)
+    structure["directorComment"] = _normalize_required_detail_text(
+        structure.get("directorComment"),
+        field_name="normalized_analysis_tabs.structure.directorComment",
+        min_length=30,
+    )
+    structure["editingAnalysis"] = _normalize_detail_object(
+        structure.get("editingAnalysis"),
+        field_name="normalized_analysis_tabs.structure.editingAnalysis",
+        required_keys=("cutRhythm", "cameraComposition", "visualFocus", "transitionStyle"),
+    )
+    structure["subtitleAnalysis"] = _normalize_detail_object(
+        structure.get("subtitleAnalysis"),
+        field_name="normalized_analysis_tabs.structure.subtitleAnalysis",
+        required_keys=("style", "density", "placement", "emphasisMethod"),
+    )
+    structure["audioNarrationAnalysis"] = _normalize_detail_object(
+        structure.get("audioNarrationAnalysis"),
+        field_name="normalized_analysis_tabs.structure.audioNarrationAnalysis",
+        required_keys=("mode", "pace", "tone", "speechRole", "soundOrBgmRole"),
+        allow_short_keys=("mode",),
+    )
     structure["editingDirections"] = _normalize_editing_directions(structure.get("editingDirections"))
     structure["scenes"] = [_normalize_scene(scene) for scene in list(structure.get("scenes") or [])]
     if not structure["scenes"]:
@@ -144,6 +198,13 @@ def _normalize_top_level(payload: dict[str, Any], tabs: dict[str, Any]) -> None:
     if cta_analysis.get("type"):
         benchmark_dna["cta_style"] = cta_analysis["type"]
     payload["benchmarkDna"] = benchmark_dna
+
+    structure = dict(tabs.get("structure") or {})
+    payload["directorComment"] = _normalize_required_detail_text(
+        payload.get("directorComment") or structure.get("directorComment"),
+        field_name="directorComment",
+        min_length=30,
+    )
 
 
 def _normalize_cta_analysis(value: Any) -> dict[str, Any]:
@@ -196,6 +257,10 @@ def _normalize_editing_directions(value: Any) -> list[dict[str, str]]:
         directions.append({"key": key, "title": title, "summary": summary})
     if not directions:
         raise GeminiFrontendAnalysisNormalizationError("normalized_analysis_tabs.structure.editingDirections is required")
+    if len(directions) < 4:
+        raise GeminiFrontendAnalysisNormalizationError(
+            "normalized_analysis_tabs.structure.editingDirections requires at least 4 detailed items"
+        )
     return directions
 
 
@@ -214,6 +279,106 @@ def _normalize_scene(scene: Any) -> dict[str, Any]:
         result[key] = _string(result.get(key))
     if result["scene_number"] <= 0:
         raise GeminiFrontendAnalysisNormalizationError("scene_number must be positive")
+    return result
+
+
+def _normalize_required_detail_text(value: Any, *, field_name: str, min_length: int) -> str:
+    text = _string(value)
+    if len(text) < min_length:
+        raise GeminiFrontendAnalysisNormalizationError(f"{field_name} is too short for detailed analysis")
+    return text
+
+
+def _normalize_detail_object(
+    value: Any,
+    *,
+    field_name: str,
+    required_keys: tuple[str, ...],
+    allow_short_keys: tuple[str, ...] = (),
+) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise GeminiFrontendAnalysisNormalizationError(f"{field_name} is required")
+    result = dict(value)
+    for key in required_keys:
+        if key in allow_short_keys:
+            text = _string(result.get(key))
+            if not text:
+                raise GeminiFrontendAnalysisNormalizationError(f"{field_name}.{key} is required")
+            result[key] = text
+            continue
+        result[key] = _normalize_required_detail_text(
+            result.get(key),
+            field_name=f"{field_name}.{key}",
+            min_length=12,
+        )
+    result["evidence"] = _string_list(result.get("evidence"))
+    if not result["evidence"]:
+        raise GeminiFrontendAnalysisNormalizationError(f"{field_name}.evidence is required")
+    return result
+
+
+def _build_analysis_evidence_summary(normalized_payload: dict[str, Any], tabs: dict[str, Any]) -> dict[str, Any]:
+    provided = dict(normalized_payload.get("analysisEvidenceSummary") or {})
+    structure = dict(tabs.get("structure") or {})
+    hook = dict(tabs.get("hook") or {})
+    editing_analysis = dict(structure.get("editingAnalysis") or {})
+    subtitle_analysis = dict(structure.get("subtitleAnalysis") or {})
+    audio_analysis = dict(structure.get("audioNarrationAnalysis") or {})
+    cta_analysis = dict(structure.get("ctaAnalysis") or {})
+    viral_cards = list(structure.get("viralPointCards") or [])
+    scenes = list(structure.get("scenes") or [])
+
+    headline = _string(provided.get("headline")) or _string(normalized_payload.get("directorComment"))
+    hook_summary = _string(provided.get("hook_summary")) or _string(hook.get("coreAnalysis"))
+    editing_summary = _string(provided.get("editing_summary")) or _join_sentence_parts(
+        [
+            _string(editing_analysis.get("cutRhythm")),
+            _string(editing_analysis.get("cameraComposition")),
+            _string(editing_analysis.get("transitionStyle")),
+        ]
+    )
+    subtitle_summary = _string(provided.get("subtitle_summary")) or _join_sentence_parts(
+        [
+            _string(subtitle_analysis.get("style")),
+            _string(subtitle_analysis.get("density")),
+            _string(subtitle_analysis.get("emphasisMethod")),
+        ]
+    )
+    audio_summary = _string(provided.get("audio_summary")) or _join_sentence_parts(
+        [
+            _string(audio_analysis.get("mode")),
+            _string(audio_analysis.get("pace")),
+            _string(audio_analysis.get("speechRole")),
+        ]
+    )
+    proof_summary = _string(provided.get("proof_summary")) or _join_sentence_parts(
+        [_string(scene.get("why_it_works")) for scene in scenes[:3]]
+    )
+    cta_summary = _string(provided.get("cta_summary")) or _string(cta_analysis.get("summary"))
+    key_points = _string_list(provided.get("key_points"))
+    if not key_points:
+        key_points = [
+            _string(card.get("summary") or card.get("mechanism"))
+            for card in viral_cards
+            if isinstance(card, dict) and _string(card.get("summary") or card.get("mechanism"))
+        ][:5]
+
+    result = {
+        "headline": headline,
+        "hook_summary": hook_summary,
+        "editing_summary": editing_summary,
+        "subtitle_summary": subtitle_summary,
+        "audio_summary": audio_summary,
+        "proof_summary": proof_summary,
+        "cta_summary": cta_summary,
+        "key_points": key_points,
+    }
+    for key, value in result.items():
+        if key == "key_points":
+            if not value:
+                raise GeminiFrontendAnalysisNormalizationError("analysisEvidenceSummary.key_points is required")
+        elif not _string(value):
+            raise GeminiFrontendAnalysisNormalizationError(f"analysisEvidenceSummary.{key} is required")
     return result
 
 

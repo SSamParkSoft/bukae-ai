@@ -27,7 +27,11 @@ from src.utils.settings import settings
 class GeminiDirectBenchmarkAnalysisEngine:
     async def analyze(self, context: BenchmarkAnalysisEngineContext) -> BenchmarkAnalysisEngineResult:
         started_at = time.perf_counter()
-        model_name = settings.gemini_fast_model_name or settings.gemini_model_name
+        model_name = (
+            settings.benchmark_deep_dive_model_name
+            or settings.gemini_quality_model_name
+            or settings.gemini_model_name
+        )
         raw_payload, token_probe = await asyncio.to_thread(
             self._analyze_sync,
             source_url=context.source_url,

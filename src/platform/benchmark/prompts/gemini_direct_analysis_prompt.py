@@ -11,6 +11,7 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT = """
 - 실제 영상에서 관찰한 내용만 씁니다.
 - 관찰하지 못한 항목은 빈 문자열, 빈 배열, null 중 스키마에 맞는 값으로 둡니다.
 - 규칙 기반 fallback 문장이나 그럴듯한 추측을 만들지 않습니다.
+- 관찰 근거 없이 짧은 일반론으로 채우지 않습니다.
 - CTA는 반드시 explicit / implicit_closing / none_detected 중 하나로 판정하고, 근거 문구가 보이면 observedText에 넣습니다.
 - story scene은 3~6개 의미 단위로 압축합니다.
 - scene_role은 hook, problem_setup, proof_or_demo, payoff, cta, resolution 중 하나를 사용합니다.
@@ -23,12 +24,20 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT = """
 2. normalized_analysis_tabs.hook
    - coreCard, insightBox, coreAnalysis, evidence
 3. normalized_analysis_tabs.structure
-   - overview, storyStructure, scenes, targetAudience, targetAudienceKeywords, editingDirections, trendContext, ctaStrategy, ctaAnalysis
+   - overview, directorComment, storyStructure, scenes, targetAudience, targetAudienceKeywords, editingDirections, trendContext, ctaStrategy, ctaAnalysis
+   - editingAnalysis, subtitleAnalysis, audioNarrationAnalysis
 4. top-level summary fields
    - videoTypeGuess, hookSummary, editPace, subtitleStyleSummary, narrationStyleSummary, persuasionStructureSummary, targetAudienceGuess, adaptableElements, doNotCopyElements, benchmarkProfile
+   - directorComment, analysisEvidenceSummary
 
 분석 품질 기준:
-- "바이럴 요소가 있음" 같은 추상어만 쓰지 말고, 영상의 자막/화면/행동/구도 근거를 붙입니다.
+- "바이럴 요소가 있음", "빠른 템포" 같은 추상어 한 줄로 끝내지 말고, 영상의 자막/화면/행동/구도/음성 근거를 붙입니다.
+- directorComment는 이 영상이 왜 작동하는지 한 문단으로 설명합니다.
+- editingDirections는 최소 4개를 작성합니다. 컷 리듬, 자막/그래픽, 카메라/구도, 음성/BGM/소리 중 관찰 가능한 축을 분리합니다.
+- viralPointCards는 최소 3개를 작성하고, 각 항목에 작동 원리와 실제 관찰 근거를 포함합니다.
+- scenes의 각 항목은 화면 행동, 자막/내레이션 단서, 편집 포인트를 분리해 씁니다.
+- audioNarrationAnalysis는 음성/내레이션/말투/속도/무음 여부를 관찰 가능한 범위에서 설명합니다.
+- subtitleAnalysis는 자막의 위치, 밀도, 강조 방식, 화면 이해에 미치는 역할을 설명합니다.
 - CTA가 직접 구매/댓글/팔로우를 요구하지 않아도, 마지막 말이 따라 하기/저장/공유를 유도하면 implicit_closing으로 분류합니다.
 - 프론트가 그대로 렌더링해도 사용자가 왜 이 영상이 잘 되는지 이해되어야 합니다.
 JSON으로만 답하세요.
@@ -46,8 +55,32 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA: dict[str, Any] = {
         "narrationStyleSummary": {"type": "string"},
         "persuasionStructureSummary": {"type": "string"},
         "targetAudienceGuess": {"type": "string"},
+        "directorComment": {"type": "string"},
         "adaptableElements": {"type": "array", "items": {"type": "string"}},
         "doNotCopyElements": {"type": "array", "items": {"type": "string"}},
+        "analysisEvidenceSummary": {
+            "type": "object",
+            "properties": {
+                "headline": {"type": "string"},
+                "hook_summary": {"type": "string"},
+                "editing_summary": {"type": "string"},
+                "subtitle_summary": {"type": "string"},
+                "audio_summary": {"type": "string"},
+                "proof_summary": {"type": "string"},
+                "cta_summary": {"type": "string"},
+                "key_points": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": [
+                "headline",
+                "hook_summary",
+                "editing_summary",
+                "subtitle_summary",
+                "audio_summary",
+                "proof_summary",
+                "cta_summary",
+                "key_points",
+            ],
+        },
         "benchmarkProfile": {
             "type": "object",
             "properties": {
@@ -55,6 +88,10 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA: dict[str, Any] = {
                 "content_category": {"type": "string"},
                 "edit_pace": {"type": "string"},
                 "hook_summary": {"type": "string"},
+                "editing_summary": {"type": "string"},
+                "subtitle_summary": {"type": "string"},
+                "narration_summary": {"type": "string"},
+                "narration_mode": {"type": "string"},
                 "persuasion_structure": {"type": "array", "items": {"type": "string"}},
                 "target_audience_guess": {"type": "string"},
             },
@@ -63,6 +100,10 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA: dict[str, Any] = {
                 "content_category",
                 "edit_pace",
                 "hook_summary",
+                "editing_summary",
+                "subtitle_summary",
+                "narration_summary",
+                "narration_mode",
                 "persuasion_structure",
                 "target_audience_guess",
             ],
@@ -196,6 +237,7 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA: dict[str, Any] = {
                     "properties": {
                         "status": {"type": "string"},
                         "overview": {"type": "string"},
+                        "directorComment": {"type": "string"},
                         "storyStructure": {"type": "string"},
                         "storySegments": {
                             "type": "array",
@@ -222,6 +264,46 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA: dict[str, Any] = {
                             },
                         },
                         "editingPoints": {"type": "string"},
+                        "editingAnalysis": {
+                            "type": "object",
+                            "properties": {
+                                "cutRhythm": {"type": "string"},
+                                "cameraComposition": {"type": "string"},
+                                "visualFocus": {"type": "string"},
+                                "transitionStyle": {"type": "string"},
+                                "evidence": {"type": "array", "items": {"type": "string"}},
+                            },
+                            "required": [
+                                "cutRhythm",
+                                "cameraComposition",
+                                "visualFocus",
+                                "transitionStyle",
+                                "evidence",
+                            ],
+                        },
+                        "subtitleAnalysis": {
+                            "type": "object",
+                            "properties": {
+                                "style": {"type": "string"},
+                                "density": {"type": "string"},
+                                "placement": {"type": "string"},
+                                "emphasisMethod": {"type": "string"},
+                                "evidence": {"type": "array", "items": {"type": "string"}},
+                            },
+                            "required": ["style", "density", "placement", "emphasisMethod", "evidence"],
+                        },
+                        "audioNarrationAnalysis": {
+                            "type": "object",
+                            "properties": {
+                                "mode": {"type": "string"},
+                                "pace": {"type": "string"},
+                                "tone": {"type": "string"},
+                                "speechRole": {"type": "string"},
+                                "soundOrBgmRole": {"type": "string"},
+                                "evidence": {"type": "array", "items": {"type": "string"}},
+                            },
+                            "required": ["mode", "pace", "tone", "speechRole", "soundOrBgmRole", "evidence"],
+                        },
                         "editingDirections": {
                             "type": "array",
                             "items": {
@@ -309,9 +391,13 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA: dict[str, Any] = {
                     "required": [
                         "status",
                         "overview",
+                        "directorComment",
                         "storyStructure",
                         "storySegments",
                         "editingPoints",
+                        "editingAnalysis",
+                        "subtitleAnalysis",
+                        "audioNarrationAnalysis",
                         "editingDirections",
                         "targetAudience",
                         "targetAudienceKeywords",
@@ -336,8 +422,10 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA: dict[str, Any] = {
         "narrationStyleSummary",
         "persuasionStructureSummary",
         "targetAudienceGuess",
+        "directorComment",
         "adaptableElements",
         "doNotCopyElements",
+        "analysisEvidenceSummary",
         "benchmarkProfile",
         "benchmarkDna",
         "riskReport",

@@ -43,8 +43,11 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
         self.assertEqual(raw["platform_type"], "YOUTUBE")
         self.assertIn("normalized_analysis_tabs", raw)
         self.assertIn("benchmark_breakdown", raw)
+        self.assertIn("analysis_evidence_summary", raw)
+        self.assertIn("skeleton_data", raw)
         self.assertIn("generation_validation_context", raw)
         self.assertEqual(raw["generation_validation_context"]["total_cuts"], 1)
+        self.assertIn("hook_summary", raw["analysis_evidence_summary"])
         self.assertEqual(raw["token_probe"]["input_token_count"], 1959)
 
     def test_rejects_unknown_cta_type_instead_of_fallback_success(self):
@@ -72,6 +75,17 @@ def _sample_payload():
         "narrationStyleSummary": "명확한 내레이션",
         "persuasionStructureSummary": "결과 -> 과정 -> 마무리",
         "targetAudienceGuess": "간편 레시피를 찾는 사용자",
+        "directorComment": "첫 화면의 완성 비주얼로 시선을 잡고, 곧바로 조리 과정과 시식 장면으로 이어가 따라 하고 싶은 욕구를 만드는 레시피형 구조입니다.",
+        "analysisEvidenceSummary": {
+            "headline": "완성 비주얼과 조리 과정을 압축해 따라 하고 싶은 욕구를 만드는 영상",
+            "hook_summary": "첫 화면에서 라면을 들어 올리는 클로즈업으로 식욕을 자극합니다.",
+            "editing_summary": "짧은 컷과 클로즈업 중심 구도로 조리 과정을 빠르게 이해시킵니다.",
+            "subtitle_summary": "핵심 조리 포인트를 짧은 자막으로 고정해 무음 시청자도 흐름을 따라가게 합니다.",
+            "audio_summary": "내레이션은 조리 행동을 설명하는 역할로 화면 이해를 보조합니다.",
+            "proof_summary": "조리 과정과 완성 비주얼이 레시피의 실현 가능성을 증명합니다.",
+            "cta_summary": "마지막 문장으로 직접 요청 대신 따라 하고 싶은 행동을 암시합니다.",
+            "key_points": ["완성 비주얼 훅", "조리 과정 증명", "암시형 CTA"],
+        },
         "adaptableElements": ["클로즈업"],
         "doNotCopyElements": ["브랜드 로고 과다 노출"],
         "benchmarkProfile": {
@@ -79,6 +93,10 @@ def _sample_payload():
             "content_category": "푸드/레시피",
             "edit_pace": "빠름",
             "hook_summary": "완성 비주얼 훅",
+            "editing_summary": "짧은 컷과 클로즈업 중심 편집",
+            "subtitle_summary": "핵심 조리 포인트 중심 자막",
+            "narration_summary": "조리 순서를 설명하는 내레이션",
+            "narration_mode": "voiceover",
             "persuasion_structure": ["시각적 유혹", "단계 설명"],
             "target_audience_guess": "라면을 즐겨 먹는 사용자",
         },
@@ -143,15 +161,53 @@ def _sample_payload():
             "structure": {
                 "status": "analyzed",
                 "overview": "라면을 더 맛있게 먹는 간단한 레시피",
+                "directorComment": "첫 화면의 완성 비주얼로 시선을 잡고, 곧바로 조리 과정과 시식 장면으로 이어가 따라 하고 싶은 욕구를 만드는 레시피형 구조입니다.",
                 "storyStructure": "결과 -> 과정 -> 마무리",
                 "storySegments": [],
                 "editingPoints": "빠른 컷 전환",
+                "editingAnalysis": {
+                    "cutRhythm": "짧은 컷으로 조리 단계를 압축해 지루한 대기 시간을 줄입니다.",
+                    "cameraComposition": "음식이 화면 중앙에 크게 보이는 클로즈업 구도로 질감을 강조합니다.",
+                    "visualFocus": "면과 소스가 섞이는 행동을 가까이 보여줘 레시피의 핵심을 시각화합니다.",
+                    "transitionStyle": "완성 비주얼에서 조리 과정으로 빠르게 넘어가 기대와 설명을 연결합니다.",
+                    "evidence": ["00:00 라면 클로즈업", "조리 과정 연속 컷"],
+                },
+                "subtitleAnalysis": {
+                    "style": "짧은 조리 지시형 자막으로 화면 행동을 바로 이해시키는 방식입니다.",
+                    "density": "짧은 러닝타임 안에 핵심 단어를 반복해 정보 밀도를 높입니다.",
+                    "placement": "음식 비주얼을 가리지 않는 위치에 조리 포인트를 배치합니다.",
+                    "emphasisMethod": "재료와 행동 단어를 짧게 끊어 읽히도록 강조합니다.",
+                    "evidence": ["진짜 한번만", "조리 단계 자막"],
+                },
+                "audioNarrationAnalysis": {
+                    "mode": "voiceover",
+                    "pace": "화면 행동을 따라가는 빠른 설명형 속도입니다.",
+                    "tone": "따라 해보라고 권하는 친근한 추천형 말투입니다.",
+                    "speechRole": "조리 순서와 맛의 기대감을 설명해 화면 이해를 보조합니다.",
+                    "soundOrBgmRole": "음식 조리 장면의 리듬을 해치지 않는 보조적 역할입니다.",
+                    "evidence": ["와, 진짜 한번만 이렇게 먹어보세요"],
+                },
                 "editingDirections": [
                     {
                         "key": "visual_focus",
                         "title": "비주얼 강조",
                         "summary": "음식 질감을 살리는 클로즈업",
-                    }
+                    },
+                    {
+                        "key": "cut",
+                        "title": "짧은 컷",
+                        "summary": "조리 단계를 빠르게 압축해 보여줌",
+                    },
+                    {
+                        "key": "graphic",
+                        "title": "조리 자막",
+                        "summary": "재료와 행동을 짧은 자막으로 고정",
+                    },
+                    {
+                        "key": "bgm",
+                        "title": "내레이션 보조",
+                        "summary": "화면 행동을 설명하는 보이스오버 사용",
+                    },
                 ],
                 "targetAudience": "라면을 즐겨 먹는 사용자",
                 "targetAudienceKeywords": ["라면", "레시피"],
