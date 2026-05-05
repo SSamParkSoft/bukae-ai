@@ -115,6 +115,24 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         self.assertIn("cta_goal", state["blocking_slots"])
         self.assertEqual(state["slot_status"]["core_subject"], "usable")
 
+    def test_benchmark_compact_context_includes_proof_question_seed(self):
+        compact = build_benchmark_compact_context(
+            {
+                "analysisRawPayload": {
+                    "analysis_evidence_summary": {
+                        "proof_summary": "과일을 얇게 써는 장면으로 절삭력을 증명합니다.",
+                    }
+                },
+                "benchmarkProfile": {},
+                "benchmarkDna": {},
+            }
+        )
+
+        by_axis = {item["axis"]: item for item in compact["reference_question_seed"]}
+        self.assertIn("proof", by_axis)
+        self.assertIn("증명", by_axis["proof"]["product_promotion_application"])
+        self.assertIn("과일", compact["proof_pattern"])
+
     def test_slot_state_applies_pt1_answers_without_control_messages(self):
         state = build_product_promotion_slot_state(
             {
@@ -367,6 +385,54 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         self.assertEqual(by_slot["cta_goal"]["source"], "llm")
         self.assertIn("행동", by_slot["cta_goal"]["title"])
         self.assertEqual(async_mock.await_count, 2)
+
+    def test_generate_pt1_questions_accepts_proof_source_question(self):
+        async_mock = AsyncMock(
+            return_value={
+                "questions": [
+                    {
+                        "question_id": "q_proof_source",
+                        "slot_key": "proof_source",
+                        "title": "믿게 만들 근거",
+                        "question": "레퍼런스처럼 화면 근거로 설득하려면, 실제로 보여줄 수 있는 근거는 무엇인가요?",
+                        "reference_insight": "레퍼런스는 설명보다 화면 근거를 먼저 보여줍니다.",
+                        "question_axis": "proof",
+                        "reference_application": "레퍼런스의 화면 근거 구조를 실제 사용 장면이나 전후 비교로 변환합니다.",
+                        "reason_why_asked": "이 답변은 중반 데모 컷과 촬영가이드의 필수 장면으로 쓰입니다.",
+                        "response_type": "single_select_with_custom",
+                        "options": [
+                            {"id": "a", "label": "실제 사용 장면", "value": "실제 사용 장면"},
+                            {"id": "b", "label": "전후 비교 장면", "value": "전후 비교 장면"},
+                            {"id": "c", "label": "후기나 수치 근거", "value": "후기나 수치 근거"},
+                        ],
+                        "allow_custom": True,
+                    }
+                ]
+            }
+        )
+        with patch("src.platform.planning.pt1_question_engine.is_planning_llm_available", return_value=True), patch(
+            "src.platform.planning.pt1_question_engine.llm_client.generate_json_structured_async",
+            async_mock,
+        ):
+            questions = asyncio.run(
+                generate_pt1_questions_once(
+                    user_intake={"core_material": "식칼"},
+                    slot_state={
+                        "filled_slots": {"core_subject": "식칼"},
+                        "missing_slots": ["proof_source"],
+                        "priority_slots": ["proof_source"],
+                        "blocking_slots": [],
+                        "slot_status": {},
+                        "readiness_level": "INSUFFICIENT",
+                    },
+                    benchmark_compact={"proof_pattern": "화면 근거 중심 전개"},
+                    allow_llm=True,
+                )
+            )
+
+        self.assertEqual(questions[0]["slotKey"], "proof_source")
+        self.assertEqual(questions[0]["questionAxis"], "proof")
+        self.assertEqual(async_mock.await_count, 1)
 
     def test_non_core_pt1_form_question_is_rejected_without_fallback_success(self):
         async_mock = AsyncMock(
@@ -1089,7 +1155,10 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         self.assertIn("emotion_pattern", compact)
         self.assertIn("retention_pattern", compact)
         self.assertIn("proof_pattern", compact)
-        self.assertEqual([item["axis"] for item in compact["reference_question_seed"]], ["hook", "story", "message", "reaction", "cta"])
+        self.assertEqual(
+            [item["axis"] for item in compact["reference_question_seed"]],
+            ["hook", "story", "message", "reaction", "proof", "cta"],
+        )
 
     def test_benchmark_compact_builds_specific_reference_axis_observations(self):
         compact = build_benchmark_compact_context(

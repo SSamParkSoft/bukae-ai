@@ -52,13 +52,11 @@ Temporal은 제품 lifecycle orchestration의 필수 경계다. benchmark 분석
 ### 제품 런타임 파일
 
 - `benchmark_runtime.py`
-- `benchmark_deep_dive_engine.py`
 - `planning/planning_llm_engine.py`
 - `planning/planning_runtime_bridge.py`
 - `planning/pt1_question_engine.py`
 - `planning/slot_readiness.py`
 - `generation/generation_runtime.py`
-- `generation/generation_llm_engine.py`
 - `generation/generation_context.py`
 - `generation/generation_context_compactor.py`
 - `generation/generation_filming_guide.py`
@@ -88,9 +86,10 @@ Temporal은 제품 lifecycle orchestration의 필수 경계다. benchmark 분석
 ### `platform/benchmark`
 
 - `benchmark/benchmark_runtime.py`
-- `benchmark/benchmark_deep_dive_engine.py`
-- `benchmark/benchmark_deep_dive_schema.py`
-- `benchmark/benchmark_grounding_queries.py`
+- `benchmark/engine_resolver.py`
+- `benchmark/engines/gemini_direct_engine.py`
+- `benchmark/normalizers/gemini_frontend_analysis.py`
+- `benchmark/source_materializer.py`
 
 ### `platform/planning`
 
@@ -103,7 +102,6 @@ Temporal은 제품 lifecycle orchestration의 필수 경계다. benchmark 분석
 ### `platform/generation`
 
 - `generation/generation_runtime.py`
-- `generation/generation_llm_engine.py`
 - `generation/generation_context.py`
 - `generation/generation_context_compactor.py`
 - `generation/generation_filming_guide.py`

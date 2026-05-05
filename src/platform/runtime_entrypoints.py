@@ -10,7 +10,6 @@ from src.domain.category_profiles import (
 )
 from src.platform.benchmark.benchmark_runtime import build_benchmark_analysis
 from src.platform.evaluation.evaluation_trace import build_planning_evaluation_trace
-from src.platform.generation.generation_llm_engine import maybe_run_generation_quality_loop
 from src.platform.generation.generation_runtime import (
     render_generation_result as _render_generation_result,
 )
@@ -413,10 +412,7 @@ def build_generation_result(context: dict[str, Any]) -> dict[str, Any]:
 
 
 async def build_generation_result_async(context: dict[str, Any]) -> dict[str, Any]:
-    return await _render_generation_result_async(
-        context,
-        quality_loop_runner=maybe_run_generation_quality_loop,
-    )
+    return await _render_generation_result_async(context)
 
 
 def _string_value(value: Any, fallback: str) -> str:

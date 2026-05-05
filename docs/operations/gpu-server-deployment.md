@@ -193,8 +193,8 @@ GEMINI_MODEL_NAME=gemini-3.1-flash-lite-preview
 GEMINI_FAST_MODEL_NAME=gemini-3.1-flash-lite-preview
 GEMINI_QUALITY_MODEL_NAME=gemini-2.5-flash
 GEMINI_REVIEW_MODEL_NAME=gemini-2.5-pro
-BENCHMARK_DEEP_DIVE_MODEL_NAME=gemini-3-flash-preview
 BENCHMARK_ANALYSIS_ENGINE=gemini_direct
+BENCHMARK_ANALYSIS_MODEL_NAME=gemini-3-flash-preview
 
 LOG_LEVEL=INFO
 TEMP_DIR=/srv/bukae/bukae-ai/temp

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
 from typing import Any
 
 from src.domain.category_profiles import build_category_profile
@@ -24,7 +23,6 @@ from src.platform.generation.generation_variants import (
     apply_generation_variant_profile,
     build_generation_variant_specs,
     generation_variant_default_score,
-    generation_variant_score,
 )
 from src.platform.runtime_surfaces import (
     build_generation_production_surface,
@@ -34,29 +32,14 @@ from src.platform.runtime_surfaces import (
 )
 from src.utils.artifact_validation import build_generation_strategy_context, validate_generated_outputs
 
-QualityLoopRunner = Callable[
-    ...,
-    Awaitable[tuple[dict[str, Any], str, dict[str, Any]]],
-]
-
-
 def render_generation_result(context: dict[str, Any]) -> dict[str, Any]:
     variant_candidates = _render_generation_variant_candidates(context)
     return _finalize_generation_variant_candidates(context, variant_candidates)
 
 
-async def render_generation_result_async(
-    context: dict[str, Any],
-    *,
-    quality_loop_runner: QualityLoopRunner,
-) -> dict[str, Any]:
+async def render_generation_result_async(context: dict[str, Any]) -> dict[str, Any]:
     variant_candidates = _render_generation_variant_candidates(context)
-    reviewed_candidates = await _review_generation_variant_candidates(
-        context,
-        variant_candidates,
-        quality_loop_runner=quality_loop_runner,
-    )
-    return _finalize_generation_variant_candidates(context, reviewed_candidates)
+    return _finalize_generation_variant_candidates(context, variant_candidates)
 
 
 def _render_generation_variant_candidates(context: dict[str, Any]) -> list[dict[str, Any]]:
@@ -93,62 +76,6 @@ def _render_generation_variant_candidates(context: dict[str, Any]) -> list[dict[
             }
         )
     return candidates
-
-
-async def _review_generation_variant_candidates(
-    context: dict[str, Any],
-    variant_candidates: list[dict[str, Any]],
-    *,
-    quality_loop_runner: QualityLoopRunner,
-) -> list[dict[str, Any]]:
-    if not variant_candidates:
-        return []
-
-    job_id = _string_value(context.get("generationRequestId"), _string_value(context.get("projectId"), "generation"))
-    tasks = []
-    for candidate in variant_candidates:
-        guide_content = dict(candidate.get("guide_content") or {})
-        tasks.append(
-            quality_loop_runner(
-                job_id=f"{job_id}:{candidate['variant_id']}",
-                filming_guide=dict(guide_content.get("filming_guide") or {}),
-                script_markdown=str(candidate.get("script_content") or ""),
-                generation_strategy_context=dict(guide_content.get("generation_strategy_context") or {}),
-                validation_context=dict(guide_content.get("generation_validation_context") or {}),
-            )
-        )
-
-    results = await _gather_tasks(tasks)
-
-    reviewed_candidates: list[dict[str, Any]] = []
-    for candidate, (reviewed_guide, reviewed_script, quality_review) in zip(
-        variant_candidates,
-        results,
-        strict=True,
-    ):
-        reviewed_candidate = dict(candidate)
-        guide_content = dict(reviewed_candidate.get("guide_content") or {})
-        script_payload = build_script_payload(reviewed_guide, reviewed_script)
-        output_audit_report = build_output_audit_report(
-            filming_guide=reviewed_guide,
-            script_payload=script_payload,
-            generation_strategy_context=dict(guide_content.get("generation_strategy_context") or {}),
-            validation_context=dict(guide_content.get("generation_validation_context") or {}),
-        )
-        guide_content["filming_guide"] = reviewed_guide
-        guide_content["script_payload"] = script_payload
-        guide_content["script_markdown"] = reviewed_script
-        guide_content["output_audit_report"] = output_audit_report
-        reviewed_candidate["guide_content"] = guide_content
-        reviewed_candidate["script_content"] = reviewed_script
-        reviewed_candidate["quality_review"] = quality_review or {}
-        reviewed_candidate["overall_score"] = generation_variant_score(
-            quality_review,
-            reviewed_candidate["priority"],
-            output_audit_report=output_audit_report,
-        )
-        reviewed_candidates.append(reviewed_candidate)
-    return reviewed_candidates
 
 
 def _finalize_generation_variant_candidates(
@@ -348,12 +275,6 @@ def _render_single_generation_result(context: dict[str, Any]) -> dict[str, Any]:
         "categoryProfile": build_category_profile(_string_value(context.get("category"), "PRODUCT_PROMOTION")),
         "evaluationTrace": evaluation_trace,
     }
-
-
-async def _gather_tasks(tasks: list[Awaitable[tuple[dict[str, Any], str, dict[str, Any]]]]):
-    import asyncio
-
-    return await asyncio.gather(*tasks)
 
 
 def _string_value(value: Any, fallback: str) -> str:

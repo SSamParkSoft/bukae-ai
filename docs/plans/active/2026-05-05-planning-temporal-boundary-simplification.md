@@ -79,10 +79,9 @@
 
 기본값을 바꾼다.
 
-- `generation_llm_enabled=false`
-- `reviewer_repair_loop_max=0`
+- generation LLM quality loop removed; generation uses deterministic runtime artifacts.
 
-즉, 기본 generation은 deterministic renderer / validation 중심으로 빠르게 끝낸다. 품질 polishing이 필요한 운영 환경에서는 환경변수로 다시 켤 수 있다.
+즉, generation은 deterministic renderer / validation 중심으로 빠르게 끝낸다. 품질 polishing이 필요하면 별도 작업으로 새 경량 경로를 설계한다.
 
 ## 구현 대상
 
@@ -130,4 +129,4 @@ cd /Users/sehyeon/bukae/bukae-ai
 
 - Spring API 재배포가 필요하다.
 - AI worker는 `settings.py` 기본값 변경을 반영하려면 재시작이 필요하다.
-- 운영 `.env` 또는 GitHub Secrets에 `GENERATION_LLM_ENABLED=true`, `REVIEWER_REPAIR_LOOP_MAX=2`가 남아 있으면 코드 기본값보다 환경변수가 우선한다.
+- 운영 `.env` 또는 GitHub Secrets에 예전 `GENERATION_LLM_ENABLED`, `REVIEWER_REPAIR_LOOP_MAX`가 남아 있어도 현재 worker 설정에서는 무시된다.

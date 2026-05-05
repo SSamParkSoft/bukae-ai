@@ -1,94 +1,91 @@
 # Prompt Registry
 
-Status: active prompt bundle 기준
-Last updated: 2026-04-29
+Status: current default runtime 기준
+Last updated: 2026-05-05
 
-이 문서는 `src/agent/prompts`에 남아 있는 프롬프트의 소유 영역과 운영 상태를 정리한다.
-호출 경로가 확인되지 않은 legacy 프롬프트는 prompt bundle에서 제거한다.
+이 문서는 `src/agent/prompts`와 benchmark direct prompt의 운영 상태를 정리한다.
+상태 기준은 코드 참조 여부가 아니라 기본 설정으로 실제 실행되는지 여부다.
 
-## 운영 원칙
+## Status Definitions
 
-- `active`: 현재 코드에서 직접 호출되거나, 테스트/런타임 경로가 유지되는 프롬프트.
-- `category-scoped`: 특정 카테고리 전용 프롬프트. 파일명에 카테고리 prefix를 둔다.
-- `legacy`: 직접 호출 경로가 없는 구형 프롬프트. 유지하지 않고 삭제한다.
-- 사용자 질문 프롬프트는 사용자가 가진 사실만 묻는다.
-- planning/generation 프롬프트는 촬영 구도, 훅, 카피, 편집 판단을 AI가 완성한다.
-- critic/reviewer 프롬프트는 `blocker`와 `optional polish`를 구분한다.
+- `active-default`: 현재 기본 런타임에서 직접 호출된다.
+- `active-direct`: YAML prompt bundle은 아니지만 현재 기본 런타임에서 직접 호출된다.
+- `opt-in`: 코드 경로는 유지되지만 운영 플래그를 명시적으로 켠 경우에만 호출된다.
+- `disabled-default`: 코드 경로는 유지되지만 기본 설정에서 비활성이다.
+- `legacy-retained`: 기본 런타임에서는 쓰지 않지만 테스트/문서/롤백 목적 때문에 아직 보관한다.
+- `removed`: 직접 호출 경로가 없어 삭제했다.
 
-## Product Promotion Intake
-
-| Prompt | Status | Purpose |
-| --- | --- | --- |
-| `product_promotion_pt1_fast_question_prompt.yaml` | active, category-scoped | 상품홍보 PT1 fast 질문 생성 |
-| `product_promotion_pt1_text_field_classifier_prompt.yaml` | active, category-scoped | PT1 직접 입력 필드 분류 |
-| `product_promotion_slot_readiness_evaluator_prompt.yaml` | active, category-scoped | 상품홍보 슬롯 충분성 평가 |
-| `product_promotion_pt2_micro_question_rewrite_prompt.yaml` | active, category-scoped | PT2 단일 follow-up 질문 문장화 |
-
-## General Answer Interpretation
-
-| Prompt | Status | Purpose |
-| --- | --- | --- |
-| `answer_interpreter_prompt.yaml` | active | 구형 슬롯 인터프리터 경로의 짧은 답변 구조화 |
+저품질 fallback으로 성공 처리하지 않는다. CTA 분석, 영상 구조 요약, 바이럴 포인트, PT1/PT2 질문, 최종 기획안, 촬영가이드는 구조화 실패 시 명시적으로 실패해야 한다.
 
 ## Benchmark
 
-| Prompt | Status | Purpose |
-| --- | --- | --- |
-| `benchmark_deep_dive_prompt.yaml` | active | 레퍼런스 영상 내부 근거와 웹 trend overlay 분리 분석 |
-
-## Planning Pipeline
-
-| Prompt | Status | Purpose |
-| --- | --- | --- |
-| `planning_reference_forensics_prompt.yaml` | active | reference selection을 planning evidence card로 변환 |
-| `planning_selection_policy_prompt.yaml` | active | 가져올 것, 변형할 것, 피할 것을 제작 규칙으로 정리 |
-| `planning_angle_explorer_prompt.yaml` | active | 후보 angle 탐색 |
-| `planning_angle_judge_prompt.yaml` | active | winning angle 선택 |
-| `planning_blueprint_prompt.yaml` | active | generation 직전 blueprint 구성 |
-| `planning_execution_polish_prompt.yaml` | active | blueprint 실행성 보강 |
-| `planning_repair_prompt.yaml` | active | critic blocker 기반 planning repair |
-| `planning_clarifying_question_prompt.yaml` | active | legacy planning 경로의 질문 카드 생성 |
-
-## Planning Critics
-
-| Prompt | Status | Purpose |
-| --- | --- | --- |
-| `planning_selection_critic_prompt.yaml` | active | selection fidelity 검수 |
-| `planning_originality_critic_prompt.yaml` | active | originality, persuasion 검수 |
-| `planning_production_critic_prompt.yaml` | active | production feasibility, script readiness 검수 |
-| `planning_quality_critic_prompt.yaml` | active | planning quality gate |
-| `planning_hook_critic_prompt.yaml` | active | hook quality 검수 |
-| `planning_proof_critic_prompt.yaml` | active | proof quality 검수 |
-| `planning_cta_critic_prompt.yaml` | active | CTA clarity 검수 |
-| `planning_brand_voice_critic_prompt.yaml` | active | brand voice alignment 검수 |
-| `planning_critic_arbitration_prompt.yaml` | active | critic bundle 중재 |
-
-## Generation Quality Loop
-
-| Prompt | Status | Default route | Purpose |
+| Prompt | Status | Runtime condition | Purpose |
 | --- | --- | --- | --- |
-| `generation_polish_prompt.yaml` | active | `quality` | compact context 기반 guide/script 전체 polish |
-| `generation_hook_polish_prompt.yaml` | active | `fast` | hook 관련 scene/guide patch 생성 |
-| `generation_proof_polish_prompt.yaml` | active | `fast` | proof 관련 scene/guide patch 생성 |
-| `generation_cta_polish_prompt.yaml` | active | `fast` | CTA 관련 scene/guide patch 생성 |
-| `generation_director_polish_prompt.yaml` | active | `fast` | director note 관련 scene/guide patch 생성 |
-| `output_reviewer_prompt.yaml` | active | `review` | guide/script 최종 reviewer |
-| `generation_repair_prompt.yaml` | active | `quality` | reviewer blocker 기반 generation repair |
+| `src/platform/benchmark/prompts/gemini_direct_analysis_prompt.py` | active-direct | `BENCHMARK_ANALYSIS_ENGINE=gemini_direct` | Gemini video input 기반 프론트 표시용 benchmark 분석 |
 
-Generation specialized polish 프롬프트는 전체 `filming_guide`와 `script_markdown`을 다시 반환하지 않는다. 반드시 `scene_patches`, `filming_guide_patches`, `polish_summary` 형태로 필요한 변경만 반환한다.
+## Product Promotion PT1/PT2
 
-Generation prompt 호출은 모두 `prompt_name`을 Gemini client에 전달해야 하며, usage 로그는 prompt/output/thoughts/cached/billable token과 estimated cost를 남긴다.
+| Prompt | Status | Runtime condition | Purpose |
+| --- | --- | --- | --- |
+| `product_promotion_pt1_text_field_classifier_prompt.yaml` | active-default | PRODUCT_PROMOTION intake with text fields | PT1 직접 입력 필드 분류 |
+| `product_promotion_slot_readiness_evaluator_prompt.yaml` | active-default | PRODUCT_PROMOTION intake/planning readiness evaluation | 상품홍보 슬롯 충분성 평가 |
+| `product_promotion_pt1_fast_question_prompt.yaml` | active-default | PRODUCT_PROMOTION PT1 question generation | 레퍼런스 기반 PT1 질문 생성 |
+| `product_promotion_pt2_micro_question_rewrite_prompt.yaml` | active-default | PT2 detail gap question rewrite when gap exists | PT2 단일 follow-up 질문 문장 보정 |
+
+## Planning Fast Finalize
+
+Product Promotion finalize 기본 경로는 LLM heavy chain이 아니라 fast standard planner다.
+
+| Prompt | Status | Runtime condition | Purpose |
+| --- | --- | --- | --- |
+| none | active-default | `PRODUCT_PROMOTION + planning_mode=finalize` | `planning_llm_engine._build_fast_product_promotion_finalize_updates`가 deterministic planning artifacts를 생성 |
+
+## Planning Heavy Chain
+
+아래 프롬프트는 `PLANNING_LLM_HEAVY_CHAIN_ENABLED=true`일 때만 호출된다.
+기본 운영에서는 호출되지 않는다.
+
+| Prompt | Status | Runtime condition | Purpose |
+| --- | --- | --- | --- |
+| `planning_reference_forensics_prompt.yaml` | opt-in | heavy chain enabled | reference selection을 planning evidence card로 변환 |
+| `planning_selection_policy_prompt.yaml` | opt-in | heavy chain enabled | 가져올 것, 변형할 것, 피할 것을 제작 규칙으로 정리 |
+| `planning_angle_explorer_prompt.yaml` | opt-in | heavy chain enabled | 후보 angle 탐색 |
+| `planning_angle_judge_prompt.yaml` | opt-in | heavy chain enabled | winning angle 선택 |
+| `planning_blueprint_prompt.yaml` | opt-in | heavy chain enabled | generation 직전 blueprint 구성 |
+| `planning_quality_critic_prompt.yaml` | opt-in | heavy chain enabled | compact planning quality gate |
+| `planning_execution_polish_prompt.yaml` | opt-in | heavy chain enabled | blueprint 실행성 보강 |
+| `planning_repair_prompt.yaml` | opt-in | heavy chain enabled and `PLANNING_LLM_REPAIR_MAX > 0` | critic blocker 기반 planning repair |
+| `planning_clarifying_question_prompt.yaml` | opt-in | heavy chain enabled and open decisions exist | legacy heavy chain 질문 카드 보정 |
 
 ## Removed Legacy Prompts
 
-2026-04-27 기준 직접 호출 경로가 없어 삭제했다.
-
 | Prompt | Reason |
 | --- | --- |
-| `analyzer_prompt.yaml` | current benchmark deep dive 경로로 대체 |
+| `answer_interpreter_prompt.yaml` | `src/agent/slot_interpreter.py` 전용 프롬프트였고 현재 호출 경로가 없어 제거 |
+| `benchmark_deep_dive_prompt.yaml` | Gemini direct 분석으로 대체되어 구형 grounded deep dive 엔진과 함께 제거 |
+| `planning_selection_critic_prompt.yaml` | compact `planning_quality_critic_prompt.yaml`로 통합 |
+| `planning_originality_critic_prompt.yaml` | compact `planning_quality_critic_prompt.yaml`로 통합 |
+| `planning_production_critic_prompt.yaml` | compact `planning_quality_critic_prompt.yaml`로 통합 |
+| `planning_hook_critic_prompt.yaml` | compact `planning_quality_critic_prompt.yaml`로 통합 |
+| `planning_proof_critic_prompt.yaml` | compact `planning_quality_critic_prompt.yaml`로 통합 |
+| `planning_cta_critic_prompt.yaml` | compact `planning_quality_critic_prompt.yaml`로 통합 |
+| `planning_brand_voice_critic_prompt.yaml` | compact `planning_quality_critic_prompt.yaml`로 통합 |
+| `planning_critic_arbitration_prompt.yaml` | compact critic 응답의 `execution_must_haves` / `risk_watchouts`로 통합 |
+| `generation_polish_prompt.yaml` | deterministic generation runtime으로 고정하며 LLM quality loop 제거 |
+| `generation_hook_polish_prompt.yaml` | deterministic generation runtime으로 고정하며 LLM quality loop 제거 |
+| `generation_proof_polish_prompt.yaml` | deterministic generation runtime으로 고정하며 LLM quality loop 제거 |
+| `generation_cta_polish_prompt.yaml` | deterministic generation runtime으로 고정하며 LLM quality loop 제거 |
+| `generation_director_polish_prompt.yaml` | deterministic generation runtime으로 고정하며 LLM quality loop 제거 |
+| `output_reviewer_prompt.yaml` | deterministic generation runtime으로 고정하며 LLM quality loop 제거 |
+| `generation_repair_prompt.yaml` | deterministic generation runtime으로 고정하며 LLM quality loop 제거 |
+| `analyzer_prompt.yaml` | current benchmark direct 경로로 대체 |
 | `interviewer_prompt.yaml` | current PT1/PT2 planning flow와 철학이 달라 제거 |
 | `generator_prompt.yaml` | current generation runtime에서 직접 호출하지 않음 |
 | `shot_strategist_prompt.yaml` | current planning/generation strategy context 경로로 대체 |
 | `brief_reviewer_prompt.yaml` | current planning pipeline에서 직접 호출하지 않음 |
 | `pt1_fast_question_prompt.yaml` | `product_promotion_pt1_fast_question_prompt.yaml`로 category-scoped rename |
 | `pt2_micro_question_rewrite_prompt.yaml` | `product_promotion_pt2_micro_question_rewrite_prompt.yaml`로 category-scoped rename |
+
+## Next Cleanup Candidates
+
+- none in prompt bundle. Remaining prompt files are active default or explicit heavy-chain opt-in.

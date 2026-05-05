@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     bukae_api_internal_token: str = ""
     benchmark_progress_db_sink_timeout_seconds: float = 2.0
     benchmark_analysis_engine: str = "gemini_direct"
+    benchmark_analysis_model_name: str = "gemini-3-flash-preview"
     workflow_lock_ttl_seconds: int = 900
     instagram_cookies_file: str = ""
     tiktok_cookies_file: str = ""
@@ -52,12 +53,6 @@ class Settings(BaseSettings):
     gemini_slow_call_threshold_ms: int = 20000
     model_armor_enabled: bool = False
     planning_llm_enabled: bool = True
-    generation_llm_enabled: bool = False
-    benchmark_deep_dive_llm_enabled: bool = True
-    benchmark_deep_dive_grounding_enabled: bool = True
-    benchmark_deep_dive_model_name: str = "gemini-3-flash-preview"
-    benchmark_deep_dive_timeout_seconds: float = 600.0
-    benchmark_deep_dive_cache_enabled: bool = True
     benchmark_scene_summary_max_scenes: int = 12
     planning_llm_angle_count: int = 4
     planning_llm_review_route: str = "fast"
@@ -65,17 +60,10 @@ class Settings(BaseSettings):
     planning_llm_fast_finalize_enabled: bool = True
     planning_llm_force_product_promotion_fast_finalize: bool = True
     planning_llm_heavy_chain_enabled: bool = False
-    planning_llm_compact_critic_enabled: bool = True
     planning_llm_finalize_readiness_enabled: bool = False
     fast_pt1_question_timeout_seconds: float = 60.0
     fast_pt1_text_classification_timeout_seconds: float = 30.0
     generation_variant_max_count: int = 4
-    generator_corrective_rewrite_max: int = 1
-    reviewer_repair_loop_max: int = 0
-    generation_polish_route: str = "fast"
-    generation_targeted_polish_route: str = "fast"
-    generation_review_route: str = "fast"
-    generation_repair_route: str = "fast"
 
     # Observability
     otel_service_name: str = "bukae-ai-agent"

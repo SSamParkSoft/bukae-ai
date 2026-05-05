@@ -30,15 +30,8 @@ _PROMPT_TEMPERATURES = {
     "planning_angle_explorer_prompt": 0.62,
     "planning_angle_judge_prompt": 0.34,
     "planning_blueprint_prompt": 0.24,
+    "planning_quality_critic_prompt": 0.24,
     "planning_execution_polish_prompt": 0.48,
-    "planning_selection_critic_prompt": 0.18,
-    "planning_originality_critic_prompt": 0.22,
-    "planning_production_critic_prompt": 0.2,
-    "planning_hook_critic_prompt": 0.18,
-    "planning_proof_critic_prompt": 0.18,
-    "planning_cta_critic_prompt": 0.18,
-    "planning_brand_voice_critic_prompt": 0.2,
-    "planning_critic_arbitration_prompt": 0.24,
     "planning_repair_prompt": 0.3,
     "planning_clarifying_question_prompt": 0.42,
 }
@@ -968,103 +961,11 @@ async def _run_quality_critic(
             ),
         ),
     }
-    if bool(getattr(settings, "planning_llm_compact_critic_enabled", True)):
-        return await _run_compact_quality_critic(**common_kwargs)
-
-    critic_results = await asyncio.gather(
-        _run_specialized_critic(
-            "planning_selection_critic_prompt",
-            {
-                "selection_fidelity": "selection_fidelity",
-                "evidence_coverage": "evidence_coverage",
-            },
-            **common_kwargs,
-        ),
-        _run_specialized_critic(
-            "planning_originality_critic_prompt",
-            {
-                "originality": "originality",
-                "persuasion_potential": "persuasion_potential",
-            },
-            **common_kwargs,
-        ),
-        _run_specialized_critic(
-            "planning_production_critic_prompt",
-            {
-                "production_feasibility": "production_feasibility",
-                "script_readiness": "script_readiness",
-            },
-            **common_kwargs,
-        ),
-        _run_specialized_critic(
-            "planning_hook_critic_prompt",
-            {
-                "hook_strength": "hook_strength",
-            },
-            **common_kwargs,
-        ),
-        _run_specialized_critic(
-            "planning_proof_critic_prompt",
-            {
-                "proof_clarity": "proof_clarity",
-            },
-            **common_kwargs,
-        ),
-        _run_specialized_critic(
-            "planning_cta_critic_prompt",
-            {
-                "cta_force": "cta_force",
-            },
-            **common_kwargs,
-        ),
-        _run_specialized_critic(
-            "planning_brand_voice_critic_prompt",
-            {
-                "brand_voice_fit": "brand_voice_fit",
-            },
-            **common_kwargs,
-        ),
-    )
-    critic_bundle = {
-        "selection": critic_results[0],
-        "originality": critic_results[1],
-        "production": critic_results[2],
-        "hook": critic_results[3],
-        "proof": critic_results[4],
-        "cta": critic_results[5],
-        "brand_voice": critic_results[6],
-    }
-    quality_scores = _aggregate_quality_scores(critic_bundle)
-    critic_arbitration = await _run_critic_arbitration(
-        reference_dimension_cards=reference_dimension_cards,
-        selection_policy=selection_policy,
-        angle_judge=angle_judge,
-        blueprint=blueprint,
-        critic_bundle=critic_bundle,
-        state=state,
-    )
-    approval_blockers = _dedupe(
-        [
-            *_aggregate_approval_blockers(critic_bundle),
-            *[str(item).strip() for item in critic_arbitration.get("approval_blockers", []) if str(item).strip()],
-        ]
-    )
-    return {
-        "quality_scores": quality_scores,
-        "approval_blockers": approval_blockers,
-        "proposed_summary": _build_quality_summary(
-            critic_bundle,
-            quality_scores,
-            approval_blockers,
-            critic_arbitration=critic_arbitration,
-        ),
-        "critic_bundle": critic_bundle,
-        "critic_arbitration": critic_arbitration,
-    }
+    return await _run_compact_quality_critic(**common_kwargs)
 
 
 async def _run_compact_quality_critic(**prompt_kwargs: str) -> dict[str, Any]:
-    prompt = _format_prompt("planning_quality_critic", **prompt_kwargs)
+    prompt = _format_prompt("planning_quality_critic_prompt", **prompt_kwargs)
     score_properties = {key: {"type": "number"} for key in [*_QUALITY_SCORE_ORDER, "overall"]}
     schema = {
         "type": "object",
@@ -1087,7 +988,7 @@ async def _run_compact_quality_critic(**prompt_kwargs: str) -> dict[str, Any]:
             "proposed_summary",
         ],
     }
-    response = await _generate_json("planning_quality_critic", prompt, schema, route="review")
+    response = await _generate_json("planning_quality_critic_prompt", prompt, schema, route="review")
     raw_scores = dict(response.get("quality_scores") or {})
     quality_scores = {
         key: _clamp_quality_score(raw_scores.get(key))
@@ -2170,144 +2071,6 @@ def _merge_critic_arbitration(current: dict[str, Any], critic_arbitration: dict[
         script_blueprint["risk_watchouts"] = risk_watchouts
         merged["script_blueprint"] = script_blueprint
     return merged
-
-
-async def _run_specialized_critic(
-    prompt_name: str,
-    score_fields: dict[str, str],
-    **prompt_kwargs: str,
-) -> dict[str, Any]:
-    prompt = _format_prompt(prompt_name, **prompt_kwargs)
-    schema = {
-        "type": "object",
-        "properties": {
-            **{field_name: {"type": "number"} for field_name in score_fields},
-            "approval_blockers": {"type": "array", "items": {"type": "string"}},
-            "summary": {"type": "string"},
-        },
-        "required": [*score_fields.keys(), "approval_blockers", "summary"],
-    }
-    response = await _generate_json(prompt_name, prompt, schema, route="review")
-    normalized_scores = {
-        score_name: _clamp_quality_score(response.get(field_name)) for field_name, score_name in score_fields.items()
-    }
-    return {
-        "quality_scores": normalized_scores,
-        "approval_blockers": [str(item).strip() for item in response.get("approval_blockers", []) if str(item).strip()],
-        "summary": str(response.get("summary", "")).strip(),
-    }
-
-
-async def _run_critic_arbitration(
-    *,
-    reference_dimension_cards: list[dict[str, Any]],
-    selection_policy: dict[str, Any],
-    angle_judge: dict[str, Any],
-    blueprint: dict[str, Any],
-    critic_bundle: dict[str, dict[str, Any]],
-    state: dict[str, Any],
-) -> dict[str, Any]:
-    llm_context = _llm_context(state)
-    prompt = _format_prompt(
-        "planning_critic_arbitration_prompt",
-        reference_dimension_cards_dump=_json_dump(reference_dimension_cards),
-        selection_policy_dump=_json_dump(selection_policy),
-        winning_angle_dump=_json_dump(angle_judge.get("winning_angle", {})),
-        brief_review_dump=_json_dump(angle_judge.get("brief_review", {})),
-        blueprint_dump=_json_dump(blueprint),
-        critic_bundle_dump=_json_dump(critic_bundle),
-        product_facts_dump=_json_dump(state.get("product_facts", {})),
-        deep_dive_dump=_json_dump(_first_non_empty_payload(llm_context.get("deep_dive_summary"), {})),
-        latest_generation_feedback_dump=_json_dump(
-            _first_non_empty_payload(llm_context.get("generation_feedback_summary"), {})
-        ),
-        revision_focus_dump=_json_dump(_first_non_empty_payload(llm_context.get("revision_focus_summary"), {})),
-    )
-    schema = {
-        "type": "object",
-        "properties": {
-            "approval_blockers": {"type": "array", "items": {"type": "string"}},
-            "execution_must_haves": {"type": "array", "items": {"type": "string"}},
-            "risk_watchouts": {"type": "array", "items": {"type": "string"}},
-            "summary": {"type": "string"},
-        },
-        "required": ["approval_blockers", "execution_must_haves", "risk_watchouts", "summary"],
-    }
-    response = await _generate_json("planning_critic_arbitration_prompt", prompt, schema, route="review")
-    return {
-        "approval_blockers": [str(item).strip() for item in response.get("approval_blockers", []) if str(item).strip()],
-        "execution_must_haves": [
-            str(item).strip() for item in response.get("execution_must_haves", []) if str(item).strip()
-        ],
-        "risk_watchouts": [str(item).strip() for item in response.get("risk_watchouts", []) if str(item).strip()],
-        "summary": str(response.get("summary", "")).strip(),
-    }
-
-
-def _aggregate_quality_scores(critic_bundle: dict[str, dict[str, Any]]) -> dict[str, float]:
-    selection_scores = dict((critic_bundle.get("selection") or {}).get("quality_scores") or {})
-    originality_scores = dict((critic_bundle.get("originality") or {}).get("quality_scores") or {})
-    production_scores = dict((critic_bundle.get("production") or {}).get("quality_scores") or {})
-    hook_scores = dict((critic_bundle.get("hook") or {}).get("quality_scores") or {})
-    proof_scores = dict((critic_bundle.get("proof") or {}).get("quality_scores") or {})
-    cta_scores = dict((critic_bundle.get("cta") or {}).get("quality_scores") or {})
-    brand_voice_scores = dict((critic_bundle.get("brand_voice") or {}).get("quality_scores") or {})
-    quality_scores = {
-        "selection_fidelity": _clamp_quality_score(selection_scores.get("selection_fidelity")),
-        "evidence_coverage": _clamp_quality_score(selection_scores.get("evidence_coverage")),
-        "persuasion_potential": _clamp_quality_score(originality_scores.get("persuasion_potential")),
-        "production_feasibility": _clamp_quality_score(production_scores.get("production_feasibility")),
-        "originality": _clamp_quality_score(originality_scores.get("originality")),
-        "script_readiness": _clamp_quality_score(production_scores.get("script_readiness")),
-        "hook_strength": _clamp_quality_score(hook_scores.get("hook_strength")),
-        "proof_clarity": _clamp_quality_score(proof_scores.get("proof_clarity")),
-        "cta_force": _clamp_quality_score(cta_scores.get("cta_force")),
-        "brand_voice_fit": _clamp_quality_score(brand_voice_scores.get("brand_voice_fit")),
-    }
-    quality_scores["overall"] = round(
-        sum(quality_scores[key] for key in _QUALITY_SCORE_ORDER) / len(_QUALITY_SCORE_ORDER),
-        3,
-    )
-    return quality_scores
-
-
-def _aggregate_approval_blockers(critic_bundle: dict[str, dict[str, Any]]) -> list[str]:
-    blockers: list[str] = []
-    for critic_name in ("selection", "originality", "production", "hook", "proof", "cta", "brand_voice"):
-        critic_result = critic_bundle.get(critic_name) or {}
-        for blocker in critic_result.get("approval_blockers", []) or []:
-            text = str(blocker).strip()
-            if text and text not in blockers:
-                blockers.append(text)
-    return blockers
-
-
-def _build_quality_summary(
-    critic_bundle: dict[str, dict[str, Any]],
-    quality_scores: dict[str, float],
-    approval_blockers: list[str],
-    *,
-    critic_arbitration: dict[str, Any] | None = None,
-) -> str:
-    summaries = [
-        str((critic_bundle.get("selection") or {}).get("summary", "")).strip(),
-        str((critic_bundle.get("originality") or {}).get("summary", "")).strip(),
-        str((critic_bundle.get("production") or {}).get("summary", "")).strip(),
-        str((critic_bundle.get("hook") or {}).get("summary", "")).strip(),
-        str((critic_bundle.get("proof") or {}).get("summary", "")).strip(),
-        str((critic_bundle.get("cta") or {}).get("summary", "")).strip(),
-    ]
-    arbitration_summary = str((critic_arbitration or {}).get("summary", "")).strip()
-    non_empty = [summary for summary in summaries if summary]
-    if approval_blockers:
-        return (
-            " / ".join([*non_empty[:4], arbitration_summary][:5]).strip(" /")
-            or "critic bundle이 보완 지점을 감지했습니다."
-        )
-    return (
-        " / ".join([*non_empty[:4], arbitration_summary][:5]).strip(" /")
-        or f"planning quality gate 통과 가능 수준입니다. overall={quality_scores.get('overall', 0.0):.2f}"
-    )
 
 
 def _clamp_quality_score(value: Any) -> float:

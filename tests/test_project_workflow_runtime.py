@@ -18,11 +18,20 @@ def _install_temporalio_stubs() -> None:
     exceptions_module = types.ModuleType("temporalio.exceptions")
 
     class RetryPolicy:
-        def __init__(self, *, initial_interval, backoff_coefficient, maximum_interval, maximum_attempts):
+        def __init__(
+            self,
+            *,
+            initial_interval=None,
+            backoff_coefficient=None,
+            maximum_interval=None,
+            maximum_attempts=None,
+            non_retryable_error_types=None,
+        ):
             self.initial_interval = initial_interval
             self.backoff_coefficient = backoff_coefficient
             self.maximum_interval = maximum_interval
             self.maximum_attempts = maximum_attempts
+            self.non_retryable_error_types = tuple(non_retryable_error_types or ())
 
     common_module.RetryPolicy = RetryPolicy
 
@@ -100,6 +109,9 @@ class ProjectWorkflowRuntimeTest(unittest.TestCase):
         self.assertEqual(activity_policy.maximum_interval, timedelta(seconds=30))
         self.assertEqual(activity_policy.maximum_attempts, 5)
         self.assertEqual(activity_policy.backoff_coefficient, 2.0)
+        self.assertIn("FastPt1QuestionGenerationError", activity_policy.non_retryable_error_types)
+        self.assertIn("FastPt1TextClassificationError", activity_policy.non_retryable_error_types)
+        self.assertIn("SlotReadinessEvaluationError", activity_policy.non_retryable_error_types)
         self.assertEqual(persistence_policy.initial_interval, timedelta(seconds=2))
         self.assertEqual(persistence_policy.maximum_interval, timedelta(seconds=10))
         self.assertEqual(persistence_policy.maximum_attempts, 4)

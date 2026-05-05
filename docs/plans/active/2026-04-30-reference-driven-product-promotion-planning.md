@@ -723,16 +723,14 @@ CTA가 부족한 경우:
 
 수정 대상:
 
-- `src/agent/prompts/generation_polish_prompt.yaml`
-- `src/agent/prompts/generation_repair_prompt.yaml`
 - `src/platform/generation/generation_artifacts.py`
 - `src/utils/artifact_validation.py`
-- `tests/test_generation_llm_engine.py`
+- `tests/test_runtime_entrypoints.py`
 
 작업:
 
 - scene role 4대 축 검증 추가
-- 각 scene에 planning rationale/reference mapping 누락 시 repair 대상 처리
+- 각 scene에 planning rationale/reference mapping 누락 시 validation 실패 처리
 - CTA scene 누락, proof scene 누락, hook scene 누락 시 품질 실패 처리
 - benchmark cut count 적합성은 유지하되, 컷 수 맞추기 때문에 Scene 역할이 반복/붕괴되지 않도록 검증
 
@@ -831,7 +829,6 @@ CTA가 부족한 경우:
 
 - 기존 `tests.test_pt1_question_engine`
 - 기존 `tests.test_planning_llm_engine`
-- 기존 `tests.test_generation_llm_engine`
 - 기존 `tests.test_runtime_entrypoints`
 
 ## 13. 품질 기준

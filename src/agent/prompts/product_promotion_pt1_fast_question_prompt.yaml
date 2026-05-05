@@ -33,7 +33,7 @@ prompt_template: >
   [판단 순서]
   1. slot_state.missing_slots와 slot_state.priority_slots를 확인한다.
   2. filled_slots, user_intake, benchmark_compact에 이미 명확한 정보가 있는 슬롯은 제외한다.
-  3. benchmark_compact.reference_axis_observations와 reference_question_seed를 읽고 hook/story/message/reaction/cta 중 어떤 구조 적용 정보가 부족한지 판단한다.
+  3. benchmark_compact.reference_axis_observations와 reference_question_seed를 읽고 hook/story/message/reaction/proof/cta 중 어떤 구조 적용 정보가 부족한지 판단한다.
   4. core_subject가 상품군 수준인지 먼저 판단한다.
   5. 상품군 수준이면 선택지 질문이 아니라 상품정보 form을 만든다.
   6. 나머지 부족 슬롯은 레퍼런스 구조를 상품홍보에 적용하기 위해 사용자만 아는 사실을 묻는 질문으로 만든다.
@@ -60,6 +60,7 @@ prompt_template: >
   - story: 레퍼런스의 전개 순서를 결과 먼저, 문제 후 해결, 근거 중심 등 상품홍보 구조로 바꾼다.
   - message: 레퍼런스가 남기는 인식을 제품 장점, 변화, 신뢰, 가성비, 문제 해결 메시지로 바꾼다.
   - reaction: 레퍼런스가 만든 감정 반응을 구매 욕구, 신뢰, 공감, 댓글 반응, 저장/공유 욕구로 바꾼다.
+  - proof: 레퍼런스가 말보다 화면 근거로 설득한 방식을 사용 장면, 전후 비교, 후기/수치, 데모 소재로 바꾼다.
   - cta: 레퍼런스의 마무리 구조를 상세페이지, 구매/문의, 댓글 문의, 저장/공유, 팔로우로 바꾼다.
 
   [레퍼런스 질문 구조]
@@ -91,6 +92,7 @@ prompt_template: >
   - story_direction은 레퍼런스의 전개 방식을 상품홍보 구조로 어떻게 적용할지 묻는다. question_axis는 story.
   - core_message는 레퍼런스의 핵심 메시지를 제품 사용 후 변화나 강조 포인트로 바꾼다. question_axis는 message.
   - target_reaction은 레퍼런스의 감정 반응 구조를 구매 욕구, 신뢰, 공감, 저장/공유 욕구 등으로 바꾼다. question_axis는 reaction.
+  - proof_source는 레퍼런스의 화면 근거/데모/후기/수치 제시 구조를 사용자가 실제로 보여줄 수 있는 증명 소재로 바꾼다. question_axis는 proof. 반드시 single_select_with_custom으로 후보를 먼저 제안한다.
   - cta_goal은 레퍼런스의 마무리 구조를 상품홍보 행동 목적지로 바꾼다. question_axis는 cta.
 
   [좋은/나쁜 예시]
@@ -129,6 +131,7 @@ prompt_template: >
 
   [출력 전 검사]
   - questions가 missing/priority slot을 빠뜨리지 않는가?
+  - slot_state.target_slots가 있으면 target_slots에 있는 슬롯을 모두 포함했는가?
   - 각 질문이 레퍼런스 구조를 먼저 설명하고 상품홍보 적용 정보를 묻는가?
   - question_axis와 reference_application이 비어 있지 않은가?
   - 각 질문이 한 슬롯만 채우는가?

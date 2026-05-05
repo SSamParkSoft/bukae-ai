@@ -62,6 +62,13 @@ with workflow.unsafe.imports_passed_through():
     from src.utils.settings import settings
 
 
+PLANNING_NON_RETRYABLE_ACTIVITY_ERRORS = (
+    "FastPt1QuestionGenerationError",
+    "FastPt1TextClassificationError",
+    "SlotReadinessEvaluationError",
+)
+
+
 @workflow.defn(name=PROJECT_WORKFLOW_NAME)
 class ProjectWorkflow:
     def __init__(self) -> None:
@@ -727,6 +734,7 @@ class ProjectWorkflow:
             backoff_coefficient=spec["backoff_coefficient"],
             maximum_interval=timedelta(seconds=spec["maximum_interval_seconds"]),
             maximum_attempts=spec["maximum_attempts"],
+            non_retryable_error_types=PLANNING_NON_RETRYABLE_ACTIVITY_ERRORS,
         )
 
     def _ai_activity_retry_policy(self, activity_name: str) -> RetryPolicy:

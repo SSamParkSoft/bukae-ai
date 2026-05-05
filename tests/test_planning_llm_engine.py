@@ -59,7 +59,7 @@ class PlanningLlmEngineTest(unittest.TestCase):
              ):
             result = asyncio.run(
                 planning_llm_engine._generate_json(
-                    "planning_critic_arbitration_prompt",
+                    "planning_quality_critic_prompt",
                     "prompt",
                     {"type": "object"},
                     route="review",
@@ -359,7 +359,6 @@ class PlanningLlmEngineTest(unittest.TestCase):
 
         with patch("src.platform.planning.planning_llm_engine.is_planning_llm_available", return_value=True), \
              patch.object(planning_llm_engine.settings, "planning_llm_heavy_chain_enabled", True), \
-             patch.object(planning_llm_engine.settings, "planning_llm_compact_critic_enabled", False), \
              patch("src.platform.planning.planning_llm_engine._generate_json", side_effect=fake_generate_json), \
              patch("src.platform.planning.planning_llm_engine.logger.warning") as warning_mock:
             result = asyncio.run(maybe_run_llm_planning_pipeline({}))
@@ -370,15 +369,7 @@ class PlanningLlmEngineTest(unittest.TestCase):
         self.assertIn("ValueError", warning_message)
 
     def test_maybe_run_llm_planning_pipeline_repairs_failed_critic_result(self):
-        critic_call_count = {
-            "selection": 0,
-            "originality": 0,
-            "production": 0,
-            "hook": 0,
-            "proof": 0,
-            "cta": 0,
-            "brand_voice": 0,
-        }
+        quality_critic_call_count = {"count": 0}
         repair_call_count = {"count": 0}
 
         async def fake_generate_json(prompt_name, prompt, schema, route):
@@ -569,85 +560,51 @@ class PlanningLlmEngineTest(unittest.TestCase):
                         "cta_variants": ["상세페이지에서 바로 확인하기"],
                     },
                 }
-            if prompt_name == "planning_selection_critic_prompt":
-                critic_call_count["selection"] += 1
-                if critic_call_count["selection"] == 1:
+            if prompt_name == "planning_quality_critic_prompt":
+                quality_critic_call_count["count"] += 1
+                if quality_critic_call_count["count"] == 1:
                     return {
-                        "selection_fidelity": 0.82,
-                        "evidence_coverage": 0.84,
+                        "quality_scores": {
+                            "selection_fidelity": 0.82,
+                            "evidence_coverage": 0.84,
+                            "persuasion_potential": 0.87,
+                            "production_feasibility": 0.9,
+                            "originality": 0.9,
+                            "script_readiness": 0.8,
+                            "hook_strength": 0.82,
+                            "proof_clarity": 0.84,
+                            "cta_force": 0.8,
+                            "brand_voice_fit": 0.83,
+                            "overall": 0.842,
+                        },
                         "approval_blockers": [
                             "레퍼런스 차원이 각 beat에 충분히 연결되지 않았습니다.",
-                        ],
-                        "summary": "reference selection 반영이 아직 약합니다.",
-                    }
-                return {
-                    "selection_fidelity": 0.94,
-                    "evidence_coverage": 0.91,
-                    "approval_blockers": [],
-                    "summary": "reference selection이 storyboard와 evidence에 잘 묶였습니다.",
-                }
-            if prompt_name == "planning_originality_critic_prompt":
-                critic_call_count["originality"] += 1
-                if critic_call_count["originality"] == 1:
-                    return {
-                        "originality": 0.9,
-                        "persuasion_potential": 0.87,
-                        "approval_blockers": [],
-                        "summary": "설득 구조는 괜찮지만 proof 연결이 더 선명하면 좋습니다.",
-                    }
-                return {
-                    "originality": 0.93,
-                    "persuasion_potential": 0.92,
-                    "approval_blockers": [],
-                    "summary": "레퍼런스를 재해석하면서도 설득 흐름이 더 좋아졌습니다.",
-                }
-            if prompt_name == "planning_production_critic_prompt":
-                critic_call_count["production"] += 1
-                if critic_call_count["production"] == 1:
-                    return {
-                        "production_feasibility": 0.9,
-                        "script_readiness": 0.8,
-                        "approval_blockers": [
                             "script readiness가 아직 부족합니다.",
+                            "첫 훅의 압축도가 아직 약합니다.",
+                            "proof 장면의 직접성이 부족합니다.",
                         ],
-                        "summary": "촬영 가능성은 있지만 script 전개가 아직 덜 닫혔습니다.",
+                        "execution_must_haves": [
+                            "첫 장면은 문제를 1문장으로 찌른다.",
+                            "proof는 문제 직후 한 컷 안에 들어온다.",
+                            "CTA는 마지막 컷에서 행동 동사를 남긴다.",
+                        ],
+                        "risk_watchouts": ["generic 표현 재유입 주의"],
+                        "proposed_summary": "reference selection 반영과 script 전개를 보강해야 합니다.",
                     }
                 return {
-                    "production_feasibility": 0.91,
-                    "script_readiness": 0.92,
-                    "approval_blockers": [],
-                    "summary": "촬영 지시와 script beat가 바로 생성 가능한 수준입니다.",
-                }
-            if prompt_name == "planning_hook_critic_prompt":
-                critic_call_count["hook"] += 1
-                return {
-                    "hook_strength": 0.94 if critic_call_count["hook"] > 1 else 0.82,
-                    "approval_blockers": [] if critic_call_count["hook"] > 1 else ["첫 훅의 압축도가 아직 약합니다."],
-                    "summary": "첫 문장이 더 빨라졌습니다." if critic_call_count["hook"] > 1 else "훅 진입이 한 박자 느립니다.",
-                }
-            if prompt_name == "planning_proof_critic_prompt":
-                critic_call_count["proof"] += 1
-                return {
-                    "proof_clarity": 0.93 if critic_call_count["proof"] > 1 else 0.84,
-                    "approval_blockers": [] if critic_call_count["proof"] > 1 else ["proof 장면의 직접성이 부족합니다."],
-                    "summary": "proof가 더 직접적으로 연결됐습니다." if critic_call_count["proof"] > 1 else "proof 설득력이 아직 약합니다.",
-                }
-            if prompt_name == "planning_cta_critic_prompt":
-                critic_call_count["cta"] += 1
-                return {
-                    "cta_force": 0.9 if critic_call_count["cta"] > 1 else 0.8,
-                    "approval_blockers": [],
-                    "summary": "CTA가 더 분명합니다." if critic_call_count["cta"] > 1 else "CTA 선명도가 보통 수준입니다.",
-                }
-            if prompt_name == "planning_brand_voice_critic_prompt":
-                critic_call_count["brand_voice"] += 1
-                return {
-                    "brand_voice_fit": 0.89 if critic_call_count["brand_voice"] > 1 else 0.83,
-                    "approval_blockers": [],
-                    "summary": "브랜드/타깃 말투 적합도가 높습니다." if critic_call_count["brand_voice"] > 1 else "브랜드 톤 적합도는 무난합니다.",
-                }
-            if prompt_name == "planning_critic_arbitration_prompt":
-                return {
+                    "quality_scores": {
+                        "selection_fidelity": 0.94,
+                        "evidence_coverage": 0.91,
+                        "persuasion_potential": 0.92,
+                        "production_feasibility": 0.91,
+                        "originality": 0.93,
+                        "script_readiness": 0.92,
+                        "hook_strength": 0.94,
+                        "proof_clarity": 0.93,
+                        "cta_force": 0.9,
+                        "brand_voice_fit": 0.89,
+                        "overall": 0.919,
+                    },
                     "approval_blockers": [],
                     "execution_must_haves": [
                         "첫 장면은 문제를 1문장으로 찌른다.",
@@ -655,7 +612,7 @@ class PlanningLlmEngineTest(unittest.TestCase):
                         "CTA는 마지막 컷에서 행동 동사를 남긴다.",
                     ],
                     "risk_watchouts": ["generic 표현 재유입 주의"],
-                    "summary": "현재 blueprint는 repair 이후 production-ready에 가깝습니다.",
+                    "proposed_summary": "현재 blueprint는 repair 이후 production-ready에 가깝습니다.",
                 }
             if prompt_name == "planning_repair_prompt":
                 repair_call_count["count"] += 1
@@ -796,7 +753,6 @@ class PlanningLlmEngineTest(unittest.TestCase):
 
         with patch("src.platform.planning.planning_llm_engine.is_planning_llm_available", return_value=True), \
              patch.object(planning_llm_engine.settings, "planning_llm_heavy_chain_enabled", True), \
-             patch.object(planning_llm_engine.settings, "planning_llm_compact_critic_enabled", False), \
              patch.object(planning_llm_engine.settings, "planning_llm_repair_max", 1):
             with patch("src.platform.planning.planning_llm_engine._generate_json", side_effect=fake_generate_json):
                 result = asyncio.run(
@@ -846,13 +802,7 @@ class PlanningLlmEngineTest(unittest.TestCase):
                 )
 
         self.assertEqual(repair_call_count["count"], 1)
-        self.assertEqual(critic_call_count["selection"], 2)
-        self.assertEqual(critic_call_count["originality"], 2)
-        self.assertEqual(critic_call_count["production"], 2)
-        self.assertEqual(critic_call_count["hook"], 2)
-        self.assertEqual(critic_call_count["proof"], 2)
-        self.assertEqual(critic_call_count["cta"], 2)
-        self.assertEqual(critic_call_count["brand_voice"], 2)
+        self.assertEqual(quality_critic_call_count["count"], 2)
         self.assertAlmostEqual(result["planning_llm_artifacts"]["quality_scores"]["overall"], 0.919, places=3)
         self.assertEqual(result["creative_brief_review"]["hook_line"], "무거운 청소기, 꺼내기부터 지치지 않나요?")
         self.assertEqual(len(result["candidate_angles"]), 2)

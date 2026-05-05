@@ -33,7 +33,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
     async def analyze(self, context: BenchmarkAnalysisEngineContext) -> BenchmarkAnalysisEngineResult:
         started_at = time.perf_counter()
         model_name = (
-            settings.benchmark_deep_dive_model_name
+            settings.benchmark_analysis_model_name
             or settings.gemini_quality_model_name
             or settings.gemini_model_name
         )

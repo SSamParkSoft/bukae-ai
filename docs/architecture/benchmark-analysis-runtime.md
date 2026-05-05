@@ -210,7 +210,7 @@ Gemini Files API에 업로드하므로 업로드/처리/정리 단계가 실제 
 
 ```env
 BENCHMARK_ANALYSIS_ENGINE=gemini_direct
-BENCHMARK_DEEP_DIVE_MODEL_NAME=gemini-3-flash-preview
+BENCHMARK_ANALYSIS_MODEL_NAME=gemini-3-flash-preview
 GEMINI_REQUEST_TIMEOUT_SECONDS=600
 INSTAGRAM_COOKIES_FILE=/home/bukae/bukae-ai/instagram_cookies.txt
 TIKTOK_COOKIES_FILE=/home/bukae/bukae-ai/tiktok_cookies.txt

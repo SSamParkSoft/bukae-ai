@@ -1170,270 +1170,113 @@ class RuntimeEntrypointsTest(unittest.TestCase):
         self.assertEqual(result["qaSurface"]["variant_overview"]["variant_count"], 3)
         self.assertGreaterEqual(result["qaSurface"]["evaluation_summary"]["metric_score_count"], 1)
 
-    def test_build_generation_result_async_applies_quality_review(self):
-        with patch(
-            "src.platform.runtime_entrypoints.maybe_run_generation_quality_loop",
-            new=AsyncMock(
-                return_value=(
-                    {
-                        "meta": {"target_duration_sec": 20},
-                        "production_specs": {
-                            "target_cps": 5.0,
-                            "target_silence_ratio": 0.12,
-                            "recommended_cut_count": 3,
-                            "person_appears": False,
-                        },
-                        "camera_guide": {"primary_angle": "제품/손 위주", "movement": "fast", "face_instruction": "얼굴 금지"},
-                        "layout_guide": {"subtitle_zone": "하단", "text_density": "낮음"},
-                        "differentiation": {
-                            "inspired_from_reference": "빠른 템포",
-                            "unique_to_creator": "proof를 앞당김",
-                            "target_audience": "1인가구",
-                            "core_message": "가볍게 꺼내 바로 쓰는 경험",
-                            "cta": "상세페이지 클릭 유도",
-                        },
-                        "planning_blueprint": {},
-                        "scenes": [
+    def test_build_generation_result_async_uses_deterministic_variant_scoring(self):
+        result = asyncio.run(
+            build_generation_result_async(
+                {
+                    "projectId": "project-variant-async",
+                    "generationRequestId": "generation-variant-1",
+                    "generationMode": "explore",
+                    "variantCount": 3,
+                    "category": "PRODUCT_PROMOTION",
+                    "projectBrief": {
+                        "hook_direction": "문제 제기형",
+                        "core_message": "가볍게 꺼내 바로 쓰는 경험",
+                        "cta_direction": "상세페이지 클릭 유도",
+                        "target_audience": "1인가구",
+                        "storyboard_rewrite_plan": [
                             {
-                                "scene_number": 1,
-                                "time_range": "00:00~00:06",
-                                "duration_sec": 6,
-                                "shot_type": "클로즈업",
-                                "camera_action": "빠른 줌인",
-                                "subject": "수정된 훅 장면",
-                                "narration": "무거운 청소기, 꺼내기부터 지치지 않나요?",
-                                "subtitle_text": "꺼내기부터 버겁다",
-                                "transition": "hard_cut",
-                                "director_note": "문제를 더 직접적으로 보여준다",
+                                "beat_id": "beat_1_hook",
+                                "beat_goal": "문제를 바로 던진다.",
+                                "visual_intent": "무거운 청소기를 드는 답답한 순간",
+                                "spoken_intent": "무거운 청소기, 꺼내기부터 지치지 않나요?",
+                                "subtitle_intent": "꺼내기도 버거운 청소기",
+                                "transition_rule": "hard_cut",
+                                "reference_dimensions": ["hook_idea"],
                             },
                             {
-                                "scene_number": 2,
-                                "time_range": "00:06~00:13",
-                                "duration_sec": 7,
-                                "shot_type": "클로즈업",
-                                "camera_action": "고정샷 후 하드컷",
-                                "subject": "가볍게 들어 올리는 proof 장면",
-                                "narration": "초경량 설계라 바로 꺼내 쓰기 편합니다.",
-                                "subtitle_text": "초경량 설계",
-                                "transition": "hard_cut",
-                                "director_note": "proof를 앞당겨 보여준다",
+                                "beat_id": "beat_2_proof",
+                                "beat_goal": "제품 해결을 바로 보여준다.",
+                                "visual_intent": "가볍게 꺼내는 제품 손동작",
+                                "spoken_intent": "초경량 설계라 바로 꺼내 쓰기 편합니다.",
+                                "subtitle_intent": "초경량 설계",
+                                "proof_insertion": "초경량 설계",
+                                "transition_rule": "hard_cut",
+                                "reference_dimensions": ["proof"],
                             },
                             {
-                                "scene_number": 3,
-                                "time_range": "00:13~00:20",
-                                "duration_sec": 7,
-                                "shot_type": "미디엄 샷",
-                                "camera_action": "고정샷",
-                                "subject": "상세페이지 유도 장면",
-                                "narration": "상세페이지에서 지금 바로 확인해 보세요.",
-                                "subtitle_text": "지금 바로 확인하기",
-                                "transition": "hold",
-                                "director_note": "CTA를 크게 보여준다",
+                                "beat_id": "beat_3_cta",
+                                "beat_goal": "행동 유도로 닫는다.",
+                                "visual_intent": "상세페이지 진입을 보여주는 손동작",
+                                "spoken_intent": "상세페이지에서 지금 바로 확인해 보세요.",
+                                "subtitle_intent": "지금 바로 확인하기",
+                                "transition_rule": "hold_and_resolve",
+                                "reference_dimensions": ["cta"],
                             },
                         ],
-                    },
-                    "| 타임라인 |\n| :--- |\n| 00:00~00:06 | 수정 스크립트 |",
-                    {
-                        "approved": True,
-                        "verdict": "proof와 CTA 반영이 충분합니다.",
-                        "benchmark_fit_score": 5,
-                        "claim_safety_score": 5,
-                        "shootability_score": 4,
-                        "script_alignment_score": 5,
-                        "cta_clarity_score": 5,
-                        "repair_count": 1,
-                    },
-                )
-            ),
-        ):
-            result = asyncio.run(
-                build_generation_result_async(
-                    {
-                        "projectId": "project-1",
-                        "generationRequestId": "generation-1",
-                        "category": "PRODUCT_PROMOTION",
-                        "projectBrief": {
-                            "hook_direction": "문제 제기형",
-                            "core_message": "가볍게 꺼내 바로 쓰는 경험",
-                            "cta_direction": "상세페이지 클릭 유도",
-                            "target_audience": "1인가구",
+                        "filming_guide_blueprint": {
+                            "camera_energy": "fast",
+                            "subtitle_system": "keyword_punch",
+                            "face_exposure": "제품/손 위주",
                         },
-                        "adaptationRules": {},
-                        "riskReport": {
-                            "risk_items": [],
-                            "claim_risk_level": "low",
-                        },
-                        "benchmarkProfile": {
-                            "edit_pace": "fast",
-                            "narration_mode": "voiceover",
-                            "hook_summary": "문제 제기형 훅",
-                        },
-                        "benchmarkDna": {},
-                        "analysisRawPayload": {},
-                        "productFactSheet": {
-                            "product_name": "테스트 상품",
-                            "core_problem": "무거워서 자주 쓰기 어렵다",
-                            "one_line_intro": "가볍게 꺼내 바로 쓰는 경험",
-                            "proof_points": ["초경량 설계"],
-                            "cta_goal": "상세페이지 클릭 유도",
-                            "target_duration_sec": 20,
-                        },
-                    }
-                )
-            )
-
-        self.assertEqual(result["guideContent"]["filming_guide"]["scenes"][0]["subject"], "수정된 훅 장면")
-        self.assertEqual(result["guideContent"]["generation_quality_review"]["repair_count"], 1)
-        self.assertEqual(result["generationQualityReview"]["repair_count"], 1)
-        self.assertTrue(result["scriptContent"].startswith("| 타임라인 |"))
-
-    def test_build_generation_result_async_selects_best_variant_by_review_score(self):
-        async def fake_quality_loop(*, filming_guide, script_markdown, generation_strategy_context, validation_context, job_id):
-            variant_id = generation_strategy_context.get("generation_variant", {}).get("variant_id")
-            reviewed_guide = dict(filming_guide)
-            reviewed_scenes = list(reviewed_guide.get("scenes") or [])
-            if reviewed_scenes:
-                reviewed_scenes[0] = {
-                    **reviewed_scenes[0],
-                    "subject": f"{variant_id} 첫 장면",
-                }
-            reviewed_guide["scenes"] = reviewed_scenes
-            reviewed_script = f"| 타임라인 |\n| :--- |\n| 00:00~00:06 | {variant_id} 스크립트 |"
-
-            score_map = {
-                "balanced": 4,
-                "hook_push": 4,
-                "proof_push": 5,
-            }
-            score = score_map.get(variant_id, 3)
-            approved = variant_id == "proof_push"
-            return (
-                reviewed_guide,
-                reviewed_script,
-                {
-                    "approved": approved,
-                    "verdict": f"{variant_id} 검수 결과",
-                    "benchmark_fit_score": score,
-                    "claim_safety_score": 5,
-                    "shootability_score": score,
-                    "script_alignment_score": score,
-                    "cta_clarity_score": score,
-                    "repair_count": 0,
-                },
-            )
-
-        with patch(
-            "src.platform.runtime_entrypoints.maybe_run_generation_quality_loop",
-            new=AsyncMock(side_effect=fake_quality_loop),
-        ):
-            result = asyncio.run(
-                build_generation_result_async(
-                    {
-                        "projectId": "project-variant-async",
-                        "generationRequestId": "generation-variant-1",
-                        "generationMode": "explore",
-                        "variantCount": 3,
-                        "category": "PRODUCT_PROMOTION",
-                        "projectBrief": {
-                            "hook_direction": "문제 제기형",
-                            "core_message": "가볍게 꺼내 바로 쓰는 경험",
-                            "cta_direction": "상세페이지 클릭 유도",
-                            "target_audience": "1인가구",
-                            "storyboard_rewrite_plan": [
+                        "script_blueprint": {
+                            "hook_line_candidates": ["무거운 청소기, 꺼내기부터 지치지 않나요?"],
+                            "cta_variants": ["상세페이지에서 지금 바로 확인해 보세요."],
+                            "beat_script_outline": [
                                 {
                                     "beat_id": "beat_1_hook",
-                                    "beat_goal": "문제를 바로 던진다.",
-                                    "visual_intent": "무거운 청소기를 드는 답답한 순간",
                                     "spoken_intent": "무거운 청소기, 꺼내기부터 지치지 않나요?",
                                     "subtitle_intent": "꺼내기도 버거운 청소기",
-                                    "transition_rule": "hard_cut",
-                                    "reference_dimensions": ["hook_idea"],
                                 },
                                 {
                                     "beat_id": "beat_2_proof",
-                                    "beat_goal": "제품 해결을 바로 보여준다.",
-                                    "visual_intent": "가볍게 꺼내는 제품 손동작",
                                     "spoken_intent": "초경량 설계라 바로 꺼내 쓰기 편합니다.",
                                     "subtitle_intent": "초경량 설계",
-                                    "proof_insertion": "초경량 설계",
-                                    "transition_rule": "hard_cut",
-                                    "reference_dimensions": ["proof"],
                                 },
                                 {
                                     "beat_id": "beat_3_cta",
-                                    "beat_goal": "행동 유도로 닫는다.",
-                                    "visual_intent": "상세페이지 진입을 보여주는 손동작",
                                     "spoken_intent": "상세페이지에서 지금 바로 확인해 보세요.",
                                     "subtitle_intent": "지금 바로 확인하기",
-                                    "transition_rule": "hold_and_resolve",
-                                    "reference_dimensions": ["cta"],
                                 },
                             ],
-                            "filming_guide_blueprint": {
-                                "camera_energy": "fast",
-                                "subtitle_system": "keyword_punch",
-                                "face_exposure": "제품/손 위주",
-                            },
-                            "script_blueprint": {
-                                "hook_line_candidates": ["무거운 청소기, 꺼내기부터 지치지 않나요?"],
-                                "cta_variants": ["상세페이지에서 지금 바로 확인해 보세요."],
-                                "beat_script_outline": [
-                                    {
-                                        "beat_id": "beat_1_hook",
-                                        "spoken_intent": "무거운 청소기, 꺼내기부터 지치지 않나요?",
-                                        "subtitle_intent": "꺼내기도 버거운 청소기",
-                                    },
-                                    {
-                                        "beat_id": "beat_2_proof",
-                                        "spoken_intent": "초경량 설계라 바로 꺼내 쓰기 편합니다.",
-                                        "subtitle_intent": "초경량 설계",
-                                    },
-                                    {
-                                        "beat_id": "beat_3_cta",
-                                        "spoken_intent": "상세페이지에서 지금 바로 확인해 보세요.",
-                                        "subtitle_intent": "지금 바로 확인하기",
-                                    },
-                                ],
-                            },
                         },
-                        "adaptationRules": {
-                            "selection_policy": {
-                                "priority_dimensions": ["hook_idea", "proof", "cta"],
-                            }
-                        },
-                        "riskReport": {
-                            "risk_items": [],
-                            "claim_risk_level": "low",
-                        },
-                        "benchmarkProfile": {
-                            "edit_pace": "fast",
-                            "narration_mode": "voiceover",
-                            "hook_summary": "문제 제기형 훅",
-                        },
-                        "benchmarkDna": {},
-                        "analysisRawPayload": {},
-                        "productFactSheet": {
-                            "product_name": "테스트 상품",
-                            "core_problem": "무거워서 자주 쓰기 어렵다",
-                            "one_line_intro": "가볍게 꺼내 바로 쓰는 경험",
-                            "proof_points": ["초경량 설계"],
-                            "cta_goal": "상세페이지 클릭 유도",
-                            "target_duration_sec": 20,
-                        },
-                    }
-                )
+                    },
+                    "adaptationRules": {
+                        "selection_policy": {
+                            "priority_dimensions": ["hook_idea", "proof", "cta"],
+                        }
+                    },
+                    "riskReport": {
+                        "risk_items": [],
+                        "claim_risk_level": "low",
+                    },
+                    "benchmarkProfile": {
+                        "edit_pace": "fast",
+                        "narration_mode": "voiceover",
+                        "hook_summary": "문제 제기형 훅",
+                    },
+                    "benchmarkDna": {},
+                    "analysisRawPayload": {},
+                    "productFactSheet": {
+                        "product_name": "테스트 상품",
+                        "core_problem": "무거워서 자주 쓰기 어렵다",
+                        "one_line_intro": "가볍게 꺼내 바로 쓰는 경험",
+                        "proof_points": ["초경량 설계"],
+                        "cta_goal": "상세페이지 클릭 유도",
+                        "target_duration_sec": 20,
+                    },
+                }
             )
+        )
 
-        self.assertEqual(result["guideContent"]["variant_bundle"]["selected_variant_id"], "proof_push")
-        self.assertEqual(result["guideContent"]["filming_guide"]["scenes"][0]["subject"], "proof_push 첫 장면")
-        self.assertEqual(result["guideContent"]["generation_quality_review"]["benchmark_fit_score"], 5)
+        self.assertEqual(result["guideContent"]["variant_bundle"]["selected_variant_id"], "balanced")
+        self.assertEqual(result["guideContent"]["generation_quality_review"], {})
         self.assertEqual(result["guideContent"]["generation_scorecard"]["traceability"]["priority_dimensions"], ["hook_idea", "proof", "cta"])
         self.assertIn("output_audit_report", result["guideContent"])
         self.assertIn("production_surface", result["guideContent"])
         self.assertIn("scorecard", result["guideContent"]["variant_bundle"]["variants"][0])
         self.assertEqual(result["generationScorecard"]["traceability"]["priority_dimensions"], ["hook_idea", "proof", "cta"])
-        self.assertEqual(result["qaSurface"]["selected_variant"]["variant_id"], "proof_push")
-        self.assertIn("proof_push 스크립트", result["scriptContent"])
+        self.assertEqual(result["qaSurface"]["selected_variant"]["variant_id"], "balanced")
 
 
 if __name__ == "__main__":

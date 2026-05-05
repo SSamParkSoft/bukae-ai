@@ -12,14 +12,6 @@
 4. angle judge
 5. blueprint builder
 6. quality critic
-   - selection critic
-   - originality critic
-   - production critic
-   - hook critic
-   - proof critic
-   - CTA critic
-   - brand voice critic
-   - critic arbitration
 7. blueprint repair
 8. quality critic recheck
 9. execution polish
@@ -34,7 +26,7 @@
 
 - `PRODUCT_PROMOTION` finalize는 fast standard planner를 기본 경로로 고정한다.
 - full heavy planning chain은 명시적으로 켠 경우에만 실행한다.
-- heavy chain을 켜더라도 7개 critic fan-out 대신 compact critic을 기본으로 쓴다.
+- heavy chain을 켜더라도 critic은 compact critic 1회만 사용한다.
 - finalize에서는 추가 질문 충분성 평가용 slot readiness LLM을 기본으로 실행하지 않는다.
 - repair loop 기본값은 0으로 낮춘다.
 
@@ -44,7 +36,6 @@
 PLANNING_LLM_FAST_FINALIZE_ENABLED=true
 PLANNING_LLM_FORCE_PRODUCT_PROMOTION_FAST_FINALIZE=true
 PLANNING_LLM_HEAVY_CHAIN_ENABLED=false
-PLANNING_LLM_COMPACT_CRITIC_ENABLED=true
 PLANNING_LLM_FINALIZE_READINESS_ENABLED=false
 PLANNING_LLM_REPAIR_MAX=0
 ```
@@ -56,12 +47,6 @@ PLANNING_LLM_REPAIR_MAX=0
 ```env
 PLANNING_LLM_HEAVY_CHAIN_ENABLED=true
 PLANNING_LLM_REPAIR_MAX=1
-```
-
-기존 7개 critic fan-out까지 되살리려면:
-
-```env
-PLANNING_LLM_COMPACT_CRITIC_ENABLED=false
 ```
 
 ## 구현 내용
@@ -90,9 +75,8 @@ fast finalize 조건에 맞지 않고 `PLANNING_LLM_HEAVY_CHAIN_ENABLED=false`�
 
 ### 3. Compact critic
 
-heavy chain이 켜져 있어도 기본 critic은 `planning_quality_critic` 1회로 처리한다.
-
-기존 7개 critic + arbitration은 `PLANNING_LLM_COMPACT_CRITIC_ENABLED=false`일 때만 실행한다.
+heavy chain이 켜져 있어도 critic은 `planning_quality_critic` 1회로 처리한다.
+기존 7개 critic + arbitration fan-out은 제거했다.
 
 ### 4. Finalize readiness skip
 

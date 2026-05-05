@@ -547,6 +547,7 @@ def build_benchmark_compact_context(context: dict[str, Any]) -> dict[str, Any]:
             cta_pattern=cta_pattern,
             emotion_pattern=emotion_pattern,
             message_pattern=message_pattern,
+            proof_pattern=proof_pattern,
         ),
         "reference_axis_observations": reference_axis_observations,
     }
@@ -812,6 +813,7 @@ def _build_reference_question_seed(
     cta_pattern: str,
     emotion_pattern: str,
     message_pattern: str,
+    proof_pattern: str,
 ) -> list[dict[str, str]]:
     return [
         {
@@ -833,6 +835,11 @@ def _build_reference_question_seed(
             "axis": "reaction",
             "insight": emotion_pattern,
             "product_promotion_application": "구매 욕구, 신뢰, 공감, 댓글 반응 중 원하는 반응을 묻는다.",
+        },
+        {
+            "axis": "proof",
+            "insight": proof_pattern,
+            "product_promotion_application": "사용 장면, 전후 비교, 후기/수치처럼 실제로 보여줄 수 있는 증명 소재를 묻는다.",
         },
         {
             "axis": "cta",
@@ -1007,6 +1014,7 @@ def _benchmark_axis_insights(benchmark_compact: dict[str, Any]) -> dict[str, str
         "story": benchmark_compact.get("story_pattern"),
         "message": benchmark_compact.get("message_pattern"),
         "reaction": benchmark_compact.get("emotion_pattern"),
+        "proof": benchmark_compact.get("proof_pattern"),
         "cta": benchmark_compact.get("cta_pattern"),
     }
     for axis, value in fallback_map.items():
@@ -1031,6 +1039,9 @@ def _apply_compact_reference_to_fallback(fallback: dict[str, Any], *, axis: str,
     elif axis == "reaction":
         item["question"] = "레퍼런스의 반응 유도 구조를 적용하면, 시청자가 어떤 감정이나 행동을 보이길 원하시나요?"
         item["referenceApplication"] = "레퍼런스의 댓글, 공감, 저장 반응 구조를 상품홍보의 설득 톤과 CTA 강도로 변환합니다."
+    elif axis == "proof":
+        item["question"] = "레퍼런스처럼 말보다 화면 근거로 설득하려면, 실제로 보여줄 수 있는 근거는 무엇인가요?"
+        item["referenceApplication"] = "레퍼런스의 화면 근거 구조를 사용 장면, 전후 비교, 후기, 수치 같은 증명 소재로 변환합니다."
     elif axis == "cta":
         item["question"] = "레퍼런스의 마지막 행동 유도처럼, 영상 끝에서 어떤 행동을 유도할까요?"
         item["referenceApplication"] = "레퍼런스의 명확한 행동 요청을 구매, 문의, 저장, 공유 같은 전환 행동으로 변환합니다."
