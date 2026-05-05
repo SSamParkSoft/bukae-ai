@@ -284,7 +284,9 @@ def _normalize_scene(scene: Any) -> dict[str, Any]:
 
 def _normalize_required_detail_text(value: Any, *, field_name: str, min_length: int) -> str:
     text = _string(value)
-    if len(text) < min_length:
+    if not text:
+        raise GeminiFrontendAnalysisNormalizationError(f"{field_name} is required")
+    if len(text) < min_length and " " not in text and "/" not in text:
         raise GeminiFrontendAnalysisNormalizationError(f"{field_name} is too short for detailed analysis")
     return text
 
@@ -309,11 +311,16 @@ def _normalize_detail_object(
         result[key] = _normalize_required_detail_text(
             result.get(key),
             field_name=f"{field_name}.{key}",
-            min_length=12,
+            min_length=8,
         )
     result["evidence"] = _string_list(result.get("evidence"))
     if not result["evidence"]:
         raise GeminiFrontendAnalysisNormalizationError(f"{field_name}.evidence is required")
+    total_detail_length = sum(len(_string(result.get(key))) for key in required_keys) + sum(
+        len(_string(item)) for item in result["evidence"]
+    )
+    if total_detail_length < 80:
+        raise GeminiFrontendAnalysisNormalizationError(f"{field_name} is too thin for detailed analysis")
     return result
 
 
