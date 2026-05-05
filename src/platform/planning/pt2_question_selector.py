@@ -110,7 +110,7 @@ def _is_pt2_gap_already_actionable(
     # PT2 is not a creative-direction workshop. Once the LLM evaluator marks a
     # user answer usable, the planner should infer adjacent framing instead of
     # asking the user to write the director/copywriter layer.
-    if score >= 2 and slot in {
+    if score >= 3 and slot in {
         "target_audience",
         "viewer_problem",
         "main_benefit",
@@ -150,7 +150,7 @@ def _is_core_story_context_actionable(
             proof_item.get("reason"),
         )
     )
-    if proof_score < 2 or not _looks_like_shootable_proof(proof_text):
+    if proof_score < 3 or not _looks_like_shootable_proof(proof_text):
         return False
     benefit_problem_text = " ".join(
         str(value or "")
@@ -187,7 +187,7 @@ def _is_production_constraint_covered_by_proof(
             proof_item.get("reason"),
         )
     )
-    return proof_score >= 2 and _looks_like_shootable_proof(proof_text)
+    return proof_score >= 3 and _looks_like_shootable_proof(proof_text)
 
 
 def _looks_like_shootable_proof(value: str) -> bool:

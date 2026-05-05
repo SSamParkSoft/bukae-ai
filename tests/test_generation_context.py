@@ -5,6 +5,7 @@ from src.platform.generation.generation_context import (
     build_generation_creative_brief_payload,
     build_generation_revision_hints,
     derive_generation_validation_context,
+    normalize_generation_validation_context,
     to_claim_safety_report,
     to_generation_product_facts,
     video_type_label_from_context,
@@ -156,6 +157,33 @@ class GenerationContextTest(unittest.TestCase):
         self.assertEqual(validation["total_cuts"], 6)
         self.assertEqual(validation["video_type"], "상품홍보")
         self.assertTrue(validation["face_appears_in_video"])
+
+    def test_normalize_generation_validation_context_replaces_zero_metrics(self):
+        context = {
+            "category": "PRODUCT_PROMOTION",
+            "benchmarkProfile": {
+                "edit_pace": "fast",
+                "narration_mode": "voiceover",
+            },
+            "benchmarkDna": {"face_presence_model": "face-led"},
+        }
+
+        validation = normalize_generation_validation_context(
+            context,
+            {
+                "total_cuts": 11,
+                "cps": 0.0,
+                "silence_ratio": 0.0,
+                "face_appears_in_video": False,
+                "video_type": "제품 리뷰/홍보",
+            },
+        )
+
+        self.assertEqual(validation["total_cuts"], 11)
+        self.assertEqual(validation["cps"], 5.0)
+        self.assertEqual(validation["silence_ratio"], 0.12)
+        self.assertFalse(validation["face_appears_in_video"])
+        self.assertEqual(validation["video_type"], "제품 리뷰/홍보")
 
 
 if __name__ == "__main__":

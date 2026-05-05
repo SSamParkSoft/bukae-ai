@@ -16,6 +16,7 @@ from src.platform.planning.slot_readiness import SlotReadinessEvaluationError, e
 
 def fake_readiness_result(*, core_score=2, can_generate_concept=False, can_generate_filming_guide=False):
     slots = {}
+    default_score = 4 if can_generate_filming_guide else 3 if can_generate_concept else 2
     for slot in (
         "core_subject",
         "target_audience",
@@ -26,12 +27,24 @@ def fake_readiness_result(*, core_score=2, can_generate_concept=False, can_gener
         "benchmark_transfer_intent",
         "production_constraints",
     ):
-        score = core_score if slot == "core_subject" else 2
+        score = core_score if slot == "core_subject" else default_score
         slots[slot] = {
             "slot": slot,
             "label": slot,
             "score": score,
-            "level": "sufficient" if score == 3 else "usable" if score == 2 else "vague" if score == 1 else "missing",
+            "level": (
+                "sufficient"
+                if score == 5
+                else "strong"
+                if score == 4
+                else "usable"
+                if score == 3
+                else "weak"
+                if score == 2
+                else "vague"
+                if score == 1
+                else "missing"
+            ),
             "value_preview": "",
             "reason": "test readiness",
             "needs_follow_up": score < 3,

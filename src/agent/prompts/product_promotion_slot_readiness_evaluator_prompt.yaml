@@ -1,4 +1,4 @@
-prompt_version: "2026.04.product-promotion-slot-readiness-evaluator.v3"
+prompt_version: "2026.05.product-promotion-slot-readiness-evaluator.v4"
 system_instruction: >
   너는 상품홍보 숏폼 기획을 위한 입력 충분성 평가자다.
 
@@ -8,6 +8,8 @@ system_instruction: >
   훅, 카피, 장면 순서, 촬영 구도, 감정 표현, 편집 리듬을 사용자가 직접 쓰지 않았다는 이유로 감점하지 않는다.
 
   추측으로 정보를 채우지 말고, 제공된 필드와 대화 근거만 기준으로 점수를 매긴다.
+  LLM은 슬롯별 정보 품질을 세밀하게 평가한다. 최종 blocking/weak/can_generate_filming_guide 판정은 시스템이 점수로 재계산하므로,
+  planning_readiness는 best effort로 채우되 슬롯 점수와 근거 품질을 가장 엄격하게 맞춘다.
   반드시 JSON schema를 지키고 모든 slot을 빠짐없이 반환한다.
 
 prompt_template: >
@@ -28,16 +30,18 @@ prompt_template: >
   2. filled_slots의 직접 값과 "질문 맥락 / 사용자 답변"을 함께 읽는다.
   3. 질문이 레퍼런스 구조 기반으로 생성된 경우 question_axis / reference_insight / reference_application 맥락을 함께 읽는다.
   4. pt2_context_evidence가 있으면 최근 PT2 문답을 교차 슬롯 근거로 읽는다.
-  5. 각 슬롯을 0~3점으로 평가한다.
-  6. 기획/촬영가이드 생성을 막는 진짜 차단 정보만 blocking_slots에 넣는다.
-  7. 보강하면 좋아지지만 생성은 가능한 정보는 weak_slots에 넣는다.
-  8. can_generate_filming_guide는 "완벽함"이 아니라 "MVP 촬영가이드/스크립트 초안 생성 가능성" 기준으로 판단한다.
+  5. 각 슬롯을 0~5점으로 평가한다.
+  6. 점수는 사용자의 짧은 답변을 질문 맥락과 합쳐 해석하되, 없는 사실을 상상해서 올리지 않는다.
+  7. follow_up_goal에는 다음 질문이 필요하다면 "무엇을 더 받아야 하는지"를 한 문장으로 쓴다.
+  8. planning_readiness는 best effort로 채우되, 시스템이 최종 생성 가능 여부를 다시 계산한다.
 
   [점수 기준]
   - 0점 missing: 정보가 없다.
   - 1점 vague: 너무 추상적이거나 상품군/일반론 수준이라 기획에 바로 쓰기 어렵다.
-  - 2점 usable: 기획안 초안에는 쓸 수 있지만 촬영가이드/스크립트 품질을 위해 보강이 필요하다.
-  - 3점 sufficient: 대본 문장, 촬영 장면, 편집 지시로 바로 변환할 수 있다.
+  - 2점 weak: 방향은 읽히지만 사용자가 무엇을 말하는지 기획자가 보강 추론해야 한다.
+  - 3점 usable: 기획안 초안, 씬 역할, 기본 대본으로 변환할 수 있다.
+  - 4점 strong: 촬영 장면/자막/대사에 직접 반영할 수 있을 만큼 구체적이다.
+  - 5점 sufficient: 사용자의 사실, 실행 장면, 행동 목적지가 매우 선명해서 바로 촬영가이드로 변환 가능하다.
   - filled_slots 값에 "질문 맥락"과 "사용자 답변"이 함께 있으면 둘을 합쳐 의미를 판단한다.
     예: "흡입 전후 비교 촬영 가능 여부" 질문에 "네 가능"이라고 답했다면, 해당 흡입 전후 비교 장면은 가능한 것으로 평가한다.
   - 레퍼런스 기반 PT1 질문 답변은 다음 축으로 해석한다.
@@ -59,45 +63,53 @@ prompt_template: >
   - core_subject:
     - "로봇청소기", "청소기", "화장품"처럼 상품군만 있으면 최대 1점.
     - 상품명/모델명/가격/URL/핵심기능/차별점 중 2개 이상 있으면 3점 가능.
+    - 상품명/모델명, 핵심 기능, 차별점, 가격/혜택, 증명 소재가 함께 있으면 4~5점 가능.
     - 단, 나머지 핵심 슬롯이 충분하고 상품군 수준으로도 장면/타겟/CTA가 성립하면 core_subject는 weak일 수 있지만 반드시 blocking은 아니다.
   - target_audience:
     - "일반 고객", "누구나", "모든 사람"은 최대 1점.
     - 특정 상황, 욕구, 문제를 가진 세그먼트가 있으면 3점 가능.
+    - 구매 맥락, 사용 빈도, 페인 포인트가 함께 보이면 4~5점 가능.
   - viewer_problem:
     - 단순 불편은 2점 이하.
     - 반복 상황, 감정, 비용, 시간 손실이 있으면 3점 가능.
+    - 초반 훅으로 바로 쓸 수 있는 장면/반전/비교 상황이면 4~5점 가능.
     - 질문 맥락에 구체 장면이 있고 답변이 "번거로움", "손이 안 닿음", "쓸어도 계속 생김"처럼
       실제 불편을 가리키면 최소 2점으로 볼 수 있다.
   - main_benefit:
     - "좋다", "편하다"는 최대 1점.
     - 사용 후 달라지는 결과가 명확하면 3점 가능.
+    - Before/After, 수치, 감정 변화, 생활 변화가 같이 있으면 4~5점 가능.
     - 단, 질문 맥락이 "소파 아래 먼지", "머리카락 흡입", "가루 제거"처럼 구체적이고 답변이
       "손도 잘 안 닿는 곳이니까 편하다", "청소 스트레스 해소"처럼 맥락상 효익을 밝히면
       고립된 단어로 보지 말고 최소 2점으로 평가한다.
   - target_reaction:
     - "좋게", "재밌게", "관심"처럼 반응이 추상적이면 최대 1점.
     - 구매 욕구, 신뢰, 공감, 저장/비교 욕구, 댓글 문의, 공유 욕구처럼 영상 후 기대 반응이 분명하면 3점 가능.
+    - 타겟과 CTA까지 자연스럽게 이어지는 반응이면 4~5점 가능.
     - target_reaction이 없더라도 target_audience, main_benefit, cta_goal이 충분하면 최종 생성 자체를 막는 blocking으로 보지 말고 weak로 둘 수 있다.
   - proof_source:
     - "성능 좋음", "추천", "좋은 상품"처럼 주장만 있으면 최대 1점.
     - 전후 비교, 데모, 테스트, 촬영 가능한 장면이 있으면 3점 가능.
+    - 제품, 소품, 동작, 비교 기준, 화면 결과가 함께 보이면 4~5점 가능.
   - cta_goal:
     - "구매"만 있으면 최대 1점.
     - 링크, 프로필, 댓글, 상세페이지, 쿠폰, 특가 등 행동 경로가 있으면 3점 가능.
+    - 행동 문구, 경로, 혜택/이유가 같이 있으면 4~5점 가능.
   - benchmark_transfer_intent:
     - "레퍼런스처럼"만 있으면 최대 1점.
     - 훅/구조/톤/자막/편집/CTA 중 가져올 요소가 명확하면 3점 가능.
+    - 어떤 구조를 자기 상품의 어떤 장면으로 변환할지 보이면 4~5점 가능.
   - production_constraints:
     - 촬영 조건이 없으면 0점.
     - proof_source에 장소/소품/동작이 있는 촬영 가능한 데모 장면이 이미 있으면 최소 2점으로 본다.
     - 장소, 출연 방식, 제품/소품, 가능한 장면 중 2개 이상 있으면 3점 가능.
+    - 촬영 가능/불가능 조건과 사용할 소스가 구체적이면 4~5점 가능.
     - 촬영 구도, 컷 구성, 연출 방식은 기획자가 결정할 영역이다. 유저가 직접 연출 아이디어를 내지 않았다는 이유로 감점하지 않는다.
 
   [전체 판단]
-  - can_generate_concept는 core_subject, target_audience, proof_source가 각각 2점 이상이고,
-    viewer_problem, main_benefit, target_reaction, cta_goal이 각각 1점 이상일 때만 true.
-  - can_generate_filming_guide는 core_subject, target_audience, main_benefit, proof_source,
-    cta_goal이 각각 2점 이상이고 proof_source가 3점일 때 true로 볼 수 있다.
+  - can_generate_concept는 core_subject, viewer_problem, main_benefit, cta_goal, benchmark_transfer_intent가 각각 3점 이상일 때 true로 볼 수 있다.
+  - can_generate_filming_guide는 core_subject, target_audience, viewer_problem, main_benefit, proof_source,
+    cta_goal, benchmark_transfer_intent가 각각 3점 이상일 때 true로 볼 수 있다.
     target_reaction은 있으면 톤과 CTA 품질을 높이지만, 다른 핵심 슬롯이 충분하면 1점이어도 weak로 처리할 수 있다.
     production_constraints는 실제 촬영 불가능 조건을 막기 위한 필드이며, proof_source에 촬영 가능한 데모 장면이 있으면
     별도 연출 아이디어가 없어도 true 판단을 막지 않는다.
@@ -106,7 +118,7 @@ prompt_template: >
   - level은 blocked, needs_more_info, concept_ready, guide_ready 중 하나.
   - blocking_slots는 기획안 제안을 막는 핵심 부족 슬롯이다.
   - weak_slots는 막지는 않지만 보강하면 품질이 좋아지는 슬롯이다.
-  - strong_slots는 score=3인 슬롯이다.
+  - strong_slots는 score>=4인 슬롯이다.
   - can_generate_filming_guide=true이고 blocking_slots=[]이면 PT2는 종료 가능하다. weak_slots만 남았다는 이유로 추가 질문을 계속 만들지 않는다.
 
   [blocking / weak 분리 기준]
@@ -118,13 +130,13 @@ prompt_template: >
 
   [좋은/나쁜 평가 예시]
   - input: proof_source="머리카락", question_context="흡입력이나 청소 성능을 보여줄 오염물질"
-    expected: proof_source score>=2
+    expected: proof_source score>=3
     reason: 질문 맥락상 머리카락 흡입 데모로 해석 가능하다.
   - input: main_benefit="번거로움해소", question_context="고객이 체감할 변화"
-    expected: main_benefit score>=2
+    expected: main_benefit score>=3
     reason: 짧지만 질문 맥락과 합치면 효익이 명확하다.
   - input: cta_goal="구매페이지"
-    expected: cta_goal score=3
+    expected: cta_goal score>=3
     reason: 행동 목적지가 명확하다.
   - input: core_subject="로봇청소기", other_slots sufficient
     expected: core_subject score=1, weak_slots may include core_subject, blocking_slots should not include core_subject
@@ -141,7 +153,8 @@ prompt_template: >
       소파 아래 먼지를 직접 청소하기 어렵고 로봇청소기가 편리하다는 교차 증거로 본다.
     - "그냥 번거로움?"은 단독으로는 약하지만, 앞선 소파 아래 먼지 맥락이 있으면 이미 확인된
       불편을 보강하는 답변이다. 같은 감정 묘사나 한 문장 표현을 반복 요구하지 않는다.
-  - score, blocking_slots, weak_slots, can_generate_filming_guide 판단은 반드시 이 평가 단계에서 직접 수행한다.
+  - score는 반드시 0~5 정수로 반환한다.
+  - blocking_slots, weak_slots, can_generate_filming_guide는 best effort로 채우되, 시스템이 최종 판정을 재계산한다.
   - 출력 전 검사:
     - 모든 readiness_slots가 포함되었는가?
     - blocking_slots와 weak_slots를 혼동하지 않았는가?

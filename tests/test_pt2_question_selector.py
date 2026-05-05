@@ -62,7 +62,7 @@ class Pt2QuestionSelectorTest(unittest.TestCase):
             blocking_slots=set(),
             weak_slots={"proof_source"},
             slot_readiness=_ready_slots({
-                "proof_source": {"score": 2, "reason": "proof scene is usable but could be more directed"},
+                "proof_source": {"score": 3, "reason": "proof scene is usable but could be more directed"},
             }),
             answer_counts={"proof_source": 1},
             filled_slots={
@@ -100,7 +100,7 @@ class Pt2QuestionSelectorTest(unittest.TestCase):
             weak_slots=set(),
             slot_readiness=_ready_slots({
                 "main_benefit": {
-                    "score": 2,
+                    "score": 3,
                     "reason": "소파 아래처럼 손이 안 닿는 곳을 편하게 청소한다는 효익은 usable",
                 },
             }),
@@ -122,8 +122,8 @@ class Pt2QuestionSelectorTest(unittest.TestCase):
             weak_slots=set(),
             slot_readiness=_ready_slots({
                 "proof_source": {"score": 3, "reason": "소파 아래 먼지 흡입 장면이 촬영 가능"},
-                "viewer_problem": {"score": 2, "reason": "손이 안 닿는 곳의 먼지가 번거롭다는 문제"},
-                "main_benefit": {"score": 2, "reason": "편하게 청소한다는 효익"},
+                "viewer_problem": {"score": 3, "reason": "손이 안 닿는 곳의 먼지가 번거롭다는 문제"},
+                "main_benefit": {"score": 3, "reason": "편하게 청소한다는 효익"},
                 "target_audience": {"score": 1, "reason": "귀찮은 사람들은 너무 넓음"},
                 "cta_goal": {"score": 0, "reason": "행동 유도 없음"},
             }),
@@ -199,7 +199,7 @@ class Pt2QuestionSelectorTest(unittest.TestCase):
             weak_slots={"benchmark_transfer_intent"},
             slot_readiness=_ready_slots({
                 "benchmark_transfer_intent": {
-                    "score": 2,
+                    "score": 3,
                     "reason": "정보전달 중심 스타일을 적용할 수 있음",
                 },
             }),

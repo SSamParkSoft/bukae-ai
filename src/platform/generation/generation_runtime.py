@@ -13,7 +13,7 @@ from src.platform.generation.generation_context import (
     build_filled_slots_from_context,
     build_generation_creative_brief_payload,
     build_generation_revision_hints,
-    derive_generation_validation_context,
+    normalize_generation_validation_context,
     to_claim_safety_report,
     to_generation_product_facts_with_slots,
     video_type_label_from_context,
@@ -161,9 +161,10 @@ def _finalize_generation_variant_candidates(
 
 def _render_single_generation_result(context: dict[str, Any]) -> dict[str, Any]:
     analysis_raw_payload = dict(context.get("analysisRawPayload") or {})
-    validation_context = dict(analysis_raw_payload.get("generation_validation_context") or {})
-    if not validation_context:
-        validation_context = derive_generation_validation_context(context)
+    validation_context = normalize_generation_validation_context(
+        context,
+        dict(analysis_raw_payload.get("generation_validation_context") or {}),
+    )
 
     benchmark_breakdown = dict(analysis_raw_payload.get("benchmark_breakdown") or {})
     analysis_evidence_summary = dict(analysis_raw_payload.get("analysis_evidence_summary") or {})

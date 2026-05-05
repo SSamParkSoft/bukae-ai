@@ -180,6 +180,28 @@ def derive_generation_validation_context(context: dict[str, Any]) -> dict[str, A
     )
 
 
+def normalize_generation_validation_context(
+    context: dict[str, Any],
+    raw_validation_context: dict[str, Any] | None,
+) -> dict[str, Any]:
+    derived = derive_generation_validation_context(context)
+    raw = dict(raw_validation_context or {})
+    if not raw:
+        return derived
+
+    face_appears_in_video = raw.get("face_appears_in_video")
+    if not isinstance(face_appears_in_video, bool):
+        face_appears_in_video = bool(derived["face_appears_in_video"])
+
+    return build_generation_validation_context(
+        total_cuts=_safe_positive_int(raw.get("total_cuts"), derived["total_cuts"]),
+        cps=_safe_positive_float(raw.get("cps"), derived["cps"]),
+        silence_ratio=_safe_ratio(raw.get("silence_ratio"), derived["silence_ratio"]),
+        face_appears_in_video=face_appears_in_video,
+        video_type=_string_value(raw.get("video_type"), derived.get("video_type") or "미분류"),
+    )
+
+
 def video_type_label_from_context(context: dict[str, Any], validation_context: dict[str, Any]) -> str:
     category = video_type_label_from_category(_string_value(context.get("category"), ""))
     if category != "미분류":
@@ -206,6 +228,30 @@ def _first_list_item(values: Any) -> str:
         if text:
             return text
     return ""
+
+
+def _safe_positive_int(value: Any, default: int) -> int:
+    try:
+        normalized = int(value)
+    except (TypeError, ValueError):
+        return int(default)
+    return normalized if normalized > 0 else int(default)
+
+
+def _safe_positive_float(value: Any, default: float) -> float:
+    try:
+        normalized = float(value)
+    except (TypeError, ValueError):
+        return float(default)
+    return normalized if normalized > 0 else float(default)
+
+
+def _safe_ratio(value: Any, default: float) -> float:
+    try:
+        normalized = float(value)
+    except (TypeError, ValueError):
+        return float(default)
+    return normalized if 0.0 < normalized <= 1.0 else float(default)
 
 
 def _string_value(value: Any, fallback: str) -> str:

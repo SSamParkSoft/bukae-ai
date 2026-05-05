@@ -23,6 +23,28 @@ PRODUCT_PROMOTION_READINESS_SLOTS = [
 _RETRY_ATTEMPTS = 3
 _RETRY_DELAY_SECONDS = 0.45
 _PROMPT_NAME = "product_promotion_slot_readiness_evaluator_prompt"
+_MAX_SLOT_SCORE = 5
+_MIN_USABLE_SCORE = 3
+_STRONG_SCORE = 4
+_GUIDE_READY_REQUIRED_SLOTS = (
+    "core_subject",
+    "target_audience",
+    "viewer_problem",
+    "main_benefit",
+    "proof_source",
+    "cta_goal",
+    "benchmark_transfer_intent",
+)
+_CONCEPT_READY_REQUIRED_SLOTS = (
+    "core_subject",
+    "viewer_problem",
+    "main_benefit",
+    "cta_goal",
+    "benchmark_transfer_intent",
+)
+_WEAK_ALLOWED_SLOTS = {
+    "production_constraints",
+}
 
 
 class SlotReadinessEvaluationError(RuntimeError):
@@ -95,7 +117,7 @@ def _normalize_readiness_response(response: dict[str, Any]) -> dict[str, Any]:
     if missing_slots:
         raise SlotReadinessEvaluationError(f"readiness response omitted slots: {', '.join(missing_slots)}")
 
-    normalized_planning = _normalize_planning_item(planning_readiness)
+    normalized_planning = _normalize_planning_item(planning_readiness, normalized_slots)
     return {
         "slot_readiness": normalized_slots,
         "planning_readiness": normalized_planning,
@@ -115,27 +137,85 @@ def _normalize_slot_item(slot: str, item: dict[str, Any]) -> dict[str, Any]:
         "level": level,
         "value_preview": str(item.get("value_preview") or item.get("valuePreview") or "").strip(),
         "reason": reason,
-        "needs_follow_up": bool(item.get("needs_follow_up", item.get("needsFollowUp", score < 3))),
+        "needs_follow_up": score < _MIN_USABLE_SCORE
+        or bool(item.get("needs_follow_up", item.get("needsFollowUp", False))),
         "follow_up_goal": str(item.get("follow_up_goal") or item.get("followUpGoal") or "").strip(),
     }
 
 
-def _normalize_planning_item(item: dict[str, Any]) -> dict[str, Any]:
-    level = str(item.get("level") or "").strip()
-    if not level:
+def _normalize_planning_item(item: dict[str, Any], slot_readiness: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    if not str(item.get("level") or "").strip():
         raise SlotReadinessEvaluationError("planning_readiness.level is required")
+
+    scores = {slot: int(data.get("score", 0)) for slot, data in slot_readiness.items()}
+    blocking_slots = _compute_blocking_slots(scores)
+    weak_slots = _compute_weak_slots(scores=scores, blocking_slots=set(blocking_slots))
+    strong_slots = [slot for slot in PRODUCT_PROMOTION_READINESS_SLOTS if scores.get(slot, 0) >= _STRONG_SCORE]
+    can_generate_concept = all(scores.get(slot, 0) >= _MIN_USABLE_SCORE for slot in _CONCEPT_READY_REQUIRED_SLOTS)
+    can_generate_filming_guide = not blocking_slots and all(
+        scores.get(slot, 0) >= _MIN_USABLE_SCORE for slot in _GUIDE_READY_REQUIRED_SLOTS
+    )
+    level = (
+        "guide_ready"
+        if can_generate_filming_guide
+        else "concept_ready"
+        if can_generate_concept
+        else "needs_more_info"
+        if any(scores.values())
+        else "blocked"
+    )
+    llm_reason = str(item.get("reason") or "").strip()
+    deterministic_reason = _planning_readiness_reason(
+        level=level,
+        blocking_slots=blocking_slots,
+        weak_slots=weak_slots,
+    )
     return {
         "level": level,
-        "overall_score": _coerce_overall_score(item.get("overall_score", item.get("overallScore"))),
-        "can_generate_concept": bool(item.get("can_generate_concept", item.get("canGenerateConcept", False))),
-        "can_generate_filming_guide": bool(
-            item.get("can_generate_filming_guide", item.get("canGenerateFilmingGuide", False))
-        ),
-        "blocking_slots": _string_list(item.get("blocking_slots", item.get("blockingSlots"))),
-        "weak_slots": _string_list(item.get("weak_slots", item.get("weakSlots"))),
-        "strong_slots": _string_list(item.get("strong_slots", item.get("strongSlots"))),
-        "reason": str(item.get("reason") or "").strip(),
+        "overall_score": _compute_overall_score(scores),
+        "can_generate_concept": can_generate_concept,
+        "can_generate_filming_guide": can_generate_filming_guide,
+        "blocking_slots": blocking_slots,
+        "weak_slots": weak_slots,
+        "strong_slots": strong_slots,
+        "reason": f"{deterministic_reason} LLM 평가 근거: {llm_reason}" if llm_reason else deterministic_reason,
     }
+
+
+def _compute_blocking_slots(scores: dict[str, int]) -> list[str]:
+    blocking_slots: list[str] = []
+    for slot in _GUIDE_READY_REQUIRED_SLOTS:
+        if scores.get(slot, 0) < _MIN_USABLE_SCORE:
+            blocking_slots.append(slot)
+    return blocking_slots
+
+
+def _compute_weak_slots(*, scores: dict[str, int], blocking_slots: set[str]) -> list[str]:
+    weak_slots: list[str] = []
+    for slot in PRODUCT_PROMOTION_READINESS_SLOTS:
+        score = scores.get(slot, 0)
+        if slot in blocking_slots:
+            continue
+        if score < _STRONG_SCORE or slot in _WEAK_ALLOWED_SLOTS and score < _MIN_USABLE_SCORE:
+            weak_slots.append(slot)
+    return weak_slots
+
+
+def _compute_overall_score(scores: dict[str, int]) -> int:
+    if not scores:
+        return 0
+    weighted_slots = list(_GUIDE_READY_REQUIRED_SLOTS) + ["production_constraints"]
+    weighted_total = sum(scores.get(slot, 0) for slot in weighted_slots)
+    weighted_max = len(weighted_slots) * _MAX_SLOT_SCORE
+    return int(round((weighted_total / weighted_max) * 100)) if weighted_max else 0
+
+
+def _planning_readiness_reason(*, level: str, blocking_slots: list[str], weak_slots: list[str]) -> str:
+    if blocking_slots:
+        return f"필수 슬롯이 아직 부족합니다: {', '.join(blocking_slots)}."
+    if weak_slots:
+        return f"생성은 가능하지만 보강하면 품질이 좋아지는 슬롯이 있습니다: {', '.join(weak_slots)}."
+    return f"필수 정보가 충분해 {level} 상태입니다."
 
 
 def _coerce_score(value: Any) -> int:
@@ -143,7 +223,7 @@ def _coerce_score(value: Any) -> int:
         score = int(value)
     except (TypeError, ValueError):
         raise SlotReadinessEvaluationError(f"invalid slot score: {value}") from None
-    if score < 0 or score > 3:
+    if score < 0 or score > _MAX_SLOT_SCORE:
         raise SlotReadinessEvaluationError(f"slot score out of range: {score}")
     return score
 
@@ -159,7 +239,7 @@ def _coerce_overall_score(value: Any) -> int:
 
 
 def _level_for_score(score: int) -> str:
-    return ["missing", "vague", "usable", "sufficient"][score]
+    return ["missing", "vague", "weak", "usable", "strong", "sufficient"][score]
 
 
 def _string_list(value: Any) -> list[str]:
@@ -230,7 +310,7 @@ def _append_retry_instruction(prompt: str, attempt: int) -> str:
         f"{prompt}\n\n"
         f"[재시도 지시]\n"
         "이전 응답이 schema 검증에 실패했다. 모든 slot을 빠짐없이 포함하고, "
-        "score는 0~3 정수, overall_score는 0~100 정수로만 반환한다."
+        "score는 0~5 정수, overall_score는 0~100 정수로만 반환한다."
     )
 
 
