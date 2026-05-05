@@ -18,6 +18,7 @@ from src.platform.benchmark.normalizers.gemini_frontend_analysis import (
 )
 from src.platform.benchmark.prompts.gemini_direct_analysis_prompt import (
     GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT,
+    GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA,
 )
 from src.utils.runtime_logger import logger
 from src.utils.settings import settings
@@ -82,6 +83,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
             config = types.GenerateContentConfig(
                 temperature=0.1,
                 response_mime_type="application/json",
+                response_schema=GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA,
             )
             response = client.models.generate_content(
                 model=model_name,
@@ -131,4 +133,3 @@ def _usage_payload(response: Any) -> dict[str, Any]:
         "thoughts_token_count": getattr(metadata, "thoughts_token_count", None),
         "total_token_count": getattr(metadata, "total_token_count", None),
     }
-
