@@ -82,18 +82,15 @@ Make role meaning stricter instead:
    - Require CTA type, closing cue, and expected action in `ctaStrategy`.
 
 2. Normalizer hardening
-   - Reject generic scene points such as "과정을 보여줌" without observable
-     action or cue.
-   - Reject `problem_setup` when the scene text has no pain/conflict/risk signal.
-   - Reject viral point summaries that lack observation and mechanism signals.
-   - Reject CTA strategy without CTA classification and expected action.
-   - Require editing direction coverage across cut, graphic/text, audio/sound,
-     camera/visual, and emphasis/color/space.
+   - Validate only structural contract, enum normalization, minimum counts, and
+     minimum visible text density.
+   - Do not use keyword/token heuristics to judge whether a Korean sentence
+     contains enough evidence. The expression space is too broad and valid
+     Gemini outputs can be blocked.
    - Keep deterministic metric derivation, but do not create fallback copy.
 
 3. Tests
-   - Add failure tests for generic scenes, unsupported `problem_setup`, thin
-     viral summaries, incomplete CTA, and missing editing coverage.
+   - Add/keep failure tests for missing or too-short visible fields.
    - Keep existing compatibility tests for visible DTO shape and Korean labels.
 
 4. Verification
@@ -104,7 +101,7 @@ Make role meaning stricter instead:
 ## Completion Criteria
 
 - No frontend DTO or `bukae_client` changes.
-- Thin generic analysis fails in the normalizer.
+- Empty or structurally too-thin analysis fails in the normalizer.
 - Valid sample analysis contains observed evidence, mechanism, and transfer
   cues.
 - Existing benchmark raw payload compatibility remains intact.

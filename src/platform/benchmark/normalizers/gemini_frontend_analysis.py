@@ -6,99 +6,6 @@ from typing import Any
 from urllib.parse import urlparse
 
 
-_OBSERVATION_TOKENS = (
-    "화면",
-    "장면",
-    "자막",
-    "문구",
-    "텍스트",
-    "구도",
-    "색",
-    "배경",
-    "제품",
-    "재료",
-    "가격",
-    "비주얼",
-    "클로즈업",
-    "컷",
-    "소리",
-    "효과음",
-    "내레이션",
-    "손",
-    "팬",
-    "테이블",
-    "얼굴",
-    "보여",
-    "노출",
-    "넣",
-    "올",
-    "꺼내",
-    "집",
-    "들",
-    "따르",
-    "섞",
-    "볶",
-    "전환",
-)
-
-_MECHANISM_TOKENS = (
-    "때문",
-    "왜",
-    "유도",
-    "만듭",
-    "줄",
-    "높",
-    "낮",
-    "기대",
-    "이유",
-    "보상",
-    "행동",
-    "욕구",
-    "신뢰",
-    "공감",
-    "저장",
-    "공유",
-    "구매",
-    "방문",
-    "팔로우",
-    "댓글",
-    "문의",
-    "따라",
-    "시청",
-    "이탈",
-    "설득",
-    "확신",
-    "기억",
-    "궁금",
-    "떠올리",
-    "제공",
-)
-
-_PROBLEM_SETUP_TOKENS = (
-    "문제",
-    "불편",
-    "갈등",
-    "오해",
-    "결핍",
-    "위험",
-    "한계",
-    "스트레스",
-    "실패",
-    "부족",
-    "고민",
-    "어려",
-    "손실",
-    "낭비",
-    "걱정",
-    "비싸",
-    "귀찮",
-    "답답",
-)
-
-_CTA_CLASSIFICATION_TOKENS = ("직접", "명시", "암시", "미감지", "없")
-_CTA_ACTION_TOKENS = ("저장", "공유", "댓글", "구매", "방문", "팔로우", "문의", "상담", "따라", "시도", "클릭", "확인")
-
-
 class GeminiFrontendAnalysisNormalizationError(ValueError):
     """Raised when Gemini analysis cannot be safely converted to the public DTO."""
 
@@ -293,7 +200,6 @@ def _normalize_structure(tabs: dict[str, Any]) -> None:
         "normalized_analysis_tabs.structure.ctaStrategy",
         80,
     )
-    _validate_cta_strategy(structure["ctaStrategy"])
     structure["editingDirections"] = _normalize_editing_directions(structure.get("editingDirections"))
     structure["viralPointCards"] = _normalize_viral_point_cards(structure.get("viralPointCards"))
     structure["scenes"] = [_normalize_scene(scene) for scene in list(structure.get("scenes") or [])]
@@ -337,7 +243,6 @@ def _normalize_editing_directions(value: Any) -> list[dict[str, str]]:
         raise GeminiFrontendAnalysisNormalizationError(
             "normalized_analysis_tabs.structure.editingDirections requires at least 5 items"
         )
-    _validate_editing_direction_coverage(directions)
     return directions
 
 
@@ -350,7 +255,6 @@ def _normalize_viral_point_cards(value: Any) -> list[dict[str, str]]:
         summary = _required_text_min(item.get("summary"), "viralPointCards.summary", 55)
         if not title or not summary:
             raise GeminiFrontendAnalysisNormalizationError("viralPointCards items require title and summary")
-        _require_observation_and_mechanism(summary, "viralPointCards.summary")
         cards.append({"title": title, "summary": summary})
     if len(cards) < 4:
         raise GeminiFrontendAnalysisNormalizationError(
@@ -384,19 +288,6 @@ def _normalize_scene(scene: Any) -> dict[str, Any]:
         "structure.scenes.transfer_note",
         18,
     )
-    _require_observation(result["scene_point"], "structure.scenes.scene_point")
-    _require_mechanism(result["why_it_works"], "structure.scenes.why_it_works")
-    if result["scene_role"] == "problem_setup":
-        _require_problem_setup_signal(
-            " ".join(
-                [
-                    result["scene_point"],
-                    result["why_it_works"],
-                    result["visual_summary"],
-                    result["narration_excerpt"],
-                ]
-            )
-        )
     return result
 
 
@@ -578,68 +469,6 @@ def _normalize_editing_key(value: Any) -> str:
     if any(token in text for token in ("emphasis", "강조", "focus", "visual")):
         return "emphasis"
     return text or "custom"
-
-
-def _validate_editing_direction_coverage(directions: list[dict[str, str]]) -> None:
-    buckets = {
-        "cut": ("cut", "컷", "전환", "리듬"),
-        "graphic": ("graphic", "subtitle", "text", "자막", "그래픽", "텍스트"),
-        "audio": ("bgm", "audio", "voice", "sound", "오디오", "음성", "내레이션", "효과음", "소리"),
-        "camera": ("camera", "composition", "angle", "카메라", "구도", "앵글", "클로즈업", "시점"),
-        "emphasis": ("emphasis", "color", "space", "background", "강조", "색", "공간", "배경", "대비", "비주얼"),
-    }
-    haystacks = [
-        " ".join([_string(item.get("key")), _string(item.get("title")), _string(item.get("summary"))]).lower()
-        for item in directions
-    ]
-    missing = [
-        name
-        for name, tokens in buckets.items()
-        if not any(any(token.lower() in haystack for token in tokens) for haystack in haystacks)
-    ]
-    if missing:
-        raise GeminiFrontendAnalysisNormalizationError(
-            "normalized_analysis_tabs.structure.editingDirections missing coverage: " + ", ".join(missing)
-        )
-
-
-def _validate_cta_strategy(text: str) -> None:
-    if not _contains_any(text, _CTA_CLASSIFICATION_TOKENS):
-        raise GeminiFrontendAnalysisNormalizationError("normalized_analysis_tabs.structure.ctaStrategy requires CTA type")
-    if "미감지" not in text and not _contains_any(text, _CTA_ACTION_TOKENS):
-        raise GeminiFrontendAnalysisNormalizationError(
-            "normalized_analysis_tabs.structure.ctaStrategy requires expected viewer action"
-        )
-    _require_observation(text, "normalized_analysis_tabs.structure.ctaStrategy")
-    if "미감지" not in text:
-        _require_mechanism(text, "normalized_analysis_tabs.structure.ctaStrategy")
-
-
-def _require_observation_and_mechanism(text: str, key: str) -> None:
-    _require_observation(text, key)
-    _require_mechanism(text, key)
-
-
-def _require_observation(text: str, key: str) -> None:
-    if not _contains_any(text, _OBSERVATION_TOKENS):
-        raise GeminiFrontendAnalysisNormalizationError(f"{key} requires observed visual/text/action evidence")
-
-
-def _require_mechanism(text: str, key: str) -> None:
-    if not _contains_any(text, _MECHANISM_TOKENS):
-        raise GeminiFrontendAnalysisNormalizationError(f"{key} requires mechanism or viewer-action explanation")
-
-
-def _require_problem_setup_signal(text: str) -> None:
-    if not _contains_any(text, _PROBLEM_SETUP_TOKENS):
-        raise GeminiFrontendAnalysisNormalizationError(
-            "problem_setup scene_role requires explicit pain, conflict, risk, limitation, or misconception signal"
-        )
-
-
-def _contains_any(text: str, tokens: tuple[str, ...]) -> bool:
-    normalized = _string(text).lower()
-    return any(token.lower() in normalized for token in tokens)
 
 
 def _korean_display_label(value: Any) -> str:

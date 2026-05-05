@@ -126,11 +126,10 @@ Quality target:
    - Inject derived average cut length evidence into `hook.evidence` when scene
      timing is available. This is deterministic metric derivation, not fallback
      copywriting.
-   - Reject generic scene/viral/CTA analysis that lacks observed evidence or a
-     viewer-action mechanism.
-   - Reject `problem_setup` when the scene text has no pain/conflict/risk signal.
-   - Require editing direction coverage for cut, graphic/text, camera/visual,
-     audio/sound, and emphasis/color/space.
+   - Do not use keyword/token heuristics to decide whether a visible Korean
+     sentence contains enough evidence. Expression variety is too high.
+   - Keep normalizer validation to structure, enum normalization, required field
+     presence, minimum item counts, and minimum text density.
 
 4. Frontend mapper compatibility
    - Map `structure.directorComment` into the existing domain model so the
