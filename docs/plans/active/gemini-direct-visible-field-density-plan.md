@@ -129,7 +129,7 @@ Quality target:
    - Do not use keyword/token heuristics to decide whether a visible Korean
      sentence contains enough evidence. Expression variety is too high.
    - Keep normalizer validation to structure, enum normalization, required field
-     presence, minimum item counts, and minimum text density.
+     presence, and minimum item counts.
 
 4. Frontend mapper compatibility
    - Map `structure.directorComment` into the existing domain model so the

@@ -171,34 +171,29 @@ def _normalize_thumbnail(tabs: dict[str, Any]) -> None:
 
 def _normalize_structure(tabs: dict[str, Any]) -> None:
     structure = _required_dict(tabs, "structure")
-    structure["overview"] = _required_text_min(
+    structure["overview"] = _required_text(
         structure.get("overview"),
         "normalized_analysis_tabs.structure.overview",
-        45,
     )
-    structure["directorComment"] = _required_text_min(
+    structure["directorComment"] = _required_text(
         structure.get("directorComment"),
         "normalized_analysis_tabs.structure.directorComment",
-        100,
     )
-    structure["storyStructure"] = _required_text_min(
+    structure["storyStructure"] = _required_text(
         structure.get("storyStructure"),
         "normalized_analysis_tabs.structure.storyStructure",
-        30,
     )
     structure["targetAudience"] = _required_text(
         structure.get("targetAudience"),
         "normalized_analysis_tabs.structure.targetAudience",
     )
-    structure["trendContext"] = _required_text_min(
+    structure["trendContext"] = _required_text(
         structure.get("trendContext"),
         "normalized_analysis_tabs.structure.trendContext",
-        70,
     )
-    structure["ctaStrategy"] = _required_text_min(
+    structure["ctaStrategy"] = _required_text(
         structure.get("ctaStrategy"),
         "normalized_analysis_tabs.structure.ctaStrategy",
-        80,
     )
     structure["editingDirections"] = _normalize_editing_directions(structure.get("editingDirections"))
     structure["viralPointCards"] = _normalize_viral_point_cards(structure.get("viralPointCards"))
@@ -235,7 +230,7 @@ def _normalize_editing_directions(value: Any) -> list[dict[str, str]]:
             continue
         key = _normalize_editing_key(item.get("key") or item.get("title"))
         title = _string(item.get("title"))
-        summary = _required_text_min(item.get("summary"), "editingDirections.summary", 45)
+        summary = _required_text(item.get("summary"), "editingDirections.summary")
         if not title or not summary:
             raise GeminiFrontendAnalysisNormalizationError("editingDirections items require title and summary")
         directions.append({"key": key, "title": title, "summary": summary})
@@ -252,7 +247,7 @@ def _normalize_viral_point_cards(value: Any) -> list[dict[str, str]]:
         if not isinstance(item, dict):
             continue
         title = _string(item.get("title"))
-        summary = _required_text_min(item.get("summary"), "viralPointCards.summary", 55)
+        summary = _required_text(item.get("summary"), "viralPointCards.summary")
         if not title or not summary:
             raise GeminiFrontendAnalysisNormalizationError("viralPointCards items require title and summary")
         cards.append({"title": title, "summary": summary})
@@ -281,12 +276,11 @@ def _normalize_scene(scene: Any) -> dict[str, Any]:
     for key in ("scene_point", "why_it_works"):
         if not result[key]:
             raise GeminiFrontendAnalysisNormalizationError(f"structure.scenes items require {key}")
-    _required_text_min(result["scene_point"], "structure.scenes.scene_point", 45)
-    _required_text_min(result["why_it_works"], "structure.scenes.why_it_works", 50)
-    result["transfer_note"] = _required_text_min(
+    _required_text(result["scene_point"], "structure.scenes.scene_point")
+    _required_text(result["why_it_works"], "structure.scenes.why_it_works")
+    result["transfer_note"] = _required_text(
         result.get("transfer_note"),
         "structure.scenes.transfer_note",
-        18,
     )
     return result
 
@@ -527,15 +521,6 @@ def _required_text(value: Any, key: str) -> str:
     text = _string(value)
     if not text:
         raise GeminiFrontendAnalysisNormalizationError(f"{key} is required")
-    return text
-
-
-def _required_text_min(value: Any, key: str, min_chars: int) -> str:
-    text = _required_text(value, key)
-    if len(text) < min_chars:
-        raise GeminiFrontendAnalysisNormalizationError(
-            f"{key} is too short: {len(text)} < {min_chars}"
-        )
     return text
 
 

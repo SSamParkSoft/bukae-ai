@@ -82,15 +82,16 @@ Make role meaning stricter instead:
    - Require CTA type, closing cue, and expected action in `ctaStrategy`.
 
 2. Normalizer hardening
-   - Validate only structural contract, enum normalization, minimum counts, and
-     minimum visible text density.
+   - Validate only structural contract, enum normalization, required visible
+     fields, and minimum item counts.
    - Do not use keyword/token heuristics to judge whether a Korean sentence
      contains enough evidence. The expression space is too broad and valid
      Gemini outputs can be blocked.
    - Keep deterministic metric derivation, but do not create fallback copy.
 
 3. Tests
-   - Add/keep failure tests for missing or too-short visible fields.
+   - Add/keep failure tests for missing visible fields and too-few required
+     visible list items.
    - Keep existing compatibility tests for visible DTO shape and Korean labels.
 
 4. Verification
@@ -101,7 +102,7 @@ Make role meaning stricter instead:
 ## Completion Criteria
 
 - No frontend DTO or `bukae_client` changes.
-- Empty or structurally too-thin analysis fails in the normalizer.
+- Empty fields or structurally incomplete analysis fails in the normalizer.
 - Valid sample analysis contains observed evidence, mechanism, and transfer
   cues.
 - Existing benchmark raw payload compatibility remains intact.
