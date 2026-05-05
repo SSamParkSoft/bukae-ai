@@ -4,7 +4,6 @@ from copy import deepcopy
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from src.pipeline.analysis_quality import build_benchmark_analysis_response, summarize_analysis_evidence
 from src.utils.artifact_validation import build_generation_validation_context
 
 _DEFAULT_FIXTURE_ID = "product-hook-proof-fastcut"
@@ -368,7 +367,7 @@ def build_fixture_benchmark_analysis(context: dict[str, Any]) -> dict[str, Any]:
     benchmark_profile = dict(fixture.get("benchmark_profile") or {})
     benchmark_dna = dict(fixture.get("benchmark_dna") or {})
     risk_report = dict(fixture.get("risk_report") or {})
-    analysis_evidence_summary = summarize_analysis_evidence(skeleton_data)
+    analysis_evidence_summary = _summarize_fixture_analysis_evidence(skeleton_data)
     generation_validation_context = dict(fixture.get("generation_validation_context") or {})
     if not generation_validation_context:
         generation_validation_context = build_generation_validation_context(
@@ -425,25 +424,19 @@ def build_fixture_benchmark_analysis(context: dict[str, Any]) -> dict[str, Any]:
             },
         },
     }
-    analysis_response = build_benchmark_analysis_response(
-        job_id=benchmark_submission_id,
-        benchmark_profile=benchmark_profile,
-        benchmark_dna=benchmark_dna,
-        risk_report=risk_report,
-        analysis_raw_payload=analysis_raw_payload,
-        breakdown_storage_key=f"projects/{project_id}/benchmarks/{benchmark_submission_id}/fixtures/{fixture_id}.json",
-    )
     return {
-        "analysisVersion": analysis_response["analysis_version"],
-        "videoTypeGuess": analysis_response["video_type_guess"],
-        "hookSummary": analysis_response["hook_summary"],
-        "editPace": analysis_response["edit_pace"],
-        "subtitleStyleSummary": analysis_response["subtitle_style_summary"],
-        "narrationStyleSummary": analysis_response["narration_style_summary"],
-        "persuasionStructureSummary": analysis_response["persuasion_structure_summary"],
-        "targetAudienceGuess": analysis_response["target_audience_guess"],
-        "adaptableElements": list(analysis_response.get("adaptable_elements") or []),
-        "doNotCopyElements": list(analysis_response.get("do_not_copy_elements") or []),
+        "analysisVersion": "fixture_benchmark_analysis.v1",
+        "videoTypeGuess": str(benchmark_profile.get("video_type") or benchmark_profile.get("content_category") or ""),
+        "hookSummary": str(benchmark_profile.get("hook_summary") or ""),
+        "editPace": str(benchmark_profile.get("edit_pace") or ""),
+        "subtitleStyleSummary": str(benchmark_profile.get("subtitle_style_summary") or ""),
+        "narrationStyleSummary": str(benchmark_profile.get("narration_style_summary") or ""),
+        "persuasionStructureSummary": " > ".join(
+            str(item) for item in list(benchmark_profile.get("persuasion_structure") or []) if str(item).strip()
+        ),
+        "targetAudienceGuess": str(benchmark_profile.get("target_audience_guess") or ""),
+        "adaptableElements": list(benchmark_dna.get("transfer_notes") or []),
+        "doNotCopyElements": list(risk_report.get("do_not_copy") or []),
         "benchmarkProfile": benchmark_profile,
         "benchmarkDna": benchmark_dna,
         "riskReport": {
@@ -474,6 +467,27 @@ def _resolve_fixture_id(context: dict[str, Any]) -> str:
     if candidate in _FIXTURE_LIBRARY:
         return candidate
     raise ValueError(f"unknown benchmark fixture id: {candidate}. available={', '.join(fixture_benchmark_ids())}")
+
+
+def _summarize_fixture_analysis_evidence(skeleton_data: dict[str, Any]) -> dict[str, Any]:
+    benchmark_breakdown = dict(skeleton_data.get("benchmark_breakdown") or {})
+    overview = dict(benchmark_breakdown.get("overview") or {})
+    scenes = list(benchmark_breakdown.get("scenes") or [])
+    key_points = [
+        str(scene.get("why_it_works") or scene.get("scene_point") or "").strip()
+        for scene in scenes
+        if isinstance(scene, dict) and str(scene.get("why_it_works") or scene.get("scene_point") or "").strip()
+    ][:5]
+    return {
+        "headline": str(overview.get("core_summary") or "").strip(),
+        "hook_summary": str(overview.get("hook_strategy") or "").strip(),
+        "editing_summary": ", ".join(str(item) for item in list(overview.get("editing_style") or []) if str(item).strip()),
+        "subtitle_summary": str((skeleton_data.get("text_rhythm_metrics") or {}).get("text_density_level") or "").strip(),
+        "audio_summary": str(overview.get("audio_style_guess") or "").strip(),
+        "proof_summary": str(scenes[1].get("scene_point") if len(scenes) > 1 and isinstance(scenes[1], dict) else "").strip(),
+        "cta_summary": str(scenes[-1].get("scene_point") if scenes and isinstance(scenes[-1], dict) else "").strip(),
+        "key_points": key_points,
+    }
 
 
 __all__ = [

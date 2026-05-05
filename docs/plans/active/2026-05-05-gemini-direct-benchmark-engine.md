@@ -1,13 +1,13 @@
 # Gemini Direct Benchmark Engine Migration Plan
 
-Status: active
+Status: implemented
 Created at: 2026-05-05
 Owner: bukae-ai
 Scope: benchmark analysis runtime, frontend DTO compatibility
 
 ## 1. 배경
 
-현재 benchmark 분석은 정량 분석 엔진을 중심으로 동작한다.
+이 문서는 benchmark 분석을 Gemini direct video analysis로 전환한 작업 기록이다.
 
 ```text
 source URL
@@ -30,7 +30,7 @@ source URL
 - 사용자 상품홍보 기획으로 옮길 질문 축
 
 서버 테스트 결과 Gemini direct video 분석은 같은 정보를 약 12초 내외로 생성했고, CTA도 `implicit_closing`으로 잡아냈다.
-따라서 베타 기본 분석 경로는 Gemini direct video 분석으로 전환하고, 기존 정량 엔진은 legacy/precision mode로 격리한다.
+따라서 베타 기본 분석 경로는 Gemini direct video 분석으로 전환했고, 기존 정량 엔진은 active runtime에서 제거했다.
 
 ## 2. 목표
 
@@ -46,13 +46,13 @@ source URL
 - 프론트/백엔드 DTO 계약은 깨지지 않아야 한다.
 - `normalized_analysis_tabs` 구조는 유지한다.
 - `benchmarkProfile`, `benchmarkDna`, `riskReport`, `analysisRawPayload` key는 유지한다.
-- 기존 정량 분석 엔진은 삭제하지 않고 legacy engine으로 이동 또는 감싼다.
+- 기존 정량 분석 엔진은 active runtime에서 제거한다.
 - Gemini 응답은 그대로 쓰지 않고 DTO 정규화 레이어를 거친다.
 
 ## 3. 비목표
 
 - 이번 작업에서 프론트 DTO를 변경하지 않는다.
-- 기존 정량 엔진을 물리적으로 전부 삭제하지 않는다.
+- 기존 정량 엔진을 active runtime에 유지하지 않는다.
 - low-quality fallback으로 성공 처리하지 않는다.
 - Gemini 실패 시 규칙 기반 대체 분석을 만들지 않는다.
 - 정량 컷/자막/OCR 지표를 Gemini 결과에서 억지로 추정하지 않는다.
@@ -120,7 +120,6 @@ src/platform/benchmark/
   engines/
     base.py
     gemini_direct_engine.py
-    legacy_quant_engine.py
   normalizers/
     gemini_frontend_analysis.py
   prompts/
@@ -174,23 +173,16 @@ normalized_source_url -> original source URL
 
 ## 6. 기존 정량 엔진 처리
 
-기존 분석 로직은 `legacy_quant_engine.py`로 감싼다.
+기존 정량 분석 로직은 active runtime에서 제거했다.
 
-단기 구현에서는 대규모 파일 이동보다 안전한 wrapper를 우선한다.
-
-```text
-legacy_quant_engine.analyze()
-  -> current heavy benchmark runtime path
-```
-
-이후 안정화되면 아래 코드를 legacy 디렉터리로 물리 이동한다.
+제거 대상:
 
 - frame bank
-- OCR/STT/VAD
+- OCR/STT/VAD 기반 benchmark 분석 task
 - CLIP/YOLO 분석
 - scene capture
 - benchmark breakdown builder
-- deep dive enrichment
+- legacy normalized analysis tabs builder
 
 ## 7. 설정
 
@@ -204,12 +196,9 @@ BENCHMARK_ANALYSIS_ENGINE=gemini_direct
 
 ```text
 gemini_direct
-legacy_quant
 ```
 
-초기 기본값은 안전하게 `legacy_quant`로 둘 수 있다.
-서버 베타 테스트 환경에서는 `gemini_direct`로 전환한다.
-전환 검증 후 기본값을 `gemini_direct`로 바꾼다.
+`legacy_quant`는 더 이상 지원하지 않는다. 다른 값을 넣으면 worker가 명시적으로 실패한다.
 
 ## 8. Gemini Direct Payload 설계
 
@@ -240,14 +229,11 @@ risk_notes
 Gemini direct mode stage:
 
 ```text
-queued
-preparing_reference
-analyzing_reference_with_gemini
-normalizing_analysis
+gemini_direct_analysis
 completed
 ```
 
-기존 14단계 progress는 legacy mode에서만 유지한다.
+기존 14단계 progress는 제거했다.
 
 ## 10. 테스트 전략
 
@@ -287,10 +273,10 @@ https://www.youtube.com/shorts/ayRk_P7BMnM
 
 ### 10.3 Regression
 
-기존 legacy path:
+Regression:
 
-- `BENCHMARK_ANALYSIS_ENGINE=legacy_quant`에서 기존 benchmark runtime 테스트 통과
 - 기존 planning/generation 테스트 통과
+- direct engine payload가 기존 프론트 DTO shape를 유지
 
 ## 11. 구현 순서
 
@@ -299,8 +285,8 @@ https://www.youtube.com/shorts/ayRk_P7BMnM
 3. `normalizers/gemini_frontend_analysis.py`를 추가한다.
 4. `engines/gemini_direct_engine.py`를 추가한다.
 5. `engine_resolver.py`와 settings/env를 추가한다.
-6. `benchmark_runtime.py`에서 engine 선택 seam을 만든다.
-7. 기존 heavy path는 `legacy_quant`로 보존한다.
+6. `benchmark_runtime.py`에서 direct engine만 호출하도록 단순화한다.
+7. 기존 heavy path 파일과 테스트를 제거한다.
 8. unit test를 작성한다.
 9. 서버 smoke test를 수행한다.
 10. 성공 후 베타 env에서 `BENCHMARK_ANALYSIS_ENGINE=gemini_direct`로 전환한다.
@@ -314,7 +300,7 @@ https://www.youtube.com/shorts/ayRk_P7BMnM
 - `hook.coreCard.pacing`은 `fast | medium | slow` 중 하나다.
 - `hook.coreCard.hookRange`는 기존 프론트 parser가 읽을 수 있는 `0~N초` 형식이다.
 - PT1 질문 생성에서 Gemini direct 분석 결과를 읽을 수 있다.
-- legacy quant mode는 env로 다시 실행 가능하다.
+- `legacy_quant` mode는 지원하지 않는다.
 
 ## 13. 리스크
 
@@ -326,7 +312,5 @@ https://www.youtube.com/shorts/ayRk_P7BMnM
 대응:
 
 - 실패 시 fallback 성공 처리하지 않고 분석 실패로 반환한다.
-- `legacy_quant` mode를 유지한다.
 - normalizer unit test를 강하게 둔다.
 - URL direct와 upload mode를 engine 내부 option으로 분리한다.
-

@@ -5,13 +5,13 @@ Status: canonical decision note
 
 ## 목적
 
-이 문서는 `bukae-ai`에서 Temporal과 Ray를 쓰는 이유와 MVP에서의 필수 여부를 고정한다.
+이 문서는 `bukae-ai`에서 Temporal을 제품 workflow orchestration layer로 유지하는 결정을 고정한다.
 
 결론:
 
 - Temporal은 제품 workflow 안정성을 위한 필수 orchestration layer다.
-- Ray는 GPU 분석 고도화와 병렬화를 위한 optional accelerator다.
-- MVP 경로는 Ray가 없어도 `benchmark -> intake -> PT1 -> PT2 -> generation`이 끝까지 돌아가야 한다.
+- benchmark 분석은 Gemini direct 경로로 고정한다.
+- 현재 active runtime에는 Ray/GPU actor 기반 benchmark 분석 경로가 없다.
 
 ## Temporal을 쓰는 이유
 
@@ -44,64 +44,36 @@ MVP 결정:
 - 운영 기준에서는 Temporal runtime이 준비되어 있어야 한다.
 - UI는 Temporal history를 직접 읽지 않고 backend projection/API만 읽는다.
 
-## Ray를 쓰는 이유
+## Benchmark 분석을 Gemini direct로 고정한 이유
 
-Ray는 멀티모달 benchmark 분석에서 무거운 GPU 작업을 병렬화하기 위해 사용한다.
+이전 local quant analysis는 다운로드, Ray actor, FrameBank, YOLO, OCR, CLIP, STT/VAD, Local VLM 후보를 조합했다. 이 경로는 세밀한 정량 지표를 만들 수 있지만 운영 복잡도, 분석 시간, GPU 의존성이 컸다.
 
-Ray가 맡는 책임:
+현재 결정:
 
-- YOLO/Object lane
-- OCR lane
-- STT/VAD lane
-- CLIP/SigLIP embedding lane
-- Local VLM experimental lane
-- GPU actor pool warmup
-- GPU lane routing metadata 수집
-- 일부 lane 실패 시 degraded mode 유지
-- shared GPU 서버에서 analysis GPU와 encoding reserve GPU를 분리하는 실행 기반 제공
-
-Ray가 의미 있는 조건:
-
-- GPU가 여러 장 있다.
-- 로컬 vision/audio/embedding 모델을 적극 사용한다.
-- benchmark 분석 latency를 줄여야 한다.
-- 분석 작업과 backend 인코딩 작업이 같은 GPU 서버에서 공존한다.
-- lane별 actor 상태, GPU 배정, reserve 침범 여부를 운영자가 관찰해야 한다.
-
-Ray가 꼭 필요하지 않은 조건:
-
-- MVP 기능 검증이 목적이다.
-- Gemini/API 중심 분석으로 충분하다.
-- GPU가 없거나 단일 GPU 환경이다.
-- PT1/PT2/generation 플로우 안정성이 더 중요한 단계다.
-
-MVP 결정:
-
-- Ray는 유지하지만 critical path 필수 조건으로 두지 않는다.
-- Ray actor pool이 비활성화되거나 degraded 되어도 기본 분석/기획/generation 경로는 동작해야 한다.
-- Ray 관련 고도화는 실 GPU 서버 품질/성능 검증 단계에서 우선순위를 올린다.
+- benchmark 분석은 Gemini direct video analysis로 처리한다.
+- 원본 URL과 구조화 프롬프트를 Gemini에 전달하고, 프론트 DTO에 맞는 분석 payload를 생성한다.
+- Ray/GPU actor pool은 active runtime에서 제거한다.
+- 분석 실패는 저품질 fallback 성공으로 숨기지 않고 명시 실패시킨다.
 
 ## 책임 분리
 
 | 기술 | 제품상 역할 | MVP 필수 여부 |
 | --- | --- | --- |
 | Temporal | project lifecycle orchestration | 필수 |
-| Ray | GPU 분석 병렬화 / actor scheduling | 선택 |
+| Gemini direct analysis | benchmark video analysis | 필수 |
 | Spring API | user-facing API, auth, projection, persistence | 필수 |
 | bukae-ai worker | analysis, PT1/PT2 planning, generation activity 실행 | 필수 |
 
 ## 운영 원칙
 
 - Temporal 장애는 project lifecycle 장애로 본다.
-- Ray 장애는 가능한 한 benchmark analysis degraded mode로 처리한다.
-- Ray가 실패해도 PT1 질문 생성, PT2 planning, generation은 계속 가능해야 한다.
-- shared GPU 서버에서는 `ANALYSIS_GPU_RESERVE_COUNT`와 backend worker `GPU_ALLOWED_IDS`를 함께 맞춘다.
-- Ray를 제품 필수 전제로 문서화하거나 UI 요구사항으로 올리지 않는다.
+- Gemini direct 분석 장애는 benchmark analysis 장애로 본다.
+- benchmark 분석 payload가 비거나 필수 구조가 깨지면 명시 실패 처리한다.
+- GPU reserve 운영은 `bukae-ai` benchmark 분석이 아니라 backend render/encoding worker 기준으로 관리한다.
 
 ## 관련 문서
 
 - `architecture/temporal-workflow-spec.md`
 - `architecture/workflow-lifecycle.md`
-- `architecture/gpu-video-analysis-advancement-plan.md`
-- `architecture/shared-gpu-operations.md`
+- `architecture/benchmark-analysis-runtime.md`
 - `operations/gpu-server-deployment.md`

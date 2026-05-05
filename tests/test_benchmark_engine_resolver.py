@@ -8,10 +8,9 @@ from src.platform.benchmark.engine_resolver import (
 
 
 class BenchmarkEngineResolverTest(unittest.TestCase):
-    def test_legacy_quant_returns_none_for_existing_runtime_path(self):
-        with patch("src.platform.benchmark.engine_resolver.settings.benchmark_analysis_engine", "legacy_quant"):
-            self.assertEqual(configured_benchmark_analysis_engine_name(), "legacy_quant")
-            self.assertIsNone(resolve_benchmark_analysis_engine())
+    def test_empty_setting_defaults_to_gemini_direct(self):
+        with patch("src.platform.benchmark.engine_resolver.settings.benchmark_analysis_engine", ""):
+            self.assertEqual(configured_benchmark_analysis_engine_name(), "gemini_direct")
 
     def test_gemini_direct_resolves_engine(self):
         with patch("src.platform.benchmark.engine_resolver.settings.benchmark_analysis_engine", "gemini_direct"):

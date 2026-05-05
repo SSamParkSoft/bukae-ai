@@ -1,15 +1,4 @@
-# --- Distributed Execution ---
-ray==2.54.0
-
-# --- Video Downloading / Processing ---
-# 변동성이 심한 라이브러리이므로 최소 버전만 고정 (운영 환경 우회 로직 확보)
-yt-dlp>=2025.1.0
-# Instagram/TikTok 전용 다운로더 (Apify 대체 — 비로그인 공개 콘텐츠 다운로드 지원)
-# yt-dlp보다 Instagram 원본 화질 보존이 안정적이며 TikTok도 지원함
-gallery-dl>=1.27.0
-
-# --- Storage & Environment ---
-supabase==2.13.0
+# --- Environment & Runtime ---
 requests==2.32.3
 python-dotenv==1.0.1
 pydantic==2.10.6
@@ -19,53 +8,12 @@ opentelemetry-api>=1.31.0
 opentelemetry-sdk>=1.31.0
 opentelemetry-exporter-otlp>=1.31.0
 
-# ==========================================
-# --- AI & GPU Inference Engines (Epic 3) ---
-# ==========================================
-
-# CUDA 12.4+ 지원 최신 파이토치
---extra-index-url https://download.pytorch.org/whl/cu124
-torch==2.6.0+cu124
-
-# 고속 추론 서빙 엔진
-vllm>=0.7.2
-
-# 객체 탐지 프레임워크 (Engine 1)
-ultralytics>=8.3.0
-
-# 씬 탐지 & 비디오/오디오 처리 (Engine 1 & 4)
-opencv-python>=4.11.0
-scenedetect[opencv]>=0.6.4
-moviepy<2.0.0
-soundfile>=0.12.1
-
-# OCR & 음성 인식 (Engine 2)
-easyocr>=1.7.2
-faster-whisper>=1.1.0
-pytz>=2024.1
-
-# LLM & 에이전트 프레임워크 (Engine 4, Epic 4)
+# LLM & workflow runtime
 google-genai>=0.4.0
-langgraph>=0.2.70
-langchain-core>=0.3.36
-langgraph-checkpoint-sqlite>=2.0.0
 temporalio>=1.8.0
-
-# ==========================================
-# --- Vision-Language Models (Epic 3 고도화) ---
-# ==========================================
-
-# CLIP (Content Category 정밀 분류용 Vision-Language 멀티모달 모델)
-# openai/clip-vit-base-patch32 가중치를 자동 다운로드하여 GPU 추론
-transformers>=4.40.0
-accelerate>=0.30.0
-
-# 이미지 처리 (프레임 추출 및 BASE64 인코딩)
-pillow>=10.0.0
 
 # ==========================================
 # --- Implicitly Used & Missing Core Libraries ---
 # ==========================================
 numpy>=1.26.0
 PyYAML>=6.0
-torchaudio==2.6.0+cu124

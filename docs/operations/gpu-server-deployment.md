@@ -8,7 +8,6 @@
   - `docs/architecture/project-service-onboarding.md`
   - `docs/architecture/system-overview.md`
   - `docs/architecture/temporal-workflow-spec.md`
-  - `docs/operations/download-auth-cookies.md`
   - `requirements.txt`
   - `scripts/run_temporal_worker.sh`
   - `scripts/manage_temporal_server.sh`
@@ -150,32 +149,22 @@ mkdir -p logs temp
 
 최소 전제:
 
-1. NVIDIA GPU 장착
-2. CUDA 12.4와 호환되는 드라이버
-3. `nvidia-smi` 정상 동작
+1. Python/conda 실행 환경
+2. Temporal server 접속 가능
+3. Gemini API 또는 Vertex AI 접속 가능
 
-사전 점검:
-
-```bash
-nvidia-smi
-python -c "import torch; print(torch.cuda.is_available(), torch.cuda.device_count())"
-```
+benchmark 분석 자체는 GPU를 요구하지 않는다. GPU/NVENC 점검은 같은 서버에서 `bukae-backend/worker` 렌더링 작업을 함께 돌릴 때 그 worker 기준으로 수행한다.
 
 ### 3.3 시스템 바이너리
 
 코드상 실제로 필요한 바이너리는 아래다.
 
-1. `ffmpeg`
-2. `yt-dlp`
-3. `gallery-dl`
+1. Python runtime
+2. Temporal worker 실행 환경
 
-모델 및 첫 실행 캐시:
+Gemini direct benchmark 분석은 원본 URL을 Gemini에 직접 전달하므로 benchmark 분석을 위해 `yt-dlp`, `gallery-dl`, Ray actor, YOLO/OCR/CLIP 모델을 준비하지 않는다.
 
-1. Faster-Whisper `large-v3-turbo`
-2. EasyOCR 한/영 모델
-3. Hugging Face CLIP `openai/clip-vit-base-patch32`
-
-즉, 운영 첫 부팅 시점에는 외부 다운로드가 가능해야 한다.
+단, generation/render 계층이 별도 바이너리를 요구하는 경우에는 해당 worker 문서를 따른다.
 
 ## 4. 환경 변수 정리
 
@@ -184,11 +173,8 @@ python -c "import torch; print(torch.cuda.is_available(), torch.cuda.device_coun
 | 환경 변수 | 기본값 | 설명 |
 | --- | --- | --- |
 | `LOG_LEVEL` | `INFO` | Python logger 레벨 |
-| `TEMP_DIR` | `temp` | 임시 다운로드/처리 디렉터리 |
-| `AI_GPU_IDS` | `0,1,2` | production lane GPU 목록 |
-| `AI_EXPERIMENT_GPU_IDS` | `3` | experiment lane GPU 목록 |
-| `AI_GPU_TOPOLOGY_PROFILE` | `balanced` | 토폴로지 프로필 이름 |
-| `ANALYSIS_WORKER_MODE` | `production` | `production` 또는 `experiment` |
+| `TEMP_DIR` | `temp` | 임시 파일 디렉터리 |
+| `BENCHMARK_ANALYSIS_ENGINE` | `gemini_direct` | benchmark 분석 엔진. 현재 `gemini_direct`만 지원 |
 
 ### 4.2 `project` 전용 최소 env
 
@@ -207,19 +193,10 @@ GEMINI_FAST_MODEL_NAME=gemini-3.1-flash-lite-preview
 GEMINI_QUALITY_MODEL_NAME=gemini-2.5-flash
 GEMINI_REVIEW_MODEL_NAME=gemini-2.5-pro
 BENCHMARK_DEEP_DIVE_MODEL_NAME=gemini-3-flash-preview
+BENCHMARK_ANALYSIS_ENGINE=gemini_direct
 
 LOG_LEVEL=INFO
 TEMP_DIR=/srv/bukae/bukae-ai/temp
-AI_GPU_IDS=0,1
-AI_EXPERIMENT_GPU_IDS=2
-AI_GPU_TOPOLOGY_PROFILE=balanced
-ANALYSIS_WORKER_MODE=production
-ANALYSIS_GPU_RESERVE_COUNT=1
-FRAMEBANK_ENABLED=true
-CLIP_MODEL_NAME=openai/clip-vit-base-patch32
-CLIP_BATCH_SIZE=8
-LOCAL_VLM_ENABLED=false
-LOCAL_VLM_MODEL_NAME=
 ```
 
 Vertex AI를 쓰는 경우:
@@ -230,50 +207,25 @@ GOOGLE_CLOUD_PROJECT=your-project
 GOOGLE_CLOUD_LOCATION=global
 ```
 
-추가로 실 benchmark를 Instagram/TikTok에서 받을 예정이면 아래도 준비한다.
-
-```env
-INSTAGRAM_COOKIES_FILE=/srv/bukae/bukae-ai/instagram_cookies.txt
-TIKTOK_COOKIES_FILE=/srv/bukae/bukae-ai/tiktok_cookies.txt
-```
-
 ## 5. GPU 사용 방식
 
-`project` temporal worker는 내부 benchmark 분석 경로에서 `ray.init(...)`를 호출한다.
+현재 benchmark 분석은 Gemini direct 경로라서 `project` temporal worker가 benchmark 분석 때문에 GPU나 Ray actor를 점유하지 않는다.
 
-운영할 때는 서비스 단에서 `CUDA_VISIBLE_DEVICES`를 명시하는 편이 안전하다.
-
-예시:
-
-```env
-CUDA_VISIBLE_DEVICES=0,1
-AI_GPU_IDS=0,1
-AI_EXPERIMENT_GPU_IDS=
-```
+GPU 분리 정책은 주로 `bukae-backend/worker`의 렌더링/NVENC 사용량을 기준으로 관리한다.
 
 ### 5.1 `bukae-backend/worker`와 shared GPU를 나눠 쓰는 경우
 
-같은 서버에서 `bukae-ai` 분석과 `bukae-backend/worker` NVENC 인코딩이 함께 돌면, 가장 먼저 맞춰야 하는 것은 GPU 분리 정책이다.
+같은 서버에서 `bukae-ai` worker와 `bukae-backend/worker` NVENC 인코딩이 함께 돌면, 현재 기준으로 GPU를 실질적으로 쓰는 쪽은 backend render worker다.
 
 권장 기본 분리:
 
-- `bukae-ai` production lane: `AI_GPU_IDS=0,1,2,3,4,5,6,7`
-- `bukae-ai` reserve: `ANALYSIS_GPU_RESERVE_COUNT=1`
 - `bukae-backend/worker`: `GPU_ALLOWED_IDS=7`
 - `bukae-backend/worker`: `SCENE_CONCURRENCY=1`
 - `bukae-backend/worker`: `WORKER_CONCURRENCY=1`
 
-이때 `bukae-ai`는 `0~6`만 schedulable GPU로 보고, `7`은 reserve로 남긴다. backend worker는 `GPU_ALLOWED_IDS=7`로 고정해 reserve GPU만 사용한다.
+Gemini direct benchmark 분석은 GPU lane reserve 설정을 사용하지 않는다.
 
-운영 전 점검:
-
-```bash
-cd /home/bukae/bukae-ai
-./venv/bin/python scripts/check_shared_gpu_topology.py
-./venv/bin/python scripts/inspect_analysis_lane_pool.py
-```
-
-첫 스크립트는 `bukae-ai/.env`와 형제 레포 `../bukae-backend/worker/.env`를 함께 읽어 overlap을 점검하고, 두 번째 스크립트는 실제 Ray actor가 reserve GPU를 침범했는지 확인한다.
+운영 전 GPU 점검은 `bukae-ai`가 아니라 `bukae-backend/worker` 렌더링/NVENC 설정 기준으로 수행한다.
 
 ## 6. 추천 실행 순서
 
@@ -349,36 +301,15 @@ worker만 따로 볼 때:
 tail -n 100 -F /home/bukae/bukae-ai/logs/bukae-ai-temporal.log
 ```
 
-## 8. 로컬 임시 파일과 업로드 경로
+## 8. 로컬 임시 파일
 
-코드상 임시 source 비디오는 기본적으로 아래 경로를 탄다.
-
-```text
-{TEMP_DIR}/agent_sources/{job_id}.mp4
-```
-
-Supabase 업로드 키 규칙:
+Gemini direct benchmark 분석은 원본 URL을 Gemini에 직접 넘기므로 source video download cache를 만들지 않는다. `TEMP_DIR`은 worker 임시 파일과 테스트 산출물 경로로만 사용한다.
 
 ```text
-sources/{job_id}/source_video.mp4
-artifacts/{job_id}/{filename}
+{TEMP_DIR}/...
 ```
 
-## 9. Instagram/TikTok 다운로드 운영 팁
-
-`src/pipeline/downloader.py`는:
-
-1. Instagram/TikTok은 `gallery-dl` subprocess 사용
-2. YouTube 등은 `yt-dlp` Python API 사용
-3. 다운로드 후 `ffmpeg`로 H.264/AAC 정규화 수행
-
-Instagram이 막힐 때는 쿠키 파일을 준비한다.
-
-```env
-INSTAGRAM_COOKIES_FILE=/srv/bukae/bukae-ai/instagram_cookies.txt
-```
-
-fixture QA만 할 때는 실제 다운로드 대신 아래 경로를 먼저 쓴다.
+fixture QA는 실제 외부 영상 접근 없이 아래 경로를 먼저 쓴다.
 
 1. `fixture://product-hook-proof-fastcut`
 2. `fixture://testimonial-demo-cta`
@@ -391,11 +322,11 @@ GPU QA 직전 로컬 회귀 기준으로는 아래 fixture set을 먼저 돈다.
 
 정의 위치:
 
-- `src/platform/evaluation_fixture_sets.py`
+- `src/platform/evaluation/evaluation_fixture_sets.py`
 
-## 10. 장애 / 트러블슈팅 포인트
+## 9. 장애 / 트러블슈팅 포인트
 
-### 10.1 `TEMPORAL_ENABLED=false`로 worker가 바로 죽는 경우
+### 9.1 `TEMPORAL_ENABLED=false`로 worker가 바로 죽는 경우
 
 조치:
 
@@ -403,55 +334,32 @@ GPU QA 직전 로컬 회귀 기준으로는 아래 fixture set을 먼저 돈다.
 TEMPORAL_ENABLED=true
 ```
 
-### 10.2 `gallery-dl: command not found`
-
-조치:
-
-1. conda env 안에서 `pip install -r requirements.txt` 확인
-2. `which gallery-dl` 확인
-
-### 10.3 `ffmpeg` 관련 에러
-
-```bash
-ffmpeg -version
-```
-
-### 10.4 GPU가 안 잡히는 경우
-
-```bash
-nvidia-smi
-python -c "import torch; print(torch.cuda.is_available(), torch.cuda.device_count())"
-```
-
-### 10.5 첫 요청이 유난히 느린 경우
+### 9.2 첫 요청이 유난히 느린 경우
 
 원인:
 
-1. YOLO / Whisper / EasyOCR / CLIP 모델 첫 다운로드
-2. actor warmup
-3. Python/conda 캐시 초기화
+1. Gemini API 응답 지연
+2. Python/conda 캐시 초기화
+3. Temporal worker cold start
 
-### 10.6 `project` worker가 느린 경우
+### 9.3 `project` worker가 느린 경우
 
 조치:
 
-1. `CUDA_VISIBLE_DEVICES`를 명시
-2. `AI_GPU_IDS`, `AI_EXPERIMENT_GPU_IDS`를 다시 분리
-3. 가능하면 host 자체를 분리
+1. Gemini latency trace를 확인한다.
+2. Temporal worker 로그에서 `gemini_direct_analysis` stage latency를 확인한다.
+3. 필요하면 benchmark 분석 worker와 generation/render worker를 host 단위로 분리한다.
 
-## 11. 추천 운영 체크리스트
+## 10. 추천 운영 체크리스트
 
 배포 직후 확인:
 
-1. `nvidia-smi` 정상
-2. `ffmpeg -version` 정상
-3. `gallery-dl --version` 정상
-4. `.env` 로드 확인
-5. `systemctl status` 또는 `ps -ef`로 worker 프로세스 확인
-6. `journalctl -f` 또는 `tail -f`로 stdout 로그 확인
-7. `project`면 Temporal UI에서 queue / workflow 확인
-8. 첫 분석 이후 `temp/agent_sources/` 잔여 파일 과다 여부 확인
+1. `.env` 로드 확인
+2. `systemctl status` 또는 `ps -ef`로 worker 프로세스 확인
+3. `journalctl -f` 또는 `tail -f`로 stdout 로그 확인
+4. `project`면 Temporal UI에서 queue / workflow 확인
+5. 실제 benchmark 분석 이후 worker 로그에 `gemini_direct_analysis` stage가 남는지 확인
 
-## 12. 한 문장 결론
+## 11. 한 문장 결론
 
-운영 기준으로 보면 `project`는 `Temporal worker + Gemini/Vertex + GPU 분석 환경` 조합이다. 실시간 로그는 코드상 파일 로거가 아니라 stdout 중심이므로, GPU 서버에서 sudo가 없으면 `nohup + helper scripts + tail -F` 조합이 사실상 기본 운영안이다.
+운영 기준으로 보면 `project`는 `Temporal worker + Gemini/Vertex` 조합이다. 실시간 로그는 코드상 파일 로거가 아니라 stdout 중심이므로, GPU 서버에서 sudo가 없으면 `nohup + helper scripts + tail -F` 조합이 사실상 기본 운영안이다.

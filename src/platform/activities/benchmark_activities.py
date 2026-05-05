@@ -4,11 +4,9 @@ from time import perf_counter
 
 import requests
 from temporalio import activity
-from temporalio.exceptions import ApplicationError
 
 from src.platform.latency_observability import attach_benchmark_latency_trace
 from src.platform.benchmark.benchmark_runtime import build_benchmark_analysis_async
-from src.pipeline.downloader import DownloadAuthenticationRequiredError
 from src.utils.json_safety import make_json_safe
 from src.utils.settings import settings
 
@@ -135,22 +133,7 @@ async def handle_benchmark_submission(context: dict[str, Any]) -> dict[str, Any]
             extra=progress,
         )
 
-    try:
-        result = await build_benchmark_analysis_async(context, progress_callback=_heartbeat_progress)
-    except DownloadAuthenticationRequiredError as exc:
-        activity.logger.warning(
-            (
-                "benchmark 다운로드 인증 필요로 non-retryable 처리: "
-                f"project_id={summary.get('project_id')} "
-                f"benchmark_submission_id={summary.get('benchmark_submission_id')} error={exc}"
-            ),
-            extra={**summary, "error": str(exc)},
-        )
-        raise ApplicationError(
-            str(exc),
-            type="DownloadAuthenticationRequiredError",
-            non_retryable=True,
-        ) from exc
+    result = await build_benchmark_analysis_async(context, progress_callback=_heartbeat_progress)
     result["benchmarkSubmissionId"] = context["benchmarkSubmissionId"]
     duration_ms = round((perf_counter() - started_at) * 1000, 2)
     analysis_raw_payload = _nested_map(result.get("analysisRawPayload"))

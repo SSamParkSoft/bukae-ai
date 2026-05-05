@@ -16,7 +16,7 @@
 ## AI 런타임 기준 내부 매핑
 
 - 레퍼런스 영상 분석
-  - 비전, 오디오, OCR 신호를 구조화한다.
+  - Gemini direct video analysis로 레퍼런스 영상의 핵심 구조를 추출한다.
   - 훅, 스토리 구조, CTA, 자막 밀도, 컷 리듬, 얼굴 노출, 제품 노출 방식 같은 근거 포인트를 만든다.
 - 고정 입력 반영
   - 카테고리, 얼굴 노출 방식, 길이, 촬영 토글, 조건부 촬영 환경, 핵심 소재를 실행 제약조건으로 묶는다.
@@ -38,7 +38,7 @@
 - GPU 서버의 `bukae-ai` worker가 `project-lifecycle` queue를 소비하며 분석, 인터뷰, 기획안, 산출물 생성을 실행한다.
 - 사용자는 workflow history를 직접 읽지 않고 backend projection/API를 통해 상태를 본다.
 - Temporal은 project lifecycle 안정성을 위한 필수 orchestration layer다.
-- Ray는 GPU 분석 병렬화를 위한 optional accelerator이며, MVP critical path 필수 조건은 아니다.
+- benchmark 분석은 Gemini direct 경로로 처리하며, `bukae-ai` worker는 benchmark 분석 때문에 Ray/GPU actor를 띄우지 않는다.
 - 자세한 판단 기준은 `architecture/runtime-orchestration-decisions.md`를 따른다.
 
 ## 핵심 파일

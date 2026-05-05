@@ -112,7 +112,7 @@ start_worker() {
   fi
 
   cd "$ROOT_DIR"
-  local effective_cuda_visible_devices="${CUDA_VISIBLE_DEVICES:-${AI_GPU_IDS:-}}"
+  local effective_cuda_visible_devices="${CUDA_VISIBLE_DEVICES:-}"
   log_info "starting Temporal worker"
   log_info "root_dir=$ROOT_DIR log_file=$LOG_FILE pid_file=$PID_FILE"
   log_info "run_script=$RUN_SCRIPT conda_env=${CONDA_ENV_NAME:-bukae-ai} cuda_visible_devices=${effective_cuda_visible_devices:-unset}"

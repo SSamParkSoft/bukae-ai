@@ -14,13 +14,10 @@
 - `architecture/agent-test-runtime.md`
 - `architecture/benchmark-analysis-runtime.md`
 - `architecture/grounded-deep-dive-analysis.md`
-- `architecture/gpu-video-analysis-advancement-plan.md`
-- `architecture/shared-gpu-operations.md`
 
 ## Operations
 
 - `operations/gpu-server-deployment.md`
-- `operations/download-auth-cookies.md`
 - `operations/gpu-reference-planning-smoke.md`
 
 ## Harness

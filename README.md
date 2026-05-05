@@ -18,15 +18,13 @@
    - backend와 AI worker 사이의 계약
 6. [docs/operations/gpu-server-deployment.md](/Users/sehyeon/bukae/bukae-ai/docs/operations/gpu-server-deployment.md)
    - GPU 서버 배포와 운영
-7. [docs/operations/download-auth-cookies.md](/Users/sehyeon/bukae/bukae-ai/docs/operations/download-auth-cookies.md)
-   - YouTube / Instagram 다운로드 인증 대응
 
 ## 디렉터리 요약
 
 - `src/platform`
   - Temporal worker, workflow, activity, runtime orchestration
 - `src/platform/benchmark`
-  - benchmark 분석 runtime과 deep dive
+  - Gemini direct benchmark 분석 runtime
 - `src/platform/planning`
   - PT1 질문 생성, PT2 planning LLM runtime, slot readiness
 - `src/platform/generation`
@@ -35,8 +33,6 @@
   - category, slot, label 같은 공유 제품 도메인 규칙
 - `src/agent`
   - LLM client, planning schema, prompt support
-- `src/pipeline`
-  - 다운로드, OCR, vision, audio 등 분석 파이프라인
 - `tests`
   - Python 회귀 테스트
 
@@ -72,4 +68,3 @@ Python 테스트:
 ```
 
 변경 범위에 따라 관련 unit test를 추가로 실행한다. GPU 없는 로컬 환경에서는 fixture 기반 테스트와 `fixture://...` benchmark를 사용한다.
-

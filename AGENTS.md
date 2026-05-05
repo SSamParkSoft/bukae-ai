@@ -37,4 +37,4 @@
 ## 최소 검증
 
 - `./venv/bin/python scripts/check_agent_docs.py`
-- `./venv/bin/python -m unittest tests.test_llm_client tests.test_prompt_budgeting tests.test_downloader tests.test_planning_llm_engine`
+- `./venv/bin/python -m unittest tests.test_llm_client tests.test_prompt_budgeting tests.test_benchmark_runtime tests.test_benchmark_engine_resolver tests.test_gemini_frontend_analysis_normalizer tests.test_planning_llm_engine`

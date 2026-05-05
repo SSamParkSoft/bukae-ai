@@ -149,11 +149,11 @@ BUKAE `Project`는 레퍼런스 숏폼 benchmark를 분석해 바이럴 구조�
 1. 기본값은 `TEMPORAL_ENABLED=false`다.
 2. 실제 full async 흐름을 보려면 Spring / Python 양쪽에서 Temporal을 켜야 한다.
 
-### GPU / 다운로드 의존성
+### Benchmark 분석 의존성
 
-1. 실제 benchmark 분석 품질은 GPU가 있는 서버를 전제한다.
-2. 미디어 다운로드와 전처리를 위해 `ffmpeg`, `yt-dlp`, `gallery-dl`이 필요하다.
-3. 로컬 GPU가 없으면 fixture benchmark 경로를 우선 사용한다.
+1. benchmark 분석은 Gemini direct video analysis를 사용한다.
+2. `bukae-ai` benchmark worker는 미디어 다운로드, ffmpeg 전처리, Ray/GPU actor를 요구하지 않는다.
+3. Gemini API를 사용할 수 없는 로컬 환경에서는 fixture benchmark 경로를 우선 사용한다.
 
 ### 로컬 대체 경로
 

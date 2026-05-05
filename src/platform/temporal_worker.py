@@ -76,10 +76,9 @@ async def run_temporal_worker() -> None:
     try:
         prewarm_result = prewarm_analysis_runtime()
         logger.info(
-            "Temporal worker startup analysis prewarm 상태: prewarmed=%s reason=%s ray_initialized=%s",
+            "Temporal worker startup analysis prewarm 상태: prewarmed=%s reason=%s",
             prewarm_result.get("prewarmed"),
             prewarm_result.get("reason", "ready"),
-            prewarm_result.get("ray_initialized"),
         )
     except Exception as exc:
         logger.warning("Temporal worker startup analysis prewarm 실패; lazy warmup으로 계속 진행: %s", exc)
