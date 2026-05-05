@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     bukae_api_internal_base_url: str = ""
     bukae_api_internal_token: str = ""
     benchmark_progress_db_sink_timeout_seconds: float = 2.0
+    benchmark_analysis_engine: str = "legacy_quant"
     workflow_lock_ttl_seconds: int = 900
     analysis_parallel_enabled: bool = True
     analysis_actor_pool_enabled: bool = True

@@ -34,6 +34,8 @@ from src.pipeline.scene_capture import capture_scene_images
 from src.pipeline.benchmark_source_paths import build_local_source_video_path
 from src.pipeline.thumbnail_analysis import analyze_thumbnail_image, build_unavailable_thumbnail_analysis
 from src.platform.benchmark.benchmark_deep_dive_engine import build_grounded_deep_dive_analysis
+from src.platform.benchmark.engine_resolver import resolve_benchmark_analysis_engine
+from src.platform.benchmark.engines.base import BenchmarkAnalysisEngineContext
 from src.platform.evaluation.benchmark_fixture_library import (
     build_fixture_benchmark_analysis,
     is_fixture_benchmark_request,
@@ -84,6 +86,20 @@ async def build_benchmark_analysis_async(
 
     if is_fixture_benchmark_request(context):
         result = build_fixture_benchmark_analysis(context)
+        result["evaluationTrace"] = build_benchmark_evaluation_trace(context=context, result=result)
+        return make_json_safe(result)
+
+    direct_engine = resolve_benchmark_analysis_engine()
+    if direct_engine is not None:
+        engine_result = await direct_engine.analyze(
+            BenchmarkAnalysisEngineContext(
+                project_id=project_id,
+                benchmark_submission_id=benchmark_submission_id,
+                source_url=source_url,
+                platform_type=_string_value(context.get("platformType"), ""),
+            )
+        )
+        result = engine_result.to_runtime_payload()
         result["evaluationTrace"] = build_benchmark_evaluation_trace(context=context, result=result)
         return make_json_safe(result)
 

@@ -1,3 +1,4 @@
+import asyncio
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -44,6 +45,48 @@ except ModuleNotFoundError:
     "benchmark runtime dependencies are not installed in the local test environment",
 )
 class BenchmarkRuntimeTest(unittest.TestCase):
+    def test_gemini_direct_engine_short_circuits_legacy_quant_pipeline(self):
+        class FakeEngineResult:
+            def to_runtime_payload(self):
+                return {
+                    "analysisVersion": "gemini_direct_frontend_analysis.v1",
+                    "videoTypeGuess": "레시피 숏폼",
+                    "hookSummary": "완성샷 훅",
+                    "editPace": "fast",
+                    "subtitleStyleSummary": "중앙 자막",
+                    "narrationStyleSummary": "voiceover",
+                    "persuasionStructureSummary": "hook > demo > payoff",
+                    "targetAudienceGuess": "간편 레시피 관심자",
+                    "adaptableElements": ["완성샷 먼저"],
+                    "doNotCopyElements": ["브랜드 로고"],
+                    "benchmarkProfile": {"profile_summary": "Gemini direct profile"},
+                    "benchmarkDna": {"hook_model": "visual_first"},
+                    "riskReport": {"do_not_copy": ["verbatim"]},
+                    "analysisRawPayload": {"normalized_analysis_tabs": {"structure": {"scenes": []}}},
+                }
+
+        analyze_mock = AsyncMock()
+        analyze_mock.return_value = FakeEngineResult()
+        fake_engine = Mock()
+        fake_engine.analyze = analyze_mock
+
+        with patch("src.platform.benchmark.benchmark_runtime.is_fixture_benchmark_request", return_value=False), \
+             patch("src.platform.benchmark.benchmark_runtime.resolve_benchmark_analysis_engine", return_value=fake_engine), \
+             patch("src.platform.benchmark.benchmark_runtime.download_video_with_metadata") as download_mock:
+            result = asyncio.run(build_benchmark_analysis_async({
+                "projectId": "project-1",
+                "benchmarkSubmissionId": "submission-1",
+                "sourceUrl": "https://www.youtube.com/shorts/demo",
+                "platformType": "YOUTUBE",
+            }))
+
+        analyze_mock.assert_awaited_once()
+        download_mock.assert_not_called()
+        self.assertEqual(result["analysisVersion"], "gemini_direct_frontend_analysis.v1")
+        self.assertEqual(result["benchmarkProfile"]["profile_summary"], "Gemini direct profile")
+        self.assertEqual(result["benchmarkDna"]["hook_model"], "visual_first")
+        self.assertIn("evaluationTrace", result)
+
     def test_benchmark_stage_taxonomy_standardizes_comparison_axes(self):
         local_vlm = _benchmark_stage_taxonomy("local_vlm")
         ocr = _benchmark_stage_taxonomy("frame_bank_ocr_enhancement")

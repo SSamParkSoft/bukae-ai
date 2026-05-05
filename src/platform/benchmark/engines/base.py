@@ -1,0 +1,54 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+
+@dataclass(frozen=True)
+class BenchmarkAnalysisEngineContext:
+    project_id: str
+    benchmark_submission_id: str
+    source_url: str
+    platform_type: str = ""
+
+
+@dataclass
+class BenchmarkAnalysisEngineResult:
+    analysis_version: str
+    video_type_guess: str
+    hook_summary: str
+    edit_pace: str
+    subtitle_style_summary: str
+    narration_style_summary: str
+    persuasion_structure_summary: str
+    target_audience_guess: str
+    adaptable_elements: list[str] = field(default_factory=list)
+    do_not_copy_elements: list[str] = field(default_factory=list)
+    benchmark_profile: dict[str, Any] = field(default_factory=dict)
+    benchmark_dna: dict[str, Any] = field(default_factory=dict)
+    risk_report: dict[str, Any] = field(default_factory=dict)
+    analysis_raw_payload: dict[str, Any] = field(default_factory=dict)
+
+    def to_runtime_payload(self) -> dict[str, Any]:
+        return {
+            "analysisVersion": self.analysis_version,
+            "videoTypeGuess": self.video_type_guess,
+            "hookSummary": self.hook_summary,
+            "editPace": self.edit_pace,
+            "subtitleStyleSummary": self.subtitle_style_summary,
+            "narrationStyleSummary": self.narration_style_summary,
+            "persuasionStructureSummary": self.persuasion_structure_summary,
+            "targetAudienceGuess": self.target_audience_guess,
+            "adaptableElements": list(self.adaptable_elements),
+            "doNotCopyElements": list(self.do_not_copy_elements),
+            "benchmarkProfile": dict(self.benchmark_profile),
+            "benchmarkDna": dict(self.benchmark_dna),
+            "riskReport": dict(self.risk_report),
+            "analysisRawPayload": dict(self.analysis_raw_payload),
+        }
+
+
+class BenchmarkAnalysisEngine(Protocol):
+    async def analyze(self, context: BenchmarkAnalysisEngineContext) -> BenchmarkAnalysisEngineResult:
+        ...
+
