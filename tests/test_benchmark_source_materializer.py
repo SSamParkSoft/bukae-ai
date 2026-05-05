@@ -1,0 +1,134 @@
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from src.platform.benchmark.engines.gemini_direct_engine import GeminiDirectBenchmarkAnalysisEngine
+from src.platform.benchmark.engines.base import BenchmarkAnalysisEngineContext
+from src.platform.benchmark.source_materializer import (
+    PreparedBenchmarkSource,
+    build_gallery_dl_command,
+    prepare_benchmark_source,
+    requires_local_video_upload,
+)
+
+
+class BenchmarkSourceMaterializerTest(unittest.TestCase):
+    def test_requires_local_video_upload_for_instagram_and_tiktok(self):
+        self.assertTrue(
+            requires_local_video_upload(
+                source_url="https://www.instagram.com/reel/demo/",
+                platform_type="",
+            )
+        )
+        self.assertTrue(
+            requires_local_video_upload(
+                source_url="https://www.tiktok.com/@demo/video/1",
+                platform_type="TIKTOK",
+            )
+        )
+        self.assertFalse(
+            requires_local_video_upload(
+                source_url="https://www.youtube.com/shorts/demo",
+                platform_type="YOUTUBE",
+            )
+        )
+
+    def test_build_gallery_dl_command_includes_platform_cookie_file(self):
+        with patch(
+            "src.platform.benchmark.source_materializer.settings.instagram_cookies_file",
+            "/tmp/instagram-cookies.txt",
+        ):
+            command = build_gallery_dl_command(
+                source_url="https://www.instagram.com/reel/demo/",
+                platform_type="INSTAGRAM",
+                output_dir=Path("/tmp/out"),
+            )
+
+        self.assertEqual(command[:5], ["gallery-dl", "--dest", "/tmp/out", "--filename", "source.{extension}"])
+        self.assertIn("--cookies", command)
+        self.assertIn("/tmp/instagram-cookies.txt", command)
+
+    def test_prepare_instagram_source_downloads_video_file(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            def fake_run(*args, **kwargs):
+                output_file = Path(tmp_dir) / "benchmark_sources" / "project" / "submission" / "source.mp4"
+                output_file.parent.mkdir(parents=True, exist_ok=True)
+                output_file.write_bytes(b"video")
+                return SimpleNamespace(returncode=0)
+
+            with patch("src.platform.benchmark.source_materializer.settings.temp_dir", tmp_dir), \
+                 patch("src.platform.benchmark.source_materializer.subprocess.run", side_effect=fake_run):
+                prepared = prepare_benchmark_source(
+                    source_url="https://www.instagram.com/reel/demo/",
+                    platform_type="INSTAGRAM",
+                    project_id="project",
+                    benchmark_submission_id="submission",
+                )
+
+        self.assertEqual(prepared.mode, "downloaded-video")
+        self.assertEqual(prepared.mime_type, "video/mp4")
+        self.assertTrue(str(prepared.file_uri).endswith("source.mp4"))
+
+
+class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
+    def test_instagram_source_is_uploaded_to_gemini_file_api(self):
+        with tempfile.NamedTemporaryFile(suffix=".mp4") as local_file:
+            local_path = Path(local_file.name)
+            local_file.write(b"video")
+            local_file.flush()
+
+            fake_client = Mock()
+            fake_client.files.upload.return_value = SimpleNamespace(
+                name="files/uploaded",
+                uri="gemini://uploaded",
+                mime_type="video/mp4",
+                state=SimpleNamespace(name="ACTIVE"),
+            )
+            fake_client.models.count_tokens.return_value = SimpleNamespace(total_tokens=123)
+            fake_client.models.generate_content.return_value = SimpleNamespace(
+                text='{"analysisVersion":"gemini_direct_frontend_analysis.v1"}',
+                usage_metadata=SimpleNamespace(
+                    prompt_token_count=10,
+                    candidates_token_count=5,
+                    thoughts_token_count=None,
+                    total_token_count=15,
+                ),
+            )
+
+            engine = GeminiDirectBenchmarkAnalysisEngine()
+            prepared_source = PreparedBenchmarkSource(
+                mode="downloaded-video",
+                file_uri=str(local_path),
+                mime_type="video/mp4",
+                local_path=local_path,
+                cleanup_dir=None,
+            )
+
+            with patch.object(engine, "_create_client", return_value=fake_client), \
+                 patch("src.platform.benchmark.engines.gemini_direct_engine.settings.gemini_api_key", "test-key"), \
+                 patch(
+                     "src.platform.benchmark.engines.gemini_direct_engine.prepare_benchmark_source",
+                     return_value=prepared_source,
+                 ), \
+                 patch("src.platform.benchmark.engines.gemini_direct_engine.cleanup_prepared_benchmark_source"):
+                raw_payload, token_probe = engine._analyze_sync(
+                    context=BenchmarkAnalysisEngineContext(
+                        project_id="project",
+                        benchmark_submission_id="submission",
+                        source_url="https://www.instagram.com/reel/demo/",
+                        platform_type="INSTAGRAM",
+                    ),
+                    model_name="gemini-test",
+                )
+
+        fake_client.files.upload.assert_called_once()
+        fake_client.files.delete.assert_called_once_with(name="files/uploaded")
+        self.assertEqual(token_probe["mode"], "downloaded-video")
+        self.assertEqual(token_probe["input_token_count"], 123)
+        self.assertEqual(raw_payload["analysisVersion"], "gemini_direct_frontend_analysis.v1")
+
+
+if __name__ == "__main__":
+    unittest.main()

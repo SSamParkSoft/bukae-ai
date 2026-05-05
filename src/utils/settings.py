@@ -6,6 +6,10 @@ Pydantic-settings 를 활용하여 .env 환경변수를 타입-세이프하게 �
 from pydantic_settings import BaseSettings
 
 class Settings(BaseSettings):
+    # Supabase (Storage)
+    supabase_url: str = ""
+    supabase_key: str = ""
+    supabase_bucket_name: str = "bukae-agent-sources"
     redis_url: str = ""
 
     # System
@@ -30,6 +34,10 @@ class Settings(BaseSettings):
     benchmark_progress_db_sink_timeout_seconds: float = 2.0
     benchmark_analysis_engine: str = "gemini_direct"
     workflow_lock_ttl_seconds: int = 900
+    instagram_cookies_file: str = ""
+    tiktok_cookies_file: str = ""
+    gemini_file_processing_timeout_seconds: float = 120.0
+    gemini_file_processing_poll_seconds: float = 2.0
     
     # Gemini API
     vertex_ai_enabled: bool = False

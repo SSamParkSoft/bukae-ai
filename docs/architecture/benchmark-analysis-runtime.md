@@ -2,7 +2,12 @@
 
 이 문서는 현재 benchmark URL 분석 화면과 `analysisRawPayload.normalized_analysis_tabs`의 런타임 계약을 정리한다.
 
-현재 기본 분석 엔진은 Gemini direct video analysis다. 기존 다운로드, Ray actor, FrameBank, YOLO, OCR, CLIP, scene capture 기반 정량 분석 경로는 active runtime에서 제거했다.
+현재 기본 분석 엔진은 Gemini direct video analysis다. 기존 Ray actor, FrameBank, YOLO, OCR, CLIP, scene capture 기반 정량 분석 경로는 active runtime에서 제거했다.
+
+소스 입력 방식은 플랫폼별로 다르다.
+
+- YouTube: URL을 Gemini에 직접 전달한다.
+- Instagram/TikTok: `gallery-dl`로 원본 영상을 임시 다운로드한 뒤 Gemini Files API에 업로드하고, 업로드된 file URI를 Gemini 분석에 전달한다.
 
 ## 사용자 흐름
 
@@ -24,8 +29,12 @@ flowchart TD
   - Temporal activity가 호출하는 benchmark runtime entrypoint
   - fixture 요청을 제외하면 항상 Gemini direct engine을 호출한다.
 - `src/platform/benchmark/engines/gemini_direct_engine.py`
-  - Gemini에 원본 URL과 structured prompt를 전달한다.
+  - YouTube는 Gemini에 원본 URL과 structured prompt를 전달한다.
+  - Instagram/TikTok은 로컬 임시 파일을 Gemini Files API에 업로드한 뒤 file URI와 structured prompt를 전달한다.
   - JSON schema 기반 응답을 받는다.
+- `src/platform/benchmark/source_materializer.py`
+  - 플랫폼별 입력 소스를 Gemini가 읽을 수 있는 형태로 준비한다.
+  - Instagram/TikTok 다운로드 실패는 분석 실패로 처리한다.
 - `src/platform/benchmark/prompts/gemini_direct_analysis_prompt.py`
   - 프론트/기획에 필요한 benchmark 분석 JSON schema와 한국어 분석 지시를 정의한다.
 - `src/platform/benchmark/normalizers/gemini_frontend_analysis.py`
@@ -164,6 +173,8 @@ Gemini가 영상과 URL metadata를 기반으로 썸네일/첫 프레임 성격�
 품질 산출물은 fallback 성공 처리하지 않는다.
 
 - Gemini 응답이 비어 있으면 실패
+- Instagram/TikTok 원본 다운로드가 실패하면 실패
+- Gemini Files 업로드 또는 처리 대기가 실패하면 실패
 - JSON 파싱 실패면 실패
 - 필수 `normalized_analysis_tabs` 섹션이 없으면 실패
 - CTA type이 지원 범위를 벗어나면 실패
@@ -190,6 +201,8 @@ Gemini가 영상과 URL metadata를 기반으로 썸네일/첫 프레임 성격�
 BENCHMARK_ANALYSIS_ENGINE=gemini_direct
 BENCHMARK_DEEP_DIVE_MODEL_NAME=gemini-3-flash-preview
 GEMINI_REQUEST_TIMEOUT_SECONDS=600
+INSTAGRAM_COOKIES_FILE=/home/bukae/bukae-ai/instagram_cookies.txt
+TIKTOK_COOKIES_FILE=/home/bukae/bukae-ai/tiktok_cookies.txt
 ```
 
 `BENCHMARK_ANALYSIS_ENGINE`은 현재 `gemini_direct`만 지원한다. 다른 값을 넣으면 worker가 명시적으로 실패한다.

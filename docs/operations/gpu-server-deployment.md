@@ -161,8 +161,9 @@ benchmark 분석 자체는 GPU를 요구하지 않는다. GPU/NVENC 점검은 �
 
 1. Python runtime
 2. Temporal worker 실행 환경
+3. `gallery-dl`
 
-Gemini direct benchmark 분석은 원본 URL을 Gemini에 직접 전달하므로 benchmark 분석을 위해 `yt-dlp`, `gallery-dl`, Ray actor, YOLO/OCR/CLIP 모델을 준비하지 않는다.
+Gemini direct benchmark 분석은 YouTube URL은 Gemini에 직접 전달한다. Instagram/TikTok URL은 `gallery-dl`로 임시 다운로드 후 Gemini Files API에 업로드한다. Ray actor, YOLO/OCR/CLIP 모델은 준비하지 않는다.
 
 단, generation/render 계층이 별도 바이너리를 요구하는 경우에는 해당 worker 문서를 따른다.
 
@@ -197,6 +198,8 @@ BENCHMARK_ANALYSIS_ENGINE=gemini_direct
 
 LOG_LEVEL=INFO
 TEMP_DIR=/srv/bukae/bukae-ai/temp
+INSTAGRAM_COOKIES_FILE=/srv/bukae/bukae-ai/instagram_cookies.txt
+TIKTOK_COOKIES_FILE=/srv/bukae/bukae-ai/tiktok_cookies.txt
 ```
 
 Vertex AI를 쓰는 경우:
@@ -303,10 +306,12 @@ tail -n 100 -F /home/bukae/bukae-ai/logs/bukae-ai-temporal.log
 
 ## 8. 로컬 임시 파일
 
-Gemini direct benchmark 분석은 원본 URL을 Gemini에 직접 넘기므로 source video download cache를 만들지 않는다. `TEMP_DIR`은 worker 임시 파일과 테스트 산출물 경로로만 사용한다.
+YouTube benchmark 분석은 source video download cache를 만들지 않는다.
+
+Instagram/TikTok benchmark 분석은 원본 URL을 `gallery-dl`로 임시 다운로드한 뒤 Gemini Files API에 업로드한다. 다운로드 파일은 분석 요청 단위로 아래 경로에 생기고, 분석 종료 후 삭제한다.
 
 ```text
-{TEMP_DIR}/...
+{TEMP_DIR}/benchmark_sources/{project_id}/{benchmark_submission_id}/...
 ```
 
 fixture QA는 실제 외부 영상 접근 없이 아래 경로를 먼저 쓴다.
@@ -339,8 +344,9 @@ TEMPORAL_ENABLED=true
 원인:
 
 1. Gemini API 응답 지연
-2. Python/conda 캐시 초기화
-3. Temporal worker cold start
+2. Instagram/TikTok 다운로드 및 Gemini Files 업로드 지연
+3. Python/conda 캐시 초기화
+4. Temporal worker cold start
 
 ### 9.3 `project` worker가 느린 경우
 
