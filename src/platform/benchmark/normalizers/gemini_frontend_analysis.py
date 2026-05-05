@@ -52,6 +52,16 @@ def build_gemini_direct_analysis_raw_payload(
     risk_report = dict(normalized_payload.get("riskReport") or {})
     analysis_evidence_summary = _build_analysis_evidence_summary(normalized_payload, tabs)
     scenes = list((tabs.get("structure") or {}).get("scenes") or [])
+    scene_pacing_metrics = _derive_scene_pacing_metrics(tabs)
+    structure = dict(tabs.get("structure") or {})
+    structure["pacingMetrics"] = {
+        "avgCutDurationSec": scene_pacing_metrics["avg_cut_duration_sec"],
+        "cutDensityPer10Sec": scene_pacing_metrics["cut_density_per_10_sec"],
+        "cutCount": scene_pacing_metrics["cut_count"],
+        "durationSec": scene_pacing_metrics["duration_sec"],
+        "basis": scene_pacing_metrics["basis"],
+    }
+    tabs["structure"] = structure
 
     return {
         "source_url": source_url,
@@ -59,6 +69,7 @@ def build_gemini_direct_analysis_raw_payload(
         "platform_type": platform_type,
         "source_metadata": source_metadata,
         "normalized_analysis_tabs": tabs,
+        "scene_pacing_metrics": scene_pacing_metrics,
         "content_classification": {
             "content_category": _string(benchmark_profile.get("content_category"))
             or _string(normalized_payload.get("videoTypeGuess")),
@@ -77,6 +88,7 @@ def build_gemini_direct_analysis_raw_payload(
         "skeleton_data": {
             "normalized_analysis_tabs": tabs,
             "analysis_evidence_summary": analysis_evidence_summary,
+            "scene_pacing_metrics": scene_pacing_metrics,
             "audio_metrics": {
                 "narration_summary": _string(
                     ((tabs.get("structure") or {}).get("audioNarrationAnalysis") or {}).get("speechRole")
@@ -106,7 +118,7 @@ def build_gemini_direct_analysis_raw_payload(
             },
         },
         "generation_validation_context": {
-            "total_cuts": max(1, len(scenes)),
+            "total_cuts": max(1, int(scene_pacing_metrics.get("cut_count") or len(scenes) or 1)),
             "cps": 0.0,
             "silence_ratio": 0.0,
             "face_appears_in_video": _face_appears(tabs),
@@ -146,7 +158,14 @@ def _normalize_hook(tabs: dict[str, Any]) -> None:
 
     core_card["pacing"] = _normalize_pacing(core_card.get("pacing"))
     core_card["hookRange"] = _normalize_hook_range(core_card.get("hookRange"))
+    core_card["openingType"] = _korean_display_label(core_card.get("openingType"))
+    core_card["emotionTrigger"] = _korean_display_label(core_card.get("emotionTrigger"))
     hook["coreCard"] = core_card
+    insight_box = dict(hook.get("insightBox") or {})
+    for key in ("viewerPositioning", "visualHook", "firstSentence"):
+        if key in insight_box:
+            insight_box[key] = _korean_display_label(insight_box.get(key))
+    hook["insightBox"] = insight_box
     tabs["hook"] = hook
 
 
@@ -184,6 +203,12 @@ def _normalize_top_level(payload: dict[str, Any], tabs: dict[str, Any]) -> None:
 
     structure = dict(tabs.get("structure") or {})
     payload["directorComment"] = _string(payload.get("directorComment") or structure.get("directorComment"))
+
+    thumbnail = dict(tabs.get("thumbnail") or {})
+    for key in ("facePresence", "emotionTrigger", "layoutComposition"):
+        if key in thumbnail:
+            thumbnail[key] = _korean_display_label(thumbnail.get(key))
+    tabs["thumbnail"] = thumbnail
 
 
 def _normalize_cta_analysis(value: Any) -> dict[str, Any]:
@@ -263,9 +288,9 @@ def _normalize_detail_object(value: Any) -> dict[str, Any]:
     result = dict(value)
     for key, item in list(result.items()):
         if key == "evidence":
-            result[key] = _string_list(item)
+            result[key] = [_korean_display_label(text) for text in _string_list(item)]
         elif isinstance(item, str):
-            result[key] = _string(item)
+            result[key] = _korean_display_label(item)
     return result
 
 
@@ -334,6 +359,34 @@ def _build_analysis_evidence_summary(normalized_payload: dict[str, Any], tabs: d
     return result
 
 
+def _derive_scene_pacing_metrics(tabs: dict[str, Any]) -> dict[str, Any]:
+    source_metadata = dict((tabs.get("source") or {}).get("metadata") or {})
+    structure = dict(tabs.get("structure") or {})
+    scenes = list(structure.get("scenes") or [])
+    story_segments = list(structure.get("storySegments") or [])
+
+    duration_sec = _number(source_metadata.get("duration_sec"))
+    if duration_sec <= 0 and scenes:
+        duration_sec = max(_number(scene.get("end_time_sec")) for scene in scenes)
+    if duration_sec <= 0 and scenes:
+        duration_sec = sum(_number(scene.get("duration_sec")) for scene in scenes)
+
+    segment_cut_count = sum(int(_number(segment.get("sceneCount"))) for segment in story_segments if isinstance(segment, dict))
+    cut_count = segment_cut_count if segment_cut_count > 0 else len(scenes)
+    basis = "story_segments" if segment_cut_count > 0 else "scenes"
+
+    if duration_sec <= 0 or cut_count <= 0:
+        raise GeminiFrontendAnalysisNormalizationError("duration_sec and scene count are required for pacing metrics")
+
+    return {
+        "avg_cut_duration_sec": round(duration_sec / cut_count, 3),
+        "cut_density_per_10_sec": round((cut_count / duration_sec) * 10, 3),
+        "cut_count": int(cut_count),
+        "duration_sec": round(duration_sec, 3),
+        "basis": basis,
+    }
+
+
 def _normalize_pacing(value: Any) -> str:
     text = _string(value).lower()
     if any(token in text for token in ("fast", "빠름", "빠른", "고속", "high", "dense")):
@@ -392,6 +445,34 @@ def _normalize_editing_key(value: Any) -> str:
     if any(token in text for token in ("emphasis", "강조", "focus", "visual")):
         return "emphasis"
     return text or "custom"
+
+
+def _korean_display_label(value: Any) -> str:
+    text = _string(value)
+    normalized = text.strip().lower().replace("_", "-")
+    mapping = {
+        "curiosity": "호기심 자극",
+        "appetite": "식욕 자극",
+        "result-first": "결과 선공개형",
+        "result first": "결과 선공개형",
+        "result_first": "결과 선공개형",
+        "visual-hook": "비주얼 후킹형",
+        "visual hook": "비주얼 후킹형",
+        "voiceover": "빠른 설명형 내레이션",
+        "voice-over": "빠른 설명형 내레이션",
+        "fast": "빠른 전개",
+        "medium": "중간 템포",
+        "slow": "느린 전개",
+        "energetic": "활기찬 추천 톤",
+        "friendly": "친근한 추천 톤",
+        "none": "없음",
+        "no face": "얼굴 노출 없음",
+        "no-face": "얼굴 노출 없음",
+        "absent": "없음",
+        "present": "있음",
+        "partial": "일부 노출",
+    }
+    return mapping.get(normalized, text)
 
 
 def _platform_from_url(url: str) -> str:

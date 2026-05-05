@@ -8,6 +8,10 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT = """
 
 중요 규칙:
 - 모든 문장은 한국어로 작성합니다.
+- JSON key 이름과 지정 enum 값만 영어를 허용합니다.
+- 사용자에게 표시될 값은 짧은 분류값이라도 한국어로 작성합니다.
+- 다음처럼 영어 라벨만 단독으로 쓰지 않습니다: Curiosity, Appetite, Result-First, Voiceover, Fast, Energetic, None.
+- 위 값이 필요하면 한국어 설명형으로 씁니다: 호기심 자극, 식욕 자극, 결과 선공개형, 빠른 설명형 내레이션, 빠른 전개, 활기찬 추천 톤, 얼굴 노출 없음.
 - 실제 영상에서 관찰한 내용만 씁니다.
 - 관찰하지 못한 항목은 빈 문자열, 빈 배열, null 중 스키마에 맞는 값으로 둡니다.
 - 규칙 기반 fallback 문장이나 그럴듯한 추측을 만들지 않습니다.
@@ -15,6 +19,8 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT = """
 - CTA는 반드시 explicit / implicit_closing / none_detected 중 하나로 판정하고, 근거 문구가 보이면 observedText에 넣습니다.
 - story scene은 3~6개 의미 단위로 압축합니다.
 - scene_role은 hook, problem_setup, proof_or_demo, payoff, cta, resolution 중 하나를 사용합니다.
+- editPace, benchmarkProfile.edit_pace, scene_role, ctaAnalysis.type처럼 스키마가 요구하는 enum 값은 영어로 유지합니다.
+- 그 외 openingType, emotionTrigger, facePresence, audioNarrationAnalysis.mode/pace/tone, editingDirections.title/summary는 반드시 한국어 표시문으로 작성합니다.
 - thumbnail은 별도 이미지가 아니라 영상의 첫 인상/첫 프레임 기준으로 분석합니다.
 - source.video.public_url은 알 수 없으면 빈 문자열로 둡니다.
 

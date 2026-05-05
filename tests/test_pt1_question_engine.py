@@ -368,7 +368,7 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         self.assertIn("행동", by_slot["cta_goal"]["title"])
         self.assertEqual(async_mock.await_count, 2)
 
-    def test_non_core_pt1_form_question_is_rejected_and_falls_back_to_options(self):
+    def test_non_core_pt1_form_question_is_rejected_without_fallback_success(self):
         async_mock = AsyncMock(
             return_value={
                 "questions": [
@@ -394,31 +394,25 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
             "src.platform.planning.pt1_question_engine.llm_client.generate_json_structured_async",
             async_mock,
         ):
-            questions = asyncio.run(
-                generate_pt1_questions_once(
-                    user_intake={"core_material": "식칼"},
-                    slot_state={
-                        "filled_slots": {"core_subject": "식칼"},
-                        "missing_slots": ["hook_point"],
-                        "priority_slots": ["hook_point"],
-                        "blocking_slots": ["hook_point"],
-                        "slot_status": {},
-                        "readiness_level": "INSUFFICIENT",
-                    },
-                    benchmark_compact={"hook_pattern": "초반 문제 제기형"},
-                    allow_llm=True,
+            with self.assertRaises(FastPt1QuestionGenerationError):
+                asyncio.run(
+                    generate_pt1_questions_once(
+                        user_intake={"core_material": "식칼"},
+                        slot_state={
+                            "filled_slots": {"core_subject": "식칼"},
+                            "missing_slots": ["hook_point"],
+                            "priority_slots": ["hook_point"],
+                            "blocking_slots": ["hook_point"],
+                            "slot_status": {},
+                            "readiness_level": "INSUFFICIENT",
+                        },
+                        benchmark_compact={"hook_pattern": "초반 문제 제기형"},
+                        allow_llm=True,
+                    )
                 )
-            )
-
-        self.assertEqual(questions[0]["slotKey"], "hook_point")
-        self.assertEqual(questions[0]["source"], "fallback")
-        self.assertNotEqual(questions[0].get("responseType"), "form")
-        self.assertGreaterEqual(len(questions[0]["options"]), 3)
-        self.assertTrue(questions[0]["allowCustom"])
-        self.assertIn("어떤 방향", questions[0]["question"])
         self.assertEqual(async_mock.await_count, 2)
 
-    def test_generate_pt1_questions_falls_back_when_retry_still_omits_target_slots(self):
+    def test_generate_pt1_questions_fails_when_retry_still_omits_target_slots(self):
         async_mock = AsyncMock(
             return_value={
                 "questions": [
@@ -439,25 +433,22 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
             "src.platform.planning.pt1_question_engine.llm_client.generate_json_structured_async",
             async_mock,
         ):
-            questions = asyncio.run(
-                generate_pt1_questions_once(
-                    user_intake={"core_material": "로봇청소기"},
-                    slot_state={
-                        "filled_slots": {"core_subject": "로봇청소기"},
-                        "missing_slots": ["target_reaction", "cta_goal"],
-                        "priority_slots": ["target_reaction", "cta_goal"],
-                        "blocking_slots": ["target_reaction"],
-                        "slot_status": {},
-                        "readiness_level": "INSUFFICIENT",
-                    },
-                    benchmark_compact={"hook_pattern": "문제 지적형"},
-                    allow_llm=True,
+            with self.assertRaises(FastPt1QuestionGenerationError):
+                asyncio.run(
+                    generate_pt1_questions_once(
+                        user_intake={"core_material": "로봇청소기"},
+                        slot_state={
+                            "filled_slots": {"core_subject": "로봇청소기"},
+                            "missing_slots": ["target_reaction", "cta_goal"],
+                            "priority_slots": ["target_reaction", "cta_goal"],
+                            "blocking_slots": ["target_reaction"],
+                            "slot_status": {},
+                            "readiness_level": "INSUFFICIENT",
+                        },
+                        benchmark_compact={"hook_pattern": "문제 지적형"},
+                        allow_llm=True,
+                    )
                 )
-            )
-
-        by_slot = {item["slotKey"]: item for item in questions}
-        self.assertEqual(by_slot["target_reaction"]["source"], "llm")
-        self.assertEqual(by_slot["cta_goal"]["source"], "fallback")
         self.assertEqual(async_mock.await_count, 2)
 
     def test_generate_pt1_questions_normalizes_llm_form_question(self):

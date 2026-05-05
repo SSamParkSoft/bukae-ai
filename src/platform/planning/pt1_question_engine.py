@@ -225,27 +225,15 @@ async def generate_pt1_questions_once(
                 f"{', '.join(missing_target_slots)}"
             )
     if not normalized:
-        normalized = _fallback_questions_for_target_slots(target_slots, benchmark_compact=benchmark_compact)
+        raise FastPt1QuestionGenerationError(
+            f"PT1 question generation returned no usable questions for target slots: {', '.join(target_slots)}"
+        )
     generated_slots = {str(item.get("slotKey") or "").strip() for item in normalized}
     missing_target_slots = [slot for slot in target_slots if slot not in generated_slots]
     if missing_target_slots:
-        logger.warning(
-            "[FastPT1] LLM question generation omitted target slots after retry; applying fallback questions: "
-            f"{', '.join(missing_target_slots)}"
+        raise FastPt1QuestionGenerationError(
+            f"PT1 question generation omitted target slots after retry: {', '.join(missing_target_slots)}"
         )
-        normalized.extend(
-            _fallback_questions_for_target_slots(
-                missing_target_slots,
-                offset=len(normalized),
-                benchmark_compact=benchmark_compact,
-            )
-        )
-        generated_slots = {str(item.get("slotKey") or "").strip() for item in normalized}
-        missing_target_slots = [slot for slot in target_slots if slot not in generated_slots]
-        if missing_target_slots:
-            raise FastPt1QuestionGenerationError(
-                f"PT1 question generation omitted target slots: {', '.join(missing_target_slots)}"
-            )
     return normalized
 
 

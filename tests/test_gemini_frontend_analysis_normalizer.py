@@ -47,8 +47,50 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
         self.assertIn("skeleton_data", raw)
         self.assertIn("generation_validation_context", raw)
         self.assertEqual(raw["generation_validation_context"]["total_cuts"], 1)
+        self.assertEqual(raw["scene_pacing_metrics"]["avg_cut_duration_sec"], 13.0)
+        self.assertEqual(raw["skeleton_data"]["scene_pacing_metrics"]["cut_density_per_10_sec"], 0.769)
+        self.assertEqual(
+            raw["normalized_analysis_tabs"]["structure"]["pacingMetrics"]["avgCutDurationSec"],
+            13.0,
+        )
         self.assertIn("hook_summary", raw["analysis_evidence_summary"])
         self.assertEqual(raw["token_probe"]["input_token_count"], 1959)
+
+    def test_derives_average_cut_from_story_segment_scene_counts_when_available(self):
+        payload = _sample_payload()
+        payload["normalized_analysis_tabs"]["structure"]["storySegments"] = [
+            {
+                "role": "hook",
+                "label": "훅",
+                "startSec": 0,
+                "endSec": 1,
+                "sceneCount": 2,
+                "representativeTexts": ["진짜 한번만"],
+                "summary": "초반 후킹 구간",
+            },
+            {
+                "role": "proof_or_demo",
+                "label": "증명",
+                "startSec": 1,
+                "endSec": 13,
+                "sceneCount": 11,
+                "representativeTexts": ["조리 과정"],
+                "summary": "조리 과정을 압축해 보여주는 구간",
+            },
+        ]
+        normalized = normalize_gemini_frontend_analysis(
+            payload,
+            source_url="https://www.youtube.com/shorts/ayRk_P7BMnM",
+        )
+        raw = build_gemini_direct_analysis_raw_payload(
+            normalized,
+            source_url="https://www.youtube.com/shorts/ayRk_P7BMnM",
+        )
+
+        self.assertEqual(raw["scene_pacing_metrics"]["cut_count"], 13)
+        self.assertEqual(raw["scene_pacing_metrics"]["basis"], "story_segments")
+        self.assertEqual(raw["scene_pacing_metrics"]["avg_cut_duration_sec"], 1.0)
+        self.assertEqual(raw["generation_validation_context"]["total_cuts"], 13)
 
     def test_rejects_unknown_cta_type_instead_of_fallback_success(self):
         payload = _sample_payload()
@@ -63,6 +105,27 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
 
         with self.assertRaisesRegex(GeminiFrontendAnalysisNormalizationError, "unsupported pacing value"):
             normalize_gemini_frontend_analysis(payload, source_url="https://www.youtube.com/shorts/demo")
+
+    def test_translates_known_english_display_labels_to_korean(self):
+        payload = _sample_payload()
+        payload["normalized_analysis_tabs"]["thumbnail"]["emotionTrigger"] = "Curiosity"
+        payload["normalized_analysis_tabs"]["thumbnail"]["facePresence"] = "None"
+        payload["normalized_analysis_tabs"]["hook"]["coreCard"]["openingType"] = "Result-First"
+        payload["normalized_analysis_tabs"]["hook"]["coreCard"]["emotionTrigger"] = "Appetite"
+        payload["normalized_analysis_tabs"]["structure"]["audioNarrationAnalysis"]["mode"] = "Voiceover"
+        payload["normalized_analysis_tabs"]["structure"]["audioNarrationAnalysis"]["pace"] = "Fast"
+        payload["normalized_analysis_tabs"]["structure"]["audioNarrationAnalysis"]["tone"] = "Energetic"
+
+        normalized = normalize_gemini_frontend_analysis(payload, source_url="https://www.youtube.com/shorts/demo")
+        tabs = normalized["normalized_analysis_tabs"]
+
+        self.assertEqual(tabs["thumbnail"]["emotionTrigger"], "호기심 자극")
+        self.assertEqual(tabs["thumbnail"]["facePresence"], "없음")
+        self.assertEqual(tabs["hook"]["coreCard"]["openingType"], "결과 선공개형")
+        self.assertEqual(tabs["hook"]["coreCard"]["emotionTrigger"], "식욕 자극")
+        self.assertEqual(tabs["structure"]["audioNarrationAnalysis"]["mode"], "빠른 설명형 내레이션")
+        self.assertEqual(tabs["structure"]["audioNarrationAnalysis"]["pace"], "빠른 전개")
+        self.assertEqual(tabs["structure"]["audioNarrationAnalysis"]["tone"], "활기찬 추천 톤")
 
 
 def _sample_payload():

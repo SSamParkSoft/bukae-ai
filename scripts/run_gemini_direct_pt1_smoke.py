@@ -173,6 +173,9 @@ def _quality_checks(benchmark_result: dict[str, Any], pt1_result: dict[str, Any]
     hook = dict(tabs.get("hook") or {})
     hook_card = dict(hook.get("coreCard") or {})
     cta = dict(structure.get("ctaAnalysis") or {})
+    cta_strategy = str(structure.get("ctaStrategy") or "")
+    cta_evidence = "\n".join(str(item or "") for item in cta.get("evidence") or [])
+    cta_observed = "\n".join(str(item or "") for item in cta.get("observedText") or [])
     questions = list(pt1_result.get("clarifyingQuestions") or [])
 
     question_text = "\n".join(str(question.get("question") or "") for question in questions)
@@ -181,7 +184,7 @@ def _quality_checks(benchmark_result: dict[str, Any], pt1_result: dict[str, Any]
         "hook_pacing_contract": hook_card.get("pacing") in {"fast", "medium", "slow"},
         "hook_range_contract": "~" in str(hook_card.get("hookRange") or "") and str(hook_card.get("hookRange") or "").endswith("초"),
         "cta_detected_or_explicit_none": cta.get("type") in {"explicit", "implicit_closing", "none_detected"},
-        "cta_strategy_is_sentence": len(str(structure.get("ctaStrategy") or "")) >= 20,
+        "cta_has_observed_or_evidence": bool(cta_strategy.strip() and (cta_observed.strip() or cta_evidence.strip())),
         "pt1_questions_present": len(questions) > 0,
         "pt1_questions_reference_based": any(token in question_text for token in ("레퍼런스", "영상", "구조", "초반", "CTA", "후킹")),
     }
