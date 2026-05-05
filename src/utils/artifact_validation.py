@@ -219,7 +219,6 @@ def validate_generated_outputs(filming_guide: dict, script_markdown: str, valida
         raise ArtifactValidationError("script_markdown must contain enough scene rows")
 
     if validation_context:
-        benchmark_cut_count = int(validation_context["total_cuts"])
         benchmark_cps = float(validation_context["cps"])
         benchmark_silence_ratio = float(validation_context["silence_ratio"])
         face_appears_in_video = bool(validation_context["face_appears_in_video"])
@@ -230,10 +229,6 @@ def validate_generated_outputs(filming_guide: dict, script_markdown: str, valida
         target_silence_ratio = float(production_specs.get("target_silence_ratio", 0.0))
 
         product_promo_video = _is_product_promo_video_type(video_type)
-        product_promo_four_scene_contract = product_promo_video and _uses_product_promo_four_scene_contract(scenes)
-
-        if not product_promo_four_scene_contract and abs(recommended_cut_count - benchmark_cut_count) > 3:
-            raise ArtifactValidationError("recommended_cut_count is too far from benchmark total_cuts")
 
         if abs(target_cps - benchmark_cps) > 1.0:
             raise ArtifactValidationError("target_cps is too far from benchmark cps")
@@ -277,7 +272,14 @@ def _validate_product_promo_scene_contract(scenes: list[dict]) -> None:
             "product promo four-scene contract must use hook, context/problem, proof/story, and CTA/closing in order"
         )
 
-    required_groups = {"hook", "context_problem", "proof_story", "cta_closing"}
+    if len(scenes) < 3:
+        raise ArtifactValidationError("product promo scenes must include at least hook, proof/story, and CTA/closing")
+
+    required_groups = (
+        {"hook", "context_problem", "proof_story", "cta_closing"}
+        if len(scenes) >= 4
+        else {"hook", "proof_story", "cta_closing"}
+    )
     missing_groups = sorted(required_groups - set(role_groups))
     if missing_groups:
         raise ArtifactValidationError(
@@ -301,14 +303,6 @@ def _validate_product_promo_scene_contract(scenes: list[dict]) -> None:
 def _is_product_promo_video_type(video_type: str) -> bool:
     normalized = str(video_type or "").strip().upper()
     return normalized in {"상품홍보", "PRODUCT_PROMOTION"}
-
-
-def _uses_product_promo_four_scene_contract(scenes: list[dict]) -> bool:
-    if len(scenes) != 4:
-        return False
-    role_groups = [_product_promo_scene_role_group(scene) for scene in scenes]
-    required_groups = {"hook", "context_problem", "proof_story", "cta_closing"}
-    return required_groups.issubset(set(role_groups))
 
 
 def _product_promo_scene_role_group(scene: dict) -> str:

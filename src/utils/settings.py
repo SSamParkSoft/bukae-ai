@@ -92,10 +92,10 @@ class Settings(BaseSettings):
     generation_variant_max_count: int = 4
     generator_corrective_rewrite_max: int = 1
     reviewer_repair_loop_max: int = 2
-    generation_polish_route: str = "quality"
+    generation_polish_route: str = "fast"
     generation_targeted_polish_route: str = "fast"
-    generation_review_route: str = "review"
-    generation_repair_route: str = "quality"
+    generation_review_route: str = "fast"
+    generation_repair_route: str = "fast"
 
     # Observability
     otel_service_name: str = "bukae-ai-agent"

@@ -113,6 +113,60 @@ class PlanningStatePayloadRuntimeModuleTest(unittest.TestCase):
         self.assertEqual(artifact.storyboard_rewrite_plan[0]["line_budget_chars"], 42)
         self.assertEqual(artifact.storyboard_rewrite_plan[0]["subtitle_budget_chars"], 18)
 
+    def test_storyboard_sanitizer_does_not_leak_fallback_proof_into_cta(self):
+        artifact = _build_planning_artifacts_model(
+            {
+                "planning_llm_artifacts": {
+                    "storyboard_rewrite_plan": [
+                        {
+                            "beat_id": "scene_4_cta",
+                            "beat_goal": "마지막 행동 유도",
+                            "visual_intent": "저장 버튼을 보여준다",
+                            "spoken_intent": "저장하고 따라 해보세요.",
+                            "subtitle_intent": "저장하고 보기",
+                            "proof_insertion": "",
+                            "proof_requirement": "",
+                        }
+                    ],
+                }
+            },
+            updated_brief=SimpleNamespace(),
+            candidate_angles=[],
+            clarifying_questions=[],
+            planning_artifacts_factory=_ArtifactModel,
+            reference_dimension_card_factory=lambda **kwargs: SimpleNamespace(**kwargs),
+            angle_score_factory=lambda **kwargs: SimpleNamespace(**kwargs),
+            evidence_item_factory=lambda **kwargs: SimpleNamespace(**kwargs),
+            storyboard_beat_factory=lambda **kwargs: SimpleNamespace(**kwargs),
+            build_reference_dimension_cards=lambda *args, **kwargs: [],
+            build_selection_policy=lambda *args, **kwargs: {},
+            build_angle_scorecard=lambda *args, **kwargs: ([], {}),
+            build_evidence_pack=lambda *args, **kwargs: [],
+            build_storyboard_rewrite_plan=lambda *args, **kwargs: [
+                SimpleNamespace(
+                    beat_id="beat_4_proof",
+                    beat_goal="기본 근거",
+                    visual_intent="증거 장면",
+                    spoken_intent="증거를 보여줍니다.",
+                    subtitle_intent="증거",
+                    proof_insertion="완성 비주얼",
+                    proof_requirement="완성 비주얼",
+                    line_budget_chars=34,
+                    subtitle_budget_chars=16,
+                )
+            ],
+            build_filming_guide_blueprint=lambda *args, **kwargs: {},
+            build_script_blueprint=lambda *args, **kwargs: {},
+            build_quality_scores=lambda *args, **kwargs: {},
+            build_approval_blockers=lambda *args, **kwargs: [],
+            build_planning_trace=lambda *args, **kwargs: {},
+        )
+
+        beat = artifact.storyboard_rewrite_plan[0]
+        self.assertEqual(beat["beat_id"], "scene_4_cta")
+        self.assertIsNone(beat["proof_insertion"])
+        self.assertIsNone(beat["proof_requirement"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -88,6 +88,7 @@ class GenerationLlmEngineTest(unittest.TestCase):
 
     def test_maybe_run_generation_quality_loop_repairs_failed_review(self):
         review_call_count = {"count": 0}
+        captured_routes = {}
 
         def valid_scenes(*, proof_subject="proof 장면", proof_narration="초경량 설계라 바로 꺼내 쓰기 편합니다.", cta_narration="상세페이지에서 지금 바로 확인해 보세요."):
             return [
@@ -158,6 +159,7 @@ class GenerationLlmEngineTest(unittest.TestCase):
             ]
 
         async def fake_generate_json(prompt_name, prompt, schema, route):
+            captured_routes[prompt_name] = route
             if prompt_name == "generation_polish_prompt":
                 return {
                     "filming_guide": {
@@ -344,6 +346,8 @@ class GenerationLlmEngineTest(unittest.TestCase):
                 )
 
         self.assertEqual(review_call_count["count"], 2)
+        self.assertTrue(captured_routes)
+        self.assertEqual(set(captured_routes.values()), {"fast"})
         self.assertTrue(review["approved"])
         self.assertEqual(review["repair_count"], 1)
         self.assertEqual(len(review["polish_trace"]), 5)

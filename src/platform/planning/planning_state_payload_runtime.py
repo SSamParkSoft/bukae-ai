@@ -191,16 +191,21 @@ def _sanitize_storyboard_rewrite_plan(raw_beats: Any, base_beats: Any) -> list[d
 def _sanitize_storyboard_beat(raw_beat: Any, *, fallback: Mapping[str, Any], index: int) -> dict[str, Any]:
     beat = _object_to_dict(raw_beat)
     fallback_beat = dict(fallback)
-    role_hint = " ".join(
+    raw_role_hint = " ".join(
         [
             str(beat.get("scene_role") or ""),
             str(beat.get("role") or ""),
             str(beat.get("beat_id") or ""),
+        ]
+    ).lower()
+    fallback_role_hint = " ".join(
+        [
             str(fallback_beat.get("scene_role") or ""),
             str(fallback_beat.get("role") or ""),
             str(fallback_beat.get("beat_id") or ""),
         ]
     ).lower()
+    role_hint = raw_role_hint or fallback_role_hint
     allows_proof = "proof" in role_hint
     spoken_intent = _first_text(
         beat.get("spoken_intent"),

@@ -133,7 +133,7 @@ def _build_benchmark_contract(validation_context: dict[str, Any], filming_guide:
         "video_type": validation_context.get("video_type"),
         "current_recommended_cut_count": production_specs.get("recommended_cut_count"),
         "must_preserve": [
-            "recommended_cut_count must stay close to benchmark total_cuts",
+            "recommended_cut_count is the selected scene count and may differ from benchmark total_cuts",
             "target_cps and target_silence_ratio must stay close to validation_context",
             "CTA must remain concrete for product promotion",
             "face-free benchmark must not introduce face/person subjects",

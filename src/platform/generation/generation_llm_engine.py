@@ -339,6 +339,16 @@ def _format_prompt(prompt_name: str, **kwargs: str) -> str:
 
 
 def _route_for_prompt(prompt_name: str) -> str:
+    if prompt_name in {
+        "generation_polish_prompt",
+        "generation_hook_polish_prompt",
+        "generation_proof_polish_prompt",
+        "generation_cta_polish_prompt",
+        "generation_director_polish_prompt",
+        "output_reviewer_prompt",
+        "generation_repair_prompt",
+    }:
+        return "fast"
     if prompt_name == "generation_polish_prompt":
         configured = settings.generation_polish_route
     elif prompt_name in _POLISH_STEP_TARGETS:
@@ -570,7 +580,7 @@ def _validation_context_dump(validation_context: dict[str, Any]) -> str:
         "face_appears_in_video": validation_context.get("face_appears_in_video"),
         "video_type": validation_context.get("video_type"),
         "must_preserve": [
-            "production_specs.recommended_cut_count must stay close to total_cuts",
+            "production_specs.recommended_cut_count is the selected scene count, not the reference cut count",
             "production_specs.target_cps must stay close to cps",
             "production_specs.target_silence_ratio must stay close to silence_ratio",
         ],

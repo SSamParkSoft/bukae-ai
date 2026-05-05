@@ -184,6 +184,8 @@ class BenchmarkAnalysisTabsTest(unittest.TestCase):
         self.assertIn("숫자 강조가 포함됩니다", tabs["structure"]["ctaStrategy"])
         self.assertNotIn("hook > problem > demo > cta", tabs["structure"]["storyStructure"])
         self.assertEqual(tabs["structure"]["scenes"][0]["capture"]["public_url"], "https://cdn.example/scene-1.jpg")
+        self.assertTrue(tabs["structure"]["ctaAnalysis"]["explicit"])
+        self.assertEqual(tabs["structure"]["ctaAnalysis"]["type"], "visit_or_purchase")
 
     def test_structure_tab_compacts_repeated_scene_roles_for_frontend(self):
         scenes = [
@@ -228,8 +230,107 @@ class BenchmarkAnalysisTabsTest(unittest.TestCase):
         self.assertEqual(segments[1]["startSec"], 2.0)
         self.assertEqual(segments[1]["endSec"], 8.0)
         self.assertIn("3개 장면", segments[1]["summary"])
-        self.assertEqual(len(tabs["structure"]["scenes"]), len(scenes))
+        self.assertEqual(len(tabs["structure"]["scenes"]), len(segments))
+        self.assertEqual(len(tabs["structure"]["rawScenes"]), len(scenes))
         self.assertEqual([item["key"] for item in tabs["structure"]["editingDirections"]], ["cut", "graphic", "bgm", "emphasis"])
+
+    def test_food_structure_uses_compact_user_segments_and_implicit_cta(self):
+        scenes = [
+            {
+                "scene_number": 1,
+                "scene_role": "hook",
+                "start_time_sec": 0.0,
+                "end_time_sec": 1.87,
+                "scene_point": "진짜 한번만 메시지로 시선을 고정",
+                "subtitle_texts": ["진짜 한번만"],
+            },
+            {
+                "scene_number": 2,
+                "scene_role": "problem_setup",
+                "start_time_sec": 1.87,
+                "end_time_sec": 2.67,
+                "scene_point": "노른자와 마요네즈를 섞는 조리 준비",
+                "subtitle_texts": ["면 삶는 동안 노른자"],
+            },
+            {
+                "scene_number": 3,
+                "scene_role": "problem_setup",
+                "start_time_sec": 2.67,
+                "end_time_sec": 4.03,
+                "scene_point": "소스를 넣고 섞는 조리 준비",
+                "subtitle_texts": ["마요네즈 한 큰술"],
+            },
+            {
+                "scene_number": 4,
+                "scene_role": "proof_or_demo",
+                "start_time_sec": 4.03,
+                "end_time_sec": 8.33,
+                "scene_point": "소스와 면을 섞는 과정",
+                "subtitle_texts": ["섞으세요"],
+            },
+            {
+                "scene_number": 5,
+                "scene_role": "payoff",
+                "start_time_sec": 8.33,
+                "end_time_sec": 12.6,
+                "scene_point": "완성 풍미를 보여주는 결과 구간",
+                "subtitle_texts": ["풍미가"],
+            },
+            {
+                "scene_number": 6,
+                "scene_role": "cta",
+                "start_time_sec": 12.6,
+                "end_time_sec": 13.83,
+                "scene_point": "저 앞으로 이렇게 먹으려고요하",
+                "narration_summary": "저 앞으로 이렇게 먹으려고요",
+                "subtitle_texts": ["이렇계 먹으려고요하"],
+            },
+        ]
+        tabs = build_normalized_analysis_tabs(
+            source_metadata=SourceDownloadResult(
+                source_url="https://www.youtube.com/shorts/food",
+                platform_type="YouTube",
+                local_video_path="/tmp/food.mp4",
+            ),
+            source_asset={},
+            thumbnail_asset={},
+            thumbnail_analysis={},
+            benchmark_breakdown={
+                "overview": {"story_structure": "hook > process > payoff > closing"},
+                "scenes": scenes,
+            },
+            benchmark_profile={"edit_pace": "fast", "subtitle_density": "high"},
+            benchmark_dna={"cta_style": "soft_engagement"},
+            clip_classification={},
+            content_classification={"content_category": "음식·먹방"},
+            text_rhythm_metrics={"text_density_level": "high"},
+            voice_style_metrics={"speech_rhythm_type": "dense"},
+            hook_signal_metrics={},
+            scene_pacing_metrics={"avg_cut_duration_sec": 1.1, "cut_density_per_10_sec": 8.6},
+            face_presence={},
+            text_events=[
+                {
+                    "time_sec": 13.2,
+                    "start_time_sec": 13.2,
+                    "end_time_sec": 13.2,
+                    "duration_sec": 0.0,
+                    "text": "이렇계 먹으려고요하",
+                    "emphasis": "cta",
+                }
+            ],
+            transcript_segments=[
+                {"start": 12.7, "end": 13.6, "text": "저 앞으로 이렇게 먹으려고요"}
+            ],
+        )
+
+        display_scenes = tabs["structure"]["scenes"]
+        self.assertLessEqual(len(display_scenes), 5)
+        self.assertNotIn("problem_setup", [scene["scene_role"] for scene in display_scenes])
+        self.assertEqual(len(tabs["structure"]["rawScenes"]), len(scenes))
+        self.assertFalse(tabs["structure"]["ctaAnalysis"]["explicit"])
+        self.assertEqual(tabs["structure"]["ctaAnalysis"]["type"], "implicit_closing")
+        self.assertIn("명시적 구매/댓글/저장 요청은 약합니다", tabs["structure"]["ctaStrategy"])
+        self.assertNotIn("'이렇계 먹으려고요하' 문구", tabs["structure"]["ctaStrategy"])
 
     def test_enrich_normalized_tabs_uses_deep_dive_audience_for_structure_tab(self):
         tabs = {

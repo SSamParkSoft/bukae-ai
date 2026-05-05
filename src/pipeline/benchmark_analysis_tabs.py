@@ -65,6 +65,7 @@ def build_normalized_analysis_tabs(
             voice_style_metrics=voice_style_metrics,
             face_presence=face_presence,
             text_events=text_events,
+            transcript_segments=transcript_segments,
         ),
     }
 
@@ -222,6 +223,7 @@ def _build_structure_tab(
     voice_style_metrics: dict[str, Any],
     face_presence: dict[str, Any],
     text_events: list[dict[str, Any]],
+    transcript_segments: list[dict[str, Any]],
 ) -> dict[str, Any]:
     category = _category_label(
         content_classification.get("content_category")
@@ -237,7 +239,13 @@ def _build_structure_tab(
     face = "얼굴 노출이 확인됩니다" if face_presence.get("face_appears_in_video") else "얼굴 노출은 제한적이거나 감지되지 않았습니다"
     story_structure = _story_structure_text(overview.get("story_structure") or benchmark_dna.get("story_arc"))
     object_flow_hint = _object_flow_summary(scenes)
-    story_segments = _build_story_segments(scenes)
+    story_segments = _build_story_segments(scenes, category=category)
+    display_scenes = _story_segments_to_structure_scenes(story_segments, raw_scenes=scenes)
+    cta_analysis = _detect_cta_analysis(
+        text_events=text_events,
+        transcript_segments=transcript_segments,
+        scenes=scenes,
+    )
     editing_directions = _build_editing_directions(
         overview=overview,
         scene_pacing_metrics=scene_pacing_metrics,
@@ -306,8 +314,11 @@ def _build_structure_tab(
         "ctaStrategy": _cta_strategy_text(
             benchmark_dna.get("cta_style") or benchmark_profile.get("cta_style"),
             text_events=text_events,
+            cta_analysis=cta_analysis,
         ),
-        "scenes": scenes,
+        "ctaAnalysis": cta_analysis,
+        "scenes": display_scenes,
+        "rawScenes": scenes,
     }
 
 
@@ -550,10 +561,14 @@ def _story_step_explanation(labels: list[str]) -> str:
     return "각 구간이 시청자의 이해, 몰입, 행동을 순서대로 밀어주는 구조입니다."
 
 
-def _build_story_segments(scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _build_story_segments(scenes: list[dict[str, Any]], *, category: str = "") -> list[dict[str, Any]]:
     merged: list[dict[str, Any]] = []
-    for scene in scenes or []:
+    food_like = _is_food_or_recipe_category(category)
+    total = len(scenes or [])
+    for index, scene in enumerate(scenes or []):
         role = _normalize_story_role(scene.get("scene_role"))
+        if food_like:
+            role = _normalize_food_story_role(role, index=index, total=total)
         start_sec = _scene_start_sec(scene)
         end_sec = _scene_end_sec(scene)
         summary = _scene_segment_summary(scene, role)
@@ -581,6 +596,137 @@ def _build_story_segments(scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
         segment["summary"] = _merged_story_segment_summary(segment)
         segment["representativeTexts"] = list(segment.get("representativeTexts") or [])[:3]
     return _limit_story_segments(merged)
+
+
+def _is_food_or_recipe_category(category: Any) -> bool:
+    text = _string(category).lower()
+    return any(token in text for token in ("음식", "먹방", "푸드", "요리", "레시피", "food", "recipe", "cooking"))
+
+
+def _normalize_food_story_role(role: str, *, index: int, total: int) -> str:
+    if role == "hook":
+        return "hook"
+    if role == "cta":
+        return "cta"
+    if role == "problem":
+        return "proof"
+    if role == "payoff":
+        return "payoff"
+    if role == "proof":
+        return "proof"
+    if total and index >= total - 2:
+        return "payoff"
+    return "proof"
+
+
+def _story_segments_to_structure_scenes(
+    segments: list[dict[str, Any]],
+    *,
+    raw_scenes: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    display: list[dict[str, Any]] = []
+    for index, segment in enumerate(segments):
+        role = _string(segment.get("role"))
+        start_sec = _round_float(segment.get("startSec"), 0.0)
+        end_sec = _round_float(segment.get("endSec"), start_sec)
+        summary = _string(segment.get("summary"))
+        representative_texts = list(segment.get("representativeTexts") or [])
+        source_scenes = _source_scenes_for_segment(segment, raw_scenes)
+        display.append(
+            {
+                "scene_number": index + 1,
+                "scene_role": _scene_role_for_frontend(role),
+                "time_range": f"{start_sec:05.2f}s - {end_sec:05.2f}s",
+                "scene_point": summary,
+                "visual_summary": summary,
+                "why_it_works": _segment_why_it_works(role, int(segment.get("sceneCount", 1) or 1), representative_texts),
+                "transfer_note": _segment_transfer_note(role),
+                "duration_sec": round(max(0.0, end_sec - start_sec), 3),
+                "start_time_sec": start_sec,
+                "end_time_sec": end_sec,
+                "editing_takeaway": _segment_editing_takeaway(role),
+                "representative_texts": representative_texts[:3],
+                "source_scene_numbers": [
+                    int(scene.get("scene_number", 0) or 0)
+                    for scene in source_scenes
+                    if int(scene.get("scene_number", 0) or 0) > 0
+                ],
+                "capture": _first_capture(source_scenes),
+            }
+        )
+    return display
+
+
+def _source_scenes_for_segment(segment: dict[str, Any], raw_scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    start_sec = _round_float(segment.get("startSec"), 0.0)
+    end_sec = _round_float(segment.get("endSec"), start_sec)
+    matched = []
+    for scene in raw_scenes or []:
+        scene_start = _scene_start_sec(scene)
+        scene_end = _scene_end_sec(scene)
+        if scene_end < start_sec or scene_start > end_sec:
+            continue
+        matched.append(scene)
+    return matched
+
+
+def _scene_role_for_frontend(role: str) -> str:
+    if role == "hook":
+        return "hook"
+    if role == "proof":
+        return "proof_or_demo"
+    if role == "payoff":
+        return "resolution"
+    if role == "cta":
+        return "cta"
+    return "problem_setup"
+
+
+def _first_capture(scenes: list[dict[str, Any]]) -> dict[str, Any]:
+    for scene in scenes or []:
+        capture = dict(scene.get("capture") or {})
+        if capture:
+            return capture
+    return {}
+
+
+def _segment_why_it_works(role: str, scene_count: int, texts: list[str]) -> str:
+    text_hint = f" 대표 신호는 '{texts[0]}'입니다." if texts else ""
+    if role == "hook":
+        return f"첫 구간에서 볼 이유를 빠르게 제시해 이탈 전에 시선을 붙잡습니다.{text_hint}"
+    if role == "problem":
+        return f"{scene_count}개 컷을 한 문제 인식 흐름으로 묶어 뒤 해결 장면의 필요성을 만듭니다.{text_hint}"
+    if role == "proof":
+        return f"{scene_count}개 컷에서 실제 과정이나 화면 근거를 이어 보여줘 말뿐인 설명으로 보이지 않게 합니다.{text_hint}"
+    if role == "payoff":
+        return f"{scene_count}개 컷으로 앞선 과정의 결과와 감정적 보상을 회수합니다.{text_hint}"
+    if role == "cta":
+        return f"마지막 구간에서 메시지를 닫고 저장, 댓글, 구매 같은 다음 행동 여지를 만듭니다.{text_hint}"
+    return f"{scene_count}개 컷을 하나의 전개 장치로 묶어 리듬을 유지합니다.{text_hint}"
+
+
+def _segment_transfer_note(role: str) -> str:
+    if role == "hook":
+        return "우리 영상도 첫 1~2초 안에 결과, 질문, 반전 중 하나를 먼저 보여주는 편이 좋습니다."
+    if role == "proof":
+        return "과정 컷은 설명보다 손동작, 제품, 전후 차이가 화면에 직접 보이도록 설계합니다."
+    if role == "payoff":
+        return "결과 구간은 완성샷, 반응, 비교 중 하나로 시청자가 얻는 보상을 명확히 보여줍니다."
+    if role == "cta":
+        return "마지막은 저장, 댓글, 구매 등 한 가지 행동만 남기도록 좁힙니다."
+    return "중간 전개는 한 장면에 한 정보만 담아 이해 속도를 유지합니다."
+
+
+def _segment_editing_takeaway(role: str) -> str:
+    if role == "hook":
+        return "초반 정지 장치"
+    if role == "proof":
+        return "과정/근거 압축"
+    if role == "payoff":
+        return "결과 보상 회수"
+    if role == "cta":
+        return "행동 유도 또는 반응형 마무리"
+    return "맥락 연결"
 
 
 def _normalize_story_role(value: Any) -> str:
@@ -1019,44 +1165,249 @@ def _object_flow_summary(scenes: list[dict[str, Any]]) -> str:
     return "오브젝트 타임라인 기준 " + " / ".join(scene_summaries[:4])
 
 
-def _cta_strategy_text(value: Any, *, text_events: list[dict[str, Any]]) -> str:
-    raw = _string(value)
-    label = _cta_label(raw)
-    cta_hint = _cta_text_signal_summary(text_events)
-    if label == "클릭/상세 이동 유도":
-        return _join_non_empty(
-            [
-                "마지막에는 시청자가 더 알아보거나 구매/신청 페이지로 이동하도록 클릭 행동을 만드는 구조입니다. CTA 문구는 짧고 직접적일수록 좋습니다.",
-                cta_hint,
-            ]
-        )
-    if label == "저장/공유 유도":
-        return _join_non_empty(
-            [
-                "정보를 나중에 다시 보거나 주변에 공유하게 만드는 CTA가 어울립니다. 체크리스트, 비교표, 핵심 요약처럼 저장 이유를 남기는 방식이 효과적입니다.",
-                cta_hint,
-            ]
-        )
-    if label == "댓글 참여 유도":
-        return _join_non_empty(
-            [
-                "시청자의 경험이나 의견을 묻는 방식으로 댓글을 유도하는 구조입니다. 논쟁보다 자기 상황을 남기기 쉬운 질문이 더 안전합니다.",
-                cta_hint,
-            ]
-        )
-    if label == "팔로우 유도":
-        return _join_non_empty(
-            [
-                "이번 영상에서 끝내지 않고 다음 정보나 후속 사례를 기대하게 만들어 팔로우로 연결하는 CTA가 적합합니다.",
-                cta_hint,
-            ]
-        )
-    return _join_non_empty(
-        [
-            f"{label} 중심의 행동 유도입니다. 영상 마지막 장면에서 시청자가 바로 할 수 있는 단일 행동으로 좁히는 것이 좋습니다.",
-            cta_hint,
-        ]
+def _cta_strategy_text(
+    value: Any,
+    *,
+    text_events: list[dict[str, Any]],
+    cta_analysis: dict[str, Any] | None = None,
+) -> str:
+    analysis = dict(cta_analysis or {})
+    summary = _string(analysis.get("summary"))
+    evidence = [
+        _string(item)
+        for item in list(analysis.get("evidence") or [])
+        if _string(item)
+    ]
+    if summary:
+        return _join_non_empty([summary, " ".join(evidence[:2])])
+
+    return ""
+
+
+def _detect_cta_analysis(
+    *,
+    text_events: list[dict[str, Any]],
+    transcript_segments: list[dict[str, Any]],
+    scenes: list[dict[str, Any]],
+) -> dict[str, Any]:
+    duration_sec = _analysis_duration_sec(text_events=text_events, transcript_segments=transcript_segments, scenes=scenes)
+    text_candidates = _last_window_text_candidates(text_events=text_events, duration_sec=duration_sec)
+    transcript_candidates = _last_window_transcript_candidates(
+        transcript_segments=transcript_segments,
+        duration_sec=duration_sec,
     )
+    scene_candidates = _last_scene_text_candidates(scenes)
+    candidates = _dedupe_texts([*text_candidates, *transcript_candidates, *scene_candidates])
+
+    explicit = [text for text in candidates if _has_explicit_cta_keyword(text)]
+    if explicit:
+        detected = _clean_display_text(explicit[-1])
+        cta_type = _cta_type_from_text(detected)
+        number_hint = " 숫자 강조가 포함됩니다." if _has_numberish_token(detected) else ""
+        return {
+            "type": cta_type,
+            "explicit": True,
+            "confidence": 0.86 if text_candidates else 0.74,
+            "detectedText": detected,
+            "summary": f"명시적 CTA가 감지됐습니다. 마지막 구간에서 '{detected}' 흐름으로 시청자의 다음 행동을 직접 요청합니다.{number_hint}",
+            "evidence": _cta_evidence_lines(text_candidates=text_candidates, transcript_candidates=transcript_candidates, scene_candidates=scene_candidates),
+        }
+
+    implicit = [text for text in candidates if _has_implicit_closing_signal(text)]
+    if implicit:
+        return {
+            "type": "implicit_closing",
+            "explicit": False,
+            "confidence": 0.58,
+            "detectedText": "",
+            "summary": "명시적 구매/댓글/저장 요청은 약합니다. 대신 마지막 반응형 멘트로 따라 해보고 싶은 저장 욕구를 간접적으로 만듭니다.",
+            "evidence": _cta_evidence_lines(text_candidates=text_candidates, transcript_candidates=transcript_candidates, scene_candidates=scene_candidates),
+        }
+
+    return {
+        "type": "none_detected",
+        "explicit": False,
+        "confidence": 0.28,
+        "detectedText": "",
+        "summary": "명시적 CTA는 감지되지 않았습니다. 댓글, 저장, 공유, 구매, 팔로우 같은 직접 행동 요청 문구가 없어 CTA가 약한 레퍼런스로 보는 편이 안전합니다.",
+        "evidence": _cta_evidence_lines(text_candidates=text_candidates, transcript_candidates=transcript_candidates, scene_candidates=scene_candidates)
+        or ["마지막 구간에서 댓글, 저장, 공유, 구매, 팔로우 등 직접 행동 요청 문구가 확인되지 않았습니다."],
+    }
+
+
+def _analysis_duration_sec(
+    *,
+    text_events: list[dict[str, Any]],
+    transcript_segments: list[dict[str, Any]],
+    scenes: list[dict[str, Any]],
+) -> float:
+    values: list[float] = []
+    for event in text_events or []:
+        values.append(_round_float(event.get("end_time_sec", event.get("time_sec")), 0.0))
+    for segment in transcript_segments or []:
+        values.append(_round_float(segment.get("end"), 0.0))
+    for scene in scenes or []:
+        values.append(_scene_end_sec(scene))
+    return max(values, default=0.0)
+
+
+def _last_window_start(duration_sec: float) -> float:
+    if duration_sec <= 0:
+        return 0.0
+    return max(0.0, duration_sec - min(5.0, max(1.5, duration_sec * 0.28)))
+
+
+def _last_window_text_candidates(*, text_events: list[dict[str, Any]], duration_sec: float) -> list[str]:
+    start = _last_window_start(duration_sec)
+    candidates = []
+    for event in text_events or []:
+        event_start = _round_float(event.get("start_time_sec", event.get("time_sec")), 0.0)
+        emphasis = _text_event_emphasis(event)
+        if event_start < start and emphasis != "cta":
+            continue
+        text = _clean_display_text(event.get("text"))
+        if text:
+            candidates.append(text)
+    return candidates[-5:]
+
+
+def _last_window_transcript_candidates(*, transcript_segments: list[dict[str, Any]], duration_sec: float) -> list[str]:
+    start = _last_window_start(duration_sec)
+    candidates = []
+    for segment in transcript_segments or []:
+        seg_end = _round_float(segment.get("end"), 0.0)
+        if seg_end < start:
+            continue
+        text = _clean_display_text(segment.get("text"))
+        if text:
+            candidates.append(text)
+    return candidates[-4:]
+
+
+def _last_scene_text_candidates(scenes: list[dict[str, Any]]) -> list[str]:
+    if not scenes:
+        return []
+    scene = dict(scenes[-1] or {})
+    candidates = []
+    for key in ("narration_summary", "narration_excerpt", "subtitle_summary", "scene_point", "visual_summary"):
+        text = _clean_display_text(scene.get(key))
+        if text:
+            candidates.append(text)
+    for item in list(scene.get("subtitle_texts") or [])[-3:]:
+        text = _clean_display_text(item)
+        if text:
+            candidates.append(text)
+    return candidates[-5:]
+
+
+def _dedupe_texts(values: list[str]) -> list[str]:
+    deduped = []
+    for value in values:
+        text = _clean_display_text(value)
+        if not text or text in deduped:
+            continue
+        deduped.append(text)
+    return deduped
+
+
+_EXPLICIT_CTA_KEYWORDS = (
+    "댓글",
+    "저장",
+    "공유",
+    "팔로우",
+    "구독",
+    "구매",
+    "주문",
+    "링크",
+    "확인",
+    "문의",
+    "신청",
+    "예약",
+    "dm",
+    "DM",
+    "프로필",
+    "더보기",
+    "클릭",
+    "눌러",
+    "남겨",
+)
+
+
+_IMPLICIT_CLOSING_KEYWORDS = (
+    "먹으려고",
+    "먹어보",
+    "해보",
+    "추천",
+    "좋다",
+    "괜찮",
+    "앞으로",
+    "이렇게",
+    "한번",
+    "마지막",
+)
+
+
+def _has_explicit_cta_keyword(value: Any) -> bool:
+    text = _string(value)
+    return any(keyword in text for keyword in _EXPLICIT_CTA_KEYWORDS)
+
+
+def _has_implicit_closing_signal(value: Any) -> bool:
+    text = _string(value)
+    if not text:
+        return False
+    return any(keyword in text for keyword in _IMPLICIT_CLOSING_KEYWORDS)
+
+
+def _has_numberish_token(value: Any) -> bool:
+    return any(ch.isdigit() for ch in _string(value))
+
+
+def _cta_type_from_text(value: Any) -> str:
+    text = _string(value).lower()
+    if any(keyword in text for keyword in ("댓글", "comment", "남겨")):
+        return "comment"
+    if any(keyword in text for keyword in ("저장", "공유", "share")):
+        return "save_share"
+    if any(keyword in text for keyword in ("팔로우", "구독", "follow", "subscribe")):
+        return "follow"
+    if any(keyword in text for keyword in ("구매", "주문", "링크", "확인", "문의", "신청", "예약", "클릭", "프로필", "더보기", "dm")):
+        return "visit_or_purchase"
+    return "explicit_cta"
+
+
+def _cta_evidence_lines(
+    *,
+    text_candidates: list[str],
+    transcript_candidates: list[str],
+    scene_candidates: list[str],
+) -> list[str]:
+    lines = []
+    if text_candidates:
+        lines.append(f"마지막 구간 자막 후보: {_summarize_cta_candidate(text_candidates[-1])}")
+    if transcript_candidates:
+        lines.append(f"마지막 내레이션 후보: {_summarize_cta_candidate(transcript_candidates[-1])}")
+    elif scene_candidates:
+        lines.append(f"마지막 장면 후보: {_summarize_cta_candidate(scene_candidates[-1])}")
+    return lines[:2]
+
+
+def _summarize_cta_candidate(value: Any) -> str:
+    text = _clean_display_text(value)
+    if not text:
+        return "감지 없음"
+    if len(text) > 48:
+        text = text[:48].rstrip() + "..."
+    return f"'{text}'"
+
+
+def _clean_display_text(value: Any) -> str:
+    text = " ".join(_string(value).split())
+    if not text:
+        return ""
+    if len(text) <= 1:
+        return ""
+    return text
 
 
 def _category_label(value: Any) -> str:

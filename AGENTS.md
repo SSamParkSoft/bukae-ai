@@ -30,6 +30,9 @@
 - planning / generation 품질 기준 변경은 `docs/quality/*.md`와 테스트를 같이 수정한다.
 - failure source / category 변경은 `docs/product/failure-surfaces.md`와 테스트를 같이 수정한다.
 - 하네스 시나리오가 바뀌면 `docs/generated/runtime-scenarios.yaml`을 함께 갱신한다.
+- 사용자에게 노출되는 분석/기획/생성 품질 산출물은 저품질 fallback으로 성공 처리하지 않는다. LLM 해석, 구조화, 검증이 실패하면 대체 문장으로 포장하지 말고 실패 상태를 반환해 사용자가 재시도할 수 있게 한다.
+- 특히 CTA 분석, 영상 구조 요약, 바이럴 포인트, PT1/PT2 질문, 최종 기획안, 촬영가이드는 규칙 기반 fallback으로 “그럴듯한 결과”를 만들지 않는다. 명시적 실패가 저품질 성공보다 우선이다.
+- 재시도 정책은 제품/운영 요구가 명시된 경우에만 별도 설계한다. 현재 품질 산출 경로에서는 암묵적 재시도나 fallback을 추가하지 않는다.
 
 ## 최소 검증
 

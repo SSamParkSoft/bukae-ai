@@ -97,7 +97,7 @@ class GenerationFilmingGuideTest(unittest.TestCase):
         self.assertEqual(guide["layout_guide"]["subtitle_zone"], "하단 안전영역 중심")
         self.assertEqual(guide["delivery_strategy"]["message_ladder"]["hook"], "문제 제기")
 
-    def test_build_filming_guide_fits_long_blueprint_to_benchmark_cut_count(self):
+    def test_build_filming_guide_preserves_llm_selected_long_blueprint_scene_count(self):
         storyboard = [
             {
                 "beat_id": f"beat_{index}",
@@ -150,13 +150,13 @@ class GenerationFilmingGuideTest(unittest.TestCase):
             benchmark_breakdown={"scenes": []},
         )
 
-        self.assertEqual(guide["production_specs"]["recommended_cut_count"], 5)
-        self.assertEqual(len(guide["scenes"]), 5)
-        self.assertEqual(len(guide["planning_blueprint"]["storyboard_rewrite_plan"]), 5)
+        self.assertEqual(guide["production_specs"]["recommended_cut_count"], 9)
+        self.assertEqual(len(guide["scenes"]), 9)
+        self.assertEqual(len(guide["planning_blueprint"]["storyboard_rewrite_plan"]), 9)
         self.assertEqual(guide["scenes"][0]["subject"], "1번 장면")
         self.assertEqual(guide["scenes"][-1]["subject"], "9번 장면")
 
-    def test_build_filming_guide_expands_short_blueprint_to_benchmark_cut_count(self):
+    def test_build_filming_guide_preserves_llm_selected_short_blueprint_scene_count(self):
         storyboard = [
             {
                 "beat_id": f"beat_{index}",
@@ -201,9 +201,9 @@ class GenerationFilmingGuideTest(unittest.TestCase):
             benchmark_breakdown={"scenes": []},
         )
 
-        self.assertEqual(guide["production_specs"]["recommended_cut_count"], 8)
-        self.assertEqual(len(guide["scenes"]), 8)
-        self.assertEqual(len(guide["planning_blueprint"]["storyboard_rewrite_plan"]), 8)
+        self.assertEqual(guide["production_specs"]["recommended_cut_count"], 3)
+        self.assertEqual(len(guide["scenes"]), 3)
+        self.assertEqual(len(guide["planning_blueprint"]["storyboard_rewrite_plan"]), 3)
         self.assertEqual(guide["scenes"][0]["subject"], "1번 장면")
         self.assertEqual(guide["scenes"][-1]["subject"], "3번 장면")
 
