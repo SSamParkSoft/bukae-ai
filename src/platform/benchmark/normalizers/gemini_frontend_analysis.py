@@ -155,27 +155,10 @@ def _normalize_structure(tabs: dict[str, Any]) -> None:
     cta_analysis = _normalize_cta_analysis(structure.get("ctaAnalysis"))
     structure["ctaAnalysis"] = cta_analysis
     structure["ctaStrategy"] = _normalize_cta_strategy(structure.get("ctaStrategy"), cta_analysis)
-    structure["directorComment"] = _normalize_required_detail_text(
-        structure.get("directorComment"),
-        field_name="normalized_analysis_tabs.structure.directorComment",
-        min_length=30,
-    )
-    structure["editingAnalysis"] = _normalize_detail_object(
-        structure.get("editingAnalysis"),
-        field_name="normalized_analysis_tabs.structure.editingAnalysis",
-        required_keys=("cutRhythm", "cameraComposition", "visualFocus", "transitionStyle"),
-    )
-    structure["subtitleAnalysis"] = _normalize_detail_object(
-        structure.get("subtitleAnalysis"),
-        field_name="normalized_analysis_tabs.structure.subtitleAnalysis",
-        required_keys=("style", "density", "placement", "emphasisMethod"),
-    )
-    structure["audioNarrationAnalysis"] = _normalize_detail_object(
-        structure.get("audioNarrationAnalysis"),
-        field_name="normalized_analysis_tabs.structure.audioNarrationAnalysis",
-        required_keys=("mode", "pace", "tone", "speechRole", "soundOrBgmRole"),
-        allow_short_keys=("mode",),
-    )
+    structure["directorComment"] = _string(structure.get("directorComment"))
+    structure["editingAnalysis"] = _normalize_detail_object(structure.get("editingAnalysis"))
+    structure["subtitleAnalysis"] = _normalize_detail_object(structure.get("subtitleAnalysis"))
+    structure["audioNarrationAnalysis"] = _normalize_detail_object(structure.get("audioNarrationAnalysis"))
     structure["editingDirections"] = _normalize_editing_directions(structure.get("editingDirections"))
     structure["scenes"] = [_normalize_scene(scene) for scene in list(structure.get("scenes") or [])]
     if not structure["scenes"]:
@@ -200,11 +183,7 @@ def _normalize_top_level(payload: dict[str, Any], tabs: dict[str, Any]) -> None:
     payload["benchmarkDna"] = benchmark_dna
 
     structure = dict(tabs.get("structure") or {})
-    payload["directorComment"] = _normalize_required_detail_text(
-        payload.get("directorComment") or structure.get("directorComment"),
-        field_name="directorComment",
-        min_length=30,
-    )
+    payload["directorComment"] = _string(payload.get("directorComment") or structure.get("directorComment"))
 
 
 def _normalize_cta_analysis(value: Any) -> dict[str, Any]:
@@ -257,10 +236,6 @@ def _normalize_editing_directions(value: Any) -> list[dict[str, str]]:
         directions.append({"key": key, "title": title, "summary": summary})
     if not directions:
         raise GeminiFrontendAnalysisNormalizationError("normalized_analysis_tabs.structure.editingDirections is required")
-    if len(directions) < 4:
-        raise GeminiFrontendAnalysisNormalizationError(
-            "normalized_analysis_tabs.structure.editingDirections requires at least 4 detailed items"
-        )
     return directions
 
 
@@ -282,45 +257,15 @@ def _normalize_scene(scene: Any) -> dict[str, Any]:
     return result
 
 
-def _normalize_required_detail_text(value: Any, *, field_name: str, min_length: int) -> str:
-    text = _string(value)
-    if not text:
-        raise GeminiFrontendAnalysisNormalizationError(f"{field_name} is required")
-    if len(text) < min_length and " " not in text and "/" not in text:
-        raise GeminiFrontendAnalysisNormalizationError(f"{field_name} is too short for detailed analysis")
-    return text
-
-
-def _normalize_detail_object(
-    value: Any,
-    *,
-    field_name: str,
-    required_keys: tuple[str, ...],
-    allow_short_keys: tuple[str, ...] = (),
-) -> dict[str, Any]:
+def _normalize_detail_object(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict):
-        raise GeminiFrontendAnalysisNormalizationError(f"{field_name} is required")
+        return {}
     result = dict(value)
-    for key in required_keys:
-        if key in allow_short_keys:
-            text = _string(result.get(key))
-            if not text:
-                raise GeminiFrontendAnalysisNormalizationError(f"{field_name}.{key} is required")
-            result[key] = text
-            continue
-        result[key] = _normalize_required_detail_text(
-            result.get(key),
-            field_name=f"{field_name}.{key}",
-            min_length=8,
-        )
-    result["evidence"] = _string_list(result.get("evidence"))
-    if not result["evidence"]:
-        raise GeminiFrontendAnalysisNormalizationError(f"{field_name}.evidence is required")
-    total_detail_length = sum(len(_string(result.get(key))) for key in required_keys) + sum(
-        len(_string(item)) for item in result["evidence"]
-    )
-    if total_detail_length < 80:
-        raise GeminiFrontendAnalysisNormalizationError(f"{field_name} is too thin for detailed analysis")
+    for key, item in list(result.items()):
+        if key == "evidence":
+            result[key] = _string_list(item)
+        elif isinstance(item, str):
+            result[key] = _string(item)
     return result
 
 
