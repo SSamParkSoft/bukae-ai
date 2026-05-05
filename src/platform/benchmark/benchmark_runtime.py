@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import TimeoutError as FutureTimeoutError
 from time import perf_counter
 from typing import Any, Awaitable, Callable
 
@@ -50,15 +51,42 @@ async def build_benchmark_analysis_async(
         return make_json_safe(result)
 
     started_at = perf_counter()
+    loop = asyncio.get_running_loop()
+
+    def _engine_progress(progress: dict[str, Any]) -> None:
+        future = asyncio.run_coroutine_threadsafe(
+            _emit_progress(
+                progress_callback,
+                project_id=project_id,
+                benchmark_submission_id=benchmark_submission_id,
+                stage=_string_value(progress.get("stage"), "benchmark_analysis"),
+                stage_label=_string_value(progress.get("stageLabel"), "벤치마크 분석을 진행하고 있습니다."),
+                stage_index=int(progress.get("stageIndex") or 1),
+                stage_total=int(progress.get("stageTotal") or 9),
+                percent=int(progress.get("percent") or 15),
+                status=_string_value(progress.get("status"), "RUNNING"),
+                latency_ms=progress.get("latencyMs"),
+            ),
+            loop,
+        )
+        try:
+            future.result(timeout=3)
+        except FutureTimeoutError:
+            logger.warning(
+                "[BenchmarkRuntime] progress callback timed out "
+                f"project_id={project_id} benchmark_submission_id={benchmark_submission_id} "
+                f"stage={progress.get('stage')}"
+            )
+
     await _emit_progress(
         progress_callback,
         project_id=project_id,
         benchmark_submission_id=benchmark_submission_id,
-        stage="gemini_direct_analysis",
-        stage_label="Gemini가 레퍼런스 영상을 분석하고 있습니다.",
+        stage="source_preparing",
+        stage_label="레퍼런스 영상 소스를 준비하고 있습니다.",
         stage_index=1,
-        stage_total=2,
-        percent=15,
+        stage_total=9,
+        percent=5,
         status="RUNNING",
     )
 
@@ -69,12 +97,13 @@ async def build_benchmark_analysis_async(
             benchmark_submission_id=benchmark_submission_id,
             source_url=source_url,
             platform_type=platform_type,
+            progress_callback=_engine_progress,
         )
     )
     result = engine_result.to_runtime_payload()
     stage_timing = {
-        "name": "gemini_direct_analysis",
-        "display_name": "Gemini direct video analysis",
+        "name": "benchmark_analysis_total",
+        "display_name": "Benchmark analysis total",
         "status": "success",
         "latency_ms": round((perf_counter() - started_at) * 1000, 2),
         "phase": "benchmark",
@@ -84,7 +113,10 @@ async def build_benchmark_analysis_async(
         "required": True,
     }
     analysis_raw_payload = dict(result.get("analysisRawPayload") or {})
-    analysis_raw_payload["benchmark_stage_timings"] = [stage_timing]
+    token_probe = analysis_raw_payload.get("token_probe") if isinstance(analysis_raw_payload.get("token_probe"), dict) else {}
+    engine_stage_timings = list(analysis_raw_payload.get("benchmark_stage_timings") or [])
+    engine_stage_timings.extend(list(token_probe.get("stage_timings") or []))
+    analysis_raw_payload["benchmark_stage_timings"] = [*engine_stage_timings, stage_timing]
     result["analysisRawPayload"] = analysis_raw_payload
     result["evaluationTrace"] = build_benchmark_evaluation_trace(context=context, result=result)
 
@@ -94,8 +126,8 @@ async def build_benchmark_analysis_async(
         benchmark_submission_id=benchmark_submission_id,
         stage="completed",
         stage_label="벤치마크 분석이 완료되었습니다.",
-        stage_index=2,
-        stage_total=2,
+        stage_index=9,
+        stage_total=9,
         percent=100,
         status="COMPLETED",
         latency_ms=stage_timing["latency_ms"],

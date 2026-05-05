@@ -46,10 +46,7 @@ def build_gemini_direct_analysis_raw_payload(
 ) -> dict[str, Any]:
     tabs = _required_dict(normalized_payload, "normalized_analysis_tabs")
     platform_type = _platform_from_url(source_url)
-    source_metadata = dict((tabs.get("source") or {}).get("metadata") or {})
     benchmark_profile = dict(normalized_payload.get("benchmarkProfile") or {})
-    benchmark_dna = dict(normalized_payload.get("benchmarkDna") or {})
-    risk_report = dict(normalized_payload.get("riskReport") or {})
     analysis_evidence_summary = _build_analysis_evidence_summary(normalized_payload, tabs)
     scenes = list((tabs.get("structure") or {}).get("scenes") or [])
     scene_pacing_metrics = _derive_scene_pacing_metrics(tabs)
@@ -67,16 +64,8 @@ def build_gemini_direct_analysis_raw_payload(
         "source_url": source_url,
         "normalized_source_url": source_url,
         "platform_type": platform_type,
-        "source_metadata": source_metadata,
         "normalized_analysis_tabs": tabs,
         "scene_pacing_metrics": scene_pacing_metrics,
-        "content_classification": {
-            "content_category": _string(benchmark_profile.get("content_category"))
-            or _string(normalized_payload.get("videoTypeGuess")),
-        },
-        "benchmark_profile": benchmark_profile,
-        "benchmark_dna": benchmark_dna,
-        "risk_report": risk_report,
         "analysis_evidence_summary": analysis_evidence_summary,
         "benchmark_breakdown": {
             "overview": {
@@ -86,9 +75,6 @@ def build_gemini_direct_analysis_raw_payload(
             "scenes": scenes,
         },
         "skeleton_data": {
-            "normalized_analysis_tabs": tabs,
-            "analysis_evidence_summary": analysis_evidence_summary,
-            "scene_pacing_metrics": scene_pacing_metrics,
             "audio_metrics": {
                 "narration_summary": _string(
                     ((tabs.get("structure") or {}).get("audioNarrationAnalysis") or {}).get("speechRole")
@@ -125,7 +111,6 @@ def build_gemini_direct_analysis_raw_payload(
             "video_type": _string(benchmark_profile.get("content_category"))
             or _string(normalized_payload.get("videoTypeGuess")),
         },
-        "gemini_direct_frontend_analysis": normalized_payload,
         "token_probe": dict(token_probe or {}),
     }
 

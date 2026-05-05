@@ -314,6 +314,18 @@ Instagram/TikTok benchmark 분석은 원본 URL을 `gallery-dl`로 임시 다운
 {TEMP_DIR}/benchmark_sources/{project_id}/{benchmark_submission_id}/...
 ```
 
+분석 progress polling은 단일 15% 대기가 아니라 세부 stage로 갱신된다.
+
+- `source_preparing` 5%
+- `source_materialization` 15%
+- `gemini_file_upload` 30%
+- `gemini_file_processing` 45%
+- `gemini_token_count` 55%
+- `gemini_generate_content` 70%
+- `gemini_file_cleanup` 85%
+- `analysis_normalization` 90%
+- `completed` 100%
+
 fixture QA는 실제 외부 영상 접근 없이 아래 경로를 먼저 쓴다.
 
 1. `fixture://product-hook-proof-fastcut`

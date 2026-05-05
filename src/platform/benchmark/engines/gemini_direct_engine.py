@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from pathlib import Path
 from typing import Any
 
 from google import genai
@@ -86,21 +85,74 @@ class GeminiDirectBenchmarkAnalysisEngine:
         client = self._create_client()
         prepared_source: PreparedBenchmarkSource | None = None
         uploaded_file_name = ""
+        stage_timings: list[dict[str, Any]] = []
         try:
+            source_started_at = time.perf_counter()
+            self._emit_progress(
+                context,
+                stage="source_materialization",
+                stage_label="레퍼런스 영상 원본을 준비하고 있습니다.",
+                stage_index=2,
+                percent=15,
+            )
             prepared_source = prepare_benchmark_source(
                 source_url=context.source_url,
                 platform_type=context.platform_type,
                 project_id=context.project_id,
                 benchmark_submission_id=context.benchmark_submission_id,
             )
+            stage_timings.append(
+                _stage_timing(
+                    name="source_materialization",
+                    display_name="Source materialization",
+                    started_at=source_started_at,
+                    metadata={"mode": prepared_source.mode},
+                )
+            )
             file_uri = prepared_source.file_uri
             mime_type = prepared_source.mime_type
             if prepared_source.local_path is not None:
-                uploaded_file = self._upload_local_video(
+                self._emit_progress(
+                    context,
+                    stage="gemini_file_upload",
+                    stage_label="Gemini 분석용 영상 파일을 업로드하고 있습니다.",
+                    stage_index=3,
+                    percent=30,
+                )
+                upload_started_at = time.perf_counter()
+                uploaded_file = client.files.upload(
+                    file=prepared_source.local_path,
+                    config=types.UploadFileConfig(
+                        mime_type=prepared_source.mime_type,
+                        display_name=f"benchmark-{context.benchmark_submission_id}",
+                    ),
+                )
+                stage_timings.append(
+                    _stage_timing(
+                        name="gemini_file_upload",
+                        display_name="Gemini file upload",
+                        started_at=upload_started_at,
+                        metadata={"mime_type": prepared_source.mime_type},
+                    )
+                )
+                self._emit_progress(
+                    context,
+                    stage="gemini_file_processing",
+                    stage_label="업로드된 영상을 Gemini가 처리하고 있습니다.",
+                    stage_index=4,
+                    percent=45,
+                )
+                processing_started_at = time.perf_counter()
+                uploaded_file = self._wait_for_uploaded_file(
                     client=client,
-                    local_path=prepared_source.local_path,
-                    mime_type=prepared_source.mime_type,
-                    display_name=f"benchmark-{context.benchmark_submission_id}",
+                    uploaded_file=uploaded_file,
+                )
+                stage_timings.append(
+                    _stage_timing(
+                        name="gemini_file_processing",
+                        display_name="Gemini file processing",
+                        started_at=processing_started_at,
+                    )
                 )
                 uploaded_file_name = str(getattr(uploaded_file, "name", "") or "")
                 file_uri = str(getattr(uploaded_file, "uri", "") or "")
@@ -108,6 +160,13 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 if not file_uri:
                     raise RuntimeError("Gemini uploaded file did not return a file URI")
 
+            self._emit_progress(
+                context,
+                stage="gemini_token_count",
+                stage_label="영상 분석 입력 규모를 확인하고 있습니다.",
+                stage_index=5,
+                percent=55,
+            )
             contents = types.Content(
                 parts=[
                     types.Part(
@@ -117,47 +176,100 @@ class GeminiDirectBenchmarkAnalysisEngine:
                     types.Part(text=GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT),
                 ]
             )
+            token_started_at = time.perf_counter()
             token_result = client.models.count_tokens(model=model_name, contents=contents)
+            stage_timings.append(
+                _stage_timing(
+                    name="gemini_count_tokens",
+                    display_name="Gemini count tokens",
+                    started_at=token_started_at,
+                    metadata={"input_token_count": int(getattr(token_result, "total_tokens", 0) or 0)},
+                )
+            )
             config = types.GenerateContentConfig(
                 temperature=0.1,
                 response_mime_type="application/json",
                 response_schema=GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA,
             )
+            self._emit_progress(
+                context,
+                stage="gemini_generate_content",
+                stage_label="후킹, 전개, CTA, 연출 포인트를 분석하고 있습니다.",
+                stage_index=6,
+                percent=70,
+            )
+            generation_started_at = time.perf_counter()
             response = client.models.generate_content(
                 model=model_name,
                 contents=contents,
                 config=config,
             )
+            stage_timings.append(
+                _stage_timing(
+                    name="gemini_generate_content",
+                    display_name="Gemini generate content",
+                    started_at=generation_started_at,
+                    metadata=_usage_payload(response),
+                )
+            )
         finally:
             if uploaded_file_name:
+                self._emit_progress(
+                    context,
+                    stage="gemini_file_cleanup",
+                    stage_label="Gemini 임시 업로드 파일을 정리하고 있습니다.",
+                    stage_index=7,
+                    percent=85,
+                )
+                cleanup_started_at = time.perf_counter()
                 self._delete_uploaded_file(client, uploaded_file_name)
+                stage_timings.append(
+                    _stage_timing(
+                        name="gemini_file_cleanup",
+                        display_name="Gemini file cleanup",
+                        started_at=cleanup_started_at,
+                    )
+                )
             if prepared_source is not None:
                 cleanup_prepared_benchmark_source(prepared_source)
             self._close_client(client)
+        self._emit_progress(
+            context,
+            stage="analysis_normalization",
+            stage_label="프론트 표시용 분석 결과를 정리하고 있습니다.",
+            stage_index=8,
+            percent=90,
+        )
         return self._parse_response_text(response.text), {
             "mode": prepared_source.mode if prepared_source is not None else "unknown",
             "model": model_name,
             "source_platform": context.platform_type,
             "input_token_count": int(getattr(token_result, "total_tokens", 0) or 0),
+            "stage_timings": stage_timings,
             **_usage_payload(response),
         }
 
-    def _upload_local_video(
-        self,
+    @staticmethod
+    def _emit_progress(
+        context: BenchmarkAnalysisEngineContext,
         *,
-        client: Any,
-        local_path: Path,
-        mime_type: str,
-        display_name: str,
-    ) -> Any:
-        uploaded_file = client.files.upload(
-            file=local_path,
-            config=types.UploadFileConfig(
-                mime_type=mime_type,
-                display_name=display_name,
-            ),
+        stage: str,
+        stage_label: str,
+        stage_index: int,
+        percent: int,
+    ) -> None:
+        if context.progress_callback is None:
+            return
+        context.progress_callback(
+            {
+                "stage": stage,
+                "stageLabel": stage_label,
+                "stageIndex": stage_index,
+                "stageTotal": 9,
+                "percent": percent,
+                "status": "RUNNING",
+            }
         )
-        return self._wait_for_uploaded_file(client=client, uploaded_file=uploaded_file)
 
     def _wait_for_uploaded_file(self, *, client: Any, uploaded_file: Any) -> Any:
         deadline = time.monotonic() + float(settings.gemini_file_processing_timeout_seconds)
@@ -214,6 +326,29 @@ def _usage_payload(response: Any) -> dict[str, Any]:
         "thoughts_token_count": getattr(metadata, "thoughts_token_count", None),
         "total_token_count": getattr(metadata, "total_token_count", None),
     }
+
+
+def _stage_timing(
+    *,
+    name: str,
+    display_name: str,
+    started_at: float,
+    metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    payload = {
+        "name": name,
+        "display_name": display_name,
+        "status": "success",
+        "latency_ms": round((time.perf_counter() - started_at) * 1000, 2),
+        "phase": "benchmark",
+        "capability": "video_analysis",
+        "comparison_axis": "direct_multimodal",
+        "comparison_lane": "gemini",
+        "required": True,
+    }
+    if metadata:
+        payload["metadata"] = metadata
+    return payload
 
 
 def _file_state_name(file: Any) -> str:

@@ -394,6 +394,65 @@ class RuntimeEntrypointsTest(unittest.TestCase):
         self.assertEqual(result["evaluationTrace"]["approvalBlockerCount"], 0)
         self.assertGreaterEqual(result["planningSurface"]["evaluation_summary"]["quality_score_count"], 1)
 
+    def test_build_planning_result_async_skips_readiness_evaluator_for_finalize_by_default(self):
+        llm_updates = {
+            "candidate_angles": [],
+            "creative_brief_review": {
+                "confirmed_summary": "충분합니다.",
+                "proposed_summary": "최종 기획안 준비 완료",
+                "pending_summary": "",
+                "final_angle": "빠른 상품홍보형",
+                "hook_line": "무뎌진 칼날, 바로 달라집니다.",
+                "tone_direction": "직설적",
+                "audience_frame": "요리 초보",
+                "core_promise": "체감되는 절삭력",
+                "shot_focus": "과일 썰기",
+                "differentiation_note": "저렴한 가격",
+                "must_keep_signals": ["과일 썰기"],
+                "risk_checks": [],
+            },
+            "planning_llm_artifacts": {
+                "winning_angle": {"angle_id": "fast_product_promotion_reference_transfer", "title": "빠른 상품홍보형"},
+                "evidence_pack": [],
+                "storyboard_rewrite_plan": [],
+                "filming_guide_blueprint": {},
+                "script_blueprint": {},
+                "quality_scores": {"overall": 0.9},
+                "approval_blockers": [],
+            },
+        }
+
+        with patch(
+            "src.platform.runtime_entrypoints.maybe_run_llm_planning_pipeline",
+            new=AsyncMock(return_value=llm_updates),
+        ), patch(
+            "src.platform.runtime_entrypoints.evaluate_product_promotion_readiness",
+            new=AsyncMock(side_effect=AssertionError("finalize should not call readiness evaluator by default")),
+        ):
+            result = asyncio.run(
+                build_planning_result_async(
+                    {
+                        "projectId": "project-1",
+                        "planningSessionId": "session-1",
+                        "category": "PRODUCT_PROMOTION",
+                        "currentStep": "PLANNING",
+                        "productFactSheet": {
+                            "product_name": "에리카 장미식칼",
+                            "core_benefits": ["체감되는 절삭력"],
+                            "proof_points": ["과일 썰기"],
+                        },
+                        "latestBrief": {"project_brief": {}},
+                        "messages": [],
+                    },
+                    planning_mode="finalize",
+                    force_ready=True,
+                )
+            )
+
+        self.assertEqual(result["planningStatus"], "READY_FOR_APPROVAL")
+        self.assertTrue(result["readyForApproval"])
+        self.assertEqual(result["planningArtifacts"]["winning_angle"]["angle_id"], "fast_product_promotion_reference_transfer")
+
     def test_build_planning_result_revision_uses_latest_generation_feedback(self):
         result = build_planning_result(
             {

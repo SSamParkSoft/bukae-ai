@@ -44,8 +44,9 @@ pt.1 질문을 모두 답변했고, 아직 바로 finalize 할 수 없으면 pt.
 규칙:
 
 - 이 메시지는 heavy planning 시작 트리거가 아니다.
-- backend는 메시지를 저장하고 Temporal에 signal을 보낸다.
-- AI worker는 detail-gap 질문 1개를 계산해 `clarifyingQuestions[0]`로 내려준다.
+- backend는 메시지를 저장하고 Temporal에 signal을 보내지 않는다.
+- backend는 기존 pt.1 질문 surface를 비우고 `ready_to_finalize=true` projection을 내려준다.
+- detail-gap 질문 생성은 추후 별도 lightweight executor로 분리한다.
 
 ## 4. PT2 질문 렌더링
 
@@ -128,6 +129,7 @@ frontend는 아래 조건이면 최종 생성 버튼을 노출한다.
 규칙:
 
 - 이 요청만 planning heavy pipeline을 1회 실행해 승인 가능한 브리프와 generation blueprint를 만든다.
+- `PRODUCT_PROMOTION` MVP 경로에서는 fast standard planner가 기본이며, full multi-stage heavy chain은 운영 설정으로 명시적으로 켠 경우에만 실행된다.
 - 이 단계는 최종 guide/script artifact를 생성하지 않는다. script/guide는 브리프 승인 후 generation API에서 생성한다.
 - 중복 클릭으로 같은 finalize가 반복 디스패치되지 않도록 frontend도 버튼을 잠근다.
 - backend도 `planningMode=finalize`가 이미 `DRAFTING` 또는 `READY_FOR_APPROVAL`이면 재디스패치하지 않는다.

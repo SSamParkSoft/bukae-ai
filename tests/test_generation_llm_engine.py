@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from src.platform.generation.generation_llm_engine import maybe_run_generation_quality_loop
+from src.utils.settings import settings
 
 
 class GenerationLlmEngineTest(unittest.TestCase):
@@ -293,57 +294,60 @@ class GenerationLlmEngineTest(unittest.TestCase):
                 }
             raise AssertionError(f"unexpected prompt name: {prompt_name}")
 
-        with patch("src.platform.generation.generation_llm_engine.is_generation_llm_available", return_value=True):
-            with patch("src.platform.generation.generation_llm_engine._generate_json", side_effect=fake_generate_json):
-                guide, script, review = asyncio.run(
-                    maybe_run_generation_quality_loop(
-                        job_id="gen-2",
-                        filming_guide={
-                            "meta": {"target_duration_sec": 20},
-                            "production_specs": {
-                                "target_cps": 5.0,
-                                "target_silence_ratio": 0.1,
-                                "recommended_cut_count": 3,
-                                "person_appears": False,
-                            },
-                            "camera_guide": {"primary_angle": "제품/손", "movement": "fast", "face_instruction": "얼굴 절대 금지"},
-                            "layout_guide": {"subtitle_zone": "하단", "text_density": "낮음"},
-                            "differentiation": {
-                                "inspired_from_reference": "빠른 템포",
-                                "unique_to_creator": "proof 반영 약함",
-                                "target_audience": "1인가구",
-                                "core_message": "가볍게 꺼내 바로 쓰는 경험",
-                                "cta": "상세페이지 클릭 유도",
-                            },
-                            "scenes": valid_scenes(proof_subject="제품 장면", cta_narration="한 번 써보세요."),
+        with (
+            patch("src.platform.generation.generation_llm_engine.is_generation_llm_available", return_value=True),
+            patch.object(settings, "reviewer_repair_loop_max", 1),
+            patch("src.platform.generation.generation_llm_engine._generate_json", side_effect=fake_generate_json),
+        ):
+            guide, script, review = asyncio.run(
+                maybe_run_generation_quality_loop(
+                    job_id="gen-2",
+                    filming_guide={
+                        "meta": {"target_duration_sec": 20},
+                        "production_specs": {
+                            "target_cps": 5.0,
+                            "target_silence_ratio": 0.1,
+                            "recommended_cut_count": 3,
+                            "person_appears": False,
                         },
-                        script_markdown=(
-                            "| 타임라인 | 화면/피사체 | 자막 | 나레이션 | 감독 지시 |\n"
-                            "| :--- | :--- | :--- | :--- | :--- |\n"
-                            "| 00:00~00:05 | 문제 장면 | 꺼내기부터 버겁다 | 무거운 청소기, 아직도 참고 쓰시나요? | 문제를 먼저 보여준다 |\n"
-                            "| 00:05~00:10 | 꺼내기 번거로운 상황 | 매번 꺼내기 번거로움 | 매번 꺼내기 힘든 청소가 문제입니다. | 타겟 불편을 보여준다 |\n"
-                            "| 00:10~00:15 | 제품 장면 | 초경량 설계 | 초경량 설계라 바로 꺼내 쓰기 편합니다. | proof를 바로 보여준다 |\n"
-                            "| 00:15~00:20 | 상세페이지 CTA 장면 | 지금 바로 확인하기 | 한 번 써보세요. | CTA를 크게 노출한다 |"
-                        ),
-                        generation_strategy_context={
-                            "product_facts": {
-                                "product_name": "테스트 청소기",
-                                "primary_benefits": ["가볍다"],
-                                "proof_points": ["초경량 설계"],
-                            },
-                            "shot_strategy": {},
-                            "claim_safety_report": {},
-                            "person_identity_hint": {},
+                        "camera_guide": {"primary_angle": "제품/손", "movement": "fast", "face_instruction": "얼굴 절대 금지"},
+                        "layout_guide": {"subtitle_zone": "하단", "text_density": "낮음"},
+                        "differentiation": {
+                            "inspired_from_reference": "빠른 템포",
+                            "unique_to_creator": "proof 반영 약함",
+                            "target_audience": "1인가구",
+                            "core_message": "가볍게 꺼내 바로 쓰는 경험",
+                            "cta": "상세페이지 클릭 유도",
                         },
-                        validation_context={
-                            "total_cuts": 3,
-                            "cps": 5.0,
-                            "silence_ratio": 0.1,
-                            "face_appears_in_video": False,
-                            "video_type": "상품홍보",
+                        "scenes": valid_scenes(proof_subject="제품 장면", cta_narration="한 번 써보세요."),
+                    },
+                    script_markdown=(
+                        "| 타임라인 | 화면/피사체 | 자막 | 나레이션 | 감독 지시 |\n"
+                        "| :--- | :--- | :--- | :--- | :--- |\n"
+                        "| 00:00~00:05 | 문제 장면 | 꺼내기부터 버겁다 | 무거운 청소기, 아직도 참고 쓰시나요? | 문제를 먼저 보여준다 |\n"
+                        "| 00:05~00:10 | 꺼내기 번거로운 상황 | 매번 꺼내기 번거로움 | 매번 꺼내기 힘든 청소가 문제입니다. | 타겟 불편을 보여준다 |\n"
+                        "| 00:10~00:15 | 제품 장면 | 초경량 설계 | 초경량 설계라 바로 꺼내 쓰기 편합니다. | proof를 바로 보여준다 |\n"
+                        "| 00:15~00:20 | 상세페이지 CTA 장면 | 지금 바로 확인하기 | 한 번 써보세요. | CTA를 크게 노출한다 |"
+                    ),
+                    generation_strategy_context={
+                        "product_facts": {
+                            "product_name": "테스트 청소기",
+                            "primary_benefits": ["가볍다"],
+                            "proof_points": ["초경량 설계"],
                         },
-                    )
+                        "shot_strategy": {},
+                        "claim_safety_report": {},
+                        "person_identity_hint": {},
+                    },
+                    validation_context={
+                        "total_cuts": 3,
+                        "cps": 5.0,
+                        "silence_ratio": 0.1,
+                        "face_appears_in_video": False,
+                        "video_type": "상품홍보",
+                    },
                 )
+            )
 
         self.assertEqual(review_call_count["count"], 2)
         self.assertTrue(captured_routes)

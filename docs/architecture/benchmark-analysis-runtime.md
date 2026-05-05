@@ -72,9 +72,25 @@ top-level benchmark result는 기존 backend contract를 유지한다.
 - `scene_pacing_metrics`
 - `skeleton_data`
 - `generation_validation_context`
-- `gemini_direct_frontend_analysis`
 - `token_probe`
 - `benchmark_stage_timings`
+
+`analysisRawPayload`는 더 이상 Gemini 원본 응답 전체를 중복 저장하지 않는다. 프론트 분석 화면은
+`normalized_analysis_tabs`를 기준으로 렌더링하고, planning/generation은
+`analysis_evidence_summary`, `benchmark_breakdown`, `scene_pacing_metrics`,
+`generation_validation_context`만 참조한다.
+
+아래 중복/레거시 키는 direct runtime raw payload에서 제거한다.
+
+- `gemini_direct_frontend_analysis`
+- `source_metadata`
+- `content_classification`
+- `benchmark_profile`
+- `benchmark_dna`
+- `risk_report`
+- `skeleton_data.normalized_analysis_tabs`
+- `skeleton_data.analysis_evidence_summary`
+- `skeleton_data.scene_pacing_metrics`
 
 ## 분석 탭 구성
 
@@ -186,14 +202,9 @@ Gemini가 영상과 URL metadata를 기반으로 썸네일/첫 프레임 성격�
 
 ## Progress
 
-현재 benchmark runtime은 direct 분석 기준으로 2단계 progress를 낸다.
-
-1. `gemini_direct_analysis`
-   - `percent=15`
-   - `stageLabel=Gemini가 레퍼런스 영상을 분석하고 있습니다.`
-2. `completed`
-   - `percent=100`
-   - `stageLabel=벤치마크 분석이 완료되었습니다.`
+현재 benchmark runtime은 direct 분석 기준으로 세부 progress를 낸다. YouTube는 URL을 바로 전달하므로
+파일 업로드/처리 단계가 빠르게 지나가거나 생략될 수 있고, Instagram/TikTok은 다운로드한 파일을
+Gemini Files API에 업로드하므로 업로드/처리/정리 단계가 실제 시간에 반영된다.
 
 ## 운영 설정
 
@@ -206,3 +217,19 @@ TIKTOK_COOKIES_FILE=/home/bukae/bukae-ai/tiktok_cookies.txt
 ```
 
 `BENCHMARK_ANALYSIS_ENGINE`은 현재 `gemini_direct`만 지원한다. 다른 값을 넣으면 worker가 명시적으로 실패한다.
+
+## Progress stage
+
+`/benchmark-analysis` polling에 노출되는 `analysisProgress`는 아래 순서로 갱신된다.
+
+1. `source_preparing` 5%: 레퍼런스 영상 소스 준비
+2. `source_materialization` 15%: 원본 URL 또는 임시 다운로드 파일 준비
+3. `gemini_file_upload` 30%: Instagram/TikTok 파일 업로드
+4. `gemini_file_processing` 45%: Gemini Files API 처리 대기
+5. `gemini_token_count` 55%: 입력 토큰 확인
+6. `gemini_generate_content` 70%: 영상 구조, 후킹, CTA, 연출 포인트 분석
+7. `gemini_file_cleanup` 85%: Gemini 임시 업로드 파일 삭제
+8. `analysis_normalization` 90%: 프론트 표시용 DTO 정리
+9. `completed` 100%: 분석 완료
+
+YouTube direct URL 경로에서는 파일 업로드/처리/삭제 stage가 생략될 수 있다. Instagram/TikTok 경로에서는 다운로드와 Gemini Files API 단계 때문에 YouTube보다 오래 걸릴 수 있다.

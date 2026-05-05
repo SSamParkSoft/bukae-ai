@@ -264,6 +264,60 @@ class PlanningLlmEngineTest(unittest.TestCase):
         self.assertNotIn("차별점:", rendered)
         self.assertIn("불닭볶음면", artifacts["storyboard_rewrite_plan"][0]["must_show"])
 
+    def test_product_promotion_finalize_uses_fast_path_even_when_nonblocking_slot_is_weak(self):
+        async def fail_generate_json(prompt_name, prompt, schema, route):
+            raise AssertionError(f"heavy LLM stage should not run: {prompt_name}")
+
+        state = {
+            "category": "PRODUCT_PROMOTION",
+            "planning_mode": "finalize",
+            "canonical_slot_state": {
+                "missing_slots": ["target_audience"],
+                "filled_slots": {
+                    "core_subject": "식칼",
+                    "hook_point": "무뎌진 칼날",
+                    "story_direction": "결과 먼저 보여주기",
+                    "core_message": "체감되는 절삭력",
+                    "target_reaction": "구매 욕구",
+                    "cta_goal": "런칭 특가 구매",
+                },
+            },
+            "product_facts": {
+                "product_name": "에리카 장미식칼",
+                "proof_points": ["과일 썰기"],
+            },
+        }
+
+        with patch("src.platform.planning.planning_llm_engine.is_planning_llm_available", return_value=True), \
+             patch("src.platform.planning.planning_llm_engine._generate_json", side_effect=fail_generate_json):
+            result = asyncio.run(maybe_run_llm_planning_pipeline(state))
+
+        artifacts = result["planning_llm_artifacts"]
+        self.assertTrue(artifacts["planning_trace"]["fast_finalize"])
+        self.assertEqual([beat["beat_id"] for beat in artifacts["storyboard_rewrite_plan"]], [
+            "scene_1_hook",
+            "scene_2_problem",
+            "scene_3_proof",
+            "scene_4_cta",
+        ])
+        self.assertIn("런칭 특가 구매", artifacts["script_blueprint"]["cta_variants"][0])
+
+    def test_non_product_heavy_chain_is_opt_in(self):
+        async def fail_generate_json(prompt_name, prompt, schema, route):
+            raise AssertionError(f"heavy LLM stage should not run by default: {prompt_name}")
+
+        state = {
+            "category": "INFORMATION_TUTORIAL",
+            "planning_mode": "finalize",
+            "canonical_slot_state": {"missing_slots": [], "filled_slots": {}},
+        }
+
+        with patch("src.platform.planning.planning_llm_engine.is_planning_llm_available", return_value=True), \
+             patch("src.platform.planning.planning_llm_engine._generate_json", side_effect=fail_generate_json):
+            result = asyncio.run(maybe_run_llm_planning_pipeline(state))
+
+        self.assertEqual(result, {})
+
     def test_maybe_run_llm_planning_pipeline_logs_failed_stage(self):
         async def fake_generate_json(prompt_name, prompt, schema, route):
             if prompt_name == "planning_blueprint_prompt":
@@ -304,6 +358,8 @@ class PlanningLlmEngineTest(unittest.TestCase):
             raise AssertionError(f"Unexpected prompt: {prompt_name}")
 
         with patch("src.platform.planning.planning_llm_engine.is_planning_llm_available", return_value=True), \
+             patch.object(planning_llm_engine.settings, "planning_llm_heavy_chain_enabled", True), \
+             patch.object(planning_llm_engine.settings, "planning_llm_compact_critic_enabled", False), \
              patch("src.platform.planning.planning_llm_engine._generate_json", side_effect=fake_generate_json), \
              patch("src.platform.planning.planning_llm_engine.logger.warning") as warning_mock:
             result = asyncio.run(maybe_run_llm_planning_pipeline({}))
@@ -738,7 +794,10 @@ class PlanningLlmEngineTest(unittest.TestCase):
                 }
             raise AssertionError(f"unexpected prompt name: {prompt_name}")
 
-        with patch("src.platform.planning.planning_llm_engine.is_planning_llm_available", return_value=True):
+        with patch("src.platform.planning.planning_llm_engine.is_planning_llm_available", return_value=True), \
+             patch.object(planning_llm_engine.settings, "planning_llm_heavy_chain_enabled", True), \
+             patch.object(planning_llm_engine.settings, "planning_llm_compact_critic_enabled", False), \
+             patch.object(planning_llm_engine.settings, "planning_llm_repair_max", 1):
             with patch("src.platform.planning.planning_llm_engine._generate_json", side_effect=fake_generate_json):
                 result = asyncio.run(
                     maybe_run_llm_planning_pipeline(

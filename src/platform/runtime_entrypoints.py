@@ -31,6 +31,7 @@ from src.platform.runtime_surfaces import (
     build_planning_surface,
 )
 from src.utils.runtime_logger import logger
+from src.utils.settings import settings
 
 __all__ = [
     "build_benchmark_analysis",
@@ -56,6 +57,10 @@ async def build_planning_result_async(
     llm_updates = await maybe_run_llm_planning_pipeline(state)
     if llm_updates:
         state = merge_planning_state(state, llm_updates)
+    if str(planning_mode or "").strip().lower() == "finalize" and not bool(
+        getattr(settings, "planning_llm_finalize_readiness_enabled", False)
+    ):
+        return _render_planning_result(context, planning_mode=planning_mode, state=state)
     state = await _attach_llm_slot_readiness(state, context=context)
     return _render_planning_result(context, planning_mode=planning_mode, state=state)
 

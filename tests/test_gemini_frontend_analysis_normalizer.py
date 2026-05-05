@@ -46,9 +46,18 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
         self.assertIn("analysis_evidence_summary", raw)
         self.assertIn("skeleton_data", raw)
         self.assertIn("generation_validation_context", raw)
+        self.assertNotIn("source_metadata", raw)
+        self.assertNotIn("content_classification", raw)
+        self.assertNotIn("benchmark_profile", raw)
+        self.assertNotIn("benchmark_dna", raw)
+        self.assertNotIn("risk_report", raw)
+        self.assertNotIn("gemini_direct_frontend_analysis", raw)
+        self.assertNotIn("normalized_analysis_tabs", raw["skeleton_data"])
+        self.assertNotIn("analysis_evidence_summary", raw["skeleton_data"])
+        self.assertNotIn("scene_pacing_metrics", raw["skeleton_data"])
         self.assertEqual(raw["generation_validation_context"]["total_cuts"], 1)
         self.assertEqual(raw["scene_pacing_metrics"]["avg_cut_duration_sec"], 13.0)
-        self.assertEqual(raw["skeleton_data"]["scene_pacing_metrics"]["cut_density_per_10_sec"], 0.769)
+        self.assertEqual(raw["scene_pacing_metrics"]["cut_density_per_10_sec"], 0.769)
         self.assertEqual(
             raw["normalized_analysis_tabs"]["structure"]["pacingMetrics"]["avgCutDurationSec"],
             13.0,

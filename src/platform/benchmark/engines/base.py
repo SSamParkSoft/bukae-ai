@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
+
+
+BenchmarkEngineProgressCallback = Callable[[dict[str, Any]], None]
 
 
 @dataclass(frozen=True)
@@ -10,6 +13,7 @@ class BenchmarkAnalysisEngineContext:
     benchmark_submission_id: str
     source_url: str
     platform_type: str = ""
+    progress_callback: BenchmarkEngineProgressCallback | None = None
 
 
 @dataclass
@@ -51,4 +55,3 @@ class BenchmarkAnalysisEngineResult:
 class BenchmarkAnalysisEngine(Protocol):
     async def analyze(self, context: BenchmarkAnalysisEngineContext) -> BenchmarkAnalysisEngineResult:
         ...
-

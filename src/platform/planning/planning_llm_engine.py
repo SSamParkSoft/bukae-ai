@@ -278,6 +278,15 @@ async def maybe_run_llm_planning_pipeline(state: dict[str, Any]) -> dict[str, An
         )
         return result
 
+    if not bool(getattr(settings, "planning_llm_heavy_chain_enabled", False)):
+        logger.info(
+            "[PlanningLLM] heavy planning chain disabled; using bridge planning output "
+            "planning_mode=%s category=%s",
+            str(state.get("planning_mode") or "").strip(),
+            str(state.get("category") or "").strip(),
+        )
+        return {}
+
     current_stage = "bootstrap"
     stage_started_at = time.perf_counter()
     pipeline_started_at = stage_started_at
@@ -959,6 +968,9 @@ async def _run_quality_critic(
             ),
         ),
     }
+    if bool(getattr(settings, "planning_llm_compact_critic_enabled", True)):
+        return await _run_compact_quality_critic(**common_kwargs)
+
     critic_results = await asyncio.gather(
         _run_specialized_critic(
             "planning_selection_critic_prompt",
@@ -1047,6 +1059,65 @@ async def _run_quality_critic(
             critic_arbitration=critic_arbitration,
         ),
         "critic_bundle": critic_bundle,
+        "critic_arbitration": critic_arbitration,
+    }
+
+
+async def _run_compact_quality_critic(**prompt_kwargs: str) -> dict[str, Any]:
+    prompt = _format_prompt("planning_quality_critic", **prompt_kwargs)
+    score_properties = {key: {"type": "number"} for key in [*_QUALITY_SCORE_ORDER, "overall"]}
+    schema = {
+        "type": "object",
+        "properties": {
+            "quality_scores": {
+                "type": "object",
+                "properties": score_properties,
+                "required": list(score_properties.keys()),
+            },
+            "approval_blockers": {"type": "array", "items": {"type": "string"}},
+            "execution_must_haves": {"type": "array", "items": {"type": "string"}},
+            "risk_watchouts": {"type": "array", "items": {"type": "string"}},
+            "proposed_summary": {"type": "string"},
+        },
+        "required": [
+            "quality_scores",
+            "approval_blockers",
+            "execution_must_haves",
+            "risk_watchouts",
+            "proposed_summary",
+        ],
+    }
+    response = await _generate_json("planning_quality_critic", prompt, schema, route="review")
+    raw_scores = dict(response.get("quality_scores") or {})
+    quality_scores = {
+        key: _clamp_quality_score(raw_scores.get(key))
+        for key in _QUALITY_SCORE_ORDER
+    }
+    quality_scores["overall"] = _clamp_quality_score(
+        raw_scores.get("overall")
+        if raw_scores.get("overall") is not None
+        else sum(quality_scores[key] for key in _QUALITY_SCORE_ORDER) / len(_QUALITY_SCORE_ORDER)
+    )
+    approval_blockers = [str(item).strip() for item in response.get("approval_blockers", []) if str(item).strip()]
+    critic_arbitration = {
+        "approval_blockers": approval_blockers,
+        "execution_must_haves": [
+            str(item).strip() for item in response.get("execution_must_haves", []) if str(item).strip()
+        ],
+        "risk_watchouts": [str(item).strip() for item in response.get("risk_watchouts", []) if str(item).strip()],
+        "summary": str(response.get("proposed_summary", "")).strip(),
+    }
+    return {
+        "quality_scores": quality_scores,
+        "approval_blockers": approval_blockers,
+        "proposed_summary": str(response.get("proposed_summary", "")).strip(),
+        "critic_bundle": {
+            "compact": {
+                "quality_scores": quality_scores,
+                "approval_blockers": approval_blockers,
+                "summary": str(response.get("proposed_summary", "")).strip(),
+            }
+        },
         "critic_arbitration": critic_arbitration,
     }
 
@@ -1456,6 +1527,8 @@ def _should_use_fast_product_promotion_finalize(state: dict[str, Any]) -> bool:
     category = str(state.get("category") or "").strip().upper()
     if category and category != "PRODUCT_PROMOTION":
         return False
+    if bool(getattr(settings, "planning_llm_force_product_promotion_fast_finalize", True)):
+        return True
     canonical_slot_state = dict(state.get("canonical_slot_state") or {})
     blocking_slots = list(
         canonical_slot_state.get("blocking_slots")

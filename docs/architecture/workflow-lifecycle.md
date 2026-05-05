@@ -26,11 +26,15 @@
   - `slot_answer`는 슬롯 저장 / 경량 병합으로 처리한다.
   - 답변마다 blueprint / critic / repair pipeline을 실행하지 않는다.
 6. pt.2 detail interview
-  - `planning_workspace_entered` 이후에는 heavy planning이 아니라 detail interview loop를 실행한다.
-  - 누적된 pt.1 답변의 디테일 부족분만 질문한다.
+  - `planning_workspace_entered`는 pt.2 화면 진입 기록이며 heavy planning trigger가 아니다.
+  - MVP에서는 backend가 기존 pt.1 질문 surface를 비우고 `ready_to_finalize=true` projection으로 정리한다.
+  - 디테일 부족분 질문은 추후 별도 lightweight executor로 분리한다.
 7. 기획안 버전 생성
   - pt.1 또는 pt.2 정보가 충분해진 시점에 heavy planning을 1회 실행한다.
   - 이 결과를 brief draft와 planning artifacts로 저장한다.
+  - `PRODUCT_PROMOTION` finalize는 MVP 기본 경로에서 fast standard planner로 수렴한다.
+  - full multi-stage planning chain은 `PLANNING_LLM_HEAVY_CHAIN_ENABLED=true`일 때만 실행한다.
+  - finalize 단계에서는 기본적으로 slot readiness evaluator를 다시 호출하지 않는다.
 8. 산출물 생성
   - 확정된 기획안을 기반으로 Scene별 산출물을 생성한다.
 9. 산출물 피드백 기반 재기획
