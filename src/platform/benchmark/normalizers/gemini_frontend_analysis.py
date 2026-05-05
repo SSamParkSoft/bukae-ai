@@ -10,9 +10,6 @@ class GeminiFrontendAnalysisNormalizationError(ValueError):
     """Raised when Gemini analysis cannot be safely converted to the public DTO."""
 
 
-_ALLOWED_CTA_TYPES = {"explicit", "implicit_closing", "none_detected"}
-
-
 def normalize_gemini_frontend_analysis(
     raw_payload: dict[str, Any],
     *,
@@ -30,8 +27,10 @@ def normalize_gemini_frontend_analysis(
     payload["analysisVersion"] = _string(payload.get("analysisVersion")) or "gemini_direct_frontend_analysis.v1"
 
     _normalize_source(tabs, source_url=source_url)
-    _normalize_hook(tabs)
     _normalize_structure(tabs)
+    _normalize_thumbnail(tabs)
+    _normalize_hook(tabs)
+    _inject_hook_pacing_evidence(tabs)
     _normalize_top_level(payload, tabs)
 
     payload["normalized_analysis_tabs"] = tabs
@@ -76,9 +75,7 @@ def build_gemini_direct_analysis_raw_payload(
         },
         "skeleton_data": {
             "audio_metrics": {
-                "narration_summary": _string(
-                    ((tabs.get("structure") or {}).get("audioNarrationAnalysis") or {}).get("speechRole")
-                ),
+                "narration_summary": _visible_audio_summary(tabs),
                 "transcript_preview": _join_sentence_parts(
                     [_string(scene.get("narration_excerpt")) for scene in scenes[:5]]
                 ),
@@ -146,6 +143,8 @@ def _normalize_hook(tabs: dict[str, Any]) -> None:
     core_card["openingType"] = _korean_display_label(core_card.get("openingType"))
     core_card["emotionTrigger"] = _korean_display_label(core_card.get("emotionTrigger"))
     hook["coreCard"] = core_card
+    hook["coreAnalysis"] = _required_text(hook.get("coreAnalysis"), "normalized_analysis_tabs.hook.coreAnalysis")
+    hook["evidence"] = _required_string_list(hook.get("evidence"), "normalized_analysis_tabs.hook.evidence")
     insight_box = dict(hook.get("insightBox") or {})
     for key in ("viewerPositioning", "visualHook", "firstSentence"):
         if key in insight_box:
@@ -154,19 +153,55 @@ def _normalize_hook(tabs: dict[str, Any]) -> None:
     tabs["hook"] = hook
 
 
+def _normalize_thumbnail(tabs: dict[str, Any]) -> None:
+    thumbnail = _required_dict(tabs, "thumbnail")
+    thumbnail["coreAnalysis"] = _required_text(
+        thumbnail.get("coreAnalysis"),
+        "normalized_analysis_tabs.thumbnail.coreAnalysis",
+    )
+    thumbnail["evidence"] = _required_string_list(
+        thumbnail.get("evidence"),
+        "normalized_analysis_tabs.thumbnail.evidence",
+    )
+    for key in ("facePresence", "emotionTrigger", "layoutComposition"):
+        if key in thumbnail:
+            thumbnail[key] = _korean_display_label(thumbnail.get(key))
+    tabs["thumbnail"] = thumbnail
+
+
 def _normalize_structure(tabs: dict[str, Any]) -> None:
     structure = _required_dict(tabs, "structure")
-    cta_analysis = _normalize_cta_analysis(structure.get("ctaAnalysis"))
-    structure["ctaAnalysis"] = cta_analysis
-    structure["ctaStrategy"] = _normalize_cta_strategy(structure.get("ctaStrategy"), cta_analysis)
-    structure["directorComment"] = _string(structure.get("directorComment"))
-    structure["editingAnalysis"] = _normalize_detail_object(structure.get("editingAnalysis"))
-    structure["subtitleAnalysis"] = _normalize_detail_object(structure.get("subtitleAnalysis"))
-    structure["audioNarrationAnalysis"] = _normalize_detail_object(structure.get("audioNarrationAnalysis"))
+    structure["overview"] = _required_text(
+        structure.get("overview"),
+        "normalized_analysis_tabs.structure.overview",
+    )
+    structure["directorComment"] = _required_text(
+        structure.get("directorComment"),
+        "normalized_analysis_tabs.structure.directorComment",
+    )
+    structure["storyStructure"] = _required_text(
+        structure.get("storyStructure"),
+        "normalized_analysis_tabs.structure.storyStructure",
+    )
+    structure["targetAudience"] = _required_text(
+        structure.get("targetAudience"),
+        "normalized_analysis_tabs.structure.targetAudience",
+    )
+    structure["trendContext"] = _required_text(
+        structure.get("trendContext"),
+        "normalized_analysis_tabs.structure.trendContext",
+    )
+    structure["ctaStrategy"] = _required_text(
+        structure.get("ctaStrategy"),
+        "normalized_analysis_tabs.structure.ctaStrategy",
+    )
     structure["editingDirections"] = _normalize_editing_directions(structure.get("editingDirections"))
+    structure["viralPointCards"] = _normalize_viral_point_cards(structure.get("viralPointCards"))
     structure["scenes"] = [_normalize_scene(scene) for scene in list(structure.get("scenes") or [])]
-    if not structure["scenes"]:
-        raise GeminiFrontendAnalysisNormalizationError("normalized_analysis_tabs.structure.scenes is required")
+    if len(structure["scenes"]) < 3:
+        raise GeminiFrontendAnalysisNormalizationError(
+            "normalized_analysis_tabs.structure.scenes requires at least 3 items"
+        )
     tabs["structure"] = structure
 
 
@@ -179,58 +214,13 @@ def _normalize_top_level(payload: dict[str, Any], tabs: dict[str, Any]) -> None:
     if "editPace" in payload:
         payload["editPace"] = _normalize_pacing(payload.get("editPace"))
 
-    benchmark_dna = dict(payload.get("benchmarkDna") or {})
-    structure = dict(tabs.get("structure") or {})
-    cta_analysis = dict(structure.get("ctaAnalysis") or {})
-    if cta_analysis.get("type"):
-        benchmark_dna["cta_style"] = cta_analysis["type"]
-    payload["benchmarkDna"] = benchmark_dna
+    payload["benchmarkDna"] = dict(payload.get("benchmarkDna") or {})
 
     structure = dict(tabs.get("structure") or {})
-    payload["directorComment"] = _string(payload.get("directorComment") or structure.get("directorComment"))
-
-    thumbnail = dict(tabs.get("thumbnail") or {})
-    for key in ("facePresence", "emotionTrigger", "layoutComposition"):
-        if key in thumbnail:
-            thumbnail[key] = _korean_display_label(thumbnail.get(key))
-    tabs["thumbnail"] = thumbnail
-
-
-def _normalize_cta_analysis(value: Any) -> dict[str, Any]:
-    if not isinstance(value, dict):
-        raise GeminiFrontendAnalysisNormalizationError("normalized_analysis_tabs.structure.ctaAnalysis is required")
-    result = dict(value)
-    cta_type = _string(result.get("type")).lower()
-    if cta_type in {"implicit", "soft", "soft_closing"}:
-        cta_type = "implicit_closing"
-    if cta_type in {"none", "no_cta", "undetected"}:
-        cta_type = "none_detected"
-    if cta_type not in _ALLOWED_CTA_TYPES:
-        raise GeminiFrontendAnalysisNormalizationError(f"unsupported ctaAnalysis.type: {result.get('type')}")
-    result["type"] = cta_type
-    result["explicit"] = cta_type == "explicit"
-    result["observedText"] = _string_list(result.get("observedText") or result.get("observed_text"))
-    result["summary"] = _string(result.get("summary"))
-    result["recommendedAction"] = _string(result.get("recommendedAction") or result.get("recommended_action"))
-    result["evidence"] = _string_list(result.get("evidence"))
-    return result
-
-
-def _normalize_cta_strategy(value: Any, cta_analysis: dict[str, Any]) -> str:
-    text = _string(value)
-    cta_type = _string(cta_analysis.get("type"))
-    summary = _string(cta_analysis.get("summary"))
-    action = _string(cta_analysis.get("recommendedAction"))
-
-    if text and text not in _ALLOWED_CTA_TYPES:
-        return text
-    if cta_type == "explicit":
-        return _join_sentence_parts(["명시적인 행동 유도 중심의 CTA입니다", summary, action])
-    if cta_type == "implicit_closing":
-        return _join_sentence_parts(["직접 요청보다 마지막 문장과 결과 장면으로 행동을 암시하는 CTA입니다", summary, action])
-    if cta_type == "none_detected":
-        return _join_sentence_parts(["명확한 CTA는 감지되지 않았습니다", summary])
-    return text
+    payload["directorComment"] = _required_text(
+        payload.get("directorComment") or structure.get("directorComment"),
+        "directorComment",
+    )
 
 
 def _normalize_editing_directions(value: Any) -> list[dict[str, str]]:
@@ -244,9 +234,28 @@ def _normalize_editing_directions(value: Any) -> list[dict[str, str]]:
         if not title or not summary:
             raise GeminiFrontendAnalysisNormalizationError("editingDirections items require title and summary")
         directions.append({"key": key, "title": title, "summary": summary})
-    if not directions:
-        raise GeminiFrontendAnalysisNormalizationError("normalized_analysis_tabs.structure.editingDirections is required")
+    if len(directions) < 4:
+        raise GeminiFrontendAnalysisNormalizationError(
+            "normalized_analysis_tabs.structure.editingDirections requires at least 4 items"
+        )
     return directions
+
+
+def _normalize_viral_point_cards(value: Any) -> list[dict[str, str]]:
+    cards: list[dict[str, str]] = []
+    for item in list(value or []):
+        if not isinstance(item, dict):
+            continue
+        title = _string(item.get("title"))
+        summary = _string(item.get("summary"))
+        if not title or not summary:
+            raise GeminiFrontendAnalysisNormalizationError("viralPointCards items require title and summary")
+        cards.append({"title": title, "summary": summary})
+    if len(cards) < 3:
+        raise GeminiFrontendAnalysisNormalizationError(
+            "normalized_analysis_tabs.structure.viralPointCards requires at least 3 items"
+        )
+    return cards
 
 
 def _normalize_scene(scene: Any) -> dict[str, Any]:
@@ -264,6 +273,9 @@ def _normalize_scene(scene: Any) -> dict[str, Any]:
         result[key] = _string(result.get(key))
     if result["scene_number"] <= 0:
         raise GeminiFrontendAnalysisNormalizationError("scene_number must be positive")
+    for key in ("scene_point", "why_it_works"):
+        if not result[key]:
+            raise GeminiFrontendAnalysisNormalizationError(f"structure.scenes items require {key}")
     return result
 
 
@@ -280,50 +292,22 @@ def _normalize_detail_object(value: Any) -> dict[str, Any]:
 
 
 def _build_analysis_evidence_summary(normalized_payload: dict[str, Any], tabs: dict[str, Any]) -> dict[str, Any]:
-    provided = dict(normalized_payload.get("analysisEvidenceSummary") or {})
     structure = dict(tabs.get("structure") or {})
     hook = dict(tabs.get("hook") or {})
-    editing_analysis = dict(structure.get("editingAnalysis") or {})
-    subtitle_analysis = dict(structure.get("subtitleAnalysis") or {})
-    audio_analysis = dict(structure.get("audioNarrationAnalysis") or {})
-    cta_analysis = dict(structure.get("ctaAnalysis") or {})
     viral_cards = list(structure.get("viralPointCards") or [])
     scenes = list(structure.get("scenes") or [])
+    directions = list(structure.get("editingDirections") or [])
 
-    headline = _string(provided.get("headline")) or _string(normalized_payload.get("directorComment"))
-    hook_summary = _string(provided.get("hook_summary")) or _string(hook.get("coreAnalysis"))
-    editing_summary = _string(provided.get("editing_summary")) or _join_sentence_parts(
-        [
-            _string(editing_analysis.get("cutRhythm")),
-            _string(editing_analysis.get("cameraComposition")),
-            _string(editing_analysis.get("transitionStyle")),
-        ]
-    )
-    subtitle_summary = _string(provided.get("subtitle_summary")) or _join_sentence_parts(
-        [
-            _string(subtitle_analysis.get("style")),
-            _string(subtitle_analysis.get("density")),
-            _string(subtitle_analysis.get("emphasisMethod")),
-        ]
-    )
-    audio_summary = _string(provided.get("audio_summary")) or _join_sentence_parts(
-        [
-            _string(audio_analysis.get("mode")),
-            _string(audio_analysis.get("pace")),
-            _string(audio_analysis.get("speechRole")),
-        ]
-    )
-    proof_summary = _string(provided.get("proof_summary")) or _join_sentence_parts(
+    headline = _string(normalized_payload.get("directorComment")) or _string(structure.get("directorComment"))
+    hook_summary = _string(hook.get("coreAnalysis"))
+    editing_summary = _summarize_directions(directions, ("cut", "emphasis", "camera", "visual", "전환", "구도", "강조"))
+    subtitle_summary = _summarize_directions(directions, ("graphic", "subtitle", "text", "자막", "그래픽", "텍스트"))
+    audio_summary = _visible_audio_summary(tabs)
+    proof_summary = _join_sentence_parts(
         [_string(scene.get("why_it_works")) for scene in scenes[:3]]
     )
-    cta_summary = _string(provided.get("cta_summary")) or _string(cta_analysis.get("summary"))
-    key_points = _string_list(provided.get("key_points"))
-    if not key_points:
-        key_points = [
-            _string(card.get("summary") or card.get("mechanism"))
-            for card in viral_cards
-            if isinstance(card, dict) and _string(card.get("summary") or card.get("mechanism"))
-        ][:5]
+    cta_summary = _string(structure.get("ctaStrategy"))
+    key_points = [_string(card.get("summary")) for card in viral_cards if isinstance(card, dict)][:5]
 
     result = {
         "headline": headline,
@@ -338,10 +322,49 @@ def _build_analysis_evidence_summary(normalized_payload: dict[str, Any], tabs: d
     for key, value in result.items():
         if key == "key_points":
             if not value:
-                raise GeminiFrontendAnalysisNormalizationError("analysisEvidenceSummary.key_points is required")
+                raise GeminiFrontendAnalysisNormalizationError("visible analysis key_points is required")
         elif not _string(value):
-            raise GeminiFrontendAnalysisNormalizationError(f"analysisEvidenceSummary.{key} is required")
+            raise GeminiFrontendAnalysisNormalizationError(f"visible analysis {key} is required")
     return result
+
+
+def _summarize_directions(directions: list[Any], keywords: tuple[str, ...]) -> str:
+    matched: list[str] = []
+    for item in directions:
+        if not isinstance(item, dict):
+            continue
+        haystack = " ".join([_string(item.get("key")), _string(item.get("title")), _string(item.get("summary"))]).lower()
+        if any(keyword.lower() in haystack for keyword in keywords):
+            matched.append(_string(item.get("summary")))
+    if not matched:
+        matched = [_string(item.get("summary")) for item in directions if isinstance(item, dict)]
+    return _join_sentence_parts(matched[:2])
+
+
+def _visible_audio_summary(tabs: dict[str, Any]) -> str:
+    structure = dict(tabs.get("structure") or {})
+    directions = list(structure.get("editingDirections") or [])
+    audio_summary = _summarize_directions(
+        directions,
+        ("bgm", "audio", "voice", "sound", "오디오", "음성", "내레이션", "효과음", "소리"),
+    )
+    if audio_summary:
+        return audio_summary
+    scenes = list(structure.get("scenes") or [])
+    return _join_sentence_parts([_string(scene.get("narration_excerpt")) for scene in scenes[:3]])
+
+
+def _inject_hook_pacing_evidence(tabs: dict[str, Any]) -> None:
+    hook = dict(tabs.get("hook") or {})
+    evidence = _string_list(hook.get("evidence"))
+    if any("평균 컷 길이" in item for item in evidence):
+        hook["evidence"] = evidence
+        tabs["hook"] = hook
+        return
+    metrics = _derive_scene_pacing_metrics(tabs)
+    evidence.append(f"평균 컷 길이: {metrics['avg_cut_duration_sec']}초")
+    hook["evidence"] = evidence
+    tabs["hook"] = hook
 
 
 def _derive_scene_pacing_metrics(tabs: dict[str, Any]) -> dict[str, Any]:
@@ -482,6 +505,20 @@ def _required_dict(payload: dict[str, Any], key: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise GeminiFrontendAnalysisNormalizationError(f"{key} is required")
     return dict(value)
+
+
+def _required_text(value: Any, key: str) -> str:
+    text = _string(value)
+    if not text:
+        raise GeminiFrontendAnalysisNormalizationError(f"{key} is required")
+    return text
+
+
+def _required_string_list(value: Any, key: str) -> list[str]:
+    items = _string_list(value)
+    if not items:
+        raise GeminiFrontendAnalysisNormalizationError(f"{key} is required")
+    return items
 
 
 def _string(value: Any) -> str:

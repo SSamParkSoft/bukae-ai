@@ -16,13 +16,13 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT = """
 - 관찰하지 못한 항목은 빈 문자열, 빈 배열, null 중 스키마에 맞는 값으로 둡니다.
 - 규칙 기반 fallback 문장이나 그럴듯한 추측을 만들지 않습니다.
 - 관찰 근거 없이 짧은 일반론으로 채우지 않습니다.
-- CTA는 반드시 explicit / implicit_closing / none_detected 중 하나로 판정하고, 근거 문구가 보이면 observedText에 넣습니다.
 - story scene은 3~6개 의미 단위로 압축합니다.
 - scene_role은 hook, problem_setup, proof_or_demo, payoff, cta, resolution 중 하나를 사용합니다.
-- editPace, benchmarkProfile.edit_pace, scene_role, ctaAnalysis.type처럼 스키마가 요구하는 enum 값은 영어로 유지합니다.
-- 그 외 openingType, emotionTrigger, facePresence, audioNarrationAnalysis.mode/pace/tone, editingDirections.title/summary는 반드시 한국어 표시문으로 작성합니다.
+- editPace, benchmarkProfile.edit_pace, scene_role처럼 스키마가 요구하는 enum 값은 영어로 유지합니다.
+- 그 외 openingType, emotionTrigger, facePresence, editingDirections.title/summary는 반드시 한국어 표시문으로 작성합니다.
 - thumbnail은 별도 이미지가 아니라 영상의 첫 인상/첫 프레임 기준으로 분석합니다.
 - source.video.public_url은 알 수 없으면 빈 문자열로 둡니다.
+- 보이지 않는 상세 객체를 늘리지 않습니다. 자막/음성/CTA/편집의 상세 관찰은 반드시 화면에 보이는 필드에 합쳐 씁니다.
 
 프론트에서 필요한 핵심 정보:
 1. normalized_analysis_tabs.thumbnail
@@ -30,21 +30,21 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT = """
 2. normalized_analysis_tabs.hook
    - coreCard, insightBox, coreAnalysis, evidence
 3. normalized_analysis_tabs.structure
-   - overview, directorComment, storyStructure, scenes, targetAudience, targetAudienceKeywords, editingDirections, trendContext, ctaStrategy, ctaAnalysis
-   - editingAnalysis, subtitleAnalysis, audioNarrationAnalysis
+   - overview, directorComment, storyStructure, scenes, targetAudience, targetAudienceKeywords, editingDirections, trendContext, ctaStrategy
 4. top-level summary fields
    - videoTypeGuess, hookSummary, editPace, subtitleStyleSummary, narrationStyleSummary, persuasionStructureSummary, targetAudienceGuess, adaptableElements, doNotCopyElements, benchmarkProfile
-   - directorComment, analysisEvidenceSummary
+   - directorComment
 
 분석 품질 기준:
 - "바이럴 요소가 있음", "빠른 템포" 같은 추상어 한 줄로 끝내지 말고, 영상의 자막/화면/행동/구도/음성 근거를 붙입니다.
-- directorComment는 이 영상이 왜 작동하는지 한 문단으로 설명합니다.
-- editingDirections는 최소 4개를 작성합니다. 컷 리듬, 자막/그래픽, 카메라/구도, 음성/BGM/소리 중 관찰 가능한 축을 분리합니다.
-- viralPointCards는 최소 3개를 작성하고, 각 항목에 작동 원리와 실제 관찰 근거를 포함합니다.
-- scenes의 각 항목은 화면 행동, 자막/내레이션 단서, 편집 포인트를 분리해 씁니다.
-- audioNarrationAnalysis는 음성/내레이션/말투/속도/무음 여부를 관찰 가능한 범위에서 설명합니다.
-- subtitleAnalysis는 자막의 위치, 밀도, 강조 방식, 화면 이해에 미치는 역할을 설명합니다. 자막이 거의 없거나 읽기 어렵다면, "자막 신호가 약하다"는 관찰과 그로 인한 연출 효과를 설명합니다.
-- CTA가 직접 구매/댓글/팔로우를 요구하지 않아도, 마지막 말이 따라 하기/저장/공유를 유도하면 implicit_closing으로 분류합니다.
+- directorComment는 3~4문장으로 작성합니다. 이 영상이 작동하는 이유, 전환 가능한 구조, 그대로 복제하면 안 되는 요소를 포함합니다.
+- scenes의 각 scene_point는 화면 행동, 자막/내레이션 단서, 이 구간의 목적을 한 문장에 같이 씁니다.
+- scenes의 각 why_it_works는 작동 원리와 실제 관찰 근거를 같이 씁니다.
+- editingDirections는 최소 4개를 작성합니다. 컷 리듬, 자막/그래픽, 카메라/구도, 음성/BGM/효과음 관찰을 각각 보이는 summary 안에 흡수합니다.
+- viralPointCards는 최소 3개를 작성하고, summary 안에 작동 원리와 실제 관찰 근거를 모두 포함합니다.
+- ctaStrategy는 직접 CTA/암시형 CTA/CTA 미감지 중 무엇인지, 마지막 장면/문구 근거, 기대 행동을 2문장 이상으로 설명합니다.
+- trendContext는 2문장 이상으로 작성하고, 트렌드 키워드와 이 영상의 실제 구조를 연결합니다.
+- hook.evidence에는 가능하면 "평균 컷 길이: n초" 형식의 문장을 포함합니다. 판단이 어렵더라도 scenes의 시간 정보를 정확히 작성하면 시스템이 파생 계산합니다.
 - 프론트가 그대로 렌더링해도 사용자가 왜 이 영상이 잘 되는지 이해되어야 합니다.
 JSON으로만 답하세요.
 """.strip()
@@ -64,29 +64,6 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA: dict[str, Any] = {
         "directorComment": {"type": "string"},
         "adaptableElements": {"type": "array", "items": {"type": "string"}},
         "doNotCopyElements": {"type": "array", "items": {"type": "string"}},
-        "analysisEvidenceSummary": {
-            "type": "object",
-            "properties": {
-                "headline": {"type": "string"},
-                "hook_summary": {"type": "string"},
-                "editing_summary": {"type": "string"},
-                "subtitle_summary": {"type": "string"},
-                "audio_summary": {"type": "string"},
-                "proof_summary": {"type": "string"},
-                "cta_summary": {"type": "string"},
-                "key_points": {"type": "array", "items": {"type": "string"}},
-            },
-            "required": [
-                "headline",
-                "hook_summary",
-                "editing_summary",
-                "subtitle_summary",
-                "audio_summary",
-                "proof_summary",
-                "cta_summary",
-                "key_points",
-            ],
-        },
         "benchmarkProfile": {
             "type": "object",
             "properties": {
@@ -270,46 +247,6 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA: dict[str, Any] = {
                             },
                         },
                         "editingPoints": {"type": "string"},
-                        "editingAnalysis": {
-                            "type": "object",
-                            "properties": {
-                                "cutRhythm": {"type": "string"},
-                                "cameraComposition": {"type": "string"},
-                                "visualFocus": {"type": "string"},
-                                "transitionStyle": {"type": "string"},
-                                "evidence": {"type": "array", "items": {"type": "string"}},
-                            },
-                            "required": [
-                                "cutRhythm",
-                                "cameraComposition",
-                                "visualFocus",
-                                "transitionStyle",
-                                "evidence",
-                            ],
-                        },
-                        "subtitleAnalysis": {
-                            "type": "object",
-                            "properties": {
-                                "style": {"type": "string"},
-                                "density": {"type": "string"},
-                                "placement": {"type": "string"},
-                                "emphasisMethod": {"type": "string"},
-                                "evidence": {"type": "array", "items": {"type": "string"}},
-                            },
-                            "required": ["style", "density", "placement", "emphasisMethod", "evidence"],
-                        },
-                        "audioNarrationAnalysis": {
-                            "type": "object",
-                            "properties": {
-                                "mode": {"type": "string"},
-                                "pace": {"type": "string"},
-                                "tone": {"type": "string"},
-                                "speechRole": {"type": "string"},
-                                "soundOrBgmRole": {"type": "string"},
-                                "evidence": {"type": "array", "items": {"type": "string"}},
-                            },
-                            "required": ["mode", "pace", "tone", "speechRole", "soundOrBgmRole", "evidence"],
-                        },
                         "editingDirections": {
                             "type": "array",
                             "items": {
@@ -332,33 +269,12 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA: dict[str, Any] = {
                                 "properties": {
                                     "title": {"type": "string"},
                                     "summary": {"type": "string"},
-                                    "mechanism": {"type": "string"},
-                                    "evidence": {"type": "string"},
                                 },
-                                "required": ["title", "summary", "mechanism", "evidence"],
+                                "required": ["title", "summary"],
                             },
                         },
                         "trendContext": {"type": "string"},
                         "ctaStrategy": {"type": "string"},
-                        "ctaAnalysis": {
-                            "type": "object",
-                            "properties": {
-                                "type": {"type": "string"},
-                                "explicit": {"type": "boolean"},
-                                "observedText": {"type": "array", "items": {"type": "string"}},
-                                "summary": {"type": "string"},
-                                "recommendedAction": {"type": "string"},
-                                "evidence": {"type": "array", "items": {"type": "string"}},
-                            },
-                            "required": [
-                                "type",
-                                "explicit",
-                                "observedText",
-                                "summary",
-                                "recommendedAction",
-                                "evidence",
-                            ],
-                        },
                         "scenes": {
                             "type": "array",
                             "items": {
@@ -401,9 +317,6 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA: dict[str, Any] = {
                         "storyStructure",
                         "storySegments",
                         "editingPoints",
-                        "editingAnalysis",
-                        "subtitleAnalysis",
-                        "audioNarrationAnalysis",
                         "editingDirections",
                         "targetAudience",
                         "targetAudienceKeywords",
@@ -411,7 +324,6 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA: dict[str, Any] = {
                         "viralPointCards",
                         "trendContext",
                         "ctaStrategy",
-                        "ctaAnalysis",
                         "scenes",
                     ],
                 },
@@ -431,7 +343,6 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA: dict[str, Any] = {
         "directorComment",
         "adaptableElements",
         "doNotCopyElements",
-        "analysisEvidenceSummary",
         "benchmarkProfile",
         "benchmarkDna",
         "riskReport",
