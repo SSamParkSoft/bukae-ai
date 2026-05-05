@@ -86,9 +86,15 @@ Quality target:
 
 - `directorComment` is never empty and explains why the reference works, which
   structure is transferable, and what should not be copied literally.
+- Visible analysis paragraphs follow an observation -> mechanism -> structural
+  role -> transfer rule pattern where applicable.
 - `scenes[].scene_point` contains visual action, caption/audio cue, and scene
   purpose in the same visible sentence.
 - `scenes[].why_it_works` contains mechanism and observed evidence.
+- `problem_setup` is only used when explicit pain, conflict, misconception,
+  missing information, risk, or limitation appears. Ordinary middle steps,
+  demonstrations, usage, or method progression should use `proof_or_demo`,
+  `payoff`, or `resolution`.
 - `editingDirections` has at least four visible rows: cut rhythm, text/graphic,
   camera/composition, and audio/sound. Hidden detailed objects are absorbed here.
 - `viralPointCards[].summary` includes mechanism and evidence because the UI does
@@ -120,6 +126,11 @@ Quality target:
    - Inject derived average cut length evidence into `hook.evidence` when scene
      timing is available. This is deterministic metric derivation, not fallback
      copywriting.
+   - Reject generic scene/viral/CTA analysis that lacks observed evidence or a
+     viewer-action mechanism.
+   - Reject `problem_setup` when the scene text has no pain/conflict/risk signal.
+   - Require editing direction coverage for cut, graphic/text, camera/visual,
+     audio/sound, and emphasis/color/space.
 
 4. Frontend mapper compatibility
    - Map `structure.directorComment` into the existing domain model so the
