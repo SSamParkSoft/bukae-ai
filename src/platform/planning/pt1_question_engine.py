@@ -62,7 +62,16 @@ async def build_fast_pt1_question_result(
         },
     )
     planning_readiness = dict(readiness_report["planning_readiness"])
-    if bool(planning_readiness.get("can_generate_filming_guide")) and not planning_readiness.get("blocking_slots"):
+    deterministic_blocking_slots = list(slot_state.get("blocking_slots") or [])
+    deterministic_blocks_questions = (
+        str(slot_state.get("readiness_level") or "").upper() == "INSUFFICIENT"
+        and bool(deterministic_blocking_slots)
+    )
+    if (
+        bool(planning_readiness.get("can_generate_filming_guide"))
+        and not planning_readiness.get("blocking_slots")
+        and not deterministic_blocks_questions
+    ):
         questions = []
     else:
         questions = await generate_pt1_questions_once(
@@ -72,7 +81,11 @@ async def build_fast_pt1_question_result(
             allow_llm=allow_llm,
         )
     questions = _hydrate_question_field_defaults(questions, text_classification)
-    ready_to_finalize = bool(planning_readiness.get("can_generate_filming_guide")) and not questions
+    ready_to_finalize = (
+        bool(planning_readiness.get("can_generate_filming_guide"))
+        and not questions
+        and not deterministic_blocks_questions
+    )
     planning_status = "WAITING_FOR_USER"
     latest_summary = (
         "PT1 정보만으로 기획안과 스크립트 초안 생성을 진행할 수 있습니다."
