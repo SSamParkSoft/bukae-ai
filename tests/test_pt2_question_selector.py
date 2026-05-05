@@ -41,7 +41,7 @@ class Pt2QuestionSelectorTest(unittest.TestCase):
         self.assertEqual(gaps[0]["severity"], "blocking")
         self.assertIn("믿게 만들", gaps[0]["question"])
 
-    def test_exhausts_slot_after_two_pt2_answers(self):
+    def test_keeps_asking_same_slot_when_repeated_answers_are_still_insufficient(self):
         gaps, exhausted = select_pt2_detail_questions(
             missing_slots=[],
             blocking_slots={"proof_source"},
@@ -50,11 +50,11 @@ class Pt2QuestionSelectorTest(unittest.TestCase):
                 "proof_source": {"score": 1, "reason": "proof is still vague"},
             }),
             answer_counts={"proof_source": 2},
-            max_questions_per_slot=2,
         )
 
-        self.assertEqual(gaps, [])
-        self.assertEqual(exhausted, ["proof_source"])
+        self.assertEqual(exhausted, [])
+        self.assertEqual(gaps[0]["slot"], "proof_source")
+        self.assertEqual(gaps[0]["answer_count"], 2)
 
     def test_does_not_reask_usable_proof_after_pt2_answer(self):
         gaps, exhausted = select_pt2_detail_questions(

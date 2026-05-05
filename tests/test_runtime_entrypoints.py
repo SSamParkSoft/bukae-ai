@@ -854,7 +854,7 @@ class RuntimeEntrypointsTest(unittest.TestCase):
         self.assertTrue(result["planningSurface"]["ready_to_finalize"])
         self.assertEqual(result["assistantMessage"], "추가 질문 없이 최종 기획안 생성을 시작할 수 있습니다.")
 
-    def test_build_planning_detail_result_async_exhausts_repeated_pt2_slot(self):
+    def test_build_planning_detail_result_async_keeps_same_slot_when_still_insufficient(self):
         readiness = {
             "slot_readiness": {
                 "core_subject": {"score": 3, "reason": "ok"},
@@ -933,10 +933,10 @@ class RuntimeEntrypointsTest(unittest.TestCase):
             )
 
         detail_gap_state = result["planningArtifacts"]["detail_gap_state"]
-        self.assertEqual(result["clarifyingQuestions"], [])
-        self.assertEqual(detail_gap_state["exhausted_slots"], ["proof_source"])
+        self.assertEqual(result["clarifyingQuestions"][0]["slotKey"], "proof_source")
+        self.assertEqual(detail_gap_state["exhausted_slots"], [])
         self.assertEqual(detail_gap_state["answered_counts"], {"proof_source": 2})
-        self.assertTrue(detail_gap_state["is_sufficient"])
+        self.assertFalse(detail_gap_state["is_sufficient"])
 
     def test_build_generation_result_returns_guide_and_script(self):
         result = build_generation_result(

@@ -38,7 +38,7 @@ def select_pt2_detail_questions(
     slot_readiness: dict[str, Any],
     answer_counts: dict[str, int],
     filled_slots: dict[str, Any] | None = None,
-    max_questions_per_slot: int,
+    max_questions_per_slot: int | None = None,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     gaps: list[dict[str, Any]] = []
     exhausted_slots: list[str] = []
@@ -77,7 +77,7 @@ def select_pt2_detail_questions(
             filled_slots=filled,
         ):
             continue
-        if answer_count >= max_questions_per_slot:
+        if max_questions_per_slot is not None and answer_count >= max_questions_per_slot:
             exhausted_slots.append(slot)
             continue
 

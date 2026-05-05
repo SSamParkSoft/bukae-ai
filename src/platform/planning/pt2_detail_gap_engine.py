@@ -11,7 +11,7 @@ def build_pt2_detail_gap_state(
     slot_readiness: dict[str, Any],
     planning_readiness: dict[str, Any],
     pt2_answer_counts: dict[str, int] | None = None,
-    max_questions_per_slot: int = 2,
+    max_questions_per_slot: int | None = None,
 ) -> dict[str, Any]:
     missing_slots = _normalize_string_list(canonical_slot_state.get("missing_slots"))
     blocking_slots = set(_normalize_string_list(planning_readiness.get("blocking_slots")))
@@ -44,7 +44,7 @@ def build_pt2_detail_gap_state(
     return {
         "gaps": gaps,
         "next_question": next_gap,
-        "is_sufficient": not gaps and (can_generate_filming_guide or bool(exhausted_slots)),
+        "is_sufficient": not gaps and can_generate_filming_guide,
         "answered_counts": answer_counts,
         "exhausted_slots": exhausted_slots,
         "remaining_gap_count": len(gaps),
