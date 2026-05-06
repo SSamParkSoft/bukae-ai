@@ -63,6 +63,8 @@ class Settings(BaseSettings):
     planning_llm_finalize_readiness_enabled: bool = False
     fast_pt1_question_timeout_seconds: float = 60.0
     fast_pt1_text_classification_timeout_seconds: float = 30.0
+    generation_llm_guide_enabled: bool = False
+    generation_guide_model_name: str = "gemini-3.1-flash-lite-preview"
     generation_variant_max_count: int = 4
 
     # Observability

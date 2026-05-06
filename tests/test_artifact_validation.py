@@ -222,74 +222,73 @@ class ArtifactValidationTest(unittest.TestCase):
             ),
         )
 
-    def test_validate_generated_outputs_rejects_missing_product_promo_scene_role_coverage(self):
-        with self.assertRaises(ArtifactValidationError):
-            validate_generated_outputs(
-                {
-                    "meta": {"target_duration_sec": 30},
-                    "production_specs": {
-                        "target_cps": 5.0,
-                        "target_silence_ratio": 0.2,
-                        "recommended_cut_count": 4,
-                    },
-                    "camera_guide": {"face_instruction": "절대 얼굴 등장 금지"},
-                    "differentiation": {"cta": "지금 링크 클릭", "core_message": "핵심 메시지"},
-                    "scenes": [
-                        {
-                            "scene_number": 1,
-                            "scene_role": "hook",
-                            "duration_sec": 7.5,
-                            "subject": "제품",
-                            "camera_action": "고정",
-                            "director_note": "후킹",
-                            "role_purpose": "초반 이탈 방지",
-                            "planning_rationale": "변화를 먼저 보여준다.",
-                            "reference_mapping": "후킹 구조 변환",
-                        },
-                        {
-                            "scene_number": 2,
-                            "scene_role": "problem",
-                            "duration_sec": 7.5,
-                            "subject": "문제",
-                            "camera_action": "줌인",
-                            "director_note": "문제",
-                            "role_purpose": "문제 제기",
-                            "planning_rationale": "불편을 보여준다.",
-                            "reference_mapping": "문제 구조 변환",
-                        },
-                        {
-                            "scene_number": 3,
-                            "scene_role": "demo",
-                            "duration_sec": 7.5,
-                            "subject": "데모",
-                            "camera_action": "줌인",
-                            "director_note": "데모",
-                            "role_purpose": "근거 제시",
-                            "planning_rationale": "근거를 보여준다.",
-                            "reference_mapping": "증명 구조 변환",
-                        },
-                        {
-                            "scene_number": 4,
-                            "scene_role": "proof",
-                            "duration_sec": 7.5,
-                            "subject": "근거",
-                            "camera_action": "줌인",
-                            "director_note": "근거",
-                            "role_purpose": "근거 보강",
-                            "planning_rationale": "근거를 보강한다.",
-                            "reference_mapping": "증명 구조 변환",
-                        },
-                    ],
+    def test_validate_generated_outputs_accepts_llm_selected_product_promo_scene_roles(self):
+        validate_generated_outputs(
+            {
+                "meta": {"target_duration_sec": 30},
+                "production_specs": {
+                    "target_cps": 5.0,
+                    "target_silence_ratio": 0.2,
+                    "recommended_cut_count": 4,
                 },
-                "| 타임라인 |\n| :--- |\n| 1 |\n| 2 |\n| 3 |\n| 4 |",
-                build_generation_validation_context(
-                    total_cuts=4,
-                    cps=5.0,
-                    silence_ratio=0.2,
-                    face_appears_in_video=False,
-                    video_type="상품홍보",
-                ),
-            )
+                "camera_guide": {"face_instruction": "절대 얼굴 등장 금지"},
+                "differentiation": {"cta": "지금 링크 클릭", "core_message": "핵심 메시지"},
+                "scenes": [
+                    {
+                        "scene_number": 1,
+                        "scene_role": "결과 선공개",
+                        "duration_sec": 3.5,
+                        "subject": "완성 비주얼",
+                        "camera_action": "고정",
+                        "director_note": "후킹",
+                        "role_purpose": "초반 이탈 방지",
+                        "planning_rationale": "변화를 먼저 보여준다.",
+                        "reference_mapping": "후킹 구조 변환",
+                    },
+                    {
+                        "scene_number": 2,
+                        "scene_role": "간편함 증명",
+                        "duration_sec": 6.5,
+                        "subject": "재료 투입",
+                        "camera_action": "줌인",
+                        "director_note": "간편함",
+                        "role_purpose": "과정 압축",
+                        "planning_rationale": "불편을 행동 차이로 보여준다.",
+                        "reference_mapping": "데모 구조 변환",
+                    },
+                    {
+                        "scene_number": 3,
+                        "scene_role": "맛 증명",
+                        "duration_sec": 14.0,
+                        "subject": "시식 반응",
+                        "camera_action": "줌인",
+                        "director_note": "반응",
+                        "role_purpose": "근거 제시",
+                        "planning_rationale": "근거를 보여준다.",
+                        "reference_mapping": "증명 구조 변환",
+                    },
+                    {
+                        "scene_number": 4,
+                        "scene_role": "저장 유도",
+                        "duration_sec": 6.0,
+                        "subject": "저장 CTA",
+                        "camera_action": "고정",
+                        "director_note": "저장",
+                        "role_purpose": "행동 유도",
+                        "planning_rationale": "행동을 유도한다.",
+                        "reference_mapping": "마무리 구조 변환",
+                    },
+                ],
+            },
+            "| 타임라인 |\n| :--- |\n| 1 |\n| 2 |\n| 3 |\n| 4 |",
+            build_generation_validation_context(
+                total_cuts=4,
+                cps=5.0,
+                silence_ratio=0.2,
+                face_appears_in_video=False,
+                video_type="상품홍보",
+            ),
+        )
 
     def test_validate_generated_outputs_rejects_missing_product_promo_scene_rationale(self):
         with self.assertRaises(ArtifactValidationError):
@@ -360,74 +359,73 @@ class ArtifactValidationTest(unittest.TestCase):
                 ),
             )
 
-    def test_validate_generated_outputs_rejects_out_of_order_product_promo_contract(self):
-        with self.assertRaises(ArtifactValidationError):
-            validate_generated_outputs(
-                {
-                    "meta": {"target_duration_sec": 30},
-                    "production_specs": {
-                        "target_cps": 5.0,
-                        "target_silence_ratio": 0.2,
-                        "recommended_cut_count": 4,
-                    },
-                    "camera_guide": {"face_instruction": "절대 얼굴 등장 금지"},
-                    "differentiation": {"cta": "저장하고 공유하기", "core_message": "새로운 레시피"},
-                    "scenes": [
-                        {
-                            "scene_number": 1,
-                            "scene_role": "hook",
-                            "duration_sec": 7.5,
-                            "subject": "완성 비주얼",
-                            "camera_action": "클로즈업",
-                            "director_note": "후킹",
-                            "role_purpose": "초반 이탈 방지",
-                            "planning_rationale": "레퍼런스 후킹 변환",
-                            "reference_mapping": "hook 구조 변환",
-                        },
-                        {
-                            "scene_number": 2,
-                            "scene_role": "proof",
-                            "duration_sec": 7.5,
-                            "subject": "조리 과정",
-                            "camera_action": "탑샷",
-                            "director_note": "근거",
-                            "role_purpose": "근거와 데모",
-                            "planning_rationale": "사용자 재료 증명",
-                            "reference_mapping": "proof 구조 변환",
-                        },
-                        {
-                            "scene_number": 3,
-                            "scene_role": "problem",
-                            "duration_sec": 7.5,
-                            "subject": "지겨운 기존 조합",
-                            "camera_action": "정면 고정",
-                            "director_note": "문제",
-                            "role_purpose": "상황과 문제 제기",
-                            "planning_rationale": "사용자 문제 반영",
-                            "reference_mapping": "problem 구조 변환",
-                        },
-                        {
-                            "scene_number": 4,
-                            "scene_role": "cta",
-                            "duration_sec": 7.5,
-                            "subject": "저장 CTA",
-                            "camera_action": "자막 중심",
-                            "director_note": "CTA",
-                            "role_purpose": "행동 유도",
-                            "planning_rationale": "사용자 CTA 반영",
-                            "reference_mapping": "cta 구조 변환",
-                        },
-                    ],
+    def test_validate_generated_outputs_accepts_reference_driven_product_promo_order(self):
+        validate_generated_outputs(
+            {
+                "meta": {"target_duration_sec": 30},
+                "production_specs": {
+                    "target_cps": 5.0,
+                    "target_silence_ratio": 0.2,
+                    "recommended_cut_count": 4,
                 },
-                "| 타임라인 |\n| :--- |\n| 1 |\n| 2 |\n| 3 |\n| 4 |",
-                build_generation_validation_context(
-                    total_cuts=32,
-                    cps=5.0,
-                    silence_ratio=0.2,
-                    face_appears_in_video=False,
-                    video_type="상품홍보",
-                ),
-            )
+                "camera_guide": {"face_instruction": "절대 얼굴 등장 금지"},
+                "differentiation": {"cta": "저장하고 공유하기", "core_message": "새로운 레시피"},
+                "scenes": [
+                    {
+                        "scene_number": 1,
+                        "scene_role": "hook",
+                        "duration_sec": 7.5,
+                        "subject": "완성 비주얼",
+                        "camera_action": "클로즈업",
+                        "director_note": "후킹",
+                        "role_purpose": "초반 이탈 방지",
+                        "planning_rationale": "레퍼런스 후킹 변환",
+                        "reference_mapping": "hook 구조 변환",
+                    },
+                    {
+                        "scene_number": 2,
+                        "scene_role": "proof",
+                        "duration_sec": 7.5,
+                        "subject": "조리 과정",
+                        "camera_action": "탑샷",
+                        "director_note": "근거",
+                        "role_purpose": "근거와 데모",
+                        "planning_rationale": "사용자 재료 증명",
+                        "reference_mapping": "proof 구조 변환",
+                    },
+                    {
+                        "scene_number": 3,
+                        "scene_role": "problem",
+                        "duration_sec": 7.5,
+                        "subject": "지겨운 기존 조합",
+                        "camera_action": "정면 고정",
+                        "director_note": "문제",
+                        "role_purpose": "상황과 문제 제기",
+                        "planning_rationale": "사용자 문제 반영",
+                        "reference_mapping": "problem 구조 변환",
+                    },
+                    {
+                        "scene_number": 4,
+                        "scene_role": "cta",
+                        "duration_sec": 7.5,
+                        "subject": "저장 CTA",
+                        "camera_action": "자막 중심",
+                        "director_note": "CTA",
+                        "role_purpose": "행동 유도",
+                        "planning_rationale": "사용자 CTA 반영",
+                        "reference_mapping": "cta 구조 변환",
+                    },
+                ],
+            },
+            "| 타임라인 |\n| :--- |\n| 1 |\n| 2 |\n| 3 |\n| 4 |",
+            build_generation_validation_context(
+                total_cuts=32,
+                cps=5.0,
+                silence_ratio=0.2,
+                face_appears_in_video=False,
+                video_type="상품홍보",
+            ),
+        )
 
     def test_validate_generated_outputs_rejects_duplicate_product_promo_scene_subjects(self):
         with self.assertRaises(ArtifactValidationError):

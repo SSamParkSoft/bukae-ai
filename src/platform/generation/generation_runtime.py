@@ -19,6 +19,7 @@ from src.platform.generation.generation_context import (
     video_type_label_from_context,
 )
 from src.platform.generation.generation_filming_guide import build_filming_guide
+from src.platform.generation.generation_llm_guide import build_llm_filming_guide
 from src.platform.generation.generation_variants import (
     apply_generation_variant_profile,
     build_generation_variant_specs,
@@ -31,6 +32,7 @@ from src.platform.runtime_surfaces import (
     build_variant_scorecard,
 )
 from src.utils.artifact_validation import build_generation_strategy_context, validate_generated_outputs
+from src.utils.settings import settings
 
 def render_generation_result(context: dict[str, Any]) -> dict[str, Any]:
     variant_candidates = _render_generation_variant_candidates(context)
@@ -38,7 +40,7 @@ def render_generation_result(context: dict[str, Any]) -> dict[str, Any]:
 
 
 async def render_generation_result_async(context: dict[str, Any]) -> dict[str, Any]:
-    variant_candidates = _render_generation_variant_candidates(context)
+    variant_candidates = await _render_generation_variant_candidates_async(context)
     return _finalize_generation_variant_candidates(context, variant_candidates)
 
 
@@ -48,6 +50,42 @@ def _render_generation_variant_candidates(context: dict[str, Any]) -> list[dict[
     for variant_spec in variant_specs:
         variant_context = apply_generation_variant_profile(context, variant_spec)
         rendered = _render_single_generation_result(variant_context)
+        guide_content = dict(rendered.get("guideContent") or {})
+        strategy_context = dict(guide_content.get("generation_strategy_context") or {})
+        strategy_context["generation_variant"] = {
+            "variant_id": variant_spec["variant_id"],
+            "title": variant_spec["title"],
+            "focus": variant_spec["focus"],
+            "priority": variant_spec["priority"],
+        }
+        guide_content["generation_strategy_context"] = strategy_context
+        guide_content["generation_variant"] = {
+            "variant_id": variant_spec["variant_id"],
+            "title": variant_spec["title"],
+            "focus": variant_spec["focus"],
+            "priority": variant_spec["priority"],
+        }
+        candidates.append(
+            {
+                "variant_id": variant_spec["variant_id"],
+                "title": variant_spec["title"],
+                "focus": variant_spec["focus"],
+                "priority": int(variant_spec["priority"]),
+                "guide_content": guide_content,
+                "script_content": str(rendered.get("scriptContent") or ""),
+                "quality_review": {},
+                "overall_score": generation_variant_default_score(int(variant_spec["priority"])),
+            }
+        )
+    return candidates
+
+
+async def _render_generation_variant_candidates_async(context: dict[str, Any]) -> list[dict[str, Any]]:
+    variant_specs = build_generation_variant_specs(context)
+    candidates: list[dict[str, Any]] = []
+    for variant_spec in variant_specs:
+        variant_context = apply_generation_variant_profile(context, variant_spec)
+        rendered = await _render_single_generation_result_async(variant_context)
         guide_content = dict(rendered.get("guideContent") or {})
         strategy_context = dict(guide_content.get("generation_strategy_context") or {})
         strategy_context["generation_variant"] = {
@@ -160,6 +198,36 @@ def _finalize_generation_variant_candidates(
 
 
 def _render_single_generation_result(context: dict[str, Any]) -> dict[str, Any]:
+    parts = _build_generation_render_parts(context)
+    filming_guide = build_filming_guide(
+        context=context,
+        validation_context=parts["validation_context"],
+        strategy_context=parts["strategy_context"],
+        benchmark_breakdown=parts["benchmark_breakdown"],
+    )
+    return _finish_single_generation_result(context=context, parts=parts, filming_guide=filming_guide)
+
+
+async def _render_single_generation_result_async(context: dict[str, Any]) -> dict[str, Any]:
+    parts = _build_generation_render_parts(context)
+    if settings.generation_llm_guide_enabled:
+        filming_guide = await build_llm_filming_guide(
+            context=context,
+            validation_context=parts["validation_context"],
+            strategy_context=parts["strategy_context"],
+            benchmark_breakdown=parts["benchmark_breakdown"],
+        )
+    else:
+        filming_guide = build_filming_guide(
+            context=context,
+            validation_context=parts["validation_context"],
+            strategy_context=parts["strategy_context"],
+            benchmark_breakdown=parts["benchmark_breakdown"],
+        )
+    return _finish_single_generation_result(context=context, parts=parts, filming_guide=filming_guide)
+
+
+def _build_generation_render_parts(context: dict[str, Any]) -> dict[str, Any]:
     analysis_raw_payload = dict(context.get("analysisRawPayload") or {})
     validation_context = normalize_generation_validation_context(
         context,
@@ -211,13 +279,21 @@ def _render_single_generation_result(context: dict[str, Any]) -> dict[str, Any]:
     strategy_context["winning_angle"] = dict(project_brief.get("winning_angle") or {})
     strategy_context["evidence_pack"] = list(adaptation_rules.get("evidence_pack") or [])
     strategy_context["revision_hints"] = revision_hints
+    return {
+        "validation_context": validation_context,
+        "benchmark_breakdown": benchmark_breakdown,
+        "strategy_context": strategy_context,
+    }
 
-    filming_guide = build_filming_guide(
-        context=context,
-        validation_context=validation_context,
-        strategy_context=strategy_context,
-        benchmark_breakdown=benchmark_breakdown,
-    )
+
+def _finish_single_generation_result(
+    *,
+    context: dict[str, Any],
+    parts: dict[str, Any],
+    filming_guide: dict[str, Any],
+) -> dict[str, Any]:
+    validation_context = dict(parts.get("validation_context") or {})
+    strategy_context = dict(parts.get("strategy_context") or {})
     script_content = build_script_markdown(filming_guide)
     script_payload = build_script_payload(filming_guide, script_content)
     output_audit_report = build_output_audit_report(

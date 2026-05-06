@@ -1,0 +1,307 @@
+import unittest
+from unittest.mock import AsyncMock, patch
+
+from src.platform.generation.generation_llm_guide import (
+    GenerationGuideLLMError,
+    _normalize_llm_guide,
+    build_llm_filming_guide,
+)
+from src.platform.runtime_entrypoints import build_generation_result_async
+from src.utils.settings import settings
+
+
+def _llm_response() -> dict:
+    return {
+        "hook_strategy": "완성 비주얼 선공개",
+        "viral_point": "3분 안에 완성되는 마라샹궈 비주얼",
+        "benchmark_rationale": "레퍼런스의 결과 선공개와 리액션 구조를 3분 레시피로 전이",
+        "camera_guide": {
+            "primary_angle": "팬과 완성 접시 클로즈업",
+            "movement": "빠른 하드컷",
+            "face_instruction": "얼굴 대신 손과 한입 리액션 중심",
+        },
+        "layout_guide": {
+            "subtitle_zone": "상단 안전영역",
+            "text_density": "짧은 키워드 자막",
+        },
+        "differentiation": {
+            "inspired_from_reference": "완성 비주얼을 먼저 보여주는 구조",
+            "unique_to_creator": "냉동재료로 3분 만에 볶는 마라샹궈",
+            "target_audience": "요리 시간이 부족한 사람",
+            "core_message": "간편하지만 파는 맛처럼 진한 마라샹궈",
+            "cta": "저장하고 오늘 저녁에 따라 하기",
+        },
+        "delivery_strategy": {
+            "visual_motif": "빨간 소스와 팬의 지글거림",
+            "transition_motif": "재료 투입마다 하드컷",
+            "retention_devices": ["3분 타이머", "완성 비주얼"],
+            "performance_notes": ["젓가락으로 들어 올리는 장면은 1초 이상 유지"],
+            "subtitle_keywords": ["3분컷", "냉동재료", "마라샹궈"],
+            "proof_bridge_lines": ["팬에 붓고 볶기만 하면 됩니다"],
+            "cta_close_variants": ["저장하고 오늘 해보기"],
+            "tone_anchors": ["빠르게", "맛있게"],
+            "execution_guardrails": ["레퍼런스 문구 복제 금지"],
+        },
+        "scenes": [
+            {
+                "beat_id": "scene_1_result_hook",
+                "scene_role": "결과 선공개",
+                "role_purpose": "초반 이탈 방지",
+                "duration_sec": 3.5,
+                "shot_type": "익스트림 클로즈업",
+                "camera_action": "젓가락으로 완성된 마라샹궈를 들어 올림",
+                "subject": "완성된 마라샹궈를 젓가락으로 들어 올리는 클로즈업",
+                "narration": "냉동재료로 이 비주얼, 3분이면 충분합니다.",
+                "subtitle_text": "3분 컷 마라샹궈",
+                "transition": "hard_cut",
+                "reference_dimensions": ["hook"],
+                "proof_insertion": "",
+                "must_show": ["완성 비주얼", "3분 타이머"],
+                "must_say": ["3분이면 충분합니다"],
+                "emotion_target": "식욕",
+                "retention_trigger": "완성샷 선공개",
+                "proof_requirement": "",
+                "forbidden_moves": ["레퍼런스 문구 복제 금지"],
+                "line_budget_chars": 42,
+                "subtitle_budget_chars": 24,
+                "scene_emphasis": "완성 비주얼",
+                "planning_rationale": "레퍼런스의 완성샷 선공개와 사용자 입력의 3분 레시피를 결합합니다.",
+                "reference_mapping": "결과 먼저 보여주는 구조를 마라샹궈 완성샷으로 변환합니다.",
+                "director_note": "첫 컷은 음식 질감이 보이도록 접시를 화면 중앙에 둡니다.",
+            },
+            {
+                "beat_id": "scene_2_prep",
+                "scene_role": "간편함 증명",
+                "role_purpose": "기존 방식 대비 간편함 제시",
+                "duration_sec": 6.5,
+                "shot_type": "클로즈업",
+                "camera_action": "냉동재료를 팬에 바로 붓는 손동작",
+                "subject": "냉동재료를 팬에 바로 붓고 볶기 시작하는 장면",
+                "narration": "손질 없이 팬에 붓고 볶기만 하면 됩니다.",
+                "subtitle_text": "손질 없이 바로 팬으로",
+                "transition": "hard_cut",
+                "reference_dimensions": ["demo"],
+                "proof_insertion": "냉동재료 투입",
+                "must_show": ["냉동재료", "팬", "볶는 손동작"],
+                "must_say": ["손질 없이"],
+                "emotion_target": "납득",
+                "retention_trigger": "과정 압축",
+                "proof_requirement": "냉동재료를 실제로 보여줄 것",
+                "forbidden_moves": ["긴 설명 금지"],
+                "line_budget_chars": 42,
+                "subtitle_budget_chars": 24,
+                "scene_emphasis": "간편함",
+                "planning_rationale": "사용자가 입력한 냉동재료와 간편함을 실제 조리 행동으로 보여줍니다.",
+                "reference_mapping": "레퍼런스의 빠른 데모 구조를 재료 투입 컷으로 변환합니다.",
+                "director_note": "봉지에서 팬으로 바로 들어가는 동작을 끊지 말고 보여줍니다.",
+            },
+            {
+                "beat_id": "scene_3_proof",
+                "scene_role": "맛 증명",
+                "role_purpose": "맛과 반응으로 신뢰 확보",
+                "duration_sec": 14.0,
+                "shot_type": "클로즈업",
+                "camera_action": "소스가 끓는 팬과 한입 리액션을 하드컷 연결",
+                "subject": "소스가 코팅되는 팬과 직접 먹고 감탄하는 리얼 반응",
+                "narration": "핵심은 간편한데도 파는 맛처럼 진하게 올라오는 소스입니다.",
+                "subtitle_text": "3분인데 맛은 진하게",
+                "transition": "hard_cut",
+                "reference_dimensions": ["proof", "payoff"],
+                "proof_insertion": "먹고 감탄하는 리액션",
+                "must_show": ["소스 코팅", "한입 리액션"],
+                "must_say": ["파는 맛처럼"],
+                "emotion_target": "신뢰",
+                "retention_trigger": "리액션",
+                "proof_requirement": "직접 먹는 반응",
+                "forbidden_moves": ["근거 없는 과장 금지"],
+                "line_budget_chars": 46,
+                "subtitle_budget_chars": 24,
+                "scene_emphasis": "맛 증명",
+                "planning_rationale": "사용자가 선택한 리얼 반응을 레퍼런스의 사회적 증거 구조와 연결합니다.",
+                "reference_mapping": "시식 반응 구조를 직접 먹고 감탄하는 컷으로 전이합니다.",
+                "director_note": "팬 클로즈업 뒤 표정 대신 손짓이나 고개 끄덕임으로 반응을 짧게 넣습니다.",
+            },
+            {
+                "beat_id": "scene_4_cta",
+                "scene_role": "저장 유도",
+                "role_purpose": "행동 유도",
+                "duration_sec": 6.0,
+                "shot_type": "미디엄 클로즈업",
+                "camera_action": "완성 접시를 고정하고 저장 자막을 올림",
+                "subject": "완성 접시와 저장하고 오늘 저녁에 따라 하기 자막",
+                "narration": "오늘 저녁 메뉴로 저장해두세요.",
+                "subtitle_text": "저장하고 오늘 해보기",
+                "transition": "hold",
+                "reference_dimensions": ["cta"],
+                "proof_insertion": "",
+                "must_show": ["완성 접시", "저장 CTA"],
+                "must_say": ["저장"],
+                "emotion_target": "즉시 행동",
+                "retention_trigger": "저장 유도",
+                "proof_requirement": "",
+                "forbidden_moves": ["모호한 CTA 금지"],
+                "line_budget_chars": 38,
+                "subtitle_budget_chars": 22,
+                "scene_emphasis": "CTA",
+                "planning_rationale": "사용자의 저장 CTA를 레퍼런스의 암시형 마무리 구조로 닫습니다.",
+                "reference_mapping": "직접 구독 요청 대신 따라 하고 싶게 만드는 저장 유도로 변환합니다.",
+                "director_note": "마지막 1초는 자막과 완성 접시가 동시에 보이게 유지합니다.",
+            },
+        ],
+    }
+
+
+class GenerationLLMGuideTest(unittest.TestCase):
+    def test_normalize_llm_guide_keeps_llm_scene_roles_and_non_even_durations(self):
+        guide = _normalize_llm_guide(
+            response=_llm_response(),
+            seed_guide={
+                "meta": {"target_duration_sec": 30},
+                "production_specs": {
+                    "target_cps": 5.0,
+                    "target_silence_ratio": 0.2,
+                    "recommended_cut_count": 4,
+                },
+                "camera_guide": {},
+                "layout_guide": {},
+                "differentiation": {},
+                "delivery_strategy": {},
+                "scenes": [],
+            },
+            target_duration_sec=30,
+        )
+
+        scenes = guide["scenes"]
+        self.assertEqual([scene["scene_role"] for scene in scenes], ["결과 선공개", "간편함 증명", "맛 증명", "저장 유도"])
+        self.assertEqual([scene["duration_sec"] for scene in scenes], [3.5, 6.5, 14.0, 6.0])
+        self.assertEqual(guide["production_specs"]["recommended_cut_count"], 4)
+        self.assertNotIn("기존 방식의 번거로움 지적", scenes[0]["subject"])
+        self.assertIn("냉동재료", scenes[1]["subject"])
+        self.assertIn("레퍼런스", scenes[2]["planning_rationale"])
+
+    def test_normalize_llm_guide_rejects_duration_mismatch(self):
+        response = _llm_response()
+        response["scenes"][0]["duration_sec"] = 30
+        with self.assertRaises(GenerationGuideLLMError):
+            _normalize_llm_guide(
+                response=response,
+                seed_guide={"meta": {"target_duration_sec": 30}, "production_specs": {}, "scenes": []},
+                target_duration_sec=30,
+            )
+
+    def test_build_llm_filming_guide_uses_structured_prompt_response(self):
+        async def run_test():
+            with patch(
+                "src.platform.generation.generation_llm_guide.llm_client.generate_json_structured_async",
+                new=AsyncMock(return_value=_llm_response()),
+            ) as generate_json:
+                guide = await build_llm_filming_guide(
+                    context={
+                        "category": "PRODUCT_PROMOTION",
+                        "projectBrief": {
+                            "hook_direction": "기존 방식의 번거로움 지적",
+                            "core_message": "누구나 5분 만에 파는 맛을 낸다",
+                            "cta_direction": "저장하고 오늘 저녁에 따라 하기",
+                        },
+                        "productFactSheet": {
+                            "product_name": "3분완성 마라샹궈",
+                            "target_duration_sec": 30,
+                            "cta_goal": "저장하고 오늘 저녁에 따라 하기",
+                        },
+                    },
+                    validation_context={
+                        "total_cuts": 5,
+                        "cps": 5.0,
+                        "silence_ratio": 0.0,
+                        "face_appears_in_video": False,
+                        "video_type": "상품홍보",
+                    },
+                    strategy_context={
+                        "video_type": "상품홍보",
+                        "filled_slots": {
+                            "hook_point": "기존 방식의 번거로움 지적",
+                            "story_direction": "결과 먼저 보여주고 과정 설명",
+                            "proof_source": "직접 먹어보고 감탄하는 리얼 반응",
+                            "cta_goal": "저장하고 오늘 저녁에 따라 하기",
+                        },
+                    },
+                    benchmark_breakdown={"scenes": []},
+                )
+                self.assertTrue(generate_json.await_count)
+                self.assertEqual(guide["scenes"][0]["duration_sec"], 3.5)
+                self.assertIn("마라샹궈", guide["scenes"][0]["subject"])
+
+        import asyncio
+
+        asyncio.run(run_test())
+
+    def test_async_generation_runtime_uses_llm_guide_when_enabled(self):
+        async def run_test():
+            seed_guide = _normalize_llm_guide(
+                response=_llm_response(),
+                seed_guide={
+                    "meta": {"target_duration_sec": 30, "aspect_ratio": "9:16", "narration_type": "AI_TTS"},
+                    "hook_strategy": "",
+                    "viral_point": "",
+                    "benchmark_rationale": "",
+                    "production_specs": {
+                        "target_cps": 5.0,
+                        "target_silence_ratio": 0.2,
+                        "recommended_cut_count": 4,
+                        "person_appears": False,
+                    },
+                    "camera_guide": {"face_instruction": "절대 얼굴 등장 금지"},
+                    "layout_guide": {},
+                    "differentiation": {"cta": "저장하고 오늘 저녁에 따라 하기", "core_message": "3분 마라샹궈"},
+                    "delivery_strategy": {},
+                    "planning_blueprint": {},
+                    "scenes": [],
+                },
+                target_duration_sec=30,
+            )
+            context = {
+                "projectId": "project-llm-generation",
+                "category": "PRODUCT_PROMOTION",
+                "projectBrief": {
+                    "hook_direction": "기존 방식의 번거로움 지적",
+                    "core_message": "누구나 5분 만에 파는 맛을 낸다",
+                    "cta_direction": "저장하고 오늘 저녁에 따라 하기",
+                    "target_audience": "요리 시간이 부족한 사람",
+                },
+                "benchmarkProfile": {"edit_pace": "fast", "narration_mode": "voiceover"},
+                "benchmarkDna": {},
+                "analysisRawPayload": {
+                    "generation_validation_context": {
+                        "total_cuts": 4,
+                        "cps": 5.0,
+                        "silence_ratio": 0.2,
+                        "face_appears_in_video": False,
+                        "video_type": "상품홍보",
+                    }
+                },
+                "productFactSheet": {
+                    "product_name": "3분완성 마라샹궈",
+                    "one_line_intro": "3분 마라샹궈",
+                    "target_duration_sec": 30,
+                    "cta_goal": "저장하고 오늘 저녁에 따라 하기",
+                },
+                "riskReport": {"risk_items": [], "claim_risk_level": "low"},
+            }
+            with patch.object(settings, "generation_llm_guide_enabled", True):
+                with patch(
+                    "src.platform.generation.generation_runtime.build_llm_filming_guide",
+                    new=AsyncMock(return_value=seed_guide),
+                ) as build_llm:
+                    result = await build_generation_result_async(context)
+            self.assertTrue(build_llm.await_count)
+            scenes = result["guideContent"]["filming_guide"]["scenes"]
+            self.assertEqual(scenes[0]["scene_role"], "결과 선공개")
+            self.assertEqual([scene["duration_sec"] for scene in scenes], [3.5, 6.5, 14.0, 6.0])
+
+        import asyncio
+
+        asyncio.run(run_test())
+
+
+if __name__ == "__main__":
+    unittest.main()
