@@ -1,8 +1,10 @@
 import unittest
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from src.platform.generation.generation_llm_guide import (
     GenerationGuideLLMError,
+    _build_generation_context_dump,
     _normalize_llm_guide,
     build_llm_filming_guide,
 )
@@ -152,6 +154,51 @@ def _llm_response() -> dict:
 
 
 class GenerationLLMGuideTest(unittest.TestCase):
+    def test_generation_prompt_requires_deep_rationale_and_directing(self):
+        prompt = Path("src/agent/prompts/generation_filming_guide_prompt.yaml").read_text(encoding="utf-8")
+
+        self.assertIn("planning_rationale은 반드시 3문장 이상", prompt)
+        self.assertIn("레퍼런스에서 관찰한 구조/장면/편집/CTA", prompt)
+        self.assertIn("사용자 입력 또는 PT1/PT2 답변", prompt)
+        self.assertIn("director_note에는 아래 요소 중 최소 5개", prompt)
+        self.assertIn("CTA는 단순 행동명으로 끝내지 말고", prompt)
+
+    def test_generation_context_dump_includes_coverage_and_visible_field_contracts(self):
+        dump = _build_generation_context_dump(
+            context={
+                "projectBrief": {
+                    "hook_direction": "퍽퍽한 닭가슴살의 불편함",
+                    "core_message": "가성비와 품질",
+                    "cta_direction": "상세페이지에서 혜택 확인하기",
+                    "target_audience": "식단 관리가 귀찮은 직장인",
+                },
+                "productFactSheet": {
+                    "product_name": "에리카 닭가슴살",
+                    "core_benefits": ["30종류 맛"],
+                    "price_or_offer": "저렴함",
+                    "proof_points": ["단면의 촉촉함"],
+                },
+                "benchmarkProfile": {"structure_summary": "상하 2분할 리액션 구조"},
+            },
+            validation_context={"total_cuts": 5},
+            strategy_context={
+                "filled_slots": {
+                    "story_direction": "결과 먼저 보여주기",
+                    "proof_source": "단면의 촉촉함을 보여주는 클로즈업",
+                },
+                "product_facts": {},
+            },
+            benchmark_breakdown={"scenes": [{"role": "hook", "description": "리액션과 완성 비주얼"}]},
+            seed_guide={"meta": {"target_duration_sec": 30}, "scenes": [{"subject": "seed"}]},
+        )
+
+        coverage = dump["user_input_coverage_requirements"]
+        self.assertEqual(coverage["product_name"], "에리카 닭가슴살")
+        self.assertIn("30종류 맛", coverage["core_features_or_benefits"])
+        self.assertEqual(coverage["proof_source"], "단면의 촉촉함을 보여주는 클로즈업")
+        self.assertIn("planning_rationale", dump["visible_field_contract"])
+        self.assertIn("reference_transfer_requirements", dump)
+
     def test_normalize_llm_guide_keeps_llm_scene_roles_and_non_even_durations(self):
         guide = _normalize_llm_guide(
             response=_llm_response(),

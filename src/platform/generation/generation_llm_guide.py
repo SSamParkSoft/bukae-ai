@@ -65,10 +65,30 @@ def _build_generation_context_dump(
 ) -> dict[str, Any]:
     analysis_raw_payload = dict(context.get("analysisRawPayload") or {})
     project_brief = dict(context.get("projectBrief") or {})
+    filled_slots = dict(strategy_context.get("filled_slots") or {})
+    product_facts = dict(strategy_context.get("product_facts") or {})
     return sanitize_for_llm(
         {
             "target_duration_sec": seed_guide.get("meta", {}).get("target_duration_sec"),
             "frontend_contract_note": "Return the same DTO fields used by the seed guide. Do not copy seed scene text if it is generic.",
+            "visible_field_contract": {
+                "planning_rationale": "Shown as 기획 및 산출 근거. Write at least 3 sentences covering reference evidence, user input evidence, and scene purpose.",
+                "reference_mapping": "Explain the exact reference-to-user-content transfer rule.",
+                "director_note": "Shown as AI 디렉팅. Write executable filming instructions with framing, subject placement, actor action, product exposure, cut length, subtitle position, transition, and sound when relevant.",
+                "narration": "Natural spoken line.",
+                "subtitle_text": "Short on-screen copy; do not duplicate narration.",
+            },
+            "user_input_coverage_requirements": _build_user_input_coverage_requirements(
+                project_brief=project_brief,
+                product_fact_sheet=dict(context.get("productFactSheet") or {}),
+                filled_slots=filled_slots,
+                product_facts=product_facts,
+            ),
+            "reference_transfer_requirements": _build_reference_transfer_requirements(
+                analysis_raw_payload=analysis_raw_payload,
+                benchmark_breakdown=benchmark_breakdown,
+                benchmark_profile=dict(context.get("benchmarkProfile") or {}),
+            ),
             "validation_context": validation_context,
             "benchmark_profile": context.get("benchmarkProfile") or {},
             "benchmark_dna": context.get("benchmarkDna") or {},
@@ -82,9 +102,9 @@ def _build_generation_context_dump(
             "project_brief": project_brief,
             "canonical_slot_state": context.get("canonicalSlotState") or {},
             "product_fact_sheet": context.get("productFactSheet") or {},
-            "filled_slots": strategy_context.get("filled_slots") or {},
+            "filled_slots": filled_slots,
             "creative_brief": strategy_context.get("creative_brief") or {},
-            "product_facts": strategy_context.get("product_facts") or {},
+            "product_facts": product_facts,
             "reference_dimension_cards": strategy_context.get("reference_dimension_cards") or [],
             "selection_policy": strategy_context.get("selection_policy") or {},
             "planning_blueprint": {
@@ -99,6 +119,104 @@ def _build_generation_context_dump(
         },
         max_length=1800,
     )
+
+
+def _build_user_input_coverage_requirements(
+    *,
+    project_brief: dict[str, Any],
+    product_fact_sheet: dict[str, Any],
+    filled_slots: dict[str, Any],
+    product_facts: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "instruction": (
+            "Reflect these values across scenes. If a value is useful for the video, it should appear in "
+            "subject, narration, subtitle_text, must_show, planning_rationale, or director_note."
+        ),
+        "product_name": _first_non_empty(
+            product_fact_sheet.get("product_name"),
+            product_facts.get("product_name"),
+            filled_slots.get("product_name"),
+        ),
+        "core_features_or_benefits": _compact_list(
+            product_fact_sheet.get("core_benefits"),
+            product_facts.get("primary_benefits"),
+            filled_slots.get("core_message"),
+        ),
+        "differentiators": _compact_list(
+            product_fact_sheet.get("differentiator"),
+            product_fact_sheet.get("price_or_offer"),
+            product_facts.get("price_points"),
+            filled_slots.get("main_benefit"),
+            filled_slots.get("core_message"),
+        ),
+        "target_audience": _first_non_empty(
+            project_brief.get("target_audience"),
+            filled_slots.get("target_audience"),
+            product_facts.get("target_audience_hint"),
+        ),
+        "hook_direction": _first_non_empty(
+            project_brief.get("hook_direction"),
+            filled_slots.get("hook_point"),
+        ),
+        "story_direction": _first_non_empty(
+            project_brief.get("story_direction"),
+            filled_slots.get("story_direction"),
+        ),
+        "core_message": _first_non_empty(
+            project_brief.get("core_message"),
+            filled_slots.get("core_message"),
+            product_fact_sheet.get("one_line_intro"),
+        ),
+        "proof_source": _first_non_empty(
+            filled_slots.get("proof_source"),
+            _first_list_item(product_fact_sheet.get("proof_points")),
+            _first_list_item(product_facts.get("proof_points")),
+        ),
+        "cta_goal": _first_non_empty(
+            project_brief.get("cta_direction"),
+            filled_slots.get("cta_goal"),
+            product_fact_sheet.get("cta_goal"),
+            product_facts.get("cta_goal"),
+        ),
+    }
+
+
+def _build_reference_transfer_requirements(
+    *,
+    analysis_raw_payload: dict[str, Any],
+    benchmark_breakdown: dict[str, Any],
+    benchmark_profile: dict[str, Any],
+) -> dict[str, Any]:
+    frontend_structure = dict((analysis_raw_payload.get("structure") or {}))
+    frontend_hook = dict((analysis_raw_payload.get("hook") or {}))
+    frontend_thumbnail = dict((analysis_raw_payload.get("thumbnail") or {}))
+    return {
+        "instruction": (
+            "Use these observed reference mechanics as transfer sources. Do not copy wording; convert the "
+            "mechanic into the user's product, proof, and CTA."
+        ),
+        "thumbnail_mechanics": _compact_list(
+            frontend_thumbnail.get("mainText"),
+            frontend_thumbnail.get("layout"),
+            frontend_thumbnail.get("emotionTrigger"),
+            frontend_thumbnail.get("coreAnalysis"),
+        ),
+        "hook_mechanics": _compact_list(
+            frontend_hook.get("openingType"),
+            frontend_hook.get("emotionTrigger"),
+            frontend_hook.get("coreAnalysis"),
+            frontend_hook.get("evidence"),
+        ),
+        "structure_mechanics": _compact_list(
+            benchmark_profile.get("structure_summary"),
+            frontend_structure.get("oneLineSummary"),
+            frontend_structure.get("editingPoints"),
+            frontend_structure.get("viralPoints"),
+            frontend_structure.get("ctaStrategy"),
+        ),
+        "reference_scenes": list(benchmark_breakdown.get("scenes") or [])[:8],
+    }
 
 
 def _normalize_llm_guide(
@@ -320,6 +438,41 @@ def _response_schema() -> dict[str, Any]:
             "scenes",
         ],
     }
+
+
+def _compact_list(*values: Any) -> list[str]:
+    items: list[str] = []
+    for value in values:
+        if isinstance(value, list):
+            for item in value:
+                text = _string_value(item, "")
+                if text and text not in items:
+                    items.append(text)
+            continue
+        text = _string_value(value, "")
+        if text and text not in items:
+            items.append(text)
+    return items
+
+
+def _first_non_empty(*values: Any) -> str:
+    for value in values:
+        if isinstance(value, list):
+            value = _first_list_item(value)
+        text = _string_value(value, "")
+        if text:
+            return text
+    return ""
+
+
+def _first_list_item(values: Any) -> str:
+    if not isinstance(values, list):
+        return ""
+    for value in values:
+        text = _string_value(value, "")
+        if text:
+            return text
+    return ""
 
 
 def _merge_dict(base: Any, override: Any) -> dict[str, Any]:
