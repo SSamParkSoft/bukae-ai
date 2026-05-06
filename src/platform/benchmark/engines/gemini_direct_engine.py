@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from json import JSONDecodeError
 from typing import Any
 
 from google import genai
@@ -27,6 +28,10 @@ from src.platform.benchmark.source_materializer import (
 )
 from src.utils.runtime_logger import logger
 from src.utils.settings import settings
+
+
+class GeminiDirectAnalysisResponseError(RuntimeError):
+    """Raised when Gemini direct benchmark analysis returns unusable JSON."""
 
 
 class GeminiDirectBenchmarkAnalysisEngine:
@@ -188,6 +193,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
             )
             config = types.GenerateContentConfig(
                 temperature=0.1,
+                max_output_tokens=max(1024, int(settings.benchmark_analysis_max_output_tokens or 12000)),
                 response_mime_type="application/json",
                 response_schema=GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA,
             )
@@ -204,12 +210,23 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 contents=contents,
                 config=config,
             )
+            logger.info(
+                "[GeminiDirectBenchmarkAnalysisEngine] Gemini 분석 응답 수신 "
+                f"project_id={context.project_id} benchmark_submission_id={context.benchmark_submission_id} "
+                f"model={model_name} response_chars={len(str(getattr(response, 'text', '') or ''))} "
+                f"finish_reason={_finish_reason(response)} usage={_json_log_payload(_usage_payload(response))}"
+            )
             stage_timings.append(
                 _stage_timing(
                     name="gemini_generate_content",
                     display_name="Gemini generate content",
                     started_at=generation_started_at,
-                    metadata=_usage_payload(response),
+                    metadata={
+                        "response_char_count": len(str(getattr(response, "text", "") or "")),
+                        "finish_reason": _finish_reason(response),
+                        "max_output_tokens": max(1024, int(settings.benchmark_analysis_max_output_tokens or 12000)),
+                        **_usage_payload(response),
+                    },
                 )
             )
         finally:
@@ -240,11 +257,14 @@ class GeminiDirectBenchmarkAnalysisEngine:
             stage_index=8,
             percent=90,
         )
-        return self._parse_response_text(response.text), {
+        return self._parse_response_payload(response), {
             "mode": prepared_source.mode if prepared_source is not None else "unknown",
             "model": model_name,
             "source_platform": context.platform_type,
             "input_token_count": int(getattr(token_result, "total_tokens", 0) or 0),
+            "response_char_count": len(str(getattr(response, "text", "") or "")),
+            "finish_reason": _finish_reason(response),
+            "max_output_tokens": max(1024, int(settings.benchmark_analysis_max_output_tokens or 12000)),
             "stage_timings": stage_timings,
             **_usage_payload(response),
         }
@@ -309,14 +329,46 @@ class GeminiDirectBenchmarkAnalysisEngine:
             logger.warning(f"[GeminiDirectBenchmarkAnalysisEngine] client close warning: {exc}")
 
     @staticmethod
-    def _parse_response_text(text: str) -> dict[str, Any]:
+    def _parse_response_payload(response: Any) -> dict[str, Any]:
+        parsed = getattr(response, "parsed", None)
+        if isinstance(parsed, dict):
+            return parsed
+        if parsed is not None and callable(getattr(parsed, "model_dump", None)):
+            dumped = parsed.model_dump()
+            if isinstance(dumped, dict):
+                return dumped
+        return GeminiDirectBenchmarkAnalysisEngine._parse_response_text(
+            getattr(response, "text", "") or "",
+            response=response,
+        )
+
+    @staticmethod
+    def _parse_response_text(text: str, *, response: Any | None = None) -> dict[str, Any]:
         normalized = str(text or "").strip()
         if not normalized:
-            raise RuntimeError("Gemini direct benchmark analysis returned an empty response")
-        return json.loads(normalized)
+            raise GeminiDirectAnalysisResponseError("Gemini direct benchmark analysis returned an empty response")
+        try:
+            return json.loads(normalized)
+        except JSONDecodeError as exc:
+            diagnostics = _json_error_diagnostics(normalized, exc)
+            message = (
+                "Gemini direct benchmark analysis returned malformed JSON: "
+                f"line={diagnostics['line']} column={diagnostics['column']} pos={diagnostics['position']} "
+                f"response_chars={len(normalized)} "
+                f"brace_balance={diagnostics['open_braces'] - diagnostics['close_braces']} "
+                f"bracket_balance={diagnostics['open_brackets'] - diagnostics['close_brackets']} "
+                f"finish_reason={_finish_reason(response)} "
+                f"usage={_json_log_payload(_usage_payload(response))} "
+                f"near_error={diagnostics['near_error']} "
+                f"tail={_preview_text(normalized[-500:])}"
+            )
+            logger.error(f"[GeminiDirectBenchmarkAnalysisEngine] {message}")
+            raise GeminiDirectAnalysisResponseError(message) from exc
 
 
 def _usage_payload(response: Any) -> dict[str, Any]:
+    if response is None:
+        return {}
     metadata = getattr(response, "usage_metadata", None)
     if metadata is None:
         return {}
@@ -326,6 +378,40 @@ def _usage_payload(response: Any) -> dict[str, Any]:
         "thoughts_token_count": getattr(metadata, "thoughts_token_count", None),
         "total_token_count": getattr(metadata, "total_token_count", None),
     }
+
+
+def _finish_reason(response: Any | None) -> str:
+    if response is None:
+        return ""
+    candidates = getattr(response, "candidates", None) or []
+    if not candidates:
+        return ""
+    first_candidate = candidates[0]
+    finish_reason = getattr(first_candidate, "finish_reason", "") or ""
+    return str(getattr(finish_reason, "name", finish_reason) or "")
+
+
+def _json_error_diagnostics(raw_text: str, error: JSONDecodeError) -> dict[str, Any]:
+    return {
+        "line": error.lineno,
+        "column": error.colno,
+        "position": error.pos,
+        "open_braces": raw_text.count("{"),
+        "close_braces": raw_text.count("}"),
+        "open_brackets": raw_text.count("["),
+        "close_brackets": raw_text.count("]"),
+        "near_error": _preview_text(raw_text[max(0, error.pos - 160): error.pos + 160]),
+    }
+
+
+def _preview_text(text: str) -> str:
+    return str(text or "").replace("\n", "\\n").replace("\r", "\\r")[:500]
+
+
+def _json_log_payload(payload: dict[str, Any]) -> str:
+    if not payload:
+        return "{}"
+    return json.dumps(payload, ensure_ascii=False, sort_keys=True)
 
 
 def _stage_timing(

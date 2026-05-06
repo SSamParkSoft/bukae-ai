@@ -4,7 +4,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from src.platform.benchmark.engines.gemini_direct_engine import GeminiDirectBenchmarkAnalysisEngine
+from src.platform.benchmark.engines.gemini_direct_engine import (
+    GeminiDirectAnalysisResponseError,
+    GeminiDirectBenchmarkAnalysisEngine,
+)
 from src.platform.benchmark.engines.base import BenchmarkAnalysisEngineContext
 from src.platform.benchmark.source_materializer import (
     PreparedBenchmarkSource,
@@ -128,6 +131,39 @@ class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
         self.assertEqual(token_probe["mode"], "downloaded-video")
         self.assertEqual(token_probe["input_token_count"], 123)
         self.assertEqual(raw_payload["analysisVersion"], "gemini_direct_frontend_analysis.v1")
+
+    def test_parse_response_payload_prefers_sdk_parsed_dict(self):
+        response = SimpleNamespace(
+            parsed={"analysisVersion": "gemini_direct_frontend_analysis.v1"},
+            text='{"broken":',
+        )
+
+        parsed = GeminiDirectBenchmarkAnalysisEngine._parse_response_payload(response)
+
+        self.assertEqual(parsed["analysisVersion"], "gemini_direct_frontend_analysis.v1")
+
+    def test_parse_response_payload_reports_malformed_json_without_fallback(self):
+        response = SimpleNamespace(
+            text='{"analysisVersion":"gemini_direct_frontend_analysis.v1","directorComment":"unfinished',
+            usage_metadata=SimpleNamespace(
+                prompt_token_count=100,
+                candidates_token_count=50,
+                thoughts_token_count=10,
+                total_token_count=160,
+            ),
+            candidates=[SimpleNamespace(finish_reason=SimpleNamespace(name="MAX_TOKENS"))],
+        )
+
+        with self.assertRaisesRegex(
+            GeminiDirectAnalysisResponseError,
+            "malformed JSON: line=1 column=",
+        ) as context:
+            GeminiDirectBenchmarkAnalysisEngine._parse_response_payload(response)
+
+        message = str(context.exception)
+        self.assertIn("finish_reason=MAX_TOKENS", message)
+        self.assertIn("response_chars=", message)
+        self.assertIn("usage=", message)
 
 
 if __name__ == "__main__":

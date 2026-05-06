@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     benchmark_progress_db_sink_timeout_seconds: float = 2.0
     benchmark_analysis_engine: str = "gemini_direct"
     benchmark_analysis_model_name: str = "gemini-3-flash-preview"
+    benchmark_analysis_max_output_tokens: int = 12000
     workflow_lock_ttl_seconds: int = 900
     instagram_cookies_file: str = ""
     tiktok_cookies_file: str = ""
