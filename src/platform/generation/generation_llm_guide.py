@@ -4,7 +4,7 @@ import json
 from typing import Any
 
 from src.agent.llm_client import llm_client
-from src.agent.sanitized_context import sanitize_for_llm
+from src.agent.sanitized_context import sanitize_for_llm, sanitize_text
 from src.platform.generation.generation_filming_guide import build_filming_guide
 from src.utils.settings import settings
 
@@ -29,7 +29,7 @@ async def build_llm_filming_guide(
         strategy_context=strategy_context,
         benchmark_breakdown=benchmark_breakdown,
     )
-    generation_context = _build_generation_context_dump(
+    generation_context = _build_generation_context_dump_v2(
         context=context,
         validation_context=validation_context,
         strategy_context=strategy_context,
@@ -119,6 +119,396 @@ def _build_generation_context_dump(
         },
         max_length=1800,
     )
+
+
+def _build_generation_context_dump_v2(
+    *,
+    context: dict[str, Any],
+    validation_context: dict[str, Any],
+    strategy_context: dict[str, Any],
+    benchmark_breakdown: dict[str, Any],
+    seed_guide: dict[str, Any],
+) -> dict[str, Any]:
+    analysis_raw_payload = dict(context.get("analysisRawPayload") or {})
+    project_brief = dict(context.get("projectBrief") or {})
+    product_fact_sheet = dict(context.get("productFactSheet") or {})
+    canonical_slot_state = dict(context.get("canonicalSlotState") or {})
+    filled_slots = _merge_filled_slots(
+        dict(canonical_slot_state.get("filled_slots") or {}),
+        dict(strategy_context.get("filled_slots") or {}),
+    )
+    product_facts = dict(strategy_context.get("product_facts") or {})
+    planning_blueprint = _build_compact_planning_blueprint(project_brief)
+    return sanitize_for_llm(
+        {
+            "prompt_budget_version": "2026.05.generation-context-v2",
+            "target_duration_sec": seed_guide.get("meta", {}).get("target_duration_sec"),
+            "frontend_contract_note": "Return the same DTO fields used by the seed guide. Do not copy seed scene text if it is generic.",
+            "visible_field_contract": {
+                "planning_rationale": "Shown as 기획 및 산출 근거. Write at least 3 sentences covering reference evidence, user input evidence, and scene purpose.",
+                "reference_mapping": "Explain the exact reference-to-user-content transfer rule.",
+                "director_note": "Shown as AI 디렉팅. Write executable filming instructions with framing, subject placement, actor action, product exposure, cut length, subtitle position, transition, and sound when relevant.",
+                "narration": "Natural spoken line.",
+                "subtitle_text": "Short on-screen copy; do not duplicate narration.",
+            },
+            "user_answer_pack": _build_user_answer_pack(
+                project_brief=project_brief,
+                product_fact_sheet=product_fact_sheet,
+                filled_slots=filled_slots,
+                product_facts=product_facts,
+                canonical_slot_state=canonical_slot_state,
+            ),
+            "reference_video_pack": _build_reference_video_pack(
+                analysis_raw_payload=analysis_raw_payload,
+                benchmark_breakdown=benchmark_breakdown,
+                benchmark_profile=dict(context.get("benchmarkProfile") or {}),
+                benchmark_dna=dict(context.get("benchmarkDna") or {}),
+            ),
+            "generation_contract": {
+                "validation_context": _compact_validation_context(validation_context),
+                "scene_count_hint": len(list((seed_guide.get("scenes") or []))),
+                "seed_guide_shape": {
+                    "top_level_keys": list(seed_guide.keys()),
+                    "scene_field_keys": list((seed_guide.get("scenes") or [{}])[0].keys()),
+                },
+            },
+            "planning_pack": {
+                "project_brief_summary": _build_project_brief_summary(project_brief),
+                "planning_blueprint": planning_blueprint,
+                "reference_dimension_cards": _compact_reference_dimension_cards(
+                    strategy_context.get("reference_dimension_cards")
+                ),
+                "selection_policy": _shrink_value(strategy_context.get("selection_policy"), max_string=220, max_items=6),
+                "winning_angle": _shrink_value(strategy_context.get("winning_angle"), max_string=220, max_items=6),
+            },
+            "safety_pack": {
+                "claim_safety_report": _shrink_value(strategy_context.get("claim_safety_report"), max_string=260, max_items=6),
+                "risk_report": _shrink_value(context.get("riskReport"), max_string=220, max_items=6),
+            },
+        },
+        max_length=1400,
+    )
+
+
+def _merge_filled_slots(*slot_maps: dict[str, Any]) -> dict[str, Any]:
+    merged: dict[str, Any] = {}
+    for slot_map in slot_maps:
+        for key, value in slot_map.items():
+            if value not in (None, "", [], {}):
+                merged[str(key)] = value
+    return merged
+
+
+def _build_user_answer_pack(
+    *,
+    project_brief: dict[str, Any],
+    product_fact_sheet: dict[str, Any],
+    filled_slots: dict[str, Any],
+    product_facts: dict[str, Any],
+    canonical_slot_state: dict[str, Any],
+) -> dict[str, Any]:
+    requested_values = dict(canonical_slot_state.get("requested_values") or {})
+    coverage = _build_user_input_coverage_requirements(
+        project_brief=project_brief,
+        product_fact_sheet=product_fact_sheet,
+        filled_slots=filled_slots,
+        product_facts=product_facts,
+    )
+    return {
+        "instruction": (
+            "Reflect these values across scenes. Important user inputs must appear in subject, narration, "
+            "subtitle_text, must_show, planning_rationale, reference_mapping, or director_note."
+        ),
+        "coverage_requirements": coverage,
+        "filled_slots": _shrink_value(filled_slots, max_string=260, max_items=16),
+        "requested_values": _shrink_value(requested_values, max_string=260, max_items=10),
+        "priority_slots": _string_list(canonical_slot_state.get("priority_slots"))[:12],
+        "revision_target_slots": _string_list(canonical_slot_state.get("revision_target_slots"))[:12],
+        "promotion_subject_type": _first_non_empty(
+            product_facts.get("promotion_subject_type"),
+            filled_slots.get("promotion_subject_type"),
+        ),
+        "promotion_subject_reason": _first_non_empty(
+            product_facts.get("promotion_subject_reason"),
+            filled_slots.get("promotion_subject_reason"),
+        ),
+        "product_facts": _pick_dict(
+            product_facts,
+            [
+                "promotion_subject_type",
+                "promotion_subject_reason",
+                "product_name",
+                "summary",
+                "primary_benefits",
+                "proof_points",
+                "price_points",
+                "reference_url",
+                "cta_goal",
+            ],
+            max_string=260,
+            max_items=8,
+        ),
+    }
+
+
+def _build_reference_video_pack(
+    *,
+    analysis_raw_payload: dict[str, Any],
+    benchmark_breakdown: dict[str, Any],
+    benchmark_profile: dict[str, Any],
+    benchmark_dna: dict[str, Any],
+) -> dict[str, Any]:
+    frontend_structure = dict((analysis_raw_payload.get("structure") or {}))
+    frontend_hook = dict((analysis_raw_payload.get("hook") or {}))
+    frontend_thumbnail = dict((analysis_raw_payload.get("thumbnail") or {}))
+    scenes = list(benchmark_breakdown.get("scenes") or [])
+    evidence = benchmark_breakdown.get("scene_evidence") or []
+    return {
+        "instruction": (
+            "Use these observed reference mechanics as transfer sources. Do not copy wording; convert the "
+            "mechanic into the user's subject, proof, and CTA."
+        ),
+        "overview": _shrink_value(benchmark_breakdown.get("overview"), max_string=420, max_items=8),
+        "profile_summary": _pick_dict(
+            benchmark_profile,
+            [
+                "hook_summary",
+                "structure_summary",
+                "edit_pace",
+                "narration_mode",
+                "cta_summary",
+                "target_audience",
+                "content_category",
+            ],
+            max_string=260,
+            max_items=8,
+        ),
+        "thumbnail_mechanics": _compact_list(
+            frontend_thumbnail.get("mainText"),
+            frontend_thumbnail.get("layout"),
+            frontend_thumbnail.get("emotionTrigger"),
+            frontend_thumbnail.get("coreAnalysis"),
+        ),
+        "hook_mechanics": _compact_list(
+            frontend_hook.get("openingType"),
+            frontend_hook.get("emotionTrigger"),
+            frontend_hook.get("coreAnalysis"),
+            frontend_hook.get("evidence"),
+        ),
+        "structure_mechanics": _compact_list(
+            benchmark_profile.get("structure_summary"),
+            frontend_structure.get("oneLineSummary"),
+            frontend_structure.get("editingPoints"),
+            frontend_structure.get("viralPoints"),
+            frontend_structure.get("ctaStrategy"),
+        ),
+        "story_beats": [_compact_reference_scene(scene) for scene in _select_representative_items(scenes, max_items=8)],
+        "evidence_beats": [_compact_reference_evidence(item) for item in _select_representative_items(_as_list(evidence), max_items=6)],
+        "benchmark_dna": _shrink_value(benchmark_dna, max_string=180, max_items=8),
+    }
+
+
+def _build_compact_planning_blueprint(project_brief: dict[str, Any]) -> dict[str, Any]:
+    script_blueprint = dict(project_brief.get("script_blueprint") or {})
+    filming_blueprint = dict(project_brief.get("filming_guide_blueprint") or {})
+    return {
+        "storyboard_rewrite_plan": [
+            _compact_storyboard_beat(beat)
+            for beat in list(project_brief.get("storyboard_rewrite_plan") or [])[:8]
+            if isinstance(beat, dict)
+        ],
+        "script_blueprint": _pick_dict(
+            script_blueprint,
+            ["hook_line_candidates", "beat_script_outline", "cta_variants", "execution_contract", "risk_watchouts"],
+            max_string=240,
+            max_items=8,
+        ),
+        "filming_guide_blueprint": _pick_dict(
+            filming_blueprint,
+            ["must_capture_shots", "proof_focus", "editing_rules", "execution_contract", "execution_guardrails", "subtitle_system"],
+            max_string=240,
+            max_items=8,
+        ),
+    }
+
+
+def _build_project_brief_summary(project_brief: dict[str, Any]) -> dict[str, Any]:
+    return _pick_dict(
+        project_brief,
+        [
+            "hook_direction",
+            "story_direction",
+            "core_message",
+            "target_audience",
+            "target_reaction",
+            "cta_direction",
+            "winning_angle",
+            "must_keep",
+            "must_avoid",
+            "risk_memo",
+        ],
+        max_string=260,
+        max_items=8,
+    )
+
+
+def _compact_validation_context(validation_context: dict[str, Any]) -> dict[str, Any]:
+    return _pick_dict(
+        validation_context,
+        [
+            "total_cuts",
+            "cps",
+            "silence_ratio",
+            "face_appears_in_video",
+            "face_exposure_plan",
+            "video_type",
+            "target_duration_sec",
+        ],
+        max_string=180,
+        max_items=8,
+    )
+
+
+def _compact_reference_dimension_cards(value: Any) -> list[Any]:
+    if not isinstance(value, list):
+        return []
+    return [_shrink_value(item, max_string=200, max_items=8) for item in value[:6]]
+
+
+def _compact_reference_scene(scene: Any) -> dict[str, Any]:
+    if not isinstance(scene, dict):
+        return {"description": _text(scene, 320)}
+    return {
+        "time_range": _first_non_empty(scene.get("time_range"), scene.get("timestamp"), scene.get("start_end")),
+        "role": _first_non_empty(scene.get("role"), scene.get("scene_role"), scene.get("phase")),
+        "description": _first_non_empty(
+            _text(scene.get("description"), 420),
+            _text(scene.get("visual_summary"), 420),
+            _text(scene.get("visual"), 420),
+        ),
+        "subtitle_or_text": _first_non_empty(
+            _text(scene.get("subtitle_summary"), 240),
+            _text(scene.get("subtitle"), 240),
+            _text(scene.get("text"), 240),
+        ),
+        "observed_evidence": _first_non_empty(
+            _text(scene.get("evidence"), 360),
+            _text(scene.get("takeaway"), 360),
+            _text(scene.get("insight"), 360),
+        ),
+        "transfer_hint": _first_non_empty(
+            _text(scene.get("transfer_hint"), 260),
+            _text(scene.get("why_it_works"), 260),
+        ),
+    }
+
+
+def _compact_reference_evidence(item: Any) -> dict[str, Any]:
+    if not isinstance(item, dict):
+        return {"evidence": _text(item, 360)}
+    return {
+        "role": _first_non_empty(item.get("role"), item.get("scene_role"), item.get("phase")),
+        "time_range": _first_non_empty(item.get("time_range"), item.get("timestamp"), item.get("start_end")),
+        "evidence": _first_non_empty(
+            _text(item.get("evidence"), 420),
+            _text(item.get("description"), 420),
+            _text(item.get("rationale"), 420),
+        ),
+        "mechanic": _first_non_empty(
+            _text(item.get("mechanic"), 260),
+            _text(item.get("viral_point"), 260),
+            _text(item.get("takeaway"), 260),
+        ),
+    }
+
+
+def _compact_storyboard_beat(beat: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "beat_id": _text(beat.get("beat_id"), 120),
+        "beat_goal": _text(beat.get("beat_goal"), 220),
+        "visual_intent": _text(beat.get("visual_intent"), 260),
+        "spoken_intent": _text(beat.get("spoken_intent"), 260),
+        "subtitle_intent": _text(beat.get("subtitle_intent"), 180),
+        "transition_rule": _text(beat.get("transition_rule"), 120),
+        "reference_dimensions": _string_list(beat.get("reference_dimensions"))[:6],
+        "proof_requirement": _text(beat.get("proof_requirement"), 180),
+        "must_show": _string_list(beat.get("must_show"))[:4],
+        "must_say": _string_list(beat.get("must_say"))[:4],
+    }
+
+
+def _select_representative_items(items: list[Any], *, max_items: int) -> list[Any]:
+    if len(items) <= max_items:
+        return items
+    if max_items <= 2:
+        return items[:max_items]
+    selected: list[Any] = []
+    seen_indexes: set[int] = set()
+    candidate_indexes = [0, 1, 2, len(items) - 2, len(items) - 1]
+    if max_items > len(candidate_indexes):
+        step = (len(items) - 1) / float(max_items - 1)
+        candidate_indexes.extend(round(step * index) for index in range(max_items))
+    for index in candidate_indexes:
+        if not 0 <= index < len(items) or index in seen_indexes:
+            continue
+        selected.append(items[index])
+        seen_indexes.add(index)
+        if len(selected) >= max_items:
+            break
+    return selected
+
+
+def _as_list(value: Any) -> list[Any]:
+    if isinstance(value, list):
+        return value
+    if isinstance(value, dict):
+        return list(value.values())
+    return []
+
+
+def _pick_dict(value: Any, keys: list[str], *, max_string: int, max_items: int) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        return {}
+    result: dict[str, Any] = {}
+    for key in keys:
+        if key not in value:
+            continue
+        compacted = _shrink_value(value.get(key), max_string=max_string, max_items=max_items)
+        if compacted not in (None, "", [], {}):
+            result[key] = compacted
+    return result
+
+
+def _shrink_value(value: Any, *, max_string: int, max_items: int) -> Any:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return _text(value, max_string)
+    if isinstance(value, dict):
+        result: dict[str, Any] = {}
+        for index, (key, item) in enumerate(value.items()):
+            if index >= max_items:
+                break
+            compacted = _shrink_value(item, max_string=max_string, max_items=max_items)
+            if compacted not in (None, "", [], {}):
+                result[str(key)] = compacted
+        return result
+    if isinstance(value, list):
+        result = []
+        for item in value[:max_items]:
+            compacted = _shrink_value(item, max_string=max_string, max_items=max_items)
+            if compacted not in (None, "", [], {}):
+                result.append(compacted)
+        return result
+    return value
+
+
+def _text(value: Any, max_length: int) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, (dict, list)):
+        value = json.dumps(sanitize_for_llm(value), ensure_ascii=False, sort_keys=True)
+    return sanitize_text(str(value), max_length=max_length)
 
 
 def _build_user_input_coverage_requirements(

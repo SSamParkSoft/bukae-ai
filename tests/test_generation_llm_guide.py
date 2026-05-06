@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, patch
 from src.platform.generation.generation_llm_guide import (
     GenerationGuideLLMError,
     _build_generation_context_dump,
+    _build_generation_context_dump_v2,
     _normalize_llm_guide,
     build_llm_filming_guide,
 )
@@ -198,6 +199,88 @@ class GenerationLLMGuideTest(unittest.TestCase):
         self.assertEqual(coverage["proof_source"], "단면의 촉촉함을 보여주는 클로즈업")
         self.assertIn("planning_rationale", dump["visible_field_contract"])
         self.assertIn("reference_transfer_requirements", dump)
+
+    def test_generation_context_dump_v2_removes_duplicates_and_preserves_user_inputs(self):
+        scenes = [
+            {
+                "time_range": f"00:{index:02d}-00:{index + 1:02d}",
+                "role": "증명/데모" if index else "훅",
+                "description": f"레퍼런스 장면 {index} 설명 " * 20,
+                "evidence": f"레퍼런스 근거 {index} " * 20,
+            }
+            for index in range(12)
+        ]
+        storyboard = [
+            {
+                "beat_id": f"beat_{index}",
+                "beat_goal": f"목표 {index}",
+                "visual_intent": f"비주얼 {index}",
+                "spoken_intent": f"멘트 {index}",
+                "subtitle_intent": f"자막 {index}",
+            }
+            for index in range(10)
+        ]
+
+        dump = _build_generation_context_dump_v2(
+            context={
+                "projectBrief": {
+                    "hook_direction": "완성된 마라탕 비주얼 선공개",
+                    "story_direction": "결과 먼저 보여주고 과정 설명",
+                    "core_message": "5분 만에 전문점 맛",
+                    "cta_direction": "저장하고 오늘 저녁에 따라 하기",
+                    "target_audience": "배달비가 부담스러운 자취생",
+                    "storyboard_rewrite_plan": storyboard,
+                    "script_blueprint": {"beat_script_outline": storyboard, "cta_variants": ["저장하고 따라 하기"]},
+                    "filming_guide_blueprint": {"must_capture_shots": ["완성 비주얼", "소스 투입"]},
+                },
+                "productFactSheet": {
+                    "product_name": "5분 마라탕 레시피",
+                    "core_benefits": ["간편함", "짧은 조리 시간"],
+                    "proof_points": ["완성된 비주얼"],
+                    "cta_goal": "저장",
+                },
+                "canonicalSlotState": {
+                    "filled_slots": {
+                        "promotion_subject_type": "recipe",
+                        "promotion_subject_reason": "레시피 홍보",
+                        "proof_source": "완성된 비주얼",
+                    },
+                    "slot_readiness": {"proof_source": {"reason": "길게 반복되는 readiness 설명"}},
+                    "priority_slots": ["core_subject", "proof_source"],
+                },
+                "benchmarkProfile": {"structure_summary": "결과 선공개 후 빠른 조리 데모"},
+                "benchmarkDna": {"cta": "저장 유도"},
+                "analysisRawPayload": {
+                    "thumbnail": {"mainText": "이거 미치는 맛"},
+                    "hook": {"coreAnalysis": "완성 비주얼로 초반 고정"},
+                    "structure": {"ctaStrategy": "저장 유도"},
+                },
+            },
+            validation_context={"total_cuts": 12, "target_duration_sec": 30, "face_exposure_plan": "얼굴 포함 직접 출연"},
+            strategy_context={
+                "filled_slots": {"core_message": "5분 만에 전문점 맛"},
+                "product_facts": {"promotion_subject_type": "recipe", "product_name": "5분 마라탕 레시피"},
+            },
+            benchmark_breakdown={
+                "overview": {"summary": "레퍼런스 요약"},
+                "scenes": scenes,
+                "scene_evidence": scenes,
+            },
+            seed_guide={"meta": {"target_duration_sec": 30}, "scenes": [{"subject": "seed"}]},
+        )
+
+        self.assertEqual(dump["prompt_budget_version"], "2026.05.generation-context-v2")
+        self.assertIn("user_answer_pack", dump)
+        self.assertIn("reference_video_pack", dump)
+        self.assertNotIn("benchmark_breakdown", dump)
+        self.assertNotIn("project_brief", dump)
+        self.assertNotIn("canonical_slot_state", dump)
+        self.assertNotIn("reference_transfer_requirements", dump)
+        self.assertEqual(dump["user_answer_pack"]["promotion_subject_type"], "recipe")
+        self.assertEqual(dump["user_answer_pack"]["coverage_requirements"]["product_name"], "5분 마라탕 레시피")
+        self.assertLessEqual(len(dump["reference_video_pack"]["story_beats"]), 8)
+        self.assertLessEqual(len(dump["reference_video_pack"]["evidence_beats"]), 6)
+        self.assertLessEqual(len(dump["planning_pack"]["planning_blueprint"]["storyboard_rewrite_plan"]), 8)
 
     def test_normalize_llm_guide_keeps_llm_scene_roles_and_non_even_durations(self):
         guide = _normalize_llm_guide(

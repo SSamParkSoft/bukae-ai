@@ -64,6 +64,45 @@ def _prompt_size_report(*, prompt: str, system_instruction: str, schema: dict[st
     }
 
 
+def _reduction_report(v1: dict[str, Any], v2: dict[str, Any]) -> dict[str, Any]:
+    def _pct(before: int, after: int) -> float:
+        if before <= 0:
+            return 0.0
+        return round((before - after) / before * 100, 2)
+
+    v1_size = dict(v1.get("size_report") or {})
+    v2_size = dict(v2.get("size_report") or {})
+    v1_sections = {
+        row["key"]: row["json_chars"]
+        for row in v1_size.get("largest_generation_context_sections", [])
+        if isinstance(row, dict)
+    }
+    v2_sections = {
+        row["key"]: row["json_chars"]
+        for row in v2_size.get("largest_generation_context_sections", [])
+        if isinstance(row, dict)
+    }
+    removed_sections = []
+    for key, chars in sorted(v1_sections.items(), key=lambda item: int(item[1]), reverse=True):
+        if key not in v2_sections:
+            removed_sections.append({"key": key, "v1_json_chars": chars})
+    return {
+        "prompt_chars_reduction_percent": _pct(
+            int(v1_size.get("formatted_prompt_chars") or 0),
+            int(v2_size.get("formatted_prompt_chars") or 0),
+        ),
+        "context_dump_chars_reduction_percent": _pct(
+            int(v1_size.get("generation_context_dump_json_chars") or 0),
+            int(v2_size.get("generation_context_dump_json_chars") or 0),
+        ),
+        "v1_prompt_chars": v1_size.get("formatted_prompt_chars"),
+        "v2_prompt_chars": v2_size.get("formatted_prompt_chars"),
+        "v1_context_dump_chars": v1_size.get("generation_context_dump_json_chars"),
+        "v2_context_dump_chars": v2_size.get("generation_context_dump_json_chars"),
+        "removed_top_level_sections": removed_sections[:20],
+    }
+
+
 def _context_from_smoke_dir(smoke_dir: Path, *, generation_mode: str, variant_count: int) -> dict[str, Any]:
     benchmark = _read_json(smoke_dir / "01_benchmark.json")
     finalize = _read_json(smoke_dir / "04_planning_finalize.json")
@@ -88,11 +127,12 @@ def _context_from_smoke_dir(smoke_dir: Path, *, generation_mode: str, variant_co
     }
 
 
-def _build_export_payload(context: dict[str, Any]) -> dict[str, Any]:
+def _build_export_payload(context: dict[str, Any], *, mode: str) -> dict[str, Any]:
     from src.agent.llm_client import llm_client
     from src.platform.generation.generation_filming_guide import build_filming_guide
     from src.platform.generation.generation_llm_guide import (
         _build_generation_context_dump,
+        _build_generation_context_dump_v2,
         _json_dump,
         _response_schema,
     )
@@ -107,53 +147,87 @@ def _build_export_payload(context: dict[str, Any]) -> dict[str, Any]:
         strategy_context=parts["strategy_context"],
         benchmark_breakdown=parts["benchmark_breakdown"],
     )
-    generation_context_dump = _build_generation_context_dump(
-        context=context,
-        validation_context=parts["validation_context"],
-        strategy_context=parts["strategy_context"],
-        benchmark_breakdown=parts["benchmark_breakdown"],
-        seed_guide=seed_guide,
-    )
     prompt_data = llm_client.load_prompt(PROMPT_NAME)
     system_instruction = str(prompt_data.get("system_instruction", ""))
     prompt_template = str(prompt_data.get("prompt_template", ""))
-    formatted_prompt = prompt_template.format(generation_context_dump=_json_dump(generation_context_dump))
     schema = _response_schema()
-    elapsed_ms = round((time.perf_counter() - started_at) * 1000, 2)
-    return {
-        "metadata": {
-            "export_version": "2026.05.generation-prompt-payload.v1",
-            "prompt_name": PROMPT_NAME,
-            "model_name": settings.generation_guide_model_name,
-            "route": "quality",
-            "temperature": 0.28,
-            "elapsed_ms_to_build_export": elapsed_ms,
-            "note": "This file captures the payload prepared immediately before generate_json_structured_async. It does not call Gemini.",
-        },
-        "size_report": _prompt_size_report(
-            prompt=formatted_prompt,
-            system_instruction=system_instruction,
-            schema=schema,
-            context_dump=generation_context_dump,
-        ),
-        "llm_request_payload": {
-            "system_instruction": system_instruction,
-            "prompt": formatted_prompt,
-            "schema": schema,
-            "route": "quality",
-            "model_name": settings.generation_guide_model_name,
-            "temperature": 0.28,
-            "prompt_name": PROMPT_NAME,
-        },
-        "generation_context_dump": generation_context_dump,
-        "seed_guide": seed_guide,
-        "render_parts": {
-            "validation_context": parts["validation_context"],
-            "benchmark_breakdown": parts["benchmark_breakdown"],
-            "strategy_context": parts["strategy_context"],
-        },
-        "source_generation_context": context,
+    builders = {
+        "v1": _build_generation_context_dump,
+        "v2": _build_generation_context_dump_v2,
     }
+
+    def _single_payload(selected_mode: str) -> dict[str, Any]:
+        generation_context_dump = builders[selected_mode](
+            context=context,
+            validation_context=parts["validation_context"],
+            strategy_context=parts["strategy_context"],
+            benchmark_breakdown=parts["benchmark_breakdown"],
+            seed_guide=seed_guide,
+        )
+        formatted_prompt = prompt_template.format(generation_context_dump=_json_dump(generation_context_dump))
+        return {
+            "metadata": {
+                "export_version": f"2026.05.generation-prompt-payload.{selected_mode}",
+                "context_mode": selected_mode,
+                "prompt_name": PROMPT_NAME,
+                "model_name": settings.generation_guide_model_name,
+                "route": "quality",
+                "temperature": 0.28,
+                "note": "This file captures the payload prepared immediately before generate_json_structured_async. It does not call Gemini.",
+            },
+            "size_report": _prompt_size_report(
+                prompt=formatted_prompt,
+                system_instruction=system_instruction,
+                schema=schema,
+                context_dump=generation_context_dump,
+            ),
+            "llm_request_payload": {
+                "system_instruction": system_instruction,
+                "prompt": formatted_prompt,
+                "schema": schema,
+                "route": "quality",
+                "model_name": settings.generation_guide_model_name,
+                "temperature": 0.28,
+                "prompt_name": PROMPT_NAME,
+            },
+            "generation_context_dump": generation_context_dump,
+        }
+
+    if mode == "compare":
+        v1 = _single_payload("v1")
+        v2 = _single_payload("v2")
+        elapsed_ms = round((time.perf_counter() - started_at) * 1000, 2)
+        return {
+            "metadata": {
+                "export_version": "2026.05.generation-prompt-payload.compare",
+                "context_mode": "compare",
+                "prompt_name": PROMPT_NAME,
+                "model_name": settings.generation_guide_model_name,
+                "elapsed_ms_to_build_export": elapsed_ms,
+                "note": "Compares legacy v1 prompt context with compact v2 prompt context. It does not call Gemini.",
+            },
+            "comparison": _reduction_report(v1, v2),
+            "v1": v1,
+            "v2": v2,
+            "seed_guide": seed_guide,
+            "render_parts": {
+                "validation_context": parts["validation_context"],
+                "benchmark_breakdown": parts["benchmark_breakdown"],
+                "strategy_context": parts["strategy_context"],
+            },
+            "source_generation_context": context,
+        }
+
+    payload = _single_payload(mode)
+    payload["metadata"]["elapsed_ms_to_build_export"] = round((time.perf_counter() - started_at) * 1000, 2)
+    payload["seed_guide"] = seed_guide
+    payload["render_parts"] = {
+        "validation_context": parts["validation_context"],
+        "benchmark_breakdown": parts["benchmark_breakdown"],
+        "strategy_context": parts["strategy_context"],
+    }
+    payload["source_generation_context"] = context
+    return payload
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -164,6 +238,7 @@ def _build_parser() -> argparse.ArgumentParser:
     source.add_argument("--context-json", default="", help="Full fetchGenerationContext-style JSON path.")
     source.add_argument("--smoke-dir", default="", help="Smoke output directory containing 01_benchmark.json and 04_planning_finalize.json.")
     parser.add_argument("--out", default="", help="Output JSON path. Defaults to temp/generation_prompt_exports/<source>.json.")
+    parser.add_argument("--mode", choices=["v1", "v2", "compare"], default="v2")
     parser.add_argument("--generation-mode", default="single")
     parser.add_argument("--variant-count", type=int, default=1)
     return parser
@@ -175,7 +250,7 @@ def main() -> None:
     if args.context_json:
         source_path = Path(args.context_json).expanduser().resolve()
         context = _read_json(source_path)
-        default_name = f"{source_path.stem}_generation_prompt_payload.json"
+        default_name = f"{source_path.stem}_generation_prompt_payload_{args.mode}.json"
     else:
         source_path = Path(args.smoke_dir).expanduser().resolve()
         context = _context_from_smoke_dir(
@@ -183,11 +258,25 @@ def main() -> None:
             generation_mode=args.generation_mode,
             variant_count=args.variant_count,
         )
-        default_name = f"{source_path.name}_generation_prompt_payload.json"
+        default_name = f"{source_path.name}_generation_prompt_payload_{args.mode}.json"
 
-    payload = _build_export_payload(context)
+    payload = _build_export_payload(context, mode=args.mode)
     out_path = Path(args.out).expanduser().resolve() if args.out else DEFAULT_OUT_DIR / default_name
     _write_json(out_path, payload)
+    if args.mode == "compare":
+        comparison = payload["comparison"]
+        print(f"[export] wrote {out_path}")
+        print(
+            "[export] compare "
+            f"v1_prompt_chars={comparison['v1_prompt_chars']} "
+            f"v2_prompt_chars={comparison['v2_prompt_chars']} "
+            f"prompt_reduction={comparison['prompt_chars_reduction_percent']}% "
+            f"v1_context_chars={comparison['v1_context_dump_chars']} "
+            f"v2_context_chars={comparison['v2_context_dump_chars']} "
+            f"context_reduction={comparison['context_dump_chars_reduction_percent']}%"
+        )
+        return
+
     size = payload["size_report"]
     print(f"[export] wrote {out_path}")
     print(
