@@ -51,6 +51,8 @@ async def build_fast_pt1_question_result(
         user_intake=user_intake,
         text_classification=text_classification,
     )
+    slot_state["source_prefill"] = source_prefill
+    slot_state["text_field_classification"] = _compact_text_classification_for_prompt(text_classification)
     readiness_report = await evaluate_product_promotion_readiness(
         slot_state["filled_slots"],
         slot_status=slot_state["slot_status"],
@@ -100,7 +102,7 @@ async def build_fast_pt1_question_result(
     assistant_message = (
         "PT1에서 필요한 정보가 충분히 확보되어 최종 기획 생성을 진행할 수 있습니다."
         if ready_to_finalize
-        else "상품홍보 기획에 필요한 핵심 질문을 준비했습니다."
+        else "홍보 기획에 필요한 핵심 질문을 준비했습니다."
     )
     canonical_slot_state = {
         "readiness_level": slot_state["readiness_level"],
@@ -137,7 +139,7 @@ async def build_fast_pt1_question_result(
                 "ready_to_finalize": ready_to_finalize,
             }
         },
-        "briefTitle": "상품홍보 기획 준비",
+        "briefTitle": "홍보 기획 준비",
         "projectBrief": {},
         "adaptationRules": {},
         "riskReport": {},
@@ -311,6 +313,9 @@ async def _classify_direct_text_fields_with_llm(text_fields: list[dict[str, Any]
                                 "proof_material": {"type": "string"},
                             },
                         },
+                        "promotion_subject_type": {"type": "string"},
+                        "promotion_subject_reason": {"type": "string"},
+                        "missing_detail_axes": {"type": "array", "items": {"type": "string"}},
                         "needs_detail_form": {"type": "boolean"},
                     },
                     "required": ["field_key", "text_kind", "concreteness", "confidence"],
@@ -819,7 +824,7 @@ def _build_reference_question_seed(
         {
             "axis": "hook",
             "insight": hook_pattern,
-            "product_promotion_application": "제품 사용 후 가장 먼저 보여줄 변화, 장점, 문제 상황을 묻는다.",
+            "product_promotion_application": "홍보 대상 경험 후 가장 먼저 보여줄 변화, 장점, 문제 상황을 묻는다.",
         },
         {
             "axis": "story",
@@ -829,12 +834,12 @@ def _build_reference_question_seed(
         {
             "axis": "message",
             "insight": message_pattern,
-            "product_promotion_application": "영상이 끝난 뒤 제품에 대해 남길 핵심 인식을 묻는다.",
+            "product_promotion_application": "영상이 끝난 뒤 홍보 대상에 대해 남길 핵심 인식을 묻는다.",
         },
         {
             "axis": "reaction",
             "insight": emotion_pattern,
-            "product_promotion_application": "구매 욕구, 신뢰, 공감, 댓글 반응 중 원하는 반응을 묻는다.",
+            "product_promotion_application": "구매/방문/저장 욕구, 신뢰, 공감, 댓글 반응 중 원하는 반응을 묻는다.",
         },
         {
             "axis": "proof",
@@ -844,7 +849,7 @@ def _build_reference_question_seed(
         {
             "axis": "cta",
             "insight": cta_pattern,
-            "product_promotion_application": "상세페이지, 구매, 문의, 댓글, 저장 등 마지막 행동을 묻는다.",
+            "product_promotion_application": "상세페이지, 구매, 방문, 문의, 댓글, 저장, 팔로우 등 마지막 행동을 묻는다.",
         },
     ]
 
@@ -1029,16 +1034,16 @@ def _apply_compact_reference_to_fallback(fallback: dict[str, Any], *, axis: str,
     item["referenceInsight"] = insight
     if axis == "hook":
         item["question"] = "이 레퍼런스처럼 초반 문제 제기로 붙잡으려면, 먼저 어떤 방향을 찌르는 게 좋을까요?"
-        item["referenceApplication"] = "레퍼런스의 초반 정지 장치를 제품이 해결할 불편이나 변화 장면으로 변환합니다."
+        item["referenceApplication"] = "레퍼런스의 초반 정지 장치를 홍보 대상이 해결할 불편이나 변화 장면으로 변환합니다."
     elif axis == "story":
-        item["question"] = "레퍼런스의 전개 구조를 상품홍보형으로 바꾸면, 어떤 흐름이 가장 적합할까요?"
-        item["referenceApplication"] = "레퍼런스의 전개 순서를 제품의 문제, 장점, 근거 순서로 재배치합니다."
+        item["question"] = "레퍼런스의 전개 구조를 홍보 영상으로 바꾸면, 어떤 흐름이 가장 적합할까요?"
+        item["referenceApplication"] = "레퍼런스의 전개 순서를 대상의 문제, 장점, 근거 순서로 재배치합니다."
     elif axis == "message":
-        item["question"] = "레퍼런스가 강한 인식을 남긴 것처럼, 제품에 대해 무엇을 가장 기억시키고 싶나요?"
-        item["referenceApplication"] = "레퍼런스의 인식 형성 구조를 제품의 핵심 변화나 장점으로 변환합니다."
+        item["question"] = "레퍼런스가 강한 인식을 남긴 것처럼, 홍보 대상에 대해 무엇을 가장 기억시키고 싶나요?"
+        item["referenceApplication"] = "레퍼런스의 인식 형성 구조를 홍보 대상의 핵심 변화나 장점으로 변환합니다."
     elif axis == "reaction":
         item["question"] = "레퍼런스의 반응 유도 구조를 적용하면, 시청자가 어떤 감정이나 행동을 보이길 원하시나요?"
-        item["referenceApplication"] = "레퍼런스의 댓글, 공감, 저장 반응 구조를 상품홍보의 설득 톤과 CTA 강도로 변환합니다."
+        item["referenceApplication"] = "레퍼런스의 댓글, 공감, 저장 반응 구조를 홍보 대상의 설득 톤과 CTA 강도로 변환합니다."
     elif axis == "proof":
         item["question"] = "레퍼런스처럼 말보다 화면 근거로 설득하려면, 실제로 보여줄 수 있는 근거는 무엇인가요?"
         item["referenceApplication"] = "레퍼런스의 화면 근거 구조를 사용 장면, 전후 비교, 후기, 수치 같은 증명 소재로 변환합니다."
@@ -1156,6 +1161,8 @@ def _normalize_direct_text_classifications(raw_items: Any, text_fields: list[dic
         text = str(field.get("text") or "").strip()
         mapped_slots = raw.get("mapped_slots") or raw.get("mappedSlots") or {}
         extracted_product = raw.get("extracted_product") or raw.get("extractedProduct") or {}
+        cleaned_extracted_product = _clean_product_extraction(extracted_product)
+        needs_detail_form = raw.get("needs_detail_form", raw.get("needsDetailForm", False)) is True
         normalized.append(
             {
                 "fieldKey": field_key,
@@ -1167,8 +1174,17 @@ def _normalize_direct_text_classifications(raw_items: Any, text_fields: list[dic
                 "concreteness": str(raw.get("concreteness") or "partial").strip(),
                 "confidence": _safe_float(raw.get("confidence"), default=0.0),
                 "mappedSlots": _clean_text_map(mapped_slots),
-                "extractedProduct": _clean_product_extraction(extracted_product),
-                "needsDetailForm": raw.get("needs_detail_form", raw.get("needsDetailForm", False)) is True,
+                "extractedProduct": cleaned_extracted_product,
+                "promotionSubjectType": _normalize_promotion_subject_type(
+                    raw.get("promotion_subject_type") or raw.get("promotionSubjectType")
+                ),
+                "promotionSubjectReason": _first_text(
+                    raw.get("promotion_subject_reason") or raw.get("promotionSubjectReason")
+                ),
+                "missingDetailAxes": _normalize_string_list(
+                    raw.get("missing_detail_axes") or raw.get("missingDetailAxes") or []
+                )[:8],
+                "needsDetailForm": needs_detail_form,
             }
         )
     return normalized
@@ -1248,7 +1264,7 @@ def _normalize_question_axis(value: Any) -> str:
 
 def PRODUCT_PROMOTION_SLOT_RULES_TITLE(slot: str) -> str:
     return {
-        "core_subject": "홍보할 상품 구체화",
+        "core_subject": "홍보 대상 구체화",
         "target_audience": "타겟 시청자",
         "hook_point": "후킹 소재",
         "story_direction": "스토리 구조",
@@ -1392,13 +1408,13 @@ def _summarize_form_field_values(field_values: Any) -> str:
     if not isinstance(field_values, dict):
         return ""
     labels = {
-        "product_name": "상품명",
-        "product_url": "상품 URL",
-        "price_point": "가격대",
+        "product_name": "홍보 대상",
+        "product_url": "관련 URL",
+        "price_point": "가격/혜택/조건",
         "target_customer": "주요 타겟",
-        "key_features": "핵심 기능",
+        "key_features": "핵심 정보",
         "differentiator": "차별점",
-        "proof_material": "근거/장면",
+        "proof_material": "보여줄 근거/장면",
     }
     parts = []
     for key, label in labels.items():
@@ -1418,10 +1434,10 @@ def _summarize_core_subject_field_values(field_values: Any) -> str:
     if not isinstance(field_values, dict):
         return ""
     labels = {
-        "product_name": "상품명",
-        "product_url": "상품 URL",
-        "price_point": "가격대",
-        "key_features": "핵심 기능",
+        "product_name": "홍보 대상",
+        "product_url": "관련 URL",
+        "price_point": "가격/혜택/조건",
+        "key_features": "핵심 정보",
         "differentiator": "차별점",
     }
     parts = []
@@ -1495,7 +1511,7 @@ def _slot_quality(value: Any, *, slot: str = "", text_classification: dict[str, 
         "공유 욕구",
     }:
         return "usable"
-    if len(text) < 8 or text in {"상품", "제품", "홍보", "모든 사람", "일반 고객"}:
+    if len(text) < 8 or text in {"상품", "제품", "홍보", "대상", "모든 사람", "일반 고객"}:
         return "vague"
     return "usable"
 
@@ -1504,8 +1520,36 @@ def _is_explicit_core_subject_form_answer(value: Any) -> bool:
     text = str(value or "").strip()
     if not text:
         return False
-    has_product = any(marker in text for marker in ("상품명:", "상품명 / 모델명:", "모델명:"))
-    has_detail = any(marker in text for marker in ("핵심 기능:", "차별점:", "가격대:", "상품 URL:", "근거/장면:"))
+    has_product = any(
+        marker in text
+        for marker in (
+            "상품명:",
+            "상품명 / 모델명:",
+            "모델명:",
+            "홍보 대상:",
+            "홍보 대상 이름:",
+            "레시피 이름:",
+            "장소/매장 이름:",
+            "강의/프로그램 이름:",
+            "계정/콘텐츠 이름:",
+        )
+    )
+    has_detail = any(
+        marker in text
+        for marker in (
+            "핵심 기능:",
+            "핵심 정보:",
+            "핵심 재료 및 조리 방식:",
+            "차별점:",
+            "기존 대안 대비 차별점:",
+            "가격대:",
+            "가격/혜택/조건:",
+            "상품 URL:",
+            "관련 URL:",
+            "근거/장면:",
+            "보여줄 근거/장면:",
+        )
+    )
     return has_product and has_detail
 
 
@@ -1544,6 +1588,18 @@ def _extract_source_prefill(text_classification: dict[str, Any]) -> dict[str, An
         product = dict(item.get("extractedProduct") or {})
         if not canonical["subject_card"]:
             subject_card = {
+                "promotion_subject_type": _normalize_promotion_subject_type(
+                    item.get("promotionSubjectType")
+                    or item.get("promotion_subject_type")
+                    or product.get("promotion_subject_type")
+                    or product.get("promotionSubjectType")
+                ),
+                "promotion_subject_reason": _first_text(
+                    item.get("promotionSubjectReason")
+                    or item.get("promotion_subject_reason")
+                    or product.get("promotion_subject_reason")
+                    or product.get("promotionSubjectReason")
+                ),
                 "product_category": _first_text(product.get("product_category")),
                 "product_name": _first_text(product.get("product_name")),
                 "product_url": _first_text(product.get("product_url")),
@@ -1551,6 +1607,7 @@ def _extract_source_prefill(text_classification: dict[str, Any]) -> dict[str, An
                 "differentiator": _first_text(product.get("differentiator")),
                 "proof_material": _first_text(product.get("proof_material")),
                 "key_features": _normalize_string_list(product.get("key_features") or []),
+                "missing_detail_axes": _normalize_string_list(item.get("missingDetailAxes") or []),
             }
             canonical["subject_card"] = {key: value for key, value in subject_card.items() if value}
         for slot, value in dict(item.get("mappedSlots") or {}).items():
@@ -1585,7 +1642,16 @@ def _clean_product_extraction(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict):
         return {}
     cleaned: dict[str, Any] = {}
-    for key in ("product_category", "product_name", "product_url", "price_point", "differentiator", "proof_material"):
+    for key in (
+        "product_category",
+        "product_name",
+        "product_url",
+        "price_point",
+        "differentiator",
+        "proof_material",
+        "promotion_subject_type",
+        "promotion_subject_reason",
+    ):
         text = _first_text(value.get(key))
         if text:
             cleaned[key] = text
@@ -1593,6 +1659,45 @@ def _clean_product_extraction(value: Any) -> dict[str, Any]:
     if features:
         cleaned["key_features"] = features[:6]
     return cleaned
+
+
+def _compact_text_classification_for_prompt(text_classification: dict[str, Any]) -> dict[str, Any]:
+    fields: list[dict[str, Any]] = []
+    for item in text_classification.get("fields") or []:
+        if not isinstance(item, dict):
+            continue
+        compact = {
+            "fieldKey": _first_text(item.get("fieldKey")),
+            "rawText": _first_text(item.get("rawText")),
+            "textKind": _first_text(item.get("textKind")),
+            "concreteness": _first_text(item.get("concreteness")),
+            "mappedSlots": dict(item.get("mappedSlots") or {}),
+            "promotionSubjectType": _normalize_promotion_subject_type(item.get("promotionSubjectType")),
+            "promotionSubjectReason": _first_text(item.get("promotionSubjectReason")),
+            "missingDetailAxes": _normalize_string_list(item.get("missingDetailAxes") or []),
+            "needsDetailForm": item.get("needsDetailForm") is True,
+        }
+        fields.append({key: value for key, value in compact.items() if value not in ("", [], {})})
+    return {
+        "source": _first_text(text_classification.get("source")),
+        "fields": fields[:8],
+    }
+
+
+def _normalize_promotion_subject_type(value: Any) -> str:
+    normalized = _first_text(value).lower().replace("-", "_").replace(" ", "_")
+    allowed = {
+        "product",
+        "service",
+        "recipe",
+        "place",
+        "event",
+        "course",
+        "content",
+        "campaign",
+        "other",
+    }
+    return normalized if normalized in allowed else ""
 
 
 def _join_strings(value: Any) -> str:

@@ -515,7 +515,7 @@ class ArtifactValidationTest(unittest.TestCase):
                     "recommended_cut_count": 1,
                 },
                 "camera_guide": {"face_instruction": "얼굴 위주로 잡아주세요"},
-                "differentiation": {"cta": "구매", "core_message": "핵심"},
+                "differentiation": {"cta": "지금 구매", "core_message": "핵심"},
                 "scenes": [{"scene_number": 1, "duration_sec": 30, "subject": "얼굴 클로즈업", "camera_action": "고정", "director_note": "표정 강조"}],
             },
             "| 타임라인 |\n| :--- |\n| row |",
@@ -527,6 +527,51 @@ class ArtifactValidationTest(unittest.TestCase):
                     video_type="상품홍보",
                 ),
             )
+
+    def test_validate_generated_outputs_allows_face_subject_when_user_face_plan_allows_it(self):
+        validate_generated_outputs(
+            {
+                "meta": {"target_duration_sec": 30},
+                "production_specs": {
+                    "target_cps": 5.0,
+                    "target_silence_ratio": 0.2,
+                    "recommended_cut_count": 2,
+                },
+                "camera_guide": {"face_instruction": "사용자 얼굴 리액션 컷을 초반과 마무리에 배치"},
+                "differentiation": {"cta": "지금 구매", "core_message": "핵심"},
+                "scenes": [
+                    {
+                        "scene_number": 1,
+                        "duration_sec": 15,
+                        "subject": "얼굴 리액션과 제품 클로즈업",
+                        "camera_action": "고정",
+                        "director_note": "표정 강조",
+                        "role_purpose": "후킹",
+                        "planning_rationale": "사용자 얼굴 출연 설정 반영",
+                        "reference_mapping": "리액션 구조 전이",
+                    },
+                    {
+                        "scene_number": 2,
+                        "duration_sec": 15,
+                        "subject": "상세페이지 CTA",
+                        "camera_action": "고정",
+                        "director_note": "CTA 강조",
+                        "role_purpose": "행동 유도",
+                        "planning_rationale": "사용자 CTA 반영",
+                        "reference_mapping": "마무리 구조 전이",
+                    },
+                ],
+            },
+            "| 타임라인 |\n| :--- |\n| row |\n| row |",
+            build_generation_validation_context(
+                total_cuts=2,
+                cps=5.0,
+                silence_ratio=0.2,
+                face_appears_in_video=False,
+                video_type="상품홍보",
+                face_exposure_plan="얼굴 포함 직접 출연",
+            ),
+        )
 
     def test_validate_generated_outputs_rejects_missing_cta_for_product_promo(self):
         with self.assertRaises(ArtifactValidationError):

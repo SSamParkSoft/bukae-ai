@@ -270,6 +270,10 @@ def _apply_source_prefill(
     subject_card = dict(source_prefill.get("subject_card") or {})
     slot_prefill = dict(source_prefill.get("slot_prefill") or {})
 
+    if _has_slot_value(subject_card.get("promotion_subject_type")):
+        fact_sheet["promotion_subject_type"] = _string_value(subject_card.get("promotion_subject_type"), "")
+    if _has_slot_value(subject_card.get("promotion_subject_reason")):
+        fact_sheet["promotion_subject_reason"] = _string_value(subject_card.get("promotion_subject_reason"), "")
     if not _has_slot_value(fact_sheet.get("product_name")) and _has_slot_value(subject_card.get("product_name")):
         fact_sheet["product_name"] = _string_value(subject_card.get("product_name"), "")
     if not _has_slot_value(fact_sheet.get("product_url")) and _has_slot_value(subject_card.get("product_url")):
@@ -366,12 +370,12 @@ def _summarize_pt1_form_field_values(field_values: Any) -> str:
     if not isinstance(field_values, dict):
         return ""
     labels = {
-        "product_name": "상품명",
-        "product_url": "상품 URL",
-        "price_point": "가격대",
-        "key_features": "핵심 기능",
+        "product_name": "홍보 대상",
+        "product_url": "관련 URL",
+        "price_point": "가격/혜택/조건",
+        "key_features": "핵심 정보",
         "differentiator": "차별점",
-        "proof_material": "근거/장면",
+        "proof_material": "보여줄 근거/장면",
     }
     parts = []
     for key, label in labels.items():

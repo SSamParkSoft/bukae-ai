@@ -14,6 +14,8 @@ def build_generation_creative_brief_payload(
     source_prefill = _source_prefill_subject_card(canonical_slot_state or {})
     slot_prefill = _source_prefill_slots(canonical_slot_state or {})
     return {
+        "promotion_subject_type": _string_value(source_prefill.get("promotion_subject_type"), ""),
+        "promotion_subject_reason": _string_value(source_prefill.get("promotion_subject_reason"), ""),
         "product_name": _string_value(fact_sheet.get("product_name"), _string_value(source_prefill.get("product_name"), "")),
         "product_url": _string_value(fact_sheet.get("product_url"), _string_value(source_prefill.get("product_url"), "")),
         "target_audience": _string_value(project_brief.get("target_audience"), _string_value(fact_sheet.get("target_customer"), _string_value(slot_prefill.get("target_audience"), ""))),
@@ -95,6 +97,8 @@ def to_generation_product_facts_with_slots(
     source_prefill = _source_prefill_subject_card(canonical_slot_state or {})
     slot_prefill = _source_prefill_slots(canonical_slot_state or {})
     return {
+        "promotion_subject_type": _string_value(source_prefill.get("promotion_subject_type"), ""),
+        "promotion_subject_reason": _string_value(source_prefill.get("promotion_subject_reason"), ""),
         "product_name": _string_value(fact_sheet.get("product_name"), _string_value(source_prefill.get("product_name"), "")),
         "reference_url": _string_value(fact_sheet.get("product_url"), _string_value(source_prefill.get("product_url"), "")),
         "summary": _string_value(fact_sheet.get("one_line_intro"), ""),
@@ -143,6 +147,8 @@ def build_filled_slots_from_context(context: dict[str, Any]) -> dict[str, Any]:
     source_prefill = _source_prefill_subject_card(canonical_slot_state)
     slot_prefill = _source_prefill_slots(canonical_slot_state)
     slots = {
+        "promotion_subject_type": _string_value(source_prefill.get("promotion_subject_type"), ""),
+        "promotion_subject_reason": _string_value(source_prefill.get("promotion_subject_reason"), ""),
         "product_name": _string_value(fact_sheet.get("product_name"), _string_value(source_prefill.get("product_name"), "")),
         "target_audience": _string_value(project_brief.get("target_audience"), _string_value(fact_sheet.get("target_customer"), _string_value(slot_prefill.get("target_audience"), ""))),
         "story_direction": _string_value(
@@ -167,6 +173,7 @@ def build_filled_slots_from_context(context: dict[str, Any]) -> dict[str, Any]:
 def derive_generation_validation_context(context: dict[str, Any]) -> dict[str, Any]:
     benchmark_profile = dict(context.get("benchmarkProfile") or {})
     benchmark_dna = dict(context.get("benchmarkDna") or {})
+    fact_sheet = dict(context.get("productFactSheet") or {})
     total_cuts = 6 if _string_value(benchmark_profile.get("edit_pace"), "medium") == "fast" else 5
     cps = 5.0 if _string_value(benchmark_profile.get("narration_mode"), "voiceover") == "voiceover" else 3.5
     silence_ratio = 0.12 if _string_value(benchmark_profile.get("narration_mode"), "voiceover") == "voiceover" else 0.25
@@ -177,6 +184,7 @@ def derive_generation_validation_context(context: dict[str, Any]) -> dict[str, A
         silence_ratio=silence_ratio,
         face_appears_in_video=face_appears_in_video,
         video_type=video_type_label_from_context(context, {}),
+        face_exposure_plan=_string_value(fact_sheet.get("face_exposure_plan"), ""),
     )
 
 
@@ -199,6 +207,7 @@ def normalize_generation_validation_context(
         silence_ratio=_safe_ratio(raw.get("silence_ratio"), derived["silence_ratio"]),
         face_appears_in_video=face_appears_in_video,
         video_type=_string_value(raw.get("video_type"), derived.get("video_type") or "미분류"),
+        face_exposure_plan=_string_value(raw.get("face_exposure_plan"), derived.get("face_exposure_plan") or ""),
     )
 
 
@@ -289,6 +298,9 @@ def _source_prefill_subject_card(canonical_slot_state: dict[str, Any]) -> dict[s
     source_prefill = dict(canonical_slot_state.get("source_prefill") or {})
     subject_card = dict(source_prefill.get("subject_card") or source_prefill.get("subjectCard") or {})
     return {
+        "promotion_subject_type": _string_value(subject_card.get("promotion_subject_type"), ""),
+        "promotion_subject_reason": _string_value(subject_card.get("promotion_subject_reason"), ""),
+        "product_category": _string_value(subject_card.get("product_category"), ""),
         "product_name": _string_value(subject_card.get("product_name"), ""),
         "product_url": _string_value(subject_card.get("product_url"), ""),
     }

@@ -27,9 +27,9 @@ Last updated: 2026-05-05
 
 | Prompt | Status | Runtime condition | Purpose |
 | --- | --- | --- | --- |
-| `product_promotion_pt1_text_field_classifier_prompt.yaml` | active-default | PRODUCT_PROMOTION intake with text fields | PT1 직접 입력 필드 분류 |
-| `product_promotion_slot_readiness_evaluator_prompt.yaml` | active-default | PRODUCT_PROMOTION intake/planning readiness evaluation | 상품홍보 슬롯 충분성 평가 |
-| `product_promotion_pt1_fast_question_prompt.yaml` | active-default | PRODUCT_PROMOTION PT1 question generation | 레퍼런스 기반 PT1 질문 생성 |
+| `product_promotion_pt1_text_field_classifier_prompt.yaml` | active-default | PRODUCT_PROMOTION intake with text fields | PT1 직접 입력 필드 분류 및 홍보 대상 유형 판단 |
+| `product_promotion_slot_readiness_evaluator_prompt.yaml` | active-default | PRODUCT_PROMOTION intake/planning readiness evaluation | 전환형 홍보 슬롯 충분성 평가 |
+| `product_promotion_pt1_fast_question_prompt.yaml` | active-default | PRODUCT_PROMOTION PT1 question generation | 레퍼런스 기반 PT1 질문 생성 및 대상별 form label 생성 |
 | `product_promotion_pt2_micro_question_rewrite_prompt.yaml` | active-default | PT2 detail gap question rewrite when gap exists | PT2 단일 follow-up 질문 문장 보정 |
 
 ## Planning Fast Finalize

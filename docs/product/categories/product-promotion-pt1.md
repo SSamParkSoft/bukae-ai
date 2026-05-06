@@ -7,6 +7,8 @@ Status: MVP canonical
 ## 목적
 
 `PRODUCT_PROMOTION`은 MVP에서 유일하게 품질을 고정하는 PT1 카테고리다.
+내부 enum 이름은 유지하지만 의미는 상품 판매 전용이 아니라 홍보/전환형 콘텐츠다.
+상품, 서비스, 장소, 레시피, 이벤트, 강의, 계정, 콘텐츠, 캠페인처럼 특정 대상의 가치를 알리고 행동을 유도하는 영상을 포함한다.
 
 이 문서는 `bukae-ai`가 PT1 질문 생성, 자유서술 분류, readiness 평가를 수행할 때 따라야 하는 실행 기준이다.
 
@@ -40,6 +42,8 @@ PT1 질문 생성은 아래 compact context만 사용한다.
 LLM classifier 결과는 아래 구조를 목표로 한다.
 
 - `source_prefill.subject_card`
+  - `promotion_subject_type`
+  - `promotion_subject_reason`
   - `product_name`
   - `product_url`
   - `price_point`
@@ -71,7 +75,7 @@ LLM classifier 결과는 아래 구조를 목표로 한다.
 
 ## core_subject 판정
 
-상품군만 있으면 충분하지 않다.
+홍보 대상 이름이나 유형만 있으면 충분하지 않다.
 
 부족한 예:
 
@@ -79,6 +83,9 @@ LLM classifier 결과는 아래 구조를 목표로 한다.
 - `청소기`
 - `화장품`
 - `앱`
+- `3분 돈코츠라멘 레시피`
+- `성수동 와인바`
+- `초보자 숏폼 강의`
 
 충분한 예:
 
@@ -86,10 +93,13 @@ LLM classifier 결과는 아래 구조를 목표로 한다.
 - `OO 브랜드 로봇청소기`
 - `OO 로봇청소기 상세페이지 상품`
 - `월 9,900원 구독형 수면 관리 앱`
+- `돈코츠라멘, 생면/육수/차슈를 넣고 3분 끓인 뒤 완성샷과 시식 리액션을 보여줄 수 있음`
+- `성수동 와인바, 내추럴 와인 20종과 예약 가능한 창가 좌석, 방문 후기 컷 보유`
+- `초보자 숏폼 강의, 4주 커리큘럼과 수강생 전후 계정 성과 자료 보유`
 
-`core_subject`가 상품군 수준이면 `responseType=form` 상품정보 카드를 우선 생성한다.
+`core_subject`가 홍보 대상 이름/유형 수준이면 `responseType=form` 홍보 대상 상세정보 카드를 우선 생성한다.
 
-## 상품정보 form
+## 홍보 대상 상세정보 form
 
 form field:
 
@@ -101,6 +111,14 @@ form field:
 - `proof_material`
 
 LLM classifier가 일부 값을 식별했다면 form field의 초기값 후보로 제공한다.
+field key는 DTO 호환을 위해 유지하지만, field label과 placeholder는 LLM이 홍보 대상 유형에 맞게 생성한다.
+
+예:
+
+- product: `상품명/모델명`, `핵심 기능 및 장점`, `경쟁 제품 대비 차별점`
+- recipe: `레시피 이름`, `핵심 재료 및 조리 방식`, `기존 레시피 대비 차별점`
+- place: `장소/매장 이름`, `대표 메뉴/공간 특징`, `다른 장소 대비 차별점`
+- course: `강의/프로그램 이름`, `핵심 커리큘럼`, `다른 강의 대비 차별점`
 
 ## Draftable 기준
 

@@ -23,7 +23,7 @@ def build_filming_guide(
     total_cuts = 4 if _is_product_promotion_context(context=context, strategy_context=strategy_context) else source_total_cuts
     cps = max(0.1, float(validation_context.get("cps") or 4.5))
     silence_ratio = min(0.95, max(0.0, float(validation_context.get("silence_ratio") or 0.15)))
-    face_appears_in_video = bool(validation_context.get("face_appears_in_video"))
+    face_appears_in_video = _allows_face_or_person_scenes(validation_context)
     silent_scene_count = max(0, round(total_cuts * silence_ratio))
     benchmark_scenes = list(benchmark_breakdown.get("scenes") or [])
     hook_direction = _string_value(
@@ -841,6 +841,49 @@ def _scene_subject(role: str, product_name: str, face_appears_in_video: bool) ->
     if role == "proof":
         return f"{product_name} 핵심 기능 클로즈업"
     return f"{product_name} 제품/손 디테일"
+
+
+def _allows_face_or_person_scenes(validation_context: dict[str, Any]) -> bool:
+    plan = _string_value(validation_context.get("face_exposure_plan"), "").lower()
+    if plan:
+        restricted_markers = (
+            "face_off",
+            "face-free",
+            "face_free",
+            "hands-only",
+            "hands only",
+            "voice-only",
+            "voice only",
+            "no face",
+            "얼굴 노출 불가",
+            "얼굴 없이",
+            "얼굴 없음",
+            "얼굴 금지",
+            "손만",
+            "손/신체",
+            "제품/손",
+            "보이스만",
+        )
+        if any(marker in plan for marker in restricted_markers):
+            return False
+
+        allowed_markers = (
+            "face_on",
+            "face-cam",
+            "face_cam",
+            "face led",
+            "face-led",
+            "얼굴 노출",
+            "얼굴 포함",
+            "직접 출연",
+            "출연 가능",
+            "표정",
+            "인물",
+        )
+        if any(marker in plan for marker in allowed_markers):
+            return True
+
+    return bool(validation_context.get("face_appears_in_video"))
 
 
 def _scene_emphasis_for_role(role: str, scene_emphasis: dict[str, Any], retention_devices: list[str]) -> str:

@@ -961,6 +961,95 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         self.assertIn("물걸레 자동세척", fields["key_features"]["value"])
         self.assertEqual(question["prefilledFields"]["price_point"], "30만원대")
 
+    def test_recipe_title_only_text_still_requires_core_subject_detail_form(self):
+        text_classification = {
+            "source": "llm",
+            "fields": [
+                {
+                    "fieldKey": "intake.core_material",
+                    "textKind": "concrete_product_info",
+                    "concreteness": "concrete",
+                    "confidence": 0.92,
+                    "mappedSlots": {"core_subject": "3분안에 만드는 돈코츠라멘 레시피"},
+                    "extractedProduct": {
+                        "product_name": "돈코츠라멘 레시피",
+                        "key_features": ["3분 완성"],
+                    },
+                    "needsDetailForm": True,
+                }
+            ],
+        }
+
+        state = build_product_promotion_slot_state(
+            {
+                "category": "PRODUCT_PROMOTION",
+                "productFactSheet": {"one_line_intro": "3분안에 만드는 돈코츠라멘 레시피"},
+                "intakeContext": {"fixed_inputs": {"core_material": "3분안에 만드는 돈코츠라멘 레시피"}},
+                "messages": [],
+            },
+            text_classification=text_classification,
+        )
+
+        self.assertEqual(state["slot_status"]["core_subject"], "vague")
+        self.assertIn("core_subject", state["priority_slots"])
+
+    def test_promotion_subject_type_is_preserved_for_adaptive_core_subject_form(self):
+        async_mock = AsyncMock(
+            return_value={
+                "fields": [
+                    {
+                        "field_key": "intake.core_material",
+                        "text_kind": "concrete_product_info",
+                        "concreteness": "partial",
+                        "confidence": 0.93,
+                        "mapped_slots": {"core_subject": "quick tonkotsu ramen in 3 minutes"},
+                        "extracted_product": {
+                            "product_category": "recipe",
+                            "product_name": "quick tonkotsu ramen",
+                            "key_features": ["3 minutes"],
+                        },
+                        "promotion_subject_type": "recipe",
+                        "promotion_subject_reason": "영어지만 빠른 조리 레시피를 홍보하는 입력이다.",
+                        "missing_detail_axes": ["composition_or_features", "execution_or_usage", "visual_proof"],
+                        "needs_detail_form": True,
+                    }
+                ]
+            }
+        )
+        with patch("src.platform.planning.pt1_question_engine.is_planning_llm_available", return_value=True), patch(
+            "src.platform.planning.pt1_question_engine.llm_client.generate_json_structured_async",
+            async_mock,
+        ), patch(
+            "src.platform.planning.pt1_question_engine.evaluate_product_promotion_readiness",
+            new=AsyncMock(return_value=fake_readiness_result(core_score=1)),
+        ), patch(
+            "src.platform.planning.pt1_question_engine.generate_pt1_questions_once",
+            new=AsyncMock(return_value=[fake_question(slot="core_subject", response_type="form")]),
+        ):
+            result = asyncio.run(
+                build_fast_pt1_question_result(
+                    {
+                        "projectId": "project-recipe-subject-type",
+                        "planningSessionId": "planning-recipe-subject-type",
+                        "category": "PRODUCT_PROMOTION",
+                        "productFactSheet": {"one_line_intro": "quick tonkotsu ramen in 3 minutes"},
+                        "intakeContext": {"fixed_inputs": {"core_material": "quick tonkotsu ramen in 3 minutes"}},
+                        "messages": [],
+                    },
+                    allow_llm=True,
+                    allow_text_classification=True,
+                )
+            )
+
+        subject_card = result["canonicalSlotState"]["source_prefill"]["subject_card"]
+        prompt_classification = result["planningArtifacts"]["pt1_question_context"]["slot_state"][
+            "text_field_classification"
+        ]
+        self.assertEqual(subject_card["promotion_subject_type"], "recipe")
+        self.assertEqual(subject_card["product_name"], "quick tonkotsu ramen")
+        self.assertIn("composition_or_features", subject_card["missing_detail_axes"])
+        self.assertEqual(prompt_classification["fields"][0]["promotionSubjectType"], "recipe")
+
     def test_build_fast_pt1_question_result_returns_planning_contract(self):
         with patch(
             "src.platform.planning.pt1_question_engine.evaluate_product_promotion_readiness",

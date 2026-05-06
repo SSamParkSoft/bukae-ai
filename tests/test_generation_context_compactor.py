@@ -36,6 +36,7 @@ class GenerationContextCompactorTest(unittest.TestCase):
             "cps": 4.5,
             "silence_ratio": 0.1,
             "face_appears_in_video": True,
+            "face_exposure_plan": "얼굴 포함 직접 출연",
             "video_type": "상품홍보",
         }
         filming_guide = {
@@ -58,6 +59,7 @@ class GenerationContextCompactorTest(unittest.TestCase):
         )
 
         self.assertEqual(pack["benchmark_contract"]["total_cuts"], 8)
+        self.assertFalse(pack["benchmark_contract"]["face_restricted"])
         self.assertEqual(pack["user_intent_pack"]["target_audience"], "보관 공간이 좁은 1인 가구")
         self.assertEqual(pack["grounded_fact_pack"]["status"], "available")
         self.assertEqual(pack["planning_contract"]["storyboard_rewrite_plan"][0]["beat_id"], "beat_01_hook")

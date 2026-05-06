@@ -12,6 +12,8 @@ planning은 `필수 필드 수집 -> 디테일 보강 -> 최종 생성` 흐름�
 - 정보가 충분해진 시점에만 heavy planning을 1회 실행해 기획안/스크립트를 만든다.
 
 MVP 기준에서는 `PRODUCT_PROMOTION`만 우선 지원한다.
+단, `PRODUCT_PROMOTION`은 상품 판매 전용이 아니라 홍보/전환형 콘텐츠로 해석한다.
+상품, 서비스, 장소, 레시피, 이벤트, 강의, 계정, 콘텐츠, 캠페인처럼 사용자의 행동을 유도하는 대상을 포함한다.
 
 ## 입력
 
@@ -79,9 +81,9 @@ MVP 기준에서는 `PRODUCT_PROMOTION`만 우선 지원한다.
 - `questionAxis`: `product_fact`, `hook`, `story`, `message`, `reaction`, `cta`, `proof` 중 하나. UI 그룹/라벨링에 사용할 수 있는 optional field.
 - `title`
 - `referenceInsight`
-- `referenceApplication`: 레퍼런스 작동 원리를 현재 상품홍보 질문으로 어떻게 바꿨는지 설명하는 optional field.
+- `referenceApplication`: 레퍼런스 작동 원리를 현재 홍보 대상 질문으로 어떻게 바꿨는지 설명하는 optional field.
 - `question`
-- `responseType`: 기본 `single_select_with_custom`, 상품 구체화처럼 사용자가 직접 상세 정보를 적어야 하는 경우 `form`
+- `responseType`: 기본 `single_select_with_custom`, 홍보 대상 구체화처럼 사용자가 직접 상세 정보를 적어야 하는 경우 `form`
 - `options`
 - `allowCustom`
 - `fields`: `responseType=form`일 때 사용. 예: `product_name`, `product_url`, `price_point`, `key_features`, `differentiator`, `proof_material`
@@ -94,7 +96,7 @@ MVP 기준에서는 `PRODUCT_PROMOTION`만 우선 지원한다.
 - 프론트엔드는 질문/선택지를 생성하지 않고 `clarifyingQuestions`를 그대로 렌더링한다.
 - `clarifyingQuestions`는 fast pt.1 question engine이 만든다.
 - fast pt.1 question engine은 `PRODUCT_PROMOTION` canonical slot, intake fixed inputs, benchmark compact context를 사용한다.
-- 질문 문구의 기준은 상품홍보 고정 문항이 아니라 레퍼런스 영상의 바이럴 구조다.
+- 질문 문구의 기준은 상품홍보 고정 문항이 아니라 레퍼런스 영상의 바이럴 구조와 홍보 대상 유형이다.
 - `slotKey`는 기존 상품홍보 실행 슬롯 호환을 위해 유지하고, `questionAxis`는 레퍼런스 구조 축을 표현한다.
 - `questionAxis` 기반 답변이 오면 runtime은 기존 상품홍보 슬롯으로 정규화한다.
   - `hook -> viewer_problem`
@@ -109,10 +111,12 @@ MVP 기준에서는 `PRODUCT_PROMOTION`만 우선 지원한다.
 - AI runtime은 pt.1 질문 생성 전에 직접 입력 텍스트들을 모아 `product_promotion_pt1_text_field_classifier_prompt` LLM 1회 호출로 분류한다.
 - 분류 대상은 intake `core_material`, `shoot_environment`, `raw_input_summary`, pt.1 직접입력/폼 필드 답변이다.
 - 분류 결과는 `generic_product_category`, `concrete_product_info`, `target_audience`, `viewer_problem`, `main_benefit`, `proof_source`, `cta_goal`, `shoot_environment`, `other` 중 하나로 기록한다.
+- classifier는 추가로 `promotionSubjectType`을 보존할 수 있다. 값은 `product`, `service`, `recipe`, `place`, `event`, `course`, `content`, `campaign`, `other` 중 하나다.
 - 분류 결과는 `source_prefill.subject_card`, `source_prefill.slot_prefill`로 정규화해 `canonicalSlotState.source_prefill`과 planning artifacts에 보존한다.
 - 직접 입력 분류에는 deterministic / rule-based fallback을 사용하지 않는다.
 - LLM 분류가 실패하면 재시도 후에도 성공하지 않으면 activity를 실패로 처리한다.
-- `core_subject`가 `generic_product_category` 또는 `concreteness=generic`이면 상품정보 폼을 유지한다. `concrete_product_info`이면 상품정보 폼을 다시 묻지 않고 다음 부족 슬롯으로 넘어간다.
+- `core_subject`가 `generic_product_category`, `concreteness=generic`, 또는 `needsDetailForm=true`이면 홍보 대상 상세정보 폼을 유지한다. `concrete_product_info`이고 `needsDetailForm=false`이면 상세정보 폼을 다시 묻지 않고 다음 부족 슬롯으로 넘어간다.
+- 상세정보 form의 field key는 기존 DTO 호환을 위해 유지하지만, field label과 placeholder는 LLM이 홍보 대상 유형에 맞게 생성한다. 예를 들어 recipe는 `레시피 이름`, `핵심 재료 및 조리 방식`, place는 `장소/매장 이름`, `대표 메뉴/공간 특징`처럼 노출될 수 있다.
 - LLM prompt는 상품홍보 핵심 수집 기준과 사용자 고유 소재/증거/촬영 가능 장면 수집을 우선한다.
 - LLM 출력은 너무 짧은 질문, 중복 선택지, 허용되지 않은 slot, 슬롯 중복을 제거하고 남은 값만 overlay한다.
 - normalize 이후 target slot 질문이 빠진 경우에는 전체 activity를 실패시키지 않고, 누락 slot만 `PRODUCT_PROMOTION_FALLBACK_QUESTIONS`의 안전 질문으로 채운다.

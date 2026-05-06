@@ -24,10 +24,12 @@
     - 외부 API 응답 surface는 PT1/PT2 모두 camelCase 필드를 우선 사용한다.
     - `slotKey`는 기존 상품홍보 실행 슬롯이며, `questionAxis`는 레퍼런스 구조 축이다.
     - `questionAxis` 값은 `product_fact`, `hook`, `story`, `message`, `reaction`, `cta`, `proof` 중 하나다.
-    - `referenceInsight`는 레퍼런스 영상의 작동 원리, `referenceApplication`은 그 원리를 사용자 상품홍보 질문으로 바꾼 설명이다.
-    - `core_subject`가 상품군 수준으로 vague이면 `responseType=form`으로 상품명, URL, 가격대, 핵심 기능, 차별점, 증거/데모 필드를 받을 수 있다.
+    - `referenceInsight`는 레퍼런스 영상의 작동 원리, `referenceApplication`은 그 원리를 사용자 홍보 대상 질문으로 바꾼 설명이다.
+    - `core_subject`가 홍보 대상 이름/유형 수준으로 vague이면 `responseType=form`으로 대상 이름, 관련 URL, 가격/혜택/조건, 핵심 정보, 차별점, 증거/데모 필드를 받을 수 있다.
+    - form field key는 `product_name`, `product_url`, `price_point`, `key_features`, `differentiator`, `proof_material`을 유지하지만 label/placeholder는 AI가 홍보 대상 유형에 맞춰 생성할 수 있다.
   - `canonicalSlotState`
     - `required_slots`, `priority_slots`, `filled_slots`, `missing_slots`, `blocking_slots`, `slot_status`, `slot_readiness`, `planning_readiness`를 노출한다.
+    - `source_prefill.subject_card.promotion_subject_type`은 `product`, `service`, `recipe`, `place`, `event`, `course`, `content`, `campaign`, `other` 중 하나일 수 있다.
     - `PRODUCT_PROMOTION` fast pt.1의 핵심 슬롯은 `core_subject`, `target_audience`, `viewer_problem`, `main_benefit`, `proof_source`, `cta_goal`, `benchmark_transfer_intent`, `production_constraints`다.
     - axis 기반 답변은 runtime에서 기존 상품홍보 슬롯으로 정규화된다. 예: `hook -> viewer_problem`, `story -> benchmark_transfer_intent`, `cta -> cta_goal`.
     - revise 흐름에서는 `reopened_slots`, `priority_slots`, `revision_target_slots`, `requested_values`, `revision_summary`를 함께 읽는다.

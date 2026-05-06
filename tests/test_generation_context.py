@@ -8,6 +8,7 @@ from src.platform.generation.generation_context import (
     normalize_generation_validation_context,
     to_claim_safety_report,
     to_generation_product_facts,
+    to_generation_product_facts_with_slots,
     video_type_label_from_context,
 )
 
@@ -49,6 +50,28 @@ class GenerationContextTest(unittest.TestCase):
         self.assertEqual(product_facts["primary_benefits"], ["가볍다", "보관이 쉽다"])
         self.assertEqual(product_facts["price_points"], ["런칭 특가"])
         self.assertEqual(product_facts["shoot_environment"], "집")
+
+    def test_generation_context_preserves_promotion_subject_type_from_prefill(self):
+        canonical_slot_state = {
+            "source_prefill": {
+                "subject_card": {
+                    "promotion_subject_type": "recipe",
+                    "promotion_subject_reason": "레시피와 3분 조리 표현이 있음",
+                    "product_name": "돈코츠라멘 레시피",
+                },
+                "slot_prefill": {"cta_goal": "저장 후 따라 하기"},
+            }
+        }
+
+        creative_brief = build_generation_creative_brief_payload({}, {}, canonical_slot_state)
+        product_facts = to_generation_product_facts_with_slots({}, canonical_slot_state)
+        slots = build_filled_slots_from_context({"canonicalSlotState": canonical_slot_state})
+
+        self.assertEqual(creative_brief["promotion_subject_type"], "recipe")
+        self.assertEqual(product_facts["promotion_subject_type"], "recipe")
+        self.assertEqual(slots["promotion_subject_type"], "recipe")
+        self.assertEqual(product_facts["product_name"], "돈코츠라멘 레시피")
+        self.assertEqual(product_facts["cta_goal"], "저장 후 따라 하기")
 
     def test_generation_context_strips_internal_planning_answer_markers(self):
         context_text = (
@@ -149,6 +172,7 @@ class GenerationContextTest(unittest.TestCase):
                 "content_category": "정보튜토리얼",
             },
             "benchmarkDna": {"face_presence_model": "face-led"},
+            "productFactSheet": {"face_exposure_plan": "얼굴 포함 직접 출연"},
         }
 
         self.assertEqual(video_type_label_from_context(context, {}), "상품홍보")
@@ -157,6 +181,7 @@ class GenerationContextTest(unittest.TestCase):
         self.assertEqual(validation["total_cuts"], 6)
         self.assertEqual(validation["video_type"], "상품홍보")
         self.assertTrue(validation["face_appears_in_video"])
+        self.assertEqual(validation["face_exposure_plan"], "얼굴 포함 직접 출연")
 
     def test_normalize_generation_validation_context_replaces_zero_metrics(self):
         context = {
@@ -166,6 +191,7 @@ class GenerationContextTest(unittest.TestCase):
                 "narration_mode": "voiceover",
             },
             "benchmarkDna": {"face_presence_model": "face-led"},
+            "productFactSheet": {"face_exposure_plan": "face_on"},
         }
 
         validation = normalize_generation_validation_context(
@@ -184,6 +210,7 @@ class GenerationContextTest(unittest.TestCase):
         self.assertEqual(validation["silence_ratio"], 0.12)
         self.assertFalse(validation["face_appears_in_video"])
         self.assertEqual(validation["video_type"], "제품 리뷰/홍보")
+        self.assertEqual(validation["face_exposure_plan"], "face_on")
 
 
 if __name__ == "__main__":

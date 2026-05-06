@@ -133,6 +133,14 @@ def _build_user_input_coverage_requirements(
             "Reflect these values across scenes. If a value is useful for the video, it should appear in "
             "subject, narration, subtitle_text, must_show, planning_rationale, or director_note."
         ),
+        "promotion_subject_type": _first_non_empty(
+            product_facts.get("promotion_subject_type"),
+            filled_slots.get("promotion_subject_type"),
+        ),
+        "promotion_subject_reason": _first_non_empty(
+            product_facts.get("promotion_subject_reason"),
+            filled_slots.get("promotion_subject_reason"),
+        ),
         "product_name": _first_non_empty(
             product_fact_sheet.get("product_name"),
             product_facts.get("product_name"),

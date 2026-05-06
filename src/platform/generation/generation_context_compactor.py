@@ -91,7 +91,16 @@ def _build_grounded_fact_pack(strategy_context: dict[str, Any]) -> dict[str, Any
             candidates.append(value)
     product_facts = dict(strategy_context.get("product_facts") or {})
     facts = []
-    for key in ("product_name", "summary", "problem_statement", "primary_benefits", "proof_points", "price_points", "reference_url"):
+    for key in (
+        "promotion_subject_type",
+        "product_name",
+        "summary",
+        "problem_statement",
+        "primary_benefits",
+        "proof_points",
+        "price_points",
+        "reference_url",
+    ):
         value = product_facts.get(key)
         if value:
             facts.append({"claim": _text(value, 260), "source": "product_facts", "usage_rule": "soft_claim"})
@@ -125,20 +134,74 @@ def _build_user_intent_pack(strategy_context: dict[str, Any]) -> dict[str, Any]:
 
 def _build_benchmark_contract(validation_context: dict[str, Any], filming_guide: dict[str, Any]) -> dict[str, Any]:
     production_specs = dict(filming_guide.get("production_specs") or {})
+    face_restricted = _requires_face_free_output(validation_context)
+    face_rule = (
+        "user face_exposure_plan restricts faces/persons; do not introduce face/person subjects"
+        if face_restricted
+        else "benchmark face-free is reference evidence only; user face_exposure_plan allows face/person scenes when useful"
+    )
     return {
         "total_cuts": validation_context.get("total_cuts"),
         "target_cps": validation_context.get("cps"),
         "silence_ratio": validation_context.get("silence_ratio"),
         "face_appears_in_video": validation_context.get("face_appears_in_video"),
+        "face_exposure_plan": validation_context.get("face_exposure_plan"),
+        "face_restricted": face_restricted,
         "video_type": validation_context.get("video_type"),
         "current_recommended_cut_count": production_specs.get("recommended_cut_count"),
         "must_preserve": [
             "recommended_cut_count is the selected scene count and may differ from benchmark total_cuts",
             "target_cps and target_silence_ratio must stay close to validation_context",
             "CTA must remain concrete for product promotion",
-            "face-free benchmark must not introduce face/person subjects",
+            face_rule,
         ],
     }
+
+
+def _requires_face_free_output(validation_context: dict[str, Any]) -> bool:
+    plan = str(validation_context.get("face_exposure_plan") or "").strip().lower()
+    benchmark_face_appears = bool(validation_context.get("face_appears_in_video"))
+    if not plan:
+        return not benchmark_face_appears
+
+    restricted_markers = (
+        "face_off",
+        "face-free",
+        "face_free",
+        "hands-only",
+        "hands only",
+        "voice-only",
+        "voice only",
+        "no face",
+        "얼굴 노출 불가",
+        "얼굴 없이",
+        "얼굴 없음",
+        "얼굴 금지",
+        "손만",
+        "손/신체",
+        "제품/손",
+        "보이스만",
+    )
+    if any(marker in plan for marker in restricted_markers):
+        return True
+
+    allowed_markers = (
+        "face_on",
+        "face-cam",
+        "face_cam",
+        "face led",
+        "face-led",
+        "얼굴 노출",
+        "얼굴 포함",
+        "직접 출연",
+        "출연 가능",
+        "표정",
+        "인물",
+    )
+    if any(marker in plan for marker in allowed_markers):
+        return False
+
+    return not benchmark_face_appears
 
 
 def _build_benchmark_story_pattern(strategy_context: dict[str, Any]) -> dict[str, Any]:
@@ -195,7 +258,17 @@ def _build_claim_safety_contract(strategy_context: dict[str, Any]) -> dict[str, 
         "claim_safety_report": _shrink(claim_safety, max_string=260, max_list_items=6, max_dict_items=10),
         "product_facts": _pick(
             product_facts,
-            ["product_name", "summary", "primary_benefits", "proof_points", "price_points", "reference_url", "cta_goal"],
+            [
+                "promotion_subject_type",
+                "promotion_subject_reason",
+                "product_name",
+                "summary",
+                "primary_benefits",
+                "proof_points",
+                "price_points",
+                "reference_url",
+                "cta_goal",
+            ],
             max_string=260,
         ),
         "review_rules": [

@@ -427,6 +427,9 @@ def _extract_source_prefill(context: dict[str, Any]) -> dict[str, Any]:
     source_prefill = dict(canonical_slot_state.get("source_prefill") or {})
     subject_card = dict(source_prefill.get("subject_card") or source_prefill.get("subjectCard") or {})
     return {
+        "promotion_subject_type": _string_value(subject_card.get("promotion_subject_type"), ""),
+        "promotion_subject_reason": _string_value(subject_card.get("promotion_subject_reason"), ""),
+        "product_category": _string_value(subject_card.get("product_category"), ""),
         "product_name": _string_value(subject_card.get("product_name"), ""),
         "product_url": _string_value(subject_card.get("product_url"), ""),
     }

@@ -17,6 +17,7 @@ def build_generation_validation_context(
     silence_ratio: float,
     face_appears_in_video: bool,
     video_type: str | None = None,
+    face_exposure_plan: str | None = None,
 ) -> dict:
     return {
         "total_cuts": total_cuts,
@@ -24,6 +25,7 @@ def build_generation_validation_context(
         "silence_ratio": silence_ratio,
         "face_appears_in_video": face_appears_in_video,
         "video_type": video_type or "미분류",
+        "face_exposure_plan": face_exposure_plan or "",
     }
 
 
@@ -239,16 +241,16 @@ def validate_generated_outputs(filming_guide: dict, script_markdown: str, valida
         if abs(len(scenes) - recommended_cut_count) > 2:
             raise ArtifactValidationError("scene count diverges too much from recommended_cut_count")
 
-        if not face_appears_in_video:
+        if _requires_face_free_output(validation_context, face_appears_in_video):
             forbidden_tokens = ("얼굴", "인물", "사람", "표정")
             for scene in scenes:
                 subject = str(scene.get("subject", ""))
                 if any(token in subject for token in forbidden_tokens):
-                    raise ArtifactValidationError("face-free benchmark generated a face-oriented scene subject")
+                    raise ArtifactValidationError("face-restricted output generated a face-oriented scene subject")
 
             face_instruction = str(camera_guide.get("face_instruction", ""))
             if "절대" not in face_instruction and "금지" not in face_instruction:
-                raise ArtifactValidationError("face-free benchmark requires a restrictive face_instruction")
+                raise ArtifactValidationError("face-restricted output requires a restrictive face_instruction")
 
         differentiation = filming_guide.get("differentiation", {})
         cta_text = str(differentiation.get("cta", "")).strip()
@@ -280,6 +282,51 @@ def _validate_product_promo_scene_contract(scenes: list[dict]) -> None:
             raise ArtifactValidationError(
             "product promo scenes must include role_purpose, planning_rationale, and reference_mapping"
             )
+
+
+def _requires_face_free_output(validation_context: dict, benchmark_face_appears: bool) -> bool:
+    plan = str(validation_context.get("face_exposure_plan") or "").strip().lower()
+    if not plan:
+        return not benchmark_face_appears
+
+    restricted_markers = (
+        "face_off",
+        "face-free",
+        "face_free",
+        "hands-only",
+        "hands only",
+        "voice-only",
+        "voice only",
+        "no face",
+        "얼굴 노출 불가",
+        "얼굴 없이",
+        "얼굴 없음",
+        "얼굴 금지",
+        "손만",
+        "손/신체",
+        "제품/손",
+        "보이스만",
+    )
+    if any(marker in plan for marker in restricted_markers):
+        return True
+
+    allowed_markers = (
+        "face_on",
+        "face-cam",
+        "face_cam",
+        "face led",
+        "face-led",
+        "얼굴 노출",
+        "얼굴 포함",
+        "직접 출연",
+        "출연 가능",
+        "표정",
+        "인물",
+    )
+    if any(marker in plan for marker in allowed_markers):
+        return False
+
+    return not benchmark_face_appears
 
 
 def _is_product_promo_video_type(video_type: str) -> bool:
