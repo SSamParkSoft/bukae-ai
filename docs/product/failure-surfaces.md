@@ -24,6 +24,16 @@
 - non-retryable failure는 이유와 필요한 조치가 명확해야 한다.
 - 로그, persistence payload, frontend banner가 같은 source/category를 사용해야 한다.
 
+## benchmark source 제한
+
+- `benchmark_source_too_long`
+  - source: `benchmark`
+  - retryable: `false`
+  - summary: `영상이 너무 깁니다. 1분 30초 이하 영상만 분석할 수 있습니다.`
+  - suggestedAction: `1분 30초 이하의 레퍼런스 영상 URL로 다시 시도해 주세요.`
+  - 기준: 레퍼런스 원본 길이가 90초를 초과하면 Gemini 분석 전에 실패 처리한다.
+  - YouTube/direct URL은 `yt-dlp` metadata로 길이를 확인하고, Instagram/TikTok 다운로드 파일은 `ffprobe`로 확인한다.
+
 ## 운영 알림 규칙
 
 - Backend Controller 레벨 `BusinessException`은 사용자에게는 표준 `ErrorResponse`로 반환하되, 운영자에게는 warning alert를 보낸다.

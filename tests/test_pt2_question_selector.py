@@ -39,7 +39,7 @@ class Pt2QuestionSelectorTest(unittest.TestCase):
         self.assertEqual(exhausted, [])
         self.assertEqual(gaps[0]["slot"], "proof_source")
         self.assertEqual(gaps[0]["severity"], "blocking")
-        self.assertIn("믿게 만들", gaps[0]["question"])
+        self.assertIn("증명할 실제 장면", gaps[0]["question"])
 
     def test_keeps_asking_same_slot_when_repeated_answers_are_still_insufficient(self):
         gaps, exhausted = select_pt2_detail_questions(

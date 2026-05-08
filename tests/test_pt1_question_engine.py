@@ -406,7 +406,7 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
                     {
                         "question_id": "q_proof_source",
                         "slot_key": "proof_source",
-                        "title": "믿게 만들 근거",
+                        "title": "보여줄 증명 장면",
                         "question": "레퍼런스처럼 화면 근거로 설득하려면, 실제로 보여줄 수 있는 근거는 무엇인가요?",
                         "reference_insight": "레퍼런스는 설명보다 화면 근거를 먼저 보여줍니다.",
                         "question_axis": "proof",

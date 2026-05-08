@@ -111,7 +111,11 @@ class GeminiDirectBenchmarkAnalysisEngine:
                     name="source_materialization",
                     display_name="Source materialization",
                     started_at=source_started_at,
-                    metadata={"mode": prepared_source.mode},
+                    metadata={
+                        "mode": prepared_source.mode,
+                        "duration_sec": prepared_source.duration_sec,
+                        "max_duration_sec": float(settings.benchmark_source_max_duration_seconds or 90.0),
+                    },
                 )
             )
             file_uri = prepared_source.file_uri
@@ -262,6 +266,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
             "model": model_name,
             "source_platform": context.platform_type,
             "input_token_count": int(getattr(token_result, "total_tokens", 0) or 0),
+            "source_duration_sec": prepared_source.duration_sec if prepared_source is not None else None,
             "response_char_count": len(str(getattr(response, "text", "") or "")),
             "finish_reason": _finish_reason(response),
             "max_output_tokens": max(1024, int(settings.benchmark_analysis_max_output_tokens or 12000)),

@@ -639,7 +639,7 @@ def _build_reference_axis_observations(
         ("story", story, "전개 구조"),
         ("message", message, "남길 인식"),
         ("reaction", reaction, "유도 반응"),
-        ("proof", proof, "신뢰 근거"),
+        ("proof", proof, "보여줄 증명 장면"),
         ("cta", cta, "마무리 행동"),
     ]
     return [
@@ -1274,7 +1274,7 @@ def PRODUCT_PROMOTION_SLOT_RULES_TITLE(slot: str) -> str:
         "target_reaction": "시청자 반응",
         "cta_goal": "CTA 목표",
         "benchmark_transfer_intent": "레퍼런스 적용 방식",
-        "proof_source": "신뢰 근거",
+        "proof_source": "보여줄 증명 장면",
     }.get(slot, slot)
 
 

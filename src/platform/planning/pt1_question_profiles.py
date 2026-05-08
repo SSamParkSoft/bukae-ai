@@ -106,8 +106,8 @@ PRODUCT_PROMOTION_SLOT_RULES: dict[str, dict[str, Any]] = {
         "purpose": "시청자가 영상 후 느끼거나 행동하게 만들 반응을 정한다.",
     },
     "proof_source": {
-        "title": "신뢰 근거",
-        "purpose": "데모, 후기, 수치, 장면 등 믿을 이유를 확보한다.",
+        "title": "보여줄 증명 장면",
+        "purpose": "데모, 후기, 수치, 비교 등 실제로 촬영하거나 제시할 증명 소재를 확보한다.",
     },
     "cta_goal": {
         "title": "CTA 목표",
@@ -331,8 +331,8 @@ PRODUCT_PROMOTION_FALLBACK_QUESTIONS = [
         "questionId": "q_proof_source",
         "slotKey": "proof_source",
         "questionAxis": "proof",
-        "title": "믿게 만들 근거",
-        "question": "레퍼런스처럼 말보다 화면으로 설득하려면, 이 홍보 대상의 어떤 근거를 보여줄 수 있나요?",
+        "title": "보여줄 증명 장면",
+        "question": "레퍼런스처럼 말보다 화면으로 설득하려면, 어떤 증명 장면을 보여줄 수 있나요?",
         "referenceInsight": "레퍼런스는 주장만 하지 않고 화면과 설명으로 판단 근거를 계속 보여줍니다.",
         "referenceApplication": "레퍼런스의 신뢰 형성 구조를 실제 사용 장면, 전후 비교, 리뷰, 수치 근거로 변환합니다.",
         "reasonWhyAsked": "이 답변은 중반 데모 컷, 자막 근거, 촬영가이드의 필수 장면으로 쓰입니다.",

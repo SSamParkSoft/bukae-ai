@@ -6,19 +6,34 @@ from typing import Any
 def classify_project_failure(exc: BaseException) -> dict[str, Any]:
     exception_type = type(exc).__name__
     message = str(exc or "").strip()
-    lowered = f"{exception_type} {message}".lower()
+    chain_text = _exception_chain_text(exc)
+    lowered = chain_text.lower()
 
-    if exception_type == "BenchmarkAnalysisQualityError" or _contains_any(
+    if _chain_contains_type(exc, "BenchmarkSourceDurationExceededError") or _contains_any(
+        lowered,
+        (
+            "benchmark_source_too_long",
+            "benchmarksourcedurationexceedederror",
+            "영상이 너무 깁니다",
+            "1분 30초 이하 영상만 분석할 수 있습니다",
+        ),
+    ):
+        category = "benchmark_source_too_long"
+        retryable = False
+    elif _chain_contains_type(exc, "BenchmarkAnalysisQualityError") or _contains_any(
         lowered,
         ("benchmark analysis quality gate failed", "benchmark quality gate failed"),
     ):
         category = "benchmark_quality_failed"
         retryable = False
-    elif exception_type in {
-        "FastPt1QuestionGenerationError",
-        "FastPt1TextClassificationError",
-        "SlotReadinessEvaluationError",
-    } or _contains_any(
+    elif _chain_contains_any_type(
+        exc,
+        {
+            "FastPt1QuestionGenerationError",
+            "FastPt1TextClassificationError",
+            "SlotReadinessEvaluationError",
+        },
+    ) or _contains_any(
         lowered,
         (
             "pt1 question generation failed",
@@ -77,7 +92,38 @@ def _contains_any(text: str, needles: tuple[str, ...]) -> bool:
     return any(needle in text for needle in needles)
 
 
+def _exception_chain(exc: BaseException) -> list[BaseException]:
+    chain: list[BaseException] = []
+    current: BaseException | None = exc
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        chain.append(current)
+        seen.add(id(current))
+        current = current.__cause__ or current.__context__
+    return chain
+
+
+def _exception_chain_text(exc: BaseException) -> str:
+    parts: list[str] = []
+    for item in _exception_chain(exc):
+        item_type = type(item).__name__
+        temporal_type = str(getattr(item, "type", "") or getattr(item, "failure_type", "") or "").strip()
+        message = str(item or "").strip()
+        parts.append(" ".join(part for part in (item_type, temporal_type, message) if part))
+    return " ".join(parts)
+
+
+def _chain_contains_type(exc: BaseException, expected_type: str) -> bool:
+    return any(type(item).__name__ == expected_type for item in _exception_chain(exc))
+
+
+def _chain_contains_any_type(exc: BaseException, expected_types: set[str]) -> bool:
+    return any(type(item).__name__ in expected_types for item in _exception_chain(exc))
+
+
 def _build_summary(category: str, exception_type: str, message: str) -> str:
+    if category == "benchmark_source_too_long":
+        return "영상이 너무 깁니다. 1분 30초 이하 영상만 분석할 수 있습니다."
     if category == "planning_pt1_failed":
         return "PT1 질문 생성 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
     if category == "benchmark_quality_failed":

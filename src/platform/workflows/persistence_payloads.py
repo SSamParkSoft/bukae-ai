@@ -125,6 +125,8 @@ def _source_from_signal(signal_name: str, operation_name: str, current_step: str
 
 def _suggested_action(failure: dict[str, Any]) -> str:
     category = _string_value(failure.get("failureCategory"), "").upper()
+    if category == "BENCHMARK_SOURCE_TOO_LONG":
+        return "1분 30초 이하의 레퍼런스 영상 URL로 다시 시도해 주세요."
     if category == "PLANNING_PT1_FAILED":
         return "잠시 후 다시 시도해 주세요. 반복되면 벤치마크 분석부터 다시 진행해 주세요."
     if "AUTH" in category or "PERMISSION" in category:

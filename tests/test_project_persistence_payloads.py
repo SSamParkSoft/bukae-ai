@@ -4,6 +4,7 @@ from src.platform.workflows.persistence_payloads import (
     build_benchmark_analysis_persistence_payload,
     build_generation_result_persistence_payload,
     build_planning_result_persistence_payload,
+    build_project_failure_persistence_payload,
 )
 
 
@@ -61,6 +62,25 @@ class ProjectPersistencePayloadsTest(unittest.TestCase):
         self.assertEqual(payload["generationRequestId"], "generation-1")
         self.assertEqual(payload["evaluationTrace"]["selectedVariantId"], "proof_push")
         self.assertEqual(payload["persistenceTrace"]["payloadEvaluationTracePath"], "payload.evaluationTrace")
+
+    def test_build_project_failure_payload_guides_long_benchmark_video(self):
+        payload = build_project_failure_persistence_payload(
+            project_id="project-1",
+            signal_name="submitBenchmark",
+            operation_name="handle_benchmark_submission",
+            current_step="BENCHMARK_ANALYSIS",
+            failure={
+                "failureCategory": "benchmark_source_too_long",
+                "summary": "영상이 너무 깁니다. 1분 30초 이하 영상만 분석할 수 있습니다.",
+                "retryable": False,
+            },
+        )
+
+        failure_payload = payload["payload"]
+        self.assertEqual(failure_payload["failureCategory"], "benchmark_source_too_long")
+        self.assertEqual(failure_payload["failureSummary"], "영상이 너무 깁니다. 1분 30초 이하 영상만 분석할 수 있습니다.")
+        self.assertEqual(failure_payload["source"], "benchmark")
+        self.assertEqual(failure_payload["suggestedAction"], "1분 30초 이하의 레퍼런스 영상 URL로 다시 시도해 주세요.")
 
 
 if __name__ == "__main__":

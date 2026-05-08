@@ -10,6 +10,8 @@ from src.platform.benchmark.engines.gemini_direct_engine import (
 )
 from src.platform.benchmark.engines.base import BenchmarkAnalysisEngineContext
 from src.platform.benchmark.source_materializer import (
+    BENCHMARK_SOURCE_TOO_LONG_MESSAGE,
+    BenchmarkSourceDurationExceededError,
     PreparedBenchmarkSource,
     build_gallery_dl_command,
     prepare_benchmark_source,
@@ -56,6 +58,9 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
     def test_prepare_instagram_source_downloads_video_file(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             def fake_run(*args, **kwargs):
+                command = args[0]
+                if command[0] == "ffprobe":
+                    return SimpleNamespace(returncode=0, stdout='{"format":{"duration":"42.5"}}')
                 output_file = Path(tmp_dir) / "benchmark_sources" / "project" / "submission" / "source.mp4"
                 output_file.parent.mkdir(parents=True, exist_ok=True)
                 output_file.write_bytes(b"video")
@@ -72,7 +77,68 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
 
         self.assertEqual(prepared.mode, "downloaded-video")
         self.assertEqual(prepared.mime_type, "video/mp4")
+        self.assertEqual(prepared.duration_sec, 42.5)
         self.assertTrue(str(prepared.file_uri).endswith("source.mp4"))
+
+    def test_prepare_youtube_source_rejects_video_longer_than_limit(self):
+        def fake_run(*args, **kwargs):
+            command = args[0]
+            self.assertEqual(command[0], "yt-dlp")
+            return SimpleNamespace(returncode=0, stdout='{"duration":91}')
+
+        with patch("src.platform.benchmark.source_materializer.subprocess.run", side_effect=fake_run), \
+             patch("src.platform.benchmark.source_materializer.settings.benchmark_source_max_duration_seconds", 90):
+            with self.assertRaisesRegex(BenchmarkSourceDurationExceededError, BENCHMARK_SOURCE_TOO_LONG_MESSAGE):
+                prepare_benchmark_source(
+                    source_url="https://www.youtube.com/shorts/demo",
+                    platform_type="YOUTUBE",
+                    project_id="project",
+                    benchmark_submission_id="submission",
+                )
+
+    def test_prepare_youtube_source_accepts_video_at_limit(self):
+        def fake_run(*args, **kwargs):
+            command = args[0]
+            self.assertEqual(command[0], "yt-dlp")
+            return SimpleNamespace(returncode=0, stdout='{"duration":90}')
+
+        with patch("src.platform.benchmark.source_materializer.subprocess.run", side_effect=fake_run), \
+             patch("src.platform.benchmark.source_materializer.settings.benchmark_source_max_duration_seconds", 90):
+            prepared = prepare_benchmark_source(
+                source_url="https://www.youtube.com/shorts/demo",
+                platform_type="YOUTUBE",
+                project_id="project",
+                benchmark_submission_id="submission",
+            )
+
+        self.assertEqual(prepared.mode, "direct-url")
+        self.assertEqual(prepared.duration_sec, 90.0)
+
+    def test_prepare_downloaded_source_rejects_video_longer_than_limit_and_cleans_up(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work_dir = Path(tmp_dir) / "benchmark_sources" / "project" / "submission"
+
+            def fake_run(*args, **kwargs):
+                command = args[0]
+                if command[0] == "ffprobe":
+                    return SimpleNamespace(returncode=0, stdout='{"format":{"duration":"91.1"}}')
+                output_file = work_dir / "source.mp4"
+                output_file.parent.mkdir(parents=True, exist_ok=True)
+                output_file.write_bytes(b"video")
+                return SimpleNamespace(returncode=0, stdout="")
+
+            with patch("src.platform.benchmark.source_materializer.settings.temp_dir", tmp_dir), \
+                 patch("src.platform.benchmark.source_materializer.settings.benchmark_source_max_duration_seconds", 90), \
+                 patch("src.platform.benchmark.source_materializer.subprocess.run", side_effect=fake_run):
+                with self.assertRaisesRegex(BenchmarkSourceDurationExceededError, BENCHMARK_SOURCE_TOO_LONG_MESSAGE):
+                    prepare_benchmark_source(
+                        source_url="https://www.instagram.com/reel/demo/",
+                        platform_type="INSTAGRAM",
+                        project_id="project",
+                        benchmark_submission_id="submission",
+                    )
+
+            self.assertFalse(work_dir.exists())
 
 
 class GeminiDirectEngineSourceUploadTest(unittest.TestCase):

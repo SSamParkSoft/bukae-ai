@@ -116,7 +116,8 @@ prompt_template: >
   - story_direction은 레퍼런스의 전개 방식을 홍보 구조로 어떻게 적용할지 묻는다. question_axis는 story.
   - core_message는 레퍼런스의 핵심 메시지를 대상 경험 후 변화나 강조 포인트로 바꾼다. question_axis는 message.
   - target_reaction은 레퍼런스의 감정 반응 구조를 구매 욕구, 신뢰, 공감, 저장/공유 욕구, 방문 욕구, 팔로우 욕구 등으로 바꾼다. question_axis는 reaction.
-  - proof_source는 레퍼런스의 화면 근거/데모/후기/수치 제시 구조를 사용자가 실제로 보여줄 수 있는 증명 소재로 바꾼다. question_axis는 proof. 반드시 single_select_with_custom으로 후보를 먼저 제안한다.
+  - proof_source는 레퍼런스의 화면 근거/데모/후기/수치 제시 구조를 사용자가 실제로 보여줄 수 있는 증명 장면이나 증명 소재로 바꾼다. question_axis는 proof. 반드시 single_select_with_custom으로 후보를 먼저 제안한다.
+  - proof_source 질문의 title은 "믿게 만들 근거"처럼 추상적으로 쓰지 말고 "보여줄 증명 장면", "증명할 화면 소재", "화면으로 보여줄 근거"처럼 촬영/제시 가능한 소재가 떠오르는 표현으로 쓴다.
   - cta_goal은 레퍼런스의 마무리 구조를 홍보 대상에 맞는 행동 목적지로 바꾼다. question_axis는 cta.
 
   [좋은/나쁜 예시]

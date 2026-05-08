@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import mimetypes
 import shutil
 import subprocess
@@ -10,8 +11,18 @@ from urllib.parse import urlparse
 from src.utils.settings import settings
 
 
+BENCHMARK_SOURCE_TOO_LONG_MESSAGE = "영상이 너무 깁니다. 1분 30초 이하 영상만 분석할 수 있습니다."
+
+
 class BenchmarkSourceMaterializationError(RuntimeError):
     pass
+
+
+class BenchmarkSourceDurationExceededError(BenchmarkSourceMaterializationError):
+    def __init__(self, *, duration_sec: float, max_duration_sec: float) -> None:
+        super().__init__(BENCHMARK_SOURCE_TOO_LONG_MESSAGE)
+        self.duration_sec = duration_sec
+        self.max_duration_sec = max_duration_sec
 
 
 @dataclass(frozen=True)
@@ -21,6 +32,7 @@ class PreparedBenchmarkSource:
     mime_type: str
     local_path: Path | None = None
     cleanup_dir: Path | None = None
+    duration_sec: float | None = None
 
 
 def prepare_benchmark_source(
@@ -35,10 +47,13 @@ def prepare_benchmark_source(
         raise BenchmarkSourceMaterializationError("benchmark source_url is empty")
 
     if not requires_local_video_upload(source_url=normalized_url, platform_type=platform_type):
+        duration_sec = _probe_direct_video_duration_sec(normalized_url)
+        _validate_video_duration(duration_sec)
         return PreparedBenchmarkSource(
             mode="direct-url",
             file_uri=normalized_url,
             mime_type="video/*",
+            duration_sec=duration_sec,
         )
 
     work_dir = _source_work_dir(project_id=project_id, benchmark_submission_id=benchmark_submission_id)
@@ -77,13 +92,20 @@ def prepare_benchmark_source(
     if local_path is None:
         raise BenchmarkSourceMaterializationError("gallery-dl completed but no video file was produced")
 
-    return PreparedBenchmarkSource(
-        mode="downloaded-video",
-        file_uri=str(local_path),
-        mime_type=_guess_video_mime_type(local_path),
-        local_path=local_path,
-        cleanup_dir=work_dir,
-    )
+    try:
+        duration_sec = _probe_local_video_duration_sec(local_path)
+        _validate_video_duration(duration_sec)
+        return PreparedBenchmarkSource(
+            mode="downloaded-video",
+            file_uri=str(local_path),
+            mime_type=_guess_video_mime_type(local_path),
+            local_path=local_path,
+            cleanup_dir=work_dir,
+            duration_sec=duration_sec,
+        )
+    except Exception:
+        shutil.rmtree(work_dir, ignore_errors=True)
+        raise
 
 
 def cleanup_prepared_benchmark_source(source: PreparedBenchmarkSource) -> None:
@@ -145,6 +167,98 @@ def _find_downloaded_video(work_dir: Path) -> Path | None:
         return None
     candidates.sort(key=lambda path: path.stat().st_size, reverse=True)
     return candidates[0]
+
+
+def _probe_direct_video_duration_sec(source_url: str) -> float:
+    command = [
+        "yt-dlp",
+        "--dump-single-json",
+        "--no-playlist",
+        "--skip-download",
+        source_url,
+    ]
+    try:
+        result = subprocess.run(
+            command,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=float(settings.benchmark_source_duration_probe_timeout_seconds),
+        )
+    except FileNotFoundError as exc:
+        raise BenchmarkSourceMaterializationError("yt-dlp is required to verify benchmark video duration") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise BenchmarkSourceMaterializationError("yt-dlp timed out while verifying benchmark video duration") from exc
+    except subprocess.CalledProcessError as exc:
+        stderr = " ".join(str(exc.stderr or "").split())
+        raise BenchmarkSourceMaterializationError(
+            f"yt-dlp failed to verify benchmark video duration: {stderr or exc.returncode}"
+        ) from exc
+    try:
+        payload = json.loads(result.stdout or "{}")
+    except json.JSONDecodeError as exc:
+        raise BenchmarkSourceMaterializationError("yt-dlp returned invalid video metadata JSON") from exc
+    duration_sec = _positive_float(payload.get("duration"))
+    if duration_sec is None:
+        raise BenchmarkSourceMaterializationError("benchmark video duration could not be verified")
+    return duration_sec
+
+
+def _probe_local_video_duration_sec(path: Path) -> float:
+    command = [
+        "ffprobe",
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "json",
+        str(path),
+    ]
+    try:
+        result = subprocess.run(
+            command,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=float(settings.benchmark_source_duration_probe_timeout_seconds),
+        )
+    except FileNotFoundError as exc:
+        raise BenchmarkSourceMaterializationError("ffprobe is required to verify benchmark video duration") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise BenchmarkSourceMaterializationError("ffprobe timed out while verifying benchmark video duration") from exc
+    except subprocess.CalledProcessError as exc:
+        stderr = " ".join(str(exc.stderr or "").split())
+        raise BenchmarkSourceMaterializationError(
+            f"ffprobe failed to verify benchmark video duration: {stderr or exc.returncode}"
+        ) from exc
+    try:
+        payload = json.loads(result.stdout or "{}")
+    except json.JSONDecodeError as exc:
+        raise BenchmarkSourceMaterializationError("ffprobe returned invalid video metadata JSON") from exc
+    duration_sec = _positive_float((payload.get("format") or {}).get("duration"))
+    if duration_sec is None:
+        raise BenchmarkSourceMaterializationError("benchmark video duration could not be verified")
+    return duration_sec
+
+
+def _validate_video_duration(duration_sec: float) -> None:
+    max_duration_sec = float(settings.benchmark_source_max_duration_seconds or 90.0)
+    if max_duration_sec <= 0:
+        return
+    if float(duration_sec) > max_duration_sec:
+        raise BenchmarkSourceDurationExceededError(
+            duration_sec=float(duration_sec),
+            max_duration_sec=max_duration_sec,
+        )
+
+
+def _positive_float(value: object) -> float | None:
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError):
+        return None
+    return numeric if numeric > 0 else None
 
 
 def _guess_video_mime_type(path: Path) -> str:

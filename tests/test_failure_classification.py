@@ -1,5 +1,6 @@
 import unittest
 
+from src.platform.benchmark.source_materializer import BenchmarkSourceDurationExceededError
 from src.platform.workflows.failure_classification import classify_project_failure
 
 
@@ -34,6 +35,25 @@ class FailureClassificationTest(unittest.TestCase):
         self.assertEqual(result["failureCategory"], "benchmark_quality_failed")
         self.assertFalse(result["retryable"])
         self.assertEqual(result["summary"], "분석 생성에 실패했습니다. 다시 시도해 주세요.")
+
+    def test_classifies_benchmark_source_duration_as_non_retryable_user_message(self):
+        result = classify_project_failure(
+            BenchmarkSourceDurationExceededError(duration_sec=91.0, max_duration_sec=90.0)
+        )
+
+        self.assertEqual(result["failureCategory"], "benchmark_source_too_long")
+        self.assertFalse(result["retryable"])
+        self.assertEqual(result["summary"], "영상이 너무 깁니다. 1분 30초 이하 영상만 분석할 수 있습니다.")
+
+    def test_classifies_chained_activity_error_by_root_duration_error(self):
+        root = BenchmarkSourceDurationExceededError(duration_sec=91.0, max_duration_sec=90.0)
+        activity_error = RuntimeError("Activity task failed")
+        activity_error.__cause__ = root
+
+        result = classify_project_failure(activity_error)
+
+        self.assertEqual(result["failureCategory"], "benchmark_source_too_long")
+        self.assertEqual(result["summary"], "영상이 너무 깁니다. 1분 30초 이하 영상만 분석할 수 있습니다.")
 
 
 if __name__ == "__main__":
