@@ -23,6 +23,14 @@ class GeminiClientTest(unittest.TestCase):
 
         self.assertEqual(parsed, {"answer": "ok"})
 
+    def test_load_prompt_resolves_nested_prompt_file(self):
+        client = GeminiClient()
+
+        prompt = client.load_prompt("generation_filming_guide_prompt")
+
+        self.assertEqual(prompt["prompt_version"], "2026.05.generation.llm_guide.v4")
+        self.assertIn("prompt_template", prompt)
+
     def test_generate_json_structured_async_retries_after_invalid_json(self):
         client = GeminiClient(model_name="gemini-test")
         responses = [

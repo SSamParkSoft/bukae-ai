@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from src.domain.category_profiles import build_category_profile
 from src.platform.evaluation.evaluation_trace import build_generation_evaluation_trace
 from src.platform.generation.generation_artifacts import (
     build_output_audit_report,
@@ -25,6 +24,7 @@ from src.platform.generation.generation_variants import (
     build_generation_variant_specs,
     generation_variant_default_score,
 )
+from src.platform.planning.category_context import resolve_planning_category_context
 from src.platform.runtime_surfaces import (
     build_generation_production_surface,
     build_generation_qa_surface,
@@ -192,7 +192,7 @@ def _finalize_generation_variant_candidates(
         "variantBundle": dict(guide_content.get("variant_bundle") or {}),
         "productionSurface": production_surface,
         "qaSurface": qa_surface,
-        "categoryProfile": build_category_profile(_string_value(context.get("category"), "PRODUCT_PROMOTION")),
+        "categoryProfile": resolve_planning_category_context(context)["profile"],
         "evaluationTrace": evaluation_trace,
     }
 
@@ -349,7 +349,7 @@ def _finish_single_generation_result(
         "variantBundle": {},
         "productionSurface": dict(guide_content.get("production_surface") or {}),
         "qaSurface": qa_surface,
-        "categoryProfile": build_category_profile(_string_value(context.get("category"), "PRODUCT_PROMOTION")),
+        "categoryProfile": resolve_planning_category_context(context)["profile"],
         "evaluationTrace": evaluation_trace,
     }
 

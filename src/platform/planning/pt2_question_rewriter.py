@@ -5,12 +5,13 @@ import json
 from typing import Any
 
 from src.agent.llm_client import llm_client
+from src.agent.prompt_registry import resolve_category_prompt_name
 from src.agent.sanitized_context import sanitize_for_llm
+from src.platform.planning.category_context import resolve_planning_category_context
 from src.platform.planning.pt1_question_engine import build_benchmark_compact_context
 from src.platform.planning.planning_llm_engine import is_planning_llm_available
 from src.utils.runtime_logger import logger
 
-_PROMPT_NAME = "product_promotion_pt2_micro_question_rewrite_prompt"
 _REWRITE_TIMEOUT_SECONDS = 5.0
 
 
@@ -49,7 +50,13 @@ async def _rewrite_with_llm(
     next_question: dict[str, Any],
 ) -> dict[str, Any]:
     slot = str(next_question.get("slot") or "").strip()
-    prompt_data = llm_client.load_prompt(_PROMPT_NAME)
+    category_context = resolve_planning_category_context(context)
+    prompt_name = resolve_category_prompt_name(
+        category_context["category"],
+        "pt2_micro_question_rewrite",
+        raw_variant=category_context["variant"],
+    )
+    prompt_data = llm_client.load_prompt(prompt_name)
     prompt = str(prompt_data.get("prompt_template", "")).format(
         selected_gap_dump=_json_dump(next_question),
         current_slot_value_dump=_json_dump(dict(state.get("filled_slots") or {}).get(slot, "")),
@@ -74,7 +81,7 @@ async def _rewrite_with_llm(
         schema=schema,
         route="fast",
         temperature=0.24,
-        prompt_name=_PROMPT_NAME,
+        prompt_name=prompt_name,
     )
     return _normalize_rewrite(response, next_question=next_question)
 

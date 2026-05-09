@@ -28,8 +28,8 @@ BUKAE의 핵심 경험은 카테고리별 고정 질문폼을 제공하는 것�
 - `src/platform/planning/slot_readiness.py`
 - `src/platform/planning/pt2_detail_gap_engine.py`
 - `src/platform/planning/planning_llm_engine.py`
-- `src/agent/prompts/product_promotion_pt1_fast_question_prompt.yaml`
-- `src/agent/prompts/product_promotion_slot_readiness_evaluator_prompt.yaml`
+- `src/agent/prompts/planning/categories/product_promotion/product_promotion_pt1_fast_question_prompt.yaml`
+- `src/agent/prompts/planning/categories/product_promotion/product_promotion_slot_readiness_evaluator_prompt.yaml`
 
 현재 PT1의 주요 슬롯은 다음과 같다.
 
@@ -628,7 +628,7 @@ CTA가 부족한 경우:
 
 수정 대상:
 
-- `src/agent/prompts/product_promotion_pt1_fast_question_prompt.yaml`
+- `src/agent/prompts/planning/categories/product_promotion/product_promotion_pt1_fast_question_prompt.yaml`
 
 작업:
 
@@ -650,7 +650,7 @@ CTA가 부족한 경우:
 
 수정 대상:
 
-- `src/agent/prompts/product_promotion_slot_readiness_evaluator_prompt.yaml`
+- `src/agent/prompts/planning/categories/product_promotion/product_promotion_slot_readiness_evaluator_prompt.yaml`
 - `src/platform/planning/slot_readiness.py`
 - `tests/test_pt1_question_engine.py`
 
@@ -680,7 +680,7 @@ CTA가 부족한 경우:
 
 - `src/platform/planning/pt2_question_selector.py`
 - `src/platform/planning/pt2_detail_gap_engine.py`
-- `src/agent/prompts/product_promotion_pt2_micro_question_rewrite_prompt.yaml`
+- `src/agent/prompts/planning/categories/product_promotion/product_promotion_pt2_micro_question_rewrite_prompt.yaml`
 
 작업:
 
@@ -700,9 +700,9 @@ CTA가 부족한 경우:
 
 수정 대상:
 
-- `src/agent/prompts/planning_reference_forensics_prompt.yaml`
-- `src/agent/prompts/planning_selection_policy_prompt.yaml`
-- `src/agent/prompts/planning_blueprint_prompt.yaml`
+- `src/agent/prompts/planning/shared/heavy/planning_reference_forensics_prompt.yaml`
+- `src/agent/prompts/planning/shared/heavy/planning_selection_policy_prompt.yaml`
+- `src/agent/prompts/planning/shared/heavy/planning_blueprint_prompt.yaml`
 - `src/platform/planning/planning_llm_engine.py`
 - `tests/test_planning_llm_engine.py`
 

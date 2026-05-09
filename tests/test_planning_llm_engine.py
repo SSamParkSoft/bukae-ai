@@ -307,7 +307,7 @@ class PlanningLlmEngineTest(unittest.TestCase):
             raise AssertionError(f"heavy LLM stage should not run by default: {prompt_name}")
 
         state = {
-            "category": "INFORMATION_TUTORIAL",
+            "category": "INFORMATION",
             "planning_mode": "finalize",
             "canonical_slot_state": {"missing_slots": [], "filled_slots": {}},
         }

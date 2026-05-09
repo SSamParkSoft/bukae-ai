@@ -1251,7 +1251,7 @@ def _build_canonical_slot_state(
             if force_ready
             else ["target_audience", "target_duration_sec", "face_plan", "upload_platforms", "shoot_environment"]
         )
-        if category in {"REVIEW", "EVENT_PROMOTION", "VENUE_PROMOTION"}:
+        if category == "REVIEW":
             supporting_slots.append("product_name")
 
         filled_slots = {

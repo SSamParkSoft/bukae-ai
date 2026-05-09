@@ -654,7 +654,7 @@ class ArtifactValidationTest(unittest.TestCase):
 
     def test_build_generation_strategy_context_includes_profile_and_slots(self):
         context = build_generation_strategy_context(
-            video_type="정보튜토리얼",
+            video_type="정보전달",
             benchmark_profile={"benchmark_cluster": "교육::balanced", "profile_summary": "정보 전달형"},
             analysis_evidence_summary={"headline": "근거 요약"},
             filled_slots={
@@ -664,7 +664,7 @@ class ArtifactValidationTest(unittest.TestCase):
             },
         )
 
-        self.assertEqual(context["video_type"], "정보튜토리얼")
+        self.assertEqual(context["video_type"], "정보전달")
         self.assertEqual(context["benchmark_cluster"], "교육::balanced")
         self.assertIn("core_message", context["filled_slot_keys"])
         self.assertEqual(context["target_audience_hint"], "직장인")

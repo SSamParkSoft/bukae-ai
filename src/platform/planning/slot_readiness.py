@@ -5,7 +5,9 @@ import json
 from typing import Any
 
 from src.agent.llm_client import llm_client
+from src.agent.prompt_registry import resolve_category_prompt_name
 from src.agent.sanitized_context import sanitize_for_llm
+from src.domain.category_profiles import PRODUCT_PROMOTION
 from src.platform.planning.planning_llm_engine import is_planning_llm_available
 from src.utils.runtime_logger import logger
 
@@ -22,7 +24,6 @@ PRODUCT_PROMOTION_READINESS_SLOTS = [
 
 _RETRY_ATTEMPTS = 3
 _RETRY_DELAY_SECONDS = 0.45
-_PROMPT_NAME = "product_promotion_slot_readiness_evaluator_prompt"
 _MAX_SLOT_SCORE = 5
 _MIN_USABLE_SCORE = 3
 _STRONG_SCORE = 4
@@ -56,12 +57,19 @@ async def evaluate_product_promotion_readiness(
     *,
     slot_status: dict[str, Any] | None = None,
     context_summary: dict[str, Any] | None = None,
+    raw_category: str | None = PRODUCT_PROMOTION,
+    raw_variant: str | None = None,
     max_attempts: int = _RETRY_ATTEMPTS,
 ) -> dict[str, Any]:
     if not is_planning_llm_available():
         raise SlotReadinessEvaluationError("planning LLM is not available for slot readiness evaluation")
 
-    prompt_data = llm_client.load_prompt(_PROMPT_NAME)
+    prompt_name = resolve_category_prompt_name(
+        raw_category or PRODUCT_PROMOTION,
+        "slot_readiness_evaluator",
+        raw_variant=raw_variant,
+    )
+    prompt_data = llm_client.load_prompt(prompt_name)
     prompt = str(prompt_data.get("prompt_template", "")).format(
         readiness_slots_dump=_json_dump(PRODUCT_PROMOTION_READINESS_SLOTS),
         filled_slots_dump=_json_dump(filled_slots or {}),
@@ -78,11 +86,11 @@ async def evaluate_product_promotion_readiness(
                 schema=schema,
                 route="fast",
                 temperature=0.1 if attempt == 1 else 0.0,
-                prompt_name=_PROMPT_NAME,
+                prompt_name=prompt_name,
             )
             normalized = _normalize_readiness_response(response)
             normalized["evaluation_source"] = "llm"
-            normalized["prompt_version"] = str(prompt_data.get("prompt_version") or _PROMPT_NAME)
+            normalized["prompt_version"] = str(prompt_data.get("prompt_version") or prompt_name)
             normalized["attempt_count"] = attempt
             return normalized
         except Exception as error:

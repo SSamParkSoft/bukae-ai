@@ -31,7 +31,7 @@ BUKAE `Project`는 레퍼런스 숏폼 benchmark를 분석해 바이럴 구조�
 - RabbitMQ 기반 `src/worker/main.py`, `src/worker/analysis_worker.py`, `src.agent.workflow` 계열은 현재 `project` 운영 경로와 분리된 레거시로 판단했고 1차 제거를 완료했다.
 - 기존 `src/agent/legacy_nodes/*`는 active runtime 경로에 없어서 제거했다.
 - planning 결과 payload 조립은 이제 `src/platform/planning/planning_state_payload*.py` 계층이 맡는다.
-- `src/pipeline/benchmark_breakdown.py`는 benchmark breakdown helper만 유지하는 support 모듈이다.
+- `src/pipeline` 기반 legacy media pipeline은 active runtime에서 제거했다. 현재 benchmark breakdown은 Gemini direct 결과를 `src/platform/benchmark/normalizers/gemini_frontend_analysis.py`가 프론트/기획용 payload로 정규화한다.
 
 ## 4. 현재 제품 프로세스
 

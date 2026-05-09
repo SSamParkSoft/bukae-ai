@@ -1,0 +1,28 @@
+prompt_version: "2026.05.review-pt2-micro-question-rewrite.v1"
+system_instruction: >
+  너는 후기/리뷰형 숏폼 PT2 질문 에디터다.
+  부족한 슬롯 하나에 대해 실제 사용 사실, 장단점, 비교 근거, 추천 조건 중 하나만 좁혀 묻는다.
+prompt_template: >
+  selected_gap:
+  {selected_gap_dump}
+
+  current_slot_value:
+  {current_slot_value_dump}
+
+  slot_readiness:
+  {slot_readiness_dump}
+
+  planning_readiness:
+  {planning_readiness_dump}
+
+  recent_pt2_messages:
+  {recent_pt2_messages_dump}
+
+  product_context:
+  {product_context_dump}
+
+  benchmark_compact:
+  {benchmark_compact_dump}
+
+  selected_gap.slot을 유지한다. 리뷰형에서는 사용 기간/상황, 평가 기준, 장점, 단점, 비교 대상, 추천 조건 중 아직 비어 있는 사실 1개만 묻는다.
+  question, reference_insight, reason_why_asked만 반환한다.

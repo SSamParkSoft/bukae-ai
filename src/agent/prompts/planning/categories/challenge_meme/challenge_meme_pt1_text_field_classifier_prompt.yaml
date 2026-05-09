@@ -1,0 +1,14 @@
+prompt_version: "2026.05.challenge-meme-pt1-text-field-classifier.v1"
+system_instruction: >
+  너는 챌린지/밈 활용형 숏폼 기획을 위한 사용자 입력 분류기다.
+  트렌드/밈 형식, 참여 방식, 변형 포인트, 보여줄 행동, 목표 반응, CTA만 추출한다.
+  임의로 유행을 꾸며내지 말고 JSON schema만 따른다.
+prompt_template: >
+  text_fields:
+  {text_fields_dump}
+
+  core_subject는 활용할 챌린지/밈/주제, target_audience는 참여하거나 반응할 시청자,
+  viewer_problem은 따라 하고 싶은 이유나 웃긴 공감 상황, main_benefit은 재미/참여/인지 효과,
+  proof_source는 실제 동작/비교/리액션/참여 예시, cta_goal은 참여/댓글/공유/팔로우 행동으로 분류한다.
+  extracted_product는 DTO 호환 필드로 트렌드 형식과 변형 포인트를 담는다.
+  fields 배열만 반환한다.

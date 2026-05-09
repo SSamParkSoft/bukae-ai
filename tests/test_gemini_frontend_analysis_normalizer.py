@@ -23,7 +23,7 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
         self.assertEqual(payload["editPace"], "fast")
         self.assertEqual(payload["benchmarkProfile"]["edit_pace"], "fast")
         self.assertIn("따라 하고 싶게", tabs["structure"]["ctaStrategy"])
-        self.assertIn("평균 컷 길이", tabs["hook"]["evidence"][-1])
+        self.assertFalse(any("평균 컷 길이" in item for item in tabs["hook"]["evidence"]))
         self.assertEqual(tabs["structure"]["editingDirections"][0]["key"], "emphasis")
         self.assertEqual(tabs["structure"]["scenes"][0]["scene_role"], "hook")
         self.assertEqual(len(tabs["structure"]["viralPointCards"]), 4)
@@ -99,6 +99,65 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
         self.assertEqual(raw["scene_pacing_metrics"]["basis"], "story_segments")
         self.assertEqual(raw["scene_pacing_metrics"]["avg_cut_duration_sec"], 1.0)
         self.assertEqual(raw["generation_validation_context"]["total_cuts"], 13)
+        self.assertIn("평균 컷 길이: 1.0초", normalized["normalized_analysis_tabs"]["hook"]["evidence"])
+
+    def test_rejects_average_cut_claim_without_story_segment_cut_count(self):
+        payload = _sample_payload()
+        payload["normalized_analysis_tabs"]["hook"]["evidence"].append("평균 컷 길이: 0.8초")
+
+        with self.assertRaisesRegex(GeminiFrontendAnalysisNormalizationError, "average cut length evidence requires"):
+            normalize_gemini_frontend_analysis(payload, source_url="https://www.youtube.com/shorts/demo")
+
+    def test_rejects_average_cut_claim_that_conflicts_with_story_segments(self):
+        payload = _sample_payload()
+        payload["normalized_analysis_tabs"]["structure"]["storySegments"] = [
+            {
+                "role": "hook",
+                "label": "훅",
+                "startSec": 0,
+                "endSec": 13,
+                "sceneCount": 13,
+                "representativeTexts": ["진짜 한번만"],
+                "summary": "실제 컷 수를 확인한 주요 전개 구간입니다.",
+            }
+        ]
+        payload["normalized_analysis_tabs"]["hook"]["evidence"].append("평균 컷 길이: 0.3초")
+
+        with self.assertRaisesRegex(GeminiFrontendAnalysisNormalizationError, "average cut length evidence is inconsistent"):
+            normalize_gemini_frontend_analysis(payload, source_url="https://www.youtube.com/shorts/demo")
+
+    def test_rejects_generic_thin_analysis_text(self):
+        payload = _sample_payload()
+        payload["normalized_analysis_tabs"]["hook"]["coreAnalysis"] = "시각적 자극으로 호기심을 유발합니다."
+
+        with self.assertRaisesRegex(GeminiFrontendAnalysisNormalizationError, "hook.coreAnalysis.*too thin"):
+            normalize_gemini_frontend_analysis(payload, source_url="https://www.youtube.com/shorts/demo")
+
+    def test_rejects_director_comment_without_transfer_language(self):
+        payload = _sample_payload()
+        comment = (
+            "첫 화면은 완성 비주얼과 추천 문장을 함께 보여줍니다. "
+            "조리 장면은 손동작과 자막이 붙어 무음 시청자도 흐름을 이해할 수 있습니다. "
+            "마지막 시식 장면은 결과 보상을 보여주며 저장 행동을 떠올리게 합니다. "
+            "이 분석은 화면 근거와 시청자 행동을 설명하지만 이후 제작 방향은 말하지 않습니다."
+        )
+        payload["directorComment"] = comment
+        payload["normalized_analysis_tabs"]["structure"]["directorComment"] = comment
+
+        with self.assertRaisesRegex(GeminiFrontendAnalysisNormalizationError, "transferable strategy language"):
+            normalize_gemini_frontend_analysis(payload, source_url="https://www.youtube.com/shorts/demo")
+
+    def test_rejects_top_level_director_comment_without_transfer_language(self):
+        payload = _sample_payload()
+        payload["directorComment"] = (
+            "첫 화면은 완성 비주얼과 추천 문장을 함께 보여줍니다. "
+            "조리 장면은 손동작과 자막이 붙어 무음 시청자도 흐름을 이해할 수 있습니다. "
+            "마지막 시식 장면은 결과 보상을 보여주며 저장 행동을 떠올리게 합니다. "
+            "이 분석은 화면 근거와 시청자 행동을 설명하지만 이후 제작 방향은 말하지 않습니다."
+        )
+
+        with self.assertRaisesRegex(GeminiFrontendAnalysisNormalizationError, "directorComment requires transferable"):
+            normalize_gemini_frontend_analysis(payload, source_url="https://www.youtube.com/shorts/demo")
 
     def test_rejects_empty_cta_strategy_instead_of_fallback_success(self):
         payload = _sample_payload()
@@ -168,7 +227,7 @@ def _sample_payload():
         "narrationStyleSummary": "명확한 내레이션",
         "persuasionStructureSummary": "결과 -> 과정 -> 마무리",
         "targetAudienceGuess": "간편 레시피를 찾는 사용자",
-        "directorComment": "첫 화면의 완성 비주얼로 시선을 잡고, 곧바로 조리 과정과 시식 장면으로 이어가 따라 하고 싶은 욕구를 만드는 레시피형 구조입니다. 조리 장면은 화면 행동과 자막이 함께 움직여 무음 시청자도 이해할 수 있고, 마지막 시식은 저장과 따라 하기 행동을 자연스럽게 유도합니다.",
+        "directorComment": "첫 화면은 완성 라면을 들어 올리는 장면으로 결과를 먼저 보여줍니다. 조리 장면은 손동작과 자막이 함께 움직여 무음 시청자도 순서를 이해하게 만듭니다. 다음 기획에서는 결과 비주얼을 첫 컷에 두고, 과정은 행동 단위로 짧게 끊는 구조를 가져가야 합니다. 그대로 복제하면 안 되는 부분은 원본의 문구와 브랜드 노출이며, 새 소재의 실제 조리 근거로 바꿔야 합니다.",
         "adaptableElements": ["클로즈업"],
         "doNotCopyElements": ["브랜드 로고 과다 노출"],
         "benchmarkProfile": {
@@ -221,8 +280,8 @@ def _sample_payload():
                 "facePresence": "none",
                 "numberEmphasis": False,
                 "emotionTrigger": "식욕 자극",
-                "coreAnalysis": "완성된 라면 비주얼을 강조",
-                "evidence": ["라면 클로즈업"],
+                "coreAnalysis": "첫 화면은 완성된 라면과 젓가락 동작을 중앙에 크게 둡니다. 사용자는 어떤 음식을 보게 될지 바로 이해하고, 붉은 음식 색과 흰 자막 대비로 클릭 판단을 빠르게 할 수 있습니다.",
+                "evidence": ["화면 중앙에 라면 클로즈업이 크게 배치됨", "젓가락으로 면을 들어 올리는 손동작이 보임", "빨간 음식 색과 흰색 자막이 대비됨"],
                 "visualElements": ["라면", "젓가락"],
             },
             "hook": {
@@ -238,13 +297,13 @@ def _sample_payload():
                     "visualHook": "라면을 들어 올리는 장면",
                     "firstSentence": "와, 진짜 한번만 이렇게 먹어보세요",
                 },
-                "coreAnalysis": "시각적 자극으로 호기심을 유발",
-                "evidence": ["라면을 들어 올리는 화면"],
+                "coreAnalysis": "초반 1초에 완성된 라면을 먼저 보여줘 조리 과정을 기다릴 이유를 만듭니다. 첫 내레이션이 추천형 문장으로 붙어 화면의 음식 비주얼과 행동 요청이 동시에 전달됩니다.",
+                "evidence": ["00:00에 라면을 들어 올리는 장면이 먼저 나옴", "첫 문장이 '와, 진짜 한번만 이렇게 먹어보세요'로 시작함", "음식이 화면 중앙에 크게 잡혀 결과물을 바로 보여줌"],
             },
             "structure": {
                 "status": "analyzed",
                 "overview": "완성 비주얼로 식욕을 먼저 자극한 뒤 조리 과정과 시식 보상으로 저장 행동을 유도하는 레시피 숏폼입니다.",
-                "directorComment": "첫 화면의 완성 비주얼로 시선을 잡고, 곧바로 조리 과정과 시식 장면으로 이어가 따라 하고 싶은 욕구를 만드는 레시피형 구조입니다. 조리 장면은 화면 행동과 자막이 함께 움직여 무음 시청자도 이해할 수 있고, 마지막 시식은 저장과 따라 하기 행동을 자연스럽게 유도합니다.",
+                "directorComment": "첫 화면은 완성 라면을 들어 올리는 장면으로 결과를 먼저 보여줍니다. 조리 장면은 손동작과 자막이 함께 움직여 무음 시청자도 순서를 이해하게 만듭니다. 다음 기획에서는 결과 비주얼을 첫 컷에 두고, 과정은 행동 단위로 짧게 끊는 구조를 가져가야 합니다. 그대로 복제하면 안 되는 부분은 원본의 문구와 브랜드 노출이며, 새 소재의 실제 조리 근거로 바꿔야 합니다.",
                 "storyStructure": "결과 비주얼을 먼저 보여준 뒤 조리 행동을 압축하고 마지막 시식 반응으로 보상을 제공하는 구조입니다.",
                 "storySegments": [],
                 "editingPoints": "빠른 컷 전환",
@@ -272,7 +331,7 @@ def _sample_payload():
                     {
                         "key": "camera",
                         "title": "중앙 클로즈업 구도",
-                        "summary": "음식과 손동작을 화면 중앙에 크게 두어 조리 핵심을 놓치지 않게 만들고 시선을 분산시키지 않습니다.",
+                        "summary": "음식과 손동작을 화면 중앙에 크게 두어 조리 핵심을 놓치지 않게 만들고, 배경보다 재료 변화에 시선이 머물게 합니다.",
                     },
                 ],
                 "targetAudience": "라면을 즐겨 먹는 사용자",
@@ -319,7 +378,7 @@ def _sample_payload():
                         "scene_number": 2,
                         "scene_role": "proof_or_demo",
                         "time_range": "00:01-00:10",
-                        "scene_point": "재료를 넣고 섞는 과정을 클로즈업으로 보여주며, 자막과 내레이션이 조리 행동을 동시에 안내합니다.",
+                        "scene_point": "재료를 넣고 섞는 과정을 클로즈업으로 보여주며, 자막과 내레이션이 조리 행동을 동시에 안내합니다. 이 구간은 따라 할 수 있다는 확신을 만드는 증명 구간입니다.",
                         "why_it_works": "말로만 설명하지 않고 실제 조리 행동을 보여줘 레시피의 실현 가능성을 증명합니다. 재료가 섞이는 화면 근거가 따라 하기 장벽을 낮춥니다.",
                         "transfer_note": "새 콘텐츠에서는 핵심 기능이나 방법을 실제 사용 장면으로 증명하는 구간으로 전환합니다.",
                         "duration_sec": 9,

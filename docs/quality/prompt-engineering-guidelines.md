@@ -30,6 +30,9 @@ Source: https://help.openai.com/en/articles/6654000-prompt-engineering-guide
 
 - `system_instruction`에는 역할과 철학을 둔다.
 - `prompt_template`에는 입력 블록, 판단 순서, 슬롯별 정책, 출력 계약을 분리한다.
+- 카테고리별로 질문 축, readiness 기준, follow-up 기준이 달라지는 prompt는 `src/agent/prompts/planning/categories/<category_slug>/`에 둔다.
+- 공용 prompt는 `shared`에 두되 특정 카테고리 전용 가정이 들어가면 category prompt로 분리한다.
+- 호출부는 category prompt registry를 통해 `category + purpose -> prompt_name`으로 선택한다. 파일 위치만 나누고 호출부 문자열을 하드코딩하지 않는다.
 - 금지어 목록만 두지 말고 허용되는 질문 방향과 대체 질문 형태를 같이 둔다.
 
 ### OpenAI Custom GPT Instruction Guidelines
@@ -121,6 +124,28 @@ Source: https://cloud.google.com/vertex-ai/generative-ai/docs/learn/prompts/prom
 - 프롬프트만 수정하지 말고 selector, readiness evaluator, surface contract와 함께 검증한다.
 
 ## Bukae 프롬프트 작성 원칙
+
+### 0. 사용자 노출 문장은 쉽게 읽히는 전문가 톤으로 쓴다
+
+분석, 질문, 기획안, 촬영가이드처럼 사용자가 직접 읽는 문장은 아래 기준을 따른다.
+
+- 짧고 명확하지만 가볍지 않게 쓴다.
+- 전문적이지만 어려운 말로 숨지 않는다.
+- "좋다", "효과적이다"에서 끝내지 않고, 어떤 화면/답변/근거 때문에 그런지 붙인다.
+- 사용자가 다음 행동을 바로 이해할 수 있게 쓴다.
+
+나쁜 방식:
+
+```text
+빠른 편집으로 몰입감을 높입니다.
+```
+
+좋은 방식:
+
+```text
+재료가 들어가는 순간마다 컷을 넘겨 조리 대기 시간을 줄입니다.
+사용자는 핵심 행동만 보게 돼 끝까지 보기 쉽습니다.
+```
 
 ### 1. 철학은 system instruction에 둔다
 

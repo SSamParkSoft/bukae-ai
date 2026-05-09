@@ -39,6 +39,10 @@ Quality target:
 - `coreAnalysis` explains the click/curiosity mechanism and gives a visual basis.
 - `evidence` contains concrete observed facts: text placement, background/product,
   color contrast, face/no-face, number emphasis, or visual hierarchy.
+- The language is concise and product-like: visible observation first, then why
+  it changes the viewer's decision. Generic phrases such as "신뢰감을 줍니다" or
+  "호기심을 유발합니다" are insufficient unless tied to a concrete frame, caption,
+  product action, sound, or layout.
 
 ### Hook
 
@@ -60,8 +64,10 @@ Quality target:
 
 - `coreAnalysis` describes what appears in the first seconds and why it prevents
   drop-off.
-- `evidence` includes first text/action/product exposure and a derived average cut
-  length evidence line when scene timing is available.
+- `evidence` includes first text/action/product exposure.
+- A derived `평균 컷 길이: n초` evidence line is only exposed when
+  `storySegments[].sceneCount` gives a real cut-count basis. Story block count
+  alone is not presented as average cut length.
 
 ### Structure
 
@@ -86,6 +92,9 @@ Quality target:
 
 - `directorComment` is never empty and explains why the reference works, which
   structure is transferable, and what should not be copied literally.
+- `directorComment` is treated as the bridge into planning, not as a generic
+  summary. It must include transfer language such as "다음 기획", "새 콘텐츠",
+  "적용", "복제", or "바꿔야 한다".
 - Visible analysis paragraphs follow an observation -> mechanism -> structural
   role -> transfer rule pattern where applicable.
 - `scenes[].scene_point` contains visual action, caption/audio cue, and scene
@@ -123,13 +132,15 @@ Quality target:
      `thumbnail.coreAnalysis`, `hook.coreAnalysis`, `structure.directorComment`,
      `structure.ctaStrategy`, `structure.trendContext`, `structure.scenes`,
      `structure.editingDirections`, `structure.viralPointCards`.
-   - Inject derived average cut length evidence into `hook.evidence` when scene
-     timing is available. This is deterministic metric derivation, not fallback
-     copywriting.
-   - Do not use keyword/token heuristics to decide whether a visible Korean
-     sentence contains enough evidence. Expression variety is too high.
-   - Keep normalizer validation to structure, enum normalization, required field
-     presence, and minimum item counts.
+   - Inject derived average cut length evidence into `hook.evidence` only when
+     `storySegments[].sceneCount` gives a cut-count basis. This is deterministic
+     metric derivation, not fallback copywriting.
+   - Reject average-cut claims that are not backed by story segment cut counts or
+     conflict with the derived value.
+   - Keep semantic judgment in the prompt, but add deterministic anti-pattern
+     gates for extremely thin visible fields, missing transfer language in
+     `directorComment`, repeated title-only summaries, and generic effect
+     phrases without visible evidence.
 
 4. Frontend mapper compatibility
    - Map `structure.directorComment` into the existing domain model so the
@@ -139,7 +150,9 @@ Quality target:
 5. Tests
    - Normalization fails on empty visible analysis fields.
    - Normalization fails on too few editing directions.
-   - Average cut length evidence is injected from scene timings.
+   - Average cut length evidence is injected from story segment cut counts only.
+   - Average cut length claims fail without cut-count basis or when inconsistent.
+   - Thin generic analysis fails instead of becoming a successful visible result.
    - Hidden detail objects are no longer required.
    - Director comment maps into the existing analyze view model.
 

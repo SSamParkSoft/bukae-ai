@@ -169,7 +169,7 @@ class GenerationContextTest(unittest.TestCase):
             "benchmarkProfile": {
                 "edit_pace": "fast",
                 "narration_mode": "voiceover",
-                "content_category": "정보튜토리얼",
+                "content_category": "정보전달",
             },
             "benchmarkDna": {"face_presence_model": "face-led"},
             "productFactSheet": {"face_exposure_plan": "얼굴 포함 직접 출연"},

@@ -30,8 +30,10 @@ def normalize_gemini_frontend_analysis(
     _normalize_hook(tabs)
     _normalize_thumbnail(tabs)
     _normalize_structure(tabs)
+    _validate_user_supplied_average_cut_claims(tabs)
     _inject_hook_pacing_evidence(tabs)
     _normalize_top_level(payload, tabs)
+    _validate_visible_analysis_quality(payload, tabs)
 
     payload["normalized_analysis_tabs"] = tabs
     return payload
@@ -368,6 +370,10 @@ def _inject_hook_pacing_evidence(tabs: dict[str, Any]) -> None:
         tabs["hook"] = hook
         return
     metrics = _derive_scene_pacing_metrics(tabs)
+    if metrics["basis"] != "story_segments":
+        hook["evidence"] = evidence
+        tabs["hook"] = hook
+        return
     evidence.append(f"평균 컷 길이: {metrics['avg_cut_duration_sec']}초")
     hook["evidence"] = evidence
     tabs["hook"] = hook
@@ -399,6 +405,268 @@ def _derive_scene_pacing_metrics(tabs: dict[str, Any]) -> dict[str, Any]:
         "duration_sec": round(duration_sec, 3),
         "basis": basis,
     }
+
+
+def _validate_user_supplied_average_cut_claims(tabs: dict[str, Any]) -> None:
+    metrics = _derive_scene_pacing_metrics(tabs)
+    claims: list[float] = []
+    for text in _visible_analysis_texts(tabs):
+        if "평균 컷 길이" not in text:
+            continue
+        claims.extend(float(match) for match in re.findall(r"(\d+(?:\.\d+)?)\s*초", text))
+    if not claims:
+        return
+    if metrics["basis"] != "story_segments":
+        raise GeminiFrontendAnalysisNormalizationError(
+            "average cut length evidence requires storySegments sceneCount"
+        )
+    expected = float(metrics["avg_cut_duration_sec"])
+    for value in claims:
+        if abs(value - expected) > 0.15:
+            raise GeminiFrontendAnalysisNormalizationError(
+                f"average cut length evidence is inconsistent with storySegments: expected {expected}, got {value}"
+            )
+
+
+def _validate_visible_analysis_quality(payload: dict[str, Any], tabs: dict[str, Any]) -> None:
+    thumbnail = dict(tabs.get("thumbnail") or {})
+    hook = dict(tabs.get("hook") or {})
+    structure = dict(tabs.get("structure") or {})
+
+    _require_text_density(
+        thumbnail.get("coreAnalysis"),
+        "normalized_analysis_tabs.thumbnail.coreAnalysis",
+        min_chars=45,
+        min_sentences=2,
+    )
+    _require_text_density(
+        hook.get("coreAnalysis"),
+        "normalized_analysis_tabs.hook.coreAnalysis",
+        min_chars=55,
+        min_sentences=2,
+    )
+    _require_text_density(
+        structure.get("overview"),
+        "normalized_analysis_tabs.structure.overview",
+        min_chars=55,
+        min_sentences=1,
+    )
+    _require_text_density(
+        structure.get("directorComment"),
+        "normalized_analysis_tabs.structure.directorComment",
+        min_chars=140,
+        min_sentences=3,
+    )
+    _require_transfer_language(
+        structure.get("directorComment"),
+        "normalized_analysis_tabs.structure.directorComment",
+    )
+    _require_text_density(
+        structure.get("trendContext"),
+        "normalized_analysis_tabs.structure.trendContext",
+        min_chars=90,
+        min_sentences=2,
+    )
+    _require_text_density(
+        structure.get("ctaStrategy"),
+        "normalized_analysis_tabs.structure.ctaStrategy",
+        min_chars=85,
+        min_sentences=2,
+    )
+
+    for index, item in enumerate(list(structure.get("editingDirections") or []), start=1):
+        if not isinstance(item, dict):
+            continue
+        summary = _require_text_density(
+            item.get("summary"),
+            f"normalized_analysis_tabs.structure.editingDirections[{index}].summary",
+            min_chars=45,
+            min_sentences=1,
+        )
+        title = _string(item.get("title"))
+        if title and summary.replace(" ", "") == title.replace(" ", ""):
+            raise GeminiFrontendAnalysisNormalizationError(
+                f"editingDirections[{index}].summary repeats title without analysis"
+            )
+
+    for index, item in enumerate(list(structure.get("viralPointCards") or []), start=1):
+        if not isinstance(item, dict):
+            continue
+        _require_text_density(
+            item.get("summary"),
+            f"normalized_analysis_tabs.structure.viralPointCards[{index}].summary",
+            min_chars=55,
+            min_sentences=1,
+        )
+
+    for index, scene in enumerate(list(structure.get("scenes") or []), start=1):
+        if not isinstance(scene, dict):
+            continue
+        _require_text_density(
+            scene.get("scene_point"),
+            f"normalized_analysis_tabs.structure.scenes[{index}].scene_point",
+            min_chars=55,
+            min_sentences=1,
+        )
+        _require_text_density(
+            scene.get("why_it_works"),
+            f"normalized_analysis_tabs.structure.scenes[{index}].why_it_works",
+            min_chars=70,
+            min_sentences=2,
+        )
+        _require_text_density(
+            scene.get("transfer_note"),
+            f"normalized_analysis_tabs.structure.scenes[{index}].transfer_note",
+            min_chars=30,
+            min_sentences=1,
+        )
+
+    _require_text_density(
+        payload.get("directorComment"),
+        "directorComment",
+        min_chars=140,
+        min_sentences=3,
+    )
+    _require_transfer_language(payload.get("directorComment"), "directorComment")
+
+
+def _require_text_density(value: Any, key: str, *, min_chars: int, min_sentences: int) -> str:
+    text = _required_text(value, key)
+    if len(text) < min_chars:
+        raise GeminiFrontendAnalysisNormalizationError(
+            f"{key} is too thin: requires at least {min_chars} chars"
+        )
+    sentence_count = _sentence_count(text)
+    if sentence_count < min_sentences:
+        raise GeminiFrontendAnalysisNormalizationError(
+            f"{key} is too thin: requires at least {min_sentences} sentences"
+        )
+    _reject_low_context_generic_text(text, key)
+    return text
+
+
+def _require_transfer_language(value: Any, key: str) -> None:
+    text = _string(value)
+    transfer_markers = (
+        "다음 기획",
+        "다음 콘텐츠",
+        "새 영상",
+        "새 콘텐츠",
+        "다른 영상",
+        "가져가",
+        "활용",
+        "적용",
+        "복제",
+        "그대로",
+        "바꿔",
+        "옮겨",
+        "변환",
+        "주의",
+        "전이",
+    )
+    if not any(marker in text for marker in transfer_markers):
+        raise GeminiFrontendAnalysisNormalizationError(
+            f"{key} requires transferable strategy language"
+        )
+
+
+def _reject_low_context_generic_text(text: str, key: str) -> None:
+    generic_phrases = (
+        "호기심을 유발",
+        "몰입감을 높",
+        "이탈을 방지",
+        "신뢰감을 줍",
+        "구매 욕구를 자극",
+        "시각적으로 증명",
+        "전문성을 부여",
+        "바이럴 요소",
+    )
+    concrete_markers = (
+        "자막",
+        "문구",
+        "화면",
+        "장면",
+        "구도",
+        "색",
+        "소리",
+        "효과음",
+        "컷",
+        "제품",
+        "가격",
+        "얼굴",
+        "표정",
+        "손",
+        "댓글",
+        "저장",
+        "구매",
+        "방문",
+        "팔로우",
+        "00:",
+        "초",
+    )
+    if any(phrase in text for phrase in generic_phrases) and not any(marker in text for marker in concrete_markers):
+        raise GeminiFrontendAnalysisNormalizationError(f"{key} uses generic analysis without visible evidence")
+    if any(phrase in text for phrase in generic_phrases) and len(text) < 65:
+        raise GeminiFrontendAnalysisNormalizationError(f"{key} uses generic analysis without enough context")
+
+
+def _visible_analysis_texts(tabs: dict[str, Any]) -> list[str]:
+    texts: list[str] = []
+    thumbnail = dict(tabs.get("thumbnail") or {})
+    hook = dict(tabs.get("hook") or {})
+    structure = dict(tabs.get("structure") or {})
+
+    for key in ("mainText", "layoutComposition", "ctrGrade", "facePresence", "emotionTrigger", "coreAnalysis"):
+        texts.append(_string(thumbnail.get(key)))
+    texts.extend(_string_list(thumbnail.get("evidence")))
+    texts.extend(_string_list(thumbnail.get("visualElements")))
+
+    core_card = dict(hook.get("coreCard") or {})
+    insight_box = dict(hook.get("insightBox") or {})
+    for key in ("hookRange", "openingType", "emotionTrigger", "pacing"):
+        texts.append(_string(core_card.get(key)))
+    for key in ("viewerPositioning", "visualHook", "firstSentence"):
+        texts.append(_string(insight_box.get(key)))
+    texts.append(_string(hook.get("coreAnalysis")))
+    texts.extend(_string_list(hook.get("evidence")))
+
+    for key in ("overview", "directorComment", "storyStructure", "targetAudience", "trendContext", "ctaStrategy"):
+        texts.append(_string(structure.get(key)))
+    texts.extend(_string_list(structure.get("targetAudienceKeywords")))
+    texts.extend(_string_list(structure.get("viralPoints")))
+    for item in list(structure.get("storySegments") or []):
+        if isinstance(item, dict):
+            for key in ("role", "label", "summary"):
+                texts.append(_string(item.get(key)))
+            texts.extend(_string_list(item.get("representativeTexts")))
+    for item in list(structure.get("editingDirections") or []):
+        if isinstance(item, dict):
+            for key in ("title", "summary"):
+                texts.append(_string(item.get(key)))
+    for item in list(structure.get("viralPointCards") or []):
+        if isinstance(item, dict):
+            for key in ("title", "summary"):
+                texts.append(_string(item.get(key)))
+    for scene in list(structure.get("scenes") or []):
+        if isinstance(scene, dict):
+            for key in (
+                "time_range",
+                "scene_point",
+                "why_it_works",
+                "transfer_note",
+                "visual_summary",
+                "narration_excerpt",
+                "editing_takeaway",
+            ):
+                texts.append(_string(scene.get(key)))
+    return [text for text in texts if text]
+
+
+def _sentence_count(text: str) -> int:
+    parts = [part.strip() for part in re.split(r"[.!?。！？\n]+", text) if part.strip()]
+    if parts:
+        return len(parts)
+    return 1 if _string(text) else 0
 
 
 def _normalize_pacing(value: Any) -> str:

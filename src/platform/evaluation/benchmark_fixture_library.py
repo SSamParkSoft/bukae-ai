@@ -248,11 +248,11 @@ _FIXTURE_LIBRARY: dict[str, dict[str, Any]] = {
         "label": "말하는 인물 중심 문제-해결형",
         "platform_type": "FIXTURE",
         "content_classification": {
-            "content_category": "개인브랜딩",
+            "content_category": "자기서사",
             "estimated_audience": "정보형 숏폼을 선호하는 팔로워",
         },
         "benchmark_profile": {
-            "video_type": "PERSONAL_BRANDING",
+            "video_type": "SELF_NARRATIVE",
             "hook_summary": "말하는 인물이 질문으로 문제를 던지는 talking-head 훅",
             "edit_pace": "medium",
             "subtitle_style_summary": "문장형 하단 자막",
@@ -260,7 +260,7 @@ _FIXTURE_LIBRARY: dict[str, dict[str, Any]] = {
             "persuasion_structure": ["hook", "problem", "solution", "cta"],
             "target_audience_guess": "정보형 숏폼 시청자",
             "benchmark_cluster": "talking_head_solution",
-            "profile_summary": "인물 신뢰감을 중심으로 문제와 해결을 정리하는 개인브랜딩형",
+            "profile_summary": "인물 신뢰감을 중심으로 문제와 해결을 정리하는 자기서사형",
             "recommended_focus_points": ["hook_idea", "tone", "structure"],
             "subtitle_density": "medium",
         },
@@ -282,7 +282,7 @@ _FIXTURE_LIBRARY: dict[str, dict[str, Any]] = {
             "cps": 3.8,
             "silence_ratio": 0.08,
             "face_appears_in_video": True,
-            "video_type": "개인브랜딩",
+            "video_type": "자기서사",
         },
         "skeleton_data": {
             "scene_pacing_metrics": {"pace_label": "medium"},

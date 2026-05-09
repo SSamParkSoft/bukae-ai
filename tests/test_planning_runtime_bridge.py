@@ -45,11 +45,11 @@ class PlanningRuntimeBridgeTest(unittest.TestCase):
         self.assertEqual(state["filled_slots"]["core_subject"], "테스트 상품")
         self.assertIn("story_direction", state["canonical_slot_state"]["missing_slots"])
 
-    def test_build_bridge_state_prioritizes_hook_first_for_personal_branding(self):
+    def test_build_bridge_state_prioritizes_hook_first_for_self_narrative(self):
         context = {
             "projectId": "project-3",
             "planningSessionId": "planning-3",
-            "category": "PERSONAL_BRANDING",
+            "category": "SELF_NARRATIVE",
             "productFactSheet": {
                 "target_customer": "20대 창업 준비생",
                 "target_duration_sec": 30,

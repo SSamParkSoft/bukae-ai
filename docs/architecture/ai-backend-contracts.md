@@ -64,7 +64,8 @@
 - planning bridge는 이를 `filled_slots`, `product_facts`, generation context로 전달한다.
 - `shootEnvironment`가 비어 있으면 fixed input completeness에서 follow-up 대상으로 남긴다.
 - backend는 `coreMaterial`을 해석하지 않고 원문으로 전달한다.
-- 자유서술 선분류는 AI runtime의 `product_promotion_pt1_text_field_classifier_prompt` LLM 호출이 담당하며, 결과는 `source_prefill`로 `canonicalSlotState`와 planning artifacts에 보존한다.
+- 자유서술 선분류는 AI runtime의 category prompt registry가 `PRODUCT_PROMOTION + pt1_text_field_classifier`를 `product_promotion_pt1_text_field_classifier_prompt`로 해석해 호출한다. 결과는 `source_prefill`로 `canonicalSlotState`와 planning artifacts에 보존한다.
+- 카테고리별 prompt 파일은 `src/agent/prompts/planning/categories/<category_slug>/`에 둔다. 현재 active category-specific bundle은 `product_promotion`이다.
 - 분류에는 규칙 기반 fallback을 사용하지 않는다. LLM 분류 실패 시 누락 슬롯을 pt.1 질문으로 회수한다.
 - planning response는 `canonicalSlotState`를 함께 노출한다.
   - MVP 상품홍보 필수 슬롯: `core_subject`, `target_audience`, `viewer_problem`, `main_benefit`, `proof_source`, `cta_goal`, `benchmark_transfer_intent`, `production_constraints`

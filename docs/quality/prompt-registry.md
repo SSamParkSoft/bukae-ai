@@ -3,8 +3,16 @@
 Status: current default runtime 기준
 Last updated: 2026-05-05
 
-이 문서는 `src/agent/prompts`와 benchmark direct prompt의 운영 상태를 정리한다.
+이 문서는 `src/agent/prompts` 하위 용도별 prompt bundle과 benchmark direct prompt의 운영 상태를 정리한다.
 상태 기준은 코드 참조 여부가 아니라 기본 설정으로 실제 실행되는지 여부다.
+
+## Layout Rules
+
+- 카테고리별로 달라지는 planning prompt는 `src/agent/prompts/planning/categories/<category_slug>/`에 둔다.
+- 공용 planning prompt는 `src/agent/prompts/planning/shared/`에 둔다.
+- 공용 generation prompt는 `src/agent/prompts/generation/shared/`에 둔다.
+- 향후 카테고리별 generation prompt가 필요하면 `src/agent/prompts/generation/categories/<category_slug>/`에 둔다.
+- `prompt_name` 호출 계약은 파일명 기준으로 유지한다. 따라서 모든 YAML 파일명은 `src/agent/prompts` 아래에서 유일해야 한다.
 
 ## Status Definitions
 
@@ -27,10 +35,10 @@ Last updated: 2026-05-05
 
 | Prompt | Status | Runtime condition | Purpose |
 | --- | --- | --- | --- |
-| `product_promotion_pt1_text_field_classifier_prompt.yaml` | active-default | PRODUCT_PROMOTION intake with text fields | PT1 직접 입력 필드 분류 및 홍보 대상 유형 판단 |
-| `product_promotion_slot_readiness_evaluator_prompt.yaml` | active-default | PRODUCT_PROMOTION intake/planning readiness evaluation | 전환형 홍보 슬롯 충분성 평가 |
-| `product_promotion_pt1_fast_question_prompt.yaml` | active-default | PRODUCT_PROMOTION PT1 question generation | 레퍼런스 기반 PT1 질문 생성 및 대상별 form label 생성 |
-| `product_promotion_pt2_micro_question_rewrite_prompt.yaml` | active-default | PT2 detail gap question rewrite when gap exists | PT2 단일 follow-up 질문 문장 보정 |
+| `planning/categories/product_promotion/product_promotion_pt1_text_field_classifier_prompt.yaml` | active-default | PRODUCT_PROMOTION intake with text fields | PT1 직접 입력 필드 분류 및 홍보 대상 유형 판단 |
+| `planning/categories/product_promotion/product_promotion_slot_readiness_evaluator_prompt.yaml` | active-default | PRODUCT_PROMOTION intake/planning readiness evaluation | 전환형 홍보 슬롯 충분성 평가 |
+| `planning/categories/product_promotion/product_promotion_pt1_fast_question_prompt.yaml` | active-default | PRODUCT_PROMOTION PT1 question generation | 레퍼런스 기반 PT1 질문 생성 및 대상별 form label 생성 |
+| `planning/categories/product_promotion/product_promotion_pt2_micro_question_rewrite_prompt.yaml` | active-default | PT2 detail gap question rewrite when gap exists | PT2 단일 follow-up 질문 문장 보정 |
 
 ## Planning Fast Finalize
 
@@ -40,6 +48,12 @@ Product Promotion finalize 기본 경로는 LLM heavy chain이 아니라 fast st
 | --- | --- | --- | --- |
 | none | active-default | `PRODUCT_PROMOTION + planning_mode=finalize` | `planning_llm_engine._build_fast_product_promotion_finalize_updates`가 deterministic planning artifacts를 생성 |
 
+## Generation
+
+| Prompt | Status | Runtime condition | Purpose |
+| --- | --- | --- | --- |
+| `generation/shared/generation_filming_guide_prompt.yaml` | active-default | `requestGeneration` with LLM filming guide enabled | 최종 촬영가이드/스크립트 scene payload 생성 |
+
 ## Planning Heavy Chain
 
 아래 프롬프트는 `PLANNING_LLM_HEAVY_CHAIN_ENABLED=true`일 때만 호출된다.
@@ -47,15 +61,15 @@ Product Promotion finalize 기본 경로는 LLM heavy chain이 아니라 fast st
 
 | Prompt | Status | Runtime condition | Purpose |
 | --- | --- | --- | --- |
-| `planning_reference_forensics_prompt.yaml` | opt-in | heavy chain enabled | reference selection을 planning evidence card로 변환 |
-| `planning_selection_policy_prompt.yaml` | opt-in | heavy chain enabled | 가져올 것, 변형할 것, 피할 것을 제작 규칙으로 정리 |
-| `planning_angle_explorer_prompt.yaml` | opt-in | heavy chain enabled | 후보 angle 탐색 |
-| `planning_angle_judge_prompt.yaml` | opt-in | heavy chain enabled | winning angle 선택 |
-| `planning_blueprint_prompt.yaml` | opt-in | heavy chain enabled | generation 직전 blueprint 구성 |
-| `planning_quality_critic_prompt.yaml` | opt-in | heavy chain enabled | compact planning quality gate |
-| `planning_execution_polish_prompt.yaml` | opt-in | heavy chain enabled | blueprint 실행성 보강 |
-| `planning_repair_prompt.yaml` | opt-in | heavy chain enabled and `PLANNING_LLM_REPAIR_MAX > 0` | critic blocker 기반 planning repair |
-| `planning_clarifying_question_prompt.yaml` | opt-in | heavy chain enabled and open decisions exist | legacy heavy chain 질문 카드 보정 |
+| `planning/shared/heavy/planning_reference_forensics_prompt.yaml` | opt-in | heavy chain enabled | reference selection을 planning evidence card로 변환 |
+| `planning/shared/heavy/planning_selection_policy_prompt.yaml` | opt-in | heavy chain enabled | 가져올 것, 변형할 것, 피할 것을 제작 규칙으로 정리 |
+| `planning/shared/heavy/planning_angle_explorer_prompt.yaml` | opt-in | heavy chain enabled | 후보 angle 탐색 |
+| `planning/shared/heavy/planning_angle_judge_prompt.yaml` | opt-in | heavy chain enabled | winning angle 선택 |
+| `planning/shared/heavy/planning_blueprint_prompt.yaml` | opt-in | heavy chain enabled | generation 직전 blueprint 구성 |
+| `planning/shared/heavy/planning_quality_critic_prompt.yaml` | opt-in | heavy chain enabled | compact planning quality gate |
+| `planning/shared/heavy/planning_execution_polish_prompt.yaml` | opt-in | heavy chain enabled | blueprint 실행성 보강 |
+| `planning/shared/heavy/planning_repair_prompt.yaml` | opt-in | heavy chain enabled and `PLANNING_LLM_REPAIR_MAX > 0` | critic blocker 기반 planning repair |
+| `planning/shared/heavy/planning_clarifying_question_prompt.yaml` | opt-in | heavy chain enabled and open decisions exist | legacy heavy chain 질문 카드 보정 |
 
 ## Removed Legacy Prompts
 
@@ -88,4 +102,4 @@ Product Promotion finalize 기본 경로는 LLM heavy chain이 아니라 fast st
 
 ## Next Cleanup Candidates
 
-- none in prompt bundle. Remaining prompt files are active default or explicit heavy-chain opt-in.
+- `generation/shared/generation_filming_guide_prompt.yaml`는 현재 category context를 입력으로 받아 공용 prompt로 동작한다. 특정 카테고리에서 대본/촬영가이드 정책이 크게 달라지면 `generation/categories/<category_slug>/`로 분기한다.

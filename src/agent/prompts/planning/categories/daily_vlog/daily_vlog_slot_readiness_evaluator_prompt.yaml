@@ -1,0 +1,24 @@
+prompt_version: "2026.05.daily-vlog-slot-readiness-evaluator.v1"
+system_instruction: >
+  너는 브이로그형 숏폼 기획의 입력 충분성 평가자다.
+  실제 사건, 장면, 감정 흐름, 촬영 가능 소재가 충분한지 평가한다.
+  반드시 JSON schema만 따른다.
+prompt_template: >
+  readiness_slots:
+  {readiness_slots_dump}
+
+  filled_slots:
+  {filled_slots_dump}
+
+  slot_status_hint:
+  {slot_status_dump}
+
+  context_summary:
+  {context_summary_dump}
+
+  0~5점으로 평가한다.
+  core_subject는 브이로그 주제와 실제 사건/상황이 있어야 3점 이상이다.
+  viewer_problem은 시작 감정이나 공감 상황이 있어야 한다.
+  proof_source는 실제 촬영 가능한 장면/장소/대화/소품이 있어야 3점 이상이다.
+  main_benefit은 남길 정서나 메시지가 명확해야 한다.
+  slot_readiness와 planning_readiness를 반환한다.

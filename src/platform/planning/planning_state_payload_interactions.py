@@ -298,7 +298,7 @@ def _slot_option_labels(slot: str, *, category: str) -> list[str]:
             "직접 입력",
         ]
     if slot in {"core_message", "cta_intent"}:
-        if category in {"PRODUCT_PROMOTION", "REVIEW", "EVENT_PROMOTION", "VENUE_PROMOTION"}:
+        if category in {"PRODUCT_PROMOTION", "REVIEW"}:
             return [
                 "편리함 강조",
                 "가성비 강조",
@@ -403,7 +403,7 @@ def _build_slot_prompt(state: Mapping[str, Any], slot: str) -> str:
         "shoot_environment": "지금 실제로 활용 가능한 촬영 환경은 어느 쪽에 가깝나요?",
         "product_name": "이번 영상에서 중심으로 다룰 대상은 무엇인가요?",
     }
-    if slot == "product_name" and category in {"REVIEW", "EVENT_PROMOTION", "VENUE_PROMOTION"}:
+    if slot == "product_name" and category == "REVIEW":
         return "이번 영상에서 직접 써보거나 경험한 대상은 무엇인가요?"
     return prompt_map.get(slot, f"{slot_label(slot)}은(는) 어느 쪽이 가장 가까운가요?")
 

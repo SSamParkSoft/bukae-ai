@@ -69,12 +69,13 @@ def build_generation_strategy_context(
 
     tone_rules = {
         "상품홍보": "강한 CTA와 핵심 장점 압축이 중요합니다.",
-        "개인브랜딩": "인물의 캐릭터와 말투, 전문성 표현이 중요합니다.",
-        "일상브이로그": "공감과 분위기, 감정선 유지가 중요합니다.",
-        "정보튜토리얼": "정보 전달 순서와 명확한 후킹 문장이 중요합니다.",
+        "정보전달": "정보 전달 순서와 명확한 후킹 문장이 중요합니다.",
+        "튜토리얼": "단계별 완성 경로와 실패 방지 포인트가 중요합니다.",
         "후기리뷰": "체험 기반 신뢰감과 총평 구조가 중요합니다.",
-        "엔터테인먼트": "비주얼/편집 리듬 중심으로 재미 포인트가 중요합니다.",
-        "이벤트장소홍보": "장소 분위기와 방문 유도 CTA가 중요합니다.",
+        "브이로그": "공감과 분위기, 감정선 유지가 중요합니다.",
+        "자기서사": "인물의 경험, 전환점, 메시지 표현이 중요합니다.",
+        "챌린지밈": "비주얼/편집 리듬 중심으로 재미 포인트가 중요합니다.",
+        "인터뷰토크": "질문 흐름과 핵심 발언의 선명도가 중요합니다.",
     }
 
     return {
@@ -262,7 +263,7 @@ def validate_generated_outputs(filming_guide: dict, script_markdown: str, valida
         if product_promo_video:
             _validate_product_promo_scene_contract(scenes)
 
-        if video_type in {"정보튜토리얼", "후기리뷰", "개인브랜딩"} and len(core_message) < 3:
+        if video_type in {"정보전달", "튜토리얼", "후기리뷰", "자기서사", "인터뷰토크"} and len(core_message) < 3:
             raise ArtifactValidationError(f"{video_type} requires a concrete core_message")
 
 

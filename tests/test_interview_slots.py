@@ -63,7 +63,7 @@ class InterviewSlotsTest(unittest.TestCase):
 
     def test_determine_question_slots_batches_phase1_technical_slots(self):
         mode, slots = determine_question_slots(
-            video_type="정보튜토리얼",
+            video_type="정보전달",
             required_slots=["target_duration_sec", "target_audience", "narration_type", "face_plan", "style_preference"],
             filled_slots={},
         )
@@ -73,7 +73,7 @@ class InterviewSlotsTest(unittest.TestCase):
 
     def test_determine_question_slots_batches_phase2_content_slots(self):
         mode, slots = determine_question_slots(
-            video_type="정보튜토리얼",
+            video_type="정보전달",
             required_slots=["style_preference", "cta_intent"],
             filled_slots={},
         )
@@ -107,7 +107,7 @@ class InterviewSlotsTest(unittest.TestCase):
 
     def test_determine_question_slots_skips_slot_after_two_follow_ups(self):
         mode, slots = determine_question_slots(
-            video_type="개인브랜딩",
+            video_type="자기서사",
             required_slots=["hook_point", "story_direction", "core_message"],
             filled_slots={},
             trace_log=[

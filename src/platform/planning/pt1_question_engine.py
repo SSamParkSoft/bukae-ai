@@ -5,7 +5,10 @@ import json
 from typing import Any
 
 from src.agent.llm_client import llm_client
+from src.agent.prompt_registry import resolve_category_prompt_name
 from src.agent.sanitized_context import sanitize_for_llm
+from src.domain.category_profiles import PRODUCT_PROMOTION
+from src.platform.planning.category_context import resolve_planning_category_context
 from src.platform.planning.planning_llm_engine import is_planning_llm_available
 from src.platform.planning.pt1_question_profiles import (
     PRODUCT_PROMOTION_AXIS_SLOT_MAP,
@@ -42,6 +45,7 @@ async def build_fast_pt1_question_result(
     allow_llm: bool = True,
     allow_text_classification: bool = True,
 ) -> dict[str, Any]:
+    category_context = resolve_planning_category_context(context)
     user_intake = _build_user_intake(context)
     benchmark_compact = build_benchmark_compact_context(context)
     text_classification = await classify_direct_text_fields_once(context, allow_llm=allow_text_classification)
@@ -56,8 +60,12 @@ async def build_fast_pt1_question_result(
     readiness_report = await evaluate_product_promotion_readiness(
         slot_state["filled_slots"],
         slot_status=slot_state["slot_status"],
+        raw_category=category_context["category"],
+        raw_variant=category_context["variant"],
         context_summary={
-            "category": "PRODUCT_PROMOTION",
+            "category": category_context["category"],
+            "category_variant": category_context["variant"],
+            "category_profile": category_context["profile"],
             "user_intake": user_intake,
             "benchmark_compact": benchmark_compact,
             "text_field_classification": text_classification,
@@ -80,6 +88,7 @@ async def build_fast_pt1_question_result(
             user_intake=user_intake,
             slot_state=slot_state,
             benchmark_compact=benchmark_compact,
+            category_context=category_context,
             allow_llm=allow_llm,
         )
     questions = _hydrate_question_field_defaults(questions, text_classification)
@@ -127,7 +136,9 @@ async def build_fast_pt1_question_result(
         "canonicalSlotState": canonical_slot_state,
         "planningArtifacts": {
             "pt1_question_context": {
-                "category": "PRODUCT_PROMOTION",
+                "category": category_context["category"],
+                "category_variant": category_context["variant"],
+                "category_profile": category_context["profile"],
                 "user_intake": user_intake,
                 "slot_state": slot_state,
                 "slot_readiness": readiness_report["slot_readiness"],
@@ -147,7 +158,7 @@ async def build_fast_pt1_question_result(
         "readyForApproval": False,
         "sourceType": FAST_PT1_SOURCE_TYPE,
         "assistantMessage": assistant_message,
-        "categoryProfile": product_promotion_profile(),
+        "categoryProfile": category_context["profile"],
         "planningSurface": {
             "mode": FAST_PT1_PLANNING_MODE,
             "summary": "pt.1 정보만으로 최종 기획 생성이 가능합니다." if ready_to_finalize else "pt.1 질문 수집 단계입니다.",
@@ -172,6 +183,7 @@ async def generate_pt1_questions_once(
     user_intake: dict[str, Any],
     slot_state: dict[str, Any],
     benchmark_compact: dict[str, Any],
+    category_context: dict[str, Any] | None = None,
     allow_llm: bool = True,
 ) -> list[dict[str, Any]]:
     target_slots = _target_question_slots(slot_state)
@@ -193,6 +205,7 @@ async def generate_pt1_questions_once(
                     user_intake=user_intake,
                     slot_state={**slot_state, "target_slots": attempt_slots},
                     benchmark_compact=benchmark_compact,
+                    category_context=category_context or resolve_planning_category_context({}),
                 ),
                 timeout=timeout_seconds,
             )
@@ -254,8 +267,9 @@ async def classify_direct_text_fields_once(
         _DEFAULT_TEXT_CLASSIFICATION_TIMEOUT_SECONDS,
     )
     try:
+        category_context = resolve_planning_category_context(context)
         return await asyncio.wait_for(
-            _classify_direct_text_fields_with_llm(text_fields),
+            _classify_direct_text_fields_with_llm(text_fields, category_context=category_context),
             timeout=timeout_seconds,
         )
     except Exception as error:
@@ -270,8 +284,17 @@ async def classify_direct_text_fields_once(
         ) from error
 
 
-async def _classify_direct_text_fields_with_llm(text_fields: list[dict[str, Any]]) -> dict[str, Any]:
-    prompt_name = "product_promotion_pt1_text_field_classifier_prompt"
+async def _classify_direct_text_fields_with_llm(
+    text_fields: list[dict[str, Any]],
+    *,
+    category_context: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    category_context = category_context or resolve_planning_category_context({})
+    prompt_name = resolve_category_prompt_name(
+        category_context["category"],
+        "pt1_text_field_classifier",
+        raw_variant=category_context["variant"],
+    )
     prompt_data = llm_client.load_prompt(prompt_name)
     prompt = str(prompt_data.get("prompt_template", "")).format(
         text_fields_dump=_json_dump(text_fields),
@@ -859,10 +882,16 @@ async def _generate_llm_questions(
     user_intake: dict[str, Any],
     slot_state: dict[str, Any],
     benchmark_compact: dict[str, Any],
+    category_context: dict[str, Any],
 ) -> list[dict[str, Any]]:
-    prompt_data = llm_client.load_prompt("product_promotion_pt1_fast_question_prompt")
+    prompt_name = resolve_category_prompt_name(
+        category_context["category"],
+        "pt1_fast_question",
+        raw_variant=category_context["variant"],
+    )
+    prompt_data = llm_client.load_prompt(prompt_name)
     prompt = str(prompt_data.get("prompt_template", "")).format(
-        profile_dump=_json_dump(product_promotion_profile()),
+        profile_dump=_json_dump(category_context["profile"]),
         user_intake_dump=_json_dump(user_intake),
         slot_state_dump=_json_dump(slot_state),
         benchmark_compact_dump=_json_dump(benchmark_compact),
@@ -927,7 +956,7 @@ async def _generate_llm_questions(
         schema=schema,
         route="fast",
         temperature=0.35,
-        prompt_name="product_promotion_pt1_fast_question_prompt",
+        prompt_name=prompt_name,
     )
     return list(response.get("questions") or [])
 

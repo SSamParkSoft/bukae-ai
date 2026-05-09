@@ -182,10 +182,10 @@ def default_required_slots(
 ) -> list[str]:
     slots = ["target_duration_sec", "target_audience", "core_message", "style_preference"]
 
-    if video_type != "엔터테인먼트" and voice_type != "tts":
+    if video_type != "챌린지밈" and voice_type != "tts":
         slots.append("narration_type")
 
-    if video_type != "엔터테인먼트" and face_appears_in_video:
+    if video_type != "챌린지밈" and face_appears_in_video:
         slots.append("face_plan")
 
     if video_type == "상품홍보":
@@ -628,12 +628,13 @@ def build_interview_strategy_context(
 
     video_type_tips = {
         "상품홍보": "상품 장점과 CTA가 바로 촬영 지시로 이어질 수 있게 질문을 구체화해야 함",
-        "개인브랜딩": "인물의 캐릭터와 전문성 표현이 핵심이므로 말투/캐릭터 슬롯을 우선 파악해야 함",
-        "일상브이로그": "감정선과 분위기 표현이 중요하므로 스타일/톤 관련 답변을 더 잘 끌어내야 함",
-        "정보튜토리얼": "정보의 핵심 인사이트와 전달 순서를 먼저 확보해야 함",
+        "정보전달": "정보의 핵심 인사이트와 전달 순서를 먼저 확보해야 함",
+        "튜토리얼": "완성 목표와 단계별 실패 방지 정보를 먼저 확보해야 함",
         "후기리뷰": "체험 포인트와 총평의 신뢰감을 높일 근거를 우선 물어야 함",
-        "엔터테인먼트": "핵심 훅과 재미 포인트를 짧고 강하게 받는 것이 중요함",
-        "이벤트장소홍보": "현장 포인트와 방문 유도 CTA가 질문의 핵심이어야 함",
+        "브이로그": "감정선과 분위기 표현이 중요하므로 스타일/톤 관련 답변을 더 잘 끌어내야 함",
+        "자기서사": "인물의 경험과 전환점, 메시지를 구체적으로 확보해야 함",
+        "챌린지밈": "핵심 훅과 재미 포인트를 짧고 강하게 받는 것이 중요함",
+        "인터뷰토크": "질문 흐름과 핵심 발언, 시청자 인사이트를 먼저 확보해야 함",
     }
 
     return {
@@ -834,13 +835,13 @@ def _dedupe_slots(slots: list[str]) -> list[str]:
 
 def _category_priority_slots_for_video_type(video_type: str) -> list[str]:
     normalized = str(video_type or "").strip()
-    if normalized in {"상품홍보", "후기리뷰", "이벤트장소홍보"}:
+    if normalized in {"상품홍보", "후기리뷰"}:
         return ["core_message", "target_reaction", "cta_goal", "hook_point", "story_direction"]
-    if normalized in {"정보튜토리얼"}:
+    if normalized in {"정보전달", "튜토리얼"}:
         return ["core_message", "story_direction", "target_reaction", "cta_goal", "hook_point"]
-    if normalized in {"일상브이로그", "개인브랜딩"}:
+    if normalized in {"브이로그", "자기서사", "인터뷰토크"}:
         return list(_CANONICAL_SLOT_ORDER)
-    if normalized in {"엔터테인먼트"}:
+    if normalized in {"챌린지밈"}:
         return ["hook_point", "target_reaction", "story_direction", "cta_goal", "core_message"]
     return list(_CANONICAL_SLOT_ORDER)
 
@@ -1001,17 +1002,17 @@ def _normalize_video_type_text(value: str) -> str:
     if "상품홍보" in text or any(keyword in lowered for keyword in ("홍보", "광고", "프로모션", "판매")):
         return "상품홍보"
     if any(keyword in lowered for keyword in ("브이로그", "vlog")):
-        return "일상브이로그"
+        return "브이로그"
     if any(keyword in lowered for keyword in ("리뷰", "후기")):
         return "후기리뷰"
     if any(keyword in lowered for keyword in ("튜토리얼", "정보", "가이드", "방법", "설명")):
-        return "정보튜토리얼"
+        return "튜토리얼" if "튜토리얼" in text else "정보전달"
     if any(keyword in lowered for keyword in ("브랜딩", "자기소개", "포트폴리오")):
-        return "개인브랜딩"
+        return "자기서사"
     if any(keyword in lowered for keyword in ("예능", "재미", "밈", "웃긴", "엔터")):
-        return "엔터테인먼트"
-    if any(keyword in lowered for keyword in ("행사", "이벤트", "장소", "매장")):
-        return "이벤트장소홍보"
+        return "챌린지밈"
+    if any(keyword in lowered for keyword in ("인터뷰", "토크", "대화")):
+        return "인터뷰토크"
     return ""
 
 

@@ -156,7 +156,7 @@ def _llm_response() -> dict:
 
 class GenerationLLMGuideTest(unittest.TestCase):
     def test_generation_prompt_requires_deep_rationale_and_directing(self):
-        prompt = Path("src/agent/prompts/generation_filming_guide_prompt.yaml").read_text(encoding="utf-8")
+        prompt = Path("src/agent/prompts/generation/shared/generation_filming_guide_prompt.yaml").read_text(encoding="utf-8")
 
         self.assertIn("planning_rationale은 반드시 3문장 이상", prompt)
         self.assertIn("레퍼런스에서 관찰한 구조/장면/편집/CTA", prompt)

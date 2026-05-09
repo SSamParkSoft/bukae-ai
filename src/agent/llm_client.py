@@ -9,6 +9,7 @@ import yaml
 import asyncio
 import time
 import re
+from pathlib import Path
 from typing import Any, Dict, Optional, Literal
 
 # 최신 google-genai (>=1.0) SDK
@@ -29,6 +30,7 @@ class GeminiClient:
         self.api_key = api_key
         self.model_name = model_name or settings.gemini_model_name
         self._prompt_cache = {}
+        self._prompt_path_cache: dict[str, Path] | None = None
 
     def _create_client(self):
         if settings.vertex_ai_enabled:
@@ -274,10 +276,8 @@ class GeminiClient:
         """
         if prompt_name in self._prompt_cache:
             return self._prompt_cache[prompt_name]
-            
-        # bukae-ai/src/agent/prompts/ 폴더 안의 yaml 파일을 탐색
-        base_dir = os.path.dirname(os.path.abspath(__file__))
-        yaml_path = os.path.join(base_dir, "prompts", f"{prompt_name}.yaml")
+
+        yaml_path = self._resolve_prompt_path(prompt_name)
         
         try:
             with open(yaml_path, "r", encoding="utf-8") as f:
@@ -301,6 +301,35 @@ class GeminiClient:
                 "prompt_template": "",
                 "prompt_version": f"{settings.prompt_bundle_version}:{prompt_name}",
             }
+
+    def _resolve_prompt_path(self, prompt_name: str) -> Path:
+        prompt_index = self._build_prompt_path_index()
+        filename = f"{prompt_name}.yaml"
+        if filename in prompt_index:
+            return prompt_index[filename]
+
+        base_dir = Path(__file__).resolve().parent
+        return base_dir / "prompts" / filename
+
+    def _build_prompt_path_index(self) -> dict[str, Path]:
+        if self._prompt_path_cache is not None:
+            return self._prompt_path_cache
+
+        prompts_dir = Path(__file__).resolve().parent / "prompts"
+        prompt_index: dict[str, Path] = {}
+        duplicate_names: dict[str, list[str]] = {}
+        for path in sorted(prompts_dir.rglob("*.yaml")):
+            existing = prompt_index.get(path.name)
+            if existing is not None:
+                duplicate_names.setdefault(path.name, [str(existing)]).append(str(path))
+                continue
+            prompt_index[path.name] = path
+
+        if duplicate_names:
+            logger.error(f"[GeminiClient] 중복 프롬프트 파일명이 있습니다: {duplicate_names}")
+
+        self._prompt_path_cache = prompt_index
+        return prompt_index
 
     def resolve_prompt_version(self, prompt_name: str) -> str:
         return str(self.load_prompt(prompt_name).get("prompt_version") or f"{settings.prompt_bundle_version}:{prompt_name}")

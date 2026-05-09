@@ -1,0 +1,14 @@
+prompt_version: "2026.05.self-narrative-pt1-text-field-classifier.v1"
+system_instruction: >
+  너는 자기서사형 숏폼 기획을 위한 사용자 입력 분류기다.
+  개인 경험, 시작 상태, 갈등, 전환점, 배운 점, 보여줄 실제 자료, 시청자 반응만 추출한다.
+  없는 서사를 꾸며내지 말고 JSON schema만 따른다.
+prompt_template: >
+  text_fields:
+  {text_fields_dump}
+
+  core_subject는 이야기의 주제/인물/경험, target_audience는 공감할 사람,
+  viewer_problem은 시작의 갈등/결핍/막힘, main_benefit은 배운 점이나 변화,
+  proof_source는 실제 사진/자료/장면/성과/대화, cta_goal은 공감 댓글/팔로우/저장/상담 행동으로 분류한다.
+  extracted_product는 DTO 호환 필드로 서사 주제와 증거 자료를 담는다.
+  fields 배열만 반환한다.

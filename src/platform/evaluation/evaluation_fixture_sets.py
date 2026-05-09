@@ -24,7 +24,7 @@ _EVALUATION_FIXTURE_SETS: dict[str, dict[str, Any]] = {
             },
             {
                 "fixture_id": "talking-head-problem-solution",
-                "expected_video_type": "PERSONAL_BRANDING",
+                "expected_video_type": "SELF_NARRATIVE",
                 "focus": ["originality", "guide_script_consistency", "shootability"],
             },
         ],
@@ -40,7 +40,7 @@ _EVALUATION_FIXTURE_SETS: dict[str, dict[str, Any]] = {
             },
             {
                 "fixture_id": "talking-head-problem-solution",
-                "expected_video_type": "PERSONAL_BRANDING",
+                "expected_video_type": "SELF_NARRATIVE",
                 "focus": ["structure", "brand_voice_fit"],
             },
         ],

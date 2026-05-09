@@ -22,7 +22,7 @@ Temporal은 제품 lifecycle orchestration의 필수 경계다. benchmark 분석
 다음 책임은 `platform` 밖으로 유지하는 것이 맞다.
 
 - 비디오 다운로드 / OCR / scene capture / framebank 같은 legacy media pipeline 세부 구현
-- 프롬프트 원문 저장소 자체
+- 프롬프트 원문 저장소 자체. YAML prompt bundle은 `src/agent/prompts/{planning,generation}` 하위에 두며, 카테고리별 prompt는 `planning/categories/<category_slug>` 또는 `generation/categories/<category_slug>`에 둔다.
 - 범용 util / settings / logger
 - 카테고리, 슬롯, 라벨 같은 shared product domain 규칙
 
