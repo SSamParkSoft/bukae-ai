@@ -27,6 +27,7 @@ from src.platform.benchmark.source_materializer import (
     prepare_benchmark_source,
 )
 from src.utils.runtime_logger import logger
+from src.utils.concurrency import thread_concurrency_limit
 from src.utils.settings import settings
 
 
@@ -43,7 +44,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
             or settings.gemini_model_name
         )
         raw_payload, token_probe = await asyncio.to_thread(
-            self._analyze_sync,
+            self._analyze_sync_with_limiter,
             context=context,
             model_name=model_name,
         )
@@ -78,6 +79,19 @@ class GeminiDirectBenchmarkAnalysisEngine:
             risk_report=dict(normalized_payload.get("riskReport") or {}),
             analysis_raw_payload=analysis_raw_payload,
         )
+
+    def _analyze_sync_with_limiter(
+        self,
+        *,
+        context: BenchmarkAnalysisEngineContext,
+        model_name: str,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        with thread_concurrency_limit(
+            "gemini.benchmark",
+            settings.gemini_benchmark_concurrency,
+            logger=logger,
+        ):
+            return self._analyze_sync(context=context, model_name=model_name)
 
     def _analyze_sync(
         self,

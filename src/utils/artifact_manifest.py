@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import mimetypes
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from typing import Any
 
 ARTIFACT_MANIFEST_VERSION = "2026.03.v1"
@@ -72,7 +72,7 @@ def build_generation_artifact_manifest(
         "manifest_version": ARTIFACT_MANIFEST_VERSION,
         "artifact_group": "generation",
         "job_id": job_id,
-        "created_at": datetime.now(UTC).isoformat(),
+        "created_at": datetime.now(timezone.utc).isoformat(),
         "evaluation_trace": dict(guide_content.get("evaluation_trace") or {}),
         "storage_contract": {
             "artifact_group": "generation",

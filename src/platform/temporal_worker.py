@@ -3,6 +3,7 @@ Project workflow용 Temporal worker 진입점.
 """
 import asyncio
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -24,6 +25,7 @@ from src.platform.activities.planning_activities import (
 from src.platform.benchmark.benchmark_runtime import prewarm_analysis_runtime
 from src.platform.workflows.project_workflow import ProjectWorkflow
 from src.platform.workflows.failure_classification import classify_project_failure
+from src.utils.concurrency import positive_limit_or_none
 from src.utils.settings import settings
 
 LOG_FORMAT = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
@@ -53,7 +55,7 @@ async def run_temporal_worker() -> None:
         raise RuntimeError("TEMPORAL_ENABLED=false 상태에서는 Temporal worker를 실행할 수 없습니다.")
 
     logger.info(
-        "Temporal worker 연결 시도: target=%s namespace=%s task_queue=%s persistence_task_queue=%s activity_timeout_seconds=%s persistence_timeout_seconds=%s activity_retry_max_attempts=%s persistence_retry_max_attempts=%s",
+        "Temporal worker 연결 시도: target=%s namespace=%s task_queue=%s persistence_task_queue=%s activity_timeout_seconds=%s persistence_timeout_seconds=%s activity_retry_max_attempts=%s persistence_retry_max_attempts=%s max_concurrent_activities=%s max_concurrent_workflow_tasks=%s activity_task_polls=%s workflow_task_polls=%s thread_pool_max_workers=%s",
         settings.temporal_target_host,
         settings.temporal_namespace,
         settings.temporal_project_task_queue,
@@ -62,7 +64,17 @@ async def run_temporal_worker() -> None:
         settings.temporal_persistence_activity_start_to_close_seconds,
         settings.temporal_activity_retry_max_attempts,
         settings.temporal_persistence_retry_max_attempts,
+        settings.temporal_max_concurrent_activities,
+        settings.temporal_max_concurrent_workflow_tasks,
+        settings.temporal_max_concurrent_activity_task_polls,
+        settings.temporal_max_concurrent_workflow_task_polls,
+        settings.bukae_worker_thread_pool_max_workers,
     )
+    default_executor = ThreadPoolExecutor(
+        max_workers=max(1, int(settings.bukae_worker_thread_pool_max_workers or 16)),
+        thread_name_prefix="bukae-worker",
+    )
+    asyncio.get_running_loop().set_default_executor(default_executor)
     client = await Client.connect(
         settings.temporal_target_host,
         namespace=settings.temporal_namespace,
@@ -95,6 +107,10 @@ async def run_temporal_worker() -> None:
             handle_brief_revision_request,
             handle_generation_request,
         ],
+        max_concurrent_activities=positive_limit_or_none(settings.temporal_max_concurrent_activities),
+        max_concurrent_workflow_tasks=positive_limit_or_none(settings.temporal_max_concurrent_workflow_tasks),
+        max_concurrent_activity_task_polls=positive_limit_or_none(settings.temporal_max_concurrent_activity_task_polls),
+        max_concurrent_workflow_task_polls=positive_limit_or_none(settings.temporal_max_concurrent_workflow_task_polls),
     )
     logger.info(
         "Temporal worker 등록 완료: task_queue=%s workflows=%s activities=%s persistence_task_queue=%s",
@@ -111,7 +127,10 @@ async def run_temporal_worker() -> None:
         settings.temporal_project_persistence_task_queue,
     )
 
-    await worker.run()
+    try:
+        await worker.run()
+    finally:
+        default_executor.shutdown(wait=False, cancel_futures=True)
 
 
 def main() -> None:

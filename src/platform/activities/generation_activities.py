@@ -5,6 +5,8 @@ from temporalio import activity
 
 from src.platform.latency_observability import attach_generation_latency_trace
 from src.platform.runtime_entrypoints import build_generation_result_async
+from src.utils.concurrency import async_concurrency_limit
+from src.utils.settings import settings
 
 SCRIPT_LOG_PREVIEW_CHARS = 800
 
@@ -63,7 +65,12 @@ async def handle_generation_request(context: dict[str, Any]) -> dict[str, Any]:
         ),
         extra=summary,
     )
-    result = await build_generation_result_async(context)
+    async with async_concurrency_limit(
+        "activity.generation",
+        settings.generation_activity_concurrency,
+        logger=activity.logger,
+    ):
+        result = await build_generation_result_async(context)
     duration_ms = round((perf_counter() - started_at) * 1000, 2)
     attach_generation_latency_trace(result, total_latency_ms=duration_ms)
     artifact_count = len(list(result.get("artifacts") or []))

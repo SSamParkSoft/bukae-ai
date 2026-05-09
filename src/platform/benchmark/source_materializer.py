@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 
+from src.utils.concurrency import thread_concurrency_limit
 from src.utils.settings import settings
 
 
@@ -36,6 +37,22 @@ class PreparedBenchmarkSource:
 
 
 def prepare_benchmark_source(
+    *,
+    source_url: str,
+    platform_type: str,
+    project_id: str,
+    benchmark_submission_id: str,
+) -> PreparedBenchmarkSource:
+    with thread_concurrency_limit("source_materialization", settings.source_materialization_concurrency):
+        return _prepare_benchmark_source_unlimited(
+            source_url=source_url,
+            platform_type=platform_type,
+            project_id=project_id,
+            benchmark_submission_id=benchmark_submission_id,
+        )
+
+
+def _prepare_benchmark_source_unlimited(
     *,
     source_url: str,
     platform_type: str,

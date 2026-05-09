@@ -7,6 +7,8 @@ from temporalio import activity
 from src.platform.latency_observability import attach_planning_latency_trace
 from src.platform.planning.pt1_question_engine import build_fast_pt1_question_result
 from src.platform.runtime_entrypoints import build_planning_detail_result_async, build_planning_result_async
+from src.utils.concurrency import async_concurrency_limit
+from src.utils.settings import settings
 
 
 def _planning_context_summary(payload: dict[str, Any]) -> dict[str, Any]:
@@ -287,7 +289,12 @@ async def handle_intake_submission(context: dict[str, Any]) -> dict[str, Any]:
         ),
         extra=summary,
     )
-    result = await build_fast_pt1_question_result(context, allow_llm=True)
+    async with async_concurrency_limit(
+        "activity.planning",
+        settings.planning_activity_concurrency,
+        logger=activity.logger,
+    ):
+        result = await build_fast_pt1_question_result(context, allow_llm=True)
     _log_pt1_questions("planning PT1 질문 생성 결과(intake)", result, summary)
     duration_ms = round((perf_counter() - started_at) * 1000, 2)
     attach_planning_latency_trace(result, total_latency_ms=duration_ms)
@@ -337,27 +344,32 @@ async def handle_planning_message(context: dict[str, Any]) -> dict[str, Any]:
     )
     latest_message = _latest_message_for_planning(context)
     message_type = str(latest_message.get("message_type") or "free_text")
-    if message_type == "slot_answer":
-        result = await build_fast_pt1_question_result(
-            context,
-            allow_llm=True,
-            allow_text_classification=True,
-        )
-        resolved_planning_mode = "pt1_fast"
-        _log_pt1_questions("planning PT1 질문 갱신 결과(slot_answer)", result, summary)
-    elif message_type == "finalize_planning":
-        result = await build_planning_result_async(
-            context,
-            planning_mode="finalize",
-            force_ready=True,
-        )
-        resolved_planning_mode = "finalize"
-    else:
-        result = await build_planning_detail_result_async(
-            context,
-            planning_mode="revise" if message_type != "refresh_request" else "refresh",
-        )
-        resolved_planning_mode = "detail_interview"
+    async with async_concurrency_limit(
+        "activity.planning",
+        settings.planning_activity_concurrency,
+        logger=activity.logger,
+    ):
+        if message_type == "slot_answer":
+            result = await build_fast_pt1_question_result(
+                context,
+                allow_llm=True,
+                allow_text_classification=True,
+            )
+            resolved_planning_mode = "pt1_fast"
+            _log_pt1_questions("planning PT1 질문 갱신 결과(slot_answer)", result, summary)
+        elif message_type == "finalize_planning":
+            result = await build_planning_result_async(
+                context,
+                planning_mode="finalize",
+                force_ready=True,
+            )
+            resolved_planning_mode = "finalize"
+        else:
+            result = await build_planning_detail_result_async(
+                context,
+                planning_mode="revise" if message_type != "refresh_request" else "refresh",
+            )
+            resolved_planning_mode = "detail_interview"
         _log_pt2_questions("planning PT2 질문 생성/충분성 결과(message)", result, summary)
     duration_ms = round((perf_counter() - started_at) * 1000, 2)
     attach_planning_latency_trace(result, total_latency_ms=duration_ms)
@@ -393,7 +405,12 @@ async def handle_brief_revision_request(context: dict[str, Any]) -> dict[str, An
         ),
         extra=summary,
     )
-    result = await build_planning_result_async(context, planning_mode="revise", force_ready=False)
+    async with async_concurrency_limit(
+        "activity.planning",
+        settings.planning_activity_concurrency,
+        logger=activity.logger,
+    ):
+        result = await build_planning_result_async(context, planning_mode="revise", force_ready=False)
     duration_ms = round((perf_counter() - started_at) * 1000, 2)
     attach_planning_latency_trace(result, total_latency_ms=duration_ms)
     activity.logger.info(

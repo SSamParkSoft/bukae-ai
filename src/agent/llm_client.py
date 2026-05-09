@@ -18,6 +18,7 @@ from google.genai import types
 
 from src.agent.gemini_costing import format_gemini_cost_summary
 from src.agent.model_armor import protect_prompt
+from src.utils.concurrency import async_concurrency_limit
 from src.utils.settings import settings
 from src.utils.runtime_logger import logger
 
@@ -65,6 +66,16 @@ class GeminiClient:
         if route == "quality":
             return settings.gemini_quality_model_name
         return self.model_name
+
+    @staticmethod
+    def _route_concurrency_limit(route: Literal["fast", "quality", "review"] | None) -> tuple[str, int]:
+        if route == "fast":
+            return "gemini.fast", int(settings.gemini_fast_concurrency or 0)
+        if route == "quality":
+            return "gemini.quality", int(settings.gemini_quality_concurrency or 0)
+        if route == "review":
+            return "gemini.review", int(settings.gemini_review_concurrency or 0)
+        return "gemini.default", int(settings.gemini_default_concurrency or 0)
 
     @staticmethod
     def _extract_json_payload(text: str) -> str | None:
@@ -236,20 +247,23 @@ class GeminiClient:
         contents,
         config,
         model_name: str,
+        route: Literal["fast", "quality", "review"] | None = None,
         prompt_name: str | None = None,
         timeout_seconds: float | None = None,
     ):
         timeout_seconds = float(timeout_seconds or settings.gemini_request_timeout_seconds or 90.0)
+        limiter_name, limiter_value = self._route_concurrency_limit(route)
         try:
-            return await asyncio.wait_for(
-                asyncio.to_thread(
-                    self._generate_content_sync,
-                    contents=contents,
-                    config=config,
-                    model_name=model_name,
-                ),
-                timeout=timeout_seconds,
-            )
+            async with async_concurrency_limit(limiter_name, limiter_value, logger=logger):
+                return await asyncio.wait_for(
+                    asyncio.to_thread(
+                        self._generate_content_sync,
+                        contents=contents,
+                        config=config,
+                        model_name=model_name,
+                    ),
+                    timeout=timeout_seconds,
+                )
         except asyncio.TimeoutError as exc:
             logger.error(
                 f"[GeminiClient] Gemini 응답 시간 초과 "
@@ -361,6 +375,7 @@ class GeminiClient:
             contents=prompt,
             config=config,
             model_name=resolved_model_name,
+            route=route,
         )
         self._log_slow_call(model_name=resolved_model_name, prompt_name=None, started_at=started_at)
         return response.text
@@ -409,6 +424,7 @@ class GeminiClient:
                 contents=prompt,
                 config=config,
                 model_name=resolved_model_name,
+                route=route,
                 prompt_name=prompt_name,
             )
             parsed = self._parse_json_response_text(response.text)
@@ -446,6 +462,7 @@ class GeminiClient:
                     contents=prompt,
                     config=retry_config,
                     model_name=resolved_model_name,
+                    route=route,
                     prompt_name=prompt_name,
                 )
                 parsed = self._parse_json_response_text(retry_response.text)

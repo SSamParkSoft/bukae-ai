@@ -37,13 +37,23 @@ class TemporalWorkerTest(unittest.TestCase):
         with patch.object(temporal_worker.settings, "temporal_enabled", True), \
              patch.object(temporal_worker.settings, "temporal_target_host", "127.0.0.1:7233"), \
              patch.object(temporal_worker.settings, "temporal_namespace", "default"), \
-             patch.object(temporal_worker.settings, "temporal_project_task_queue", "project-lifecycle"):
+             patch.object(temporal_worker.settings, "temporal_project_task_queue", "project-lifecycle"), \
+             patch.object(temporal_worker.settings, "temporal_max_concurrent_activities", 8), \
+             patch.object(temporal_worker.settings, "temporal_max_concurrent_workflow_tasks", 32), \
+             patch.object(temporal_worker.settings, "temporal_max_concurrent_activity_task_polls", 4), \
+             patch.object(temporal_worker.settings, "temporal_max_concurrent_workflow_task_polls", 4), \
+             patch.object(temporal_worker.settings, "bukae_worker_thread_pool_max_workers", 2):
             temporal_worker.configure_temporal_worker_logging()
             temporal_worker.logger.handlers = []
             self.assertIsNone(self._run_async(temporal_worker.run_temporal_worker()))
 
         connect_mock.assert_awaited_once_with("127.0.0.1:7233", namespace="default")
         worker_cls.assert_called_once()
+        _, worker_kwargs = worker_cls.call_args
+        self.assertEqual(worker_kwargs["max_concurrent_activities"], 8)
+        self.assertEqual(worker_kwargs["max_concurrent_workflow_tasks"], 32)
+        self.assertEqual(worker_kwargs["max_concurrent_activity_task_polls"], 4)
+        self.assertEqual(worker_kwargs["max_concurrent_workflow_task_polls"], 4)
         worker_instance.run.assert_awaited_once()
 
     @staticmethod
