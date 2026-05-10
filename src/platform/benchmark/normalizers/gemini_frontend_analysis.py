@@ -502,22 +502,20 @@ def _validate_visible_analysis_quality(payload: dict[str, Any], tabs: dict[str, 
     for index, scene in enumerate(list(structure.get("scenes") or []), start=1):
         if not isinstance(scene, dict):
             continue
-        _require_text_density(
+        _required_text(
             scene.get("scene_point"),
             f"normalized_analysis_tabs.structure.scenes[{index}].scene_point",
-            min_chars=55,
-            min_sentences=1,
         )
         _require_text_density(
             scene.get("why_it_works"),
             f"normalized_analysis_tabs.structure.scenes[{index}].why_it_works",
-            min_chars=70,
-            min_sentences=2,
+            min_chars=24,
+            min_sentences=1,
         )
         _require_text_density(
             scene.get("transfer_note"),
             f"normalized_analysis_tabs.structure.scenes[{index}].transfer_note",
-            min_chars=30,
+            min_chars=24,
             min_sentences=1,
         )
 

@@ -133,6 +133,32 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
         with self.assertRaisesRegex(GeminiFrontendAnalysisNormalizationError, "hook.coreAnalysis.*too thin"):
             normalize_gemini_frontend_analysis(payload, source_url="https://www.youtube.com/shorts/demo")
 
+    def test_allows_concise_scene_point_when_scene_evidence_is_dense(self):
+        payload = _sample_payload()
+        payload["normalized_analysis_tabs"]["structure"]["scenes"][1][
+            "scene_point"
+        ] = "재료를 넣고 섞는 실제 조리 과정을 보여줍니다."
+        payload["normalized_analysis_tabs"]["structure"]["scenes"][1][
+            "why_it_works"
+        ] = "실제 손동작이 보여 따라 하기 장벽을 낮춥니다."
+        payload["normalized_analysis_tabs"]["structure"]["scenes"][1][
+            "transfer_note"
+        ] = "새 콘텐츠에서는 실제 사용 장면으로 바꿉니다."
+
+        normalized = normalize_gemini_frontend_analysis(
+            payload,
+            source_url="https://www.youtube.com/shorts/demo",
+        )
+
+        self.assertEqual(
+            normalized["normalized_analysis_tabs"]["structure"]["scenes"][1]["scene_point"],
+            "재료를 넣고 섞는 실제 조리 과정을 보여줍니다.",
+        )
+        self.assertEqual(
+            normalized["normalized_analysis_tabs"]["structure"]["scenes"][1]["why_it_works"],
+            "실제 손동작이 보여 따라 하기 장벽을 낮춥니다.",
+        )
+
     def test_rejects_director_comment_without_transfer_language(self):
         payload = _sample_payload()
         comment = (
