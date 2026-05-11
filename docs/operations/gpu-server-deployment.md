@@ -175,6 +175,7 @@ Gemini direct benchmark 분석은 YouTube URL은 Gemini에 직접 전달한다. 
 | 환경 변수 | 기본값 | 설명 |
 | --- | --- | --- |
 | `LOG_LEVEL` | `INFO` | Python logger 레벨 |
+| `LOG_COLOR` | `auto` | 콘솔 로그 색상 출력 모드. `auto`, `always`, `never` 지원 |
 | `TEMP_DIR` | `temp` | 임시 파일 디렉터리 |
 | `BENCHMARK_ANALYSIS_ENGINE` | `gemini_direct` | benchmark 분석 엔진. 현재 `gemini_direct`만 지원 |
 
@@ -200,6 +201,7 @@ BENCHMARK_ANALYSIS_MAX_OUTPUT_TOKENS=16000
 BENCHMARK_ANALYSIS_THINKING_BUDGET=1024
 
 LOG_LEVEL=INFO
+LOG_COLOR=always
 TEMP_DIR=/srv/bukae/bukae-ai/temp
 BENCHMARK_LOCAL_DOWNLOAD_PROVIDERS=gallery-dl,yt-dlp
 INSTAGRAM_COOKIES_FILE=/srv/bukae/bukae-ai/instagram_cookies.txt

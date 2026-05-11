@@ -4,8 +4,6 @@ Project workflow용 Temporal worker 진입점.
 import asyncio
 import logging
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
-from zoneinfo import ZoneInfo
 
 from temporalio.client import Client
 from temporalio.worker import Worker
@@ -26,28 +24,14 @@ from src.platform.benchmark.benchmark_runtime import prewarm_analysis_runtime
 from src.platform.workflows.project_workflow import ProjectWorkflow
 from src.platform.workflows.failure_classification import classify_project_failure
 from src.utils.concurrency import positive_limit_or_none
+from src.utils.logging_config import configure_runtime_logging
 from src.utils.settings import settings
 
-LOG_FORMAT = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
-logging.Formatter.converter = lambda *args: datetime.now(tz=ZoneInfo("Asia/Seoul")).timetuple()
 logger = logging.getLogger("BukaeTemporalWorker")
 
 
 def configure_temporal_worker_logging() -> None:
-    level = getattr(logging, settings.log_level.upper(), logging.INFO)
-    root_logger = logging.getLogger()
-
-    if not root_logger.handlers:
-        logging.basicConfig(level=level, format=LOG_FORMAT)
-    else:
-        root_logger.setLevel(level)
-        for handler in root_logger.handlers:
-            handler.setLevel(level)
-            if handler.formatter is None:
-                handler.setFormatter(logging.Formatter(LOG_FORMAT))
-
-    logger.setLevel(level)
-    logging.getLogger("temporalio").setLevel(level)
+    configure_runtime_logging()
 
 
 async def run_temporal_worker() -> None:
