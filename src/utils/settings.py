@@ -48,7 +48,8 @@ class Settings(BaseSettings):
     benchmark_progress_db_sink_timeout_seconds: float = 2.0
     benchmark_analysis_engine: str = "gemini_direct"
     benchmark_analysis_model_name: str = "gemini-3-flash-preview"
-    benchmark_analysis_max_output_tokens: int = 12000
+    benchmark_analysis_max_output_tokens: int = 16000
+    benchmark_analysis_thinking_budget: int = 1024
     benchmark_source_max_duration_seconds: float = 90.0
     benchmark_source_duration_probe_timeout_seconds: float = 30.0
     workflow_lock_ttl_seconds: int = 900

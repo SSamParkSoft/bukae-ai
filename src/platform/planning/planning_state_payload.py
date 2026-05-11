@@ -231,6 +231,8 @@ class PlanningClarifyingQuestion(_StrictModel):
     title: str = Field(min_length=1)
     question: str = Field(min_length=1)
     reference_insight: str | None = None
+    reference_application: str | None = None
+    question_axis: str | None = None
     reason_why_asked: str | None = None
     question_type: str = Field(min_length=1)
     options: list[PlanningQuestionOption] = Field(default_factory=list)

@@ -72,7 +72,7 @@ async def build_planning_detail_result_async(
     state = await _attach_llm_slot_readiness(state, context=context)
     canonical_slot_state = dict(state.get("canonical_slot_state") or {})
     logger.info(
-        "[PT2DetailGap] selector input: %s",
+        "[PT2DetailGap] readiness input: %s",
         _compact_json({
             "project_id": context.get("projectId"),
             "planning_session_id": context.get("planningSessionId"),
@@ -92,7 +92,7 @@ async def build_planning_detail_result_async(
     )
     next_question = dict(detail_gap_state.get("next_question") or {})
     logger.info(
-        "[PT2DetailGap] selector output: %s",
+        "[PT2DetailGap] LLM decision output: %s",
         _compact_json({
             "project_id": context.get("projectId"),
             "planning_session_id": context.get("planningSessionId"),
@@ -128,6 +128,7 @@ async def build_planning_detail_result_async(
         "decision_cards": [],
         "detail_gap_state": detail_gap_state,
         "open_decisions": [next_question] if next_question else [],
+        "clarifying_question_overrides": [next_question] if next_question else [],
         "current_question": next_question.get("question") if next_question else None,
         "current_target_slots": [next_question.get("slot")] if next_question else [],
         "max_clarifying_questions": 1,
@@ -175,8 +176,12 @@ def _compact_planning_readiness(planning_readiness: dict[str, Any]) -> dict[str,
     return {
         "can_generate_filming_guide": planning_readiness.get("can_generate_filming_guide"),
         "can_generate_script": planning_readiness.get("can_generate_script"),
+        "finalize_ready": planning_readiness.get("finalize_ready"),
+        "next_action": planning_readiness.get("next_action"),
         "blocking_slots": list(planning_readiness.get("blocking_slots") or []),
         "weak_slots": list(planning_readiness.get("weak_slots") or []),
+        "highest_value_question_slot": planning_readiness.get("highest_value_question_slot"),
+        "next_question": _compact_question(dict(planning_readiness.get("next_question") or {})),
         "reason": _compact_text(planning_readiness.get("reason"), limit=240),
     }
 
@@ -374,6 +379,11 @@ def _normalize_clarifying_questions_for_api(raw_questions: list[Any]) -> list[di
             "title": _string_value(item.get("title"), ""),
             "question": _string_value(item.get("question"), ""),
             "referenceInsight": _string_value(item.get("referenceInsight") or item.get("reference_insight"), ""),
+            "referenceApplication": _string_value(
+                item.get("referenceApplication") or item.get("reference_application"),
+                "",
+            ),
+            "questionAxis": _string_value(item.get("questionAxis") or item.get("question_axis"), ""),
             "reasonWhyAsked": _string_value(item.get("reasonWhyAsked") or item.get("reason_why_asked"), ""),
             "responseType": _string_value(
                 item.get("responseType") or item.get("response_type") or item.get("question_type"),

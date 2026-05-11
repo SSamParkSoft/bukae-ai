@@ -181,6 +181,14 @@ class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
                      "src.platform.benchmark.engines.gemini_direct_engine.prepare_benchmark_source",
                      return_value=prepared_source,
                  ), \
+                 patch(
+                     "src.platform.benchmark.engines.gemini_direct_engine.settings.benchmark_analysis_max_output_tokens",
+                     16000,
+                 ), \
+                 patch(
+                     "src.platform.benchmark.engines.gemini_direct_engine.settings.benchmark_analysis_thinking_budget",
+                     1024,
+                 ), \
                  patch("src.platform.benchmark.engines.gemini_direct_engine.cleanup_prepared_benchmark_source"):
                 raw_payload, token_probe = engine._analyze_sync(
                     context=BenchmarkAnalysisEngineContext(
@@ -194,8 +202,15 @@ class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
 
         fake_client.files.upload.assert_called_once()
         fake_client.files.delete.assert_called_once_with(name="files/uploaded")
+        generate_config = fake_client.models.generate_content.call_args.kwargs["config"]
+        thinking_config = getattr(generate_config, "thinking_config", None)
+        self.assertEqual(getattr(generate_config, "max_output_tokens", None), 16000)
+        self.assertIsNotNone(thinking_config)
+        self.assertEqual(getattr(thinking_config, "thinking_budget", None), 1024)
         self.assertEqual(token_probe["mode"], "downloaded-video")
         self.assertEqual(token_probe["input_token_count"], 123)
+        self.assertEqual(token_probe["max_output_tokens"], 16000)
+        self.assertEqual(token_probe["thinking_budget"], 1024)
         self.assertEqual(raw_payload["analysisVersion"], "gemini_direct_frontend_analysis.v1")
 
     def test_parse_response_payload_prefers_sdk_parsed_dict(self):
@@ -222,7 +237,7 @@ class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
 
         with self.assertRaisesRegex(
             GeminiDirectAnalysisResponseError,
-            "malformed JSON: line=1 column=",
+            "truncated before valid JSON: line=1 column=",
         ) as context:
             GeminiDirectBenchmarkAnalysisEngine._parse_response_payload(response)
 

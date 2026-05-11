@@ -12,6 +12,48 @@ from src.platform.runtime_entrypoints import (
 )
 
 
+def _pt2_choice_question(slot="proof_source"):
+    return {
+        "slot": slot,
+        "slot_key": slot,
+        "question_id": f"pt2_q_{slot}",
+        "question_axis": "proof",
+        "title": "보여줄 증명 장면",
+        "question": (
+            "이 레퍼런스의 성공 구조는 실제 화면 근거로 신뢰를 먼저 만드는 방식입니다. "
+            "이걸 테스트 상품에 적용하려면, 어떤 증명 장면이 가장 현실적인가요?"
+        ),
+        "reference_insight": "레퍼런스는 주장보다 먼저 보이는 근거로 이탈을 막습니다.",
+        "reference_application": "테스트 상품의 실제 사용 장면 후보로 변환합니다.",
+        "reason_why_asked": "이 답변은 proof 컷과 촬영가이드 필수 장면으로 쓰입니다.",
+        "response_type": "single_select_with_custom",
+        "options": [
+            {
+                "id": "a",
+                "label": "실제 사용 전후",
+                "value": "실제 사용 전후 비교",
+                "description": "눈에 보이는 변화로 신뢰를 만듭니다.",
+            },
+            {
+                "id": "b",
+                "label": "핵심 기능 클로즈업",
+                "value": "핵심 기능 클로즈업",
+                "description": "차별점을 가장 짧게 증명합니다.",
+            },
+            {
+                "id": "c",
+                "label": "사용자 반응",
+                "value": "직접 사용 후 반응",
+                "description": "반응 장면으로 설득력을 보강합니다.",
+            },
+        ],
+        "allow_custom": True,
+        "custom_placeholder": "직접 보여줄 수 있는 증명 장면을 입력하세요",
+        "required": True,
+        "priority": 1,
+    }
+
+
 class RuntimeEntrypointsTest(unittest.TestCase):
     def test_build_benchmark_analysis_supports_fixture_source(self):
         result = build_benchmark_analysis(
@@ -644,9 +686,17 @@ class RuntimeEntrypointsTest(unittest.TestCase):
                 "overall_score": 78,
                 "can_generate_concept": True,
                 "can_generate_filming_guide": False,
+                "concept_ready": True,
+                "guide_ready": False,
+                "finalize_ready": False,
+                "next_action": "ask_one",
                 "blocking_slots": ["proof_source"],
                 "weak_slots": ["main_benefit", "cta_goal"],
+                "hard_blockers": ["proof_source"],
+                "soft_gaps": ["main_benefit", "cta_goal"],
                 "strong_slots": ["core_subject", "target_audience"],
+                "highest_value_question_slot": "proof_source",
+                "next_question": _pt2_choice_question("proof_source"),
                 "reason": "proof detail is not enough",
             },
         }
@@ -700,7 +750,12 @@ class RuntimeEntrypointsTest(unittest.TestCase):
         self.assertIn("questionId", result["clarifyingQuestions"][0])
         self.assertIn("referenceInsight", result["clarifyingQuestions"][0])
         self.assertIn("reasonWhyAsked", result["clarifyingQuestions"][0])
-        self.assertIn("responseType", result["clarifyingQuestions"][0])
+        self.assertEqual(result["clarifyingQuestions"][0]["responseType"], "single_select_with_custom")
+        self.assertEqual(len(result["clarifyingQuestions"][0]["options"]), 3)
+        self.assertTrue(result["clarifyingQuestions"][0]["allowCustom"])
+        self.assertIn("실제 사용 장면 후보", result["clarifyingQuestions"][0]["referenceApplication"])
+        self.assertEqual(result["clarifyingQuestions"][0]["questionAxis"], "proof")
+        self.assertIn("이 레퍼런스의 성공 구조는", result["clarifyingQuestions"][0]["question"])
         self.assertEqual(result["assistantMessage"], result["clarifyingQuestions"][0]["question"])
         self.assertIn("detail_gap_state", result["planningArtifacts"])
         self.assertFalse(result["planningArtifacts"]["ready_to_finalize"])
@@ -726,8 +781,14 @@ class RuntimeEntrypointsTest(unittest.TestCase):
                 "overall_score": 92,
                 "can_generate_concept": True,
                 "can_generate_filming_guide": True,
+                "concept_ready": True,
+                "guide_ready": True,
+                "finalize_ready": True,
+                "next_action": "proceed",
                 "blocking_slots": [],
                 "weak_slots": [],
+                "hard_blockers": [],
+                "soft_gaps": [],
                 "strong_slots": ["core_subject"],
                 "reason": "enough for generation",
             },
@@ -807,8 +868,14 @@ class RuntimeEntrypointsTest(unittest.TestCase):
                 "overall_score": 88,
                 "can_generate_concept": True,
                 "can_generate_filming_guide": True,
+                "concept_ready": True,
+                "guide_ready": True,
+                "finalize_ready": True,
+                "next_action": "proceed",
                 "blocking_slots": [],
                 "weak_slots": ["core_subject"],
+                "hard_blockers": [],
+                "soft_gaps": ["core_subject"],
                 "strong_slots": ["target_audience", "viewer_problem"],
                 "reason": "모델명은 약하지만 촬영 가이드는 생성 가능",
             },
@@ -864,7 +931,7 @@ class RuntimeEntrypointsTest(unittest.TestCase):
         self.assertTrue(result["planningArtifacts"]["detail_gap_state"]["is_sufficient"])
         self.assertEqual(
             result["planningArtifacts"]["detail_gap_state"]["completion_reason"],
-            "filming_guide_ready_without_blocking_slots",
+            "llm_next_action_proceed",
         )
         self.assertTrue(result["planningSurface"]["ready_to_finalize"])
         self.assertEqual(result["assistantMessage"], "추가 질문 없이 최종 기획안 생성을 시작할 수 있습니다.")
@@ -886,9 +953,17 @@ class RuntimeEntrypointsTest(unittest.TestCase):
                 "overall_score": 76,
                 "can_generate_concept": True,
                 "can_generate_filming_guide": False,
+                "concept_ready": True,
+                "guide_ready": False,
+                "finalize_ready": False,
+                "next_action": "ask_one",
                 "blocking_slots": ["proof_source"],
                 "weak_slots": [],
+                "hard_blockers": ["proof_source"],
+                "soft_gaps": [],
                 "strong_slots": ["core_subject", "target_audience"],
+                "highest_value_question_slot": "proof_source",
+                "next_question": _pt2_choice_question("proof_source"),
                 "reason": "proof detail is not enough",
             },
         }

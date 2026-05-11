@@ -104,6 +104,8 @@ class PlanningStatePayloadTest(unittest.TestCase):
                     {
                         "slot": "cta_intent",
                         "question": "CTA를 좀 더 직접적으로 갈지 결정해 주세요.",
+                        "reference_application": "레퍼런스의 암시형 CTA를 상세페이지 클릭 유도로 변환합니다.",
+                        "question_axis": "cta",
                         "reason": "행동 유도 강도를 정해야 합니다.",
                         "priority": 10,
                     }
@@ -152,6 +154,8 @@ class PlanningStatePayloadTest(unittest.TestCase):
         self.assertEqual(planning_output["clarifying_questions"][0]["title"], "마지막 행동 유도")
         self.assertEqual(planning_output["clarifying_questions"][0]["question_id"], "q_cta_intent")
         self.assertEqual(planning_output["clarifying_questions"][0]["question_type"], "single_select_with_custom")
+        self.assertEqual(planning_output["clarifying_questions"][0]["question_axis"], "cta")
+        self.assertIn("상세페이지 클릭", planning_output["clarifying_questions"][0]["reference_application"])
         self.assertTrue(planning_output["clarifying_questions"][0]["options"])
         self.assertFalse(planning_output["ready_for_approval"])
 

@@ -143,21 +143,36 @@ def _build_clarifying_questions(
     if current_question:
         slot = current_target_slots[0] if current_target_slots else "planning"
         override = _question_override_for_slot(state, slot)
-        options = _override_options(override) or _build_clarifying_question_options(state, slot)
+        decision = _open_decision_for_slot(state, slot)
+        options = _override_options(override) or _override_options(decision) or _build_clarifying_question_options(state, slot)
         questions.append(
             clarifying_question_factory(
-                question_id=_override_text(override, "question_id", f"q_{slot}"),
+                question_id=_override_text(override, "question_id", _override_text(decision, "question_id", f"q_{slot}")),
                 slot_key=slot,
-                title=_override_text(override, "title", slot_label(slot)),
+                title=_override_text(override, "title", _override_text(decision, "title", slot_label(slot))),
                 question=_override_text(override, "question", current_question),
                 reference_insight=_override_text(override, "reference_insight", _build_question_reference_insight(state, slot)),
-                reason_why_asked=_override_text(override, "reason_why_asked", _build_question_reason(state, slot)),
+                reference_application=_override_text(
+                    override,
+                    "reference_application",
+                    _override_text(decision, "reference_application", ""),
+                ),
+                question_axis=_override_text(override, "question_axis", _override_text(decision, "question_axis", "")),
+                reason_why_asked=_override_text(
+                    override,
+                    "reason_why_asked",
+                    _override_text(decision, "reason_why_asked", _build_question_reason(state, slot)),
+                ),
                 question_type="single_select_with_custom" if options else "short_text",
                 options=options,
-                allow_custom=_override_bool(override, "allow_custom", True),
-                custom_placeholder=_override_text(override, "custom_placeholder", _build_custom_placeholder(slot)),
-                required=_override_bool(override, "required", True),
-                priority=1,
+                allow_custom=_override_bool(override, "allow_custom", _override_bool(decision, "allow_custom", True)),
+                custom_placeholder=_override_text(
+                    override,
+                    "custom_placeholder",
+                    _override_text(decision, "custom_placeholder", _build_custom_placeholder(slot)),
+                ),
+                required=_override_bool(override, "required", _override_bool(decision, "required", True)),
+                priority=int(decision.get("priority") or 1),
             )
         )
     priority_cursor = len(questions) + 1
@@ -170,21 +185,43 @@ def _build_clarifying_questions(
         if any(getattr(item, "slot_key", "") == slot or item.question_id == question_id for item in questions):
             continue
         override = _question_override_for_slot(state, slot)
-        options = _override_options(override) or _build_clarifying_question_options(state, slot)
+        options = _override_options(override) or _override_options(decision) or _build_clarifying_question_options(state, slot)
         questions.append(
             clarifying_question_factory(
-                question_id=_override_text(override, "question_id", question_id),
+                question_id=_override_text(override, "question_id", _override_text(decision, "question_id", question_id)),
                 slot_key=slot,
-                title=_override_text(override, "title", slot_label(slot)),
+                title=_override_text(override, "title", _override_text(decision, "title", slot_label(slot))),
                 question=_override_text(override, "question", prompt),
-                reference_insight=_override_text(override, "reference_insight", _build_question_reference_insight(state, slot)),
-                reason_why_asked=_override_text(override, "reason_why_asked", _blank_to_none(decision.get("reason")) or _build_question_reason(state, slot)),
-                question_type="single_select_with_custom" if options else "short_text",
+                reference_insight=_override_text(
+                    override,
+                    "reference_insight",
+                    _override_text(decision, "reference_insight", _build_question_reference_insight(state, slot)),
+                ),
+                reference_application=_override_text(
+                    override,
+                    "reference_application",
+                    _override_text(decision, "reference_application", ""),
+                ),
+                question_axis=_override_text(override, "question_axis", _override_text(decision, "question_axis", "")),
+                reason_why_asked=_override_text(
+                    override,
+                    "reason_why_asked",
+                    _override_text(decision, "reason_why_asked", _blank_to_none(decision.get("reason")) or _build_question_reason(state, slot)),
+                ),
+                question_type=_override_text(
+                    override,
+                    "response_type",
+                    _override_text(decision, "response_type", "single_select_with_custom" if options else "short_text"),
+                ),
                 options=options,
-                allow_custom=_override_bool(override, "allow_custom", True),
-                custom_placeholder=_override_text(override, "custom_placeholder", _build_custom_placeholder(slot)),
-                required=_override_bool(override, "required", True),
-                priority=priority_cursor,
+                allow_custom=_override_bool(override, "allow_custom", _override_bool(decision, "allow_custom", True)),
+                custom_placeholder=_override_text(
+                    override,
+                    "custom_placeholder",
+                    _override_text(decision, "custom_placeholder", _build_custom_placeholder(slot)),
+                ),
+                required=_override_bool(override, "required", _override_bool(decision, "required", True)),
+                priority=int(decision.get("priority") or priority_cursor),
             )
         )
         priority_cursor += 1
@@ -205,6 +242,8 @@ def _build_clarifying_questions(
                     title=_override_text(override, "title", slot_label(slot)),
                     question=_override_text(override, "question", prompt),
                     reference_insight=_override_text(override, "reference_insight", _build_question_reference_insight(state, slot)),
+                    reference_application=_override_text(override, "reference_application", ""),
+                    question_axis=_override_text(override, "question_axis", ""),
                     reason_why_asked=_override_text(override, "reason_why_asked", _build_question_reason(state, slot)),
                     question_type="single_select_with_custom" if options else "short_text",
                     options=options,
@@ -234,6 +273,15 @@ def _question_override_for_slot(state: Mapping[str, Any], slot: str) -> Mapping[
     return {}
 
 
+def _open_decision_for_slot(state: Mapping[str, Any], slot: str) -> Mapping[str, Any]:
+    for item in state.get("open_decisions", []) or []:
+        if not isinstance(item, Mapping):
+            continue
+        if str(item.get("slot") or item.get("slot_key") or item.get("slotKey") or "").strip() == slot:
+            return item
+    return {}
+
+
 def _override_text(override: Mapping[str, Any], key: str, fallback: str) -> str:
     camel_key = "".join([key.split("_")[0], *[part.capitalize() for part in key.split("_")[1:]]])
     return _blank_to_none(override.get(key)) or _blank_to_none(override.get(camel_key)) or fallback
@@ -257,13 +305,22 @@ def _override_options(override: Mapping[str, Any]) -> list[dict[str, str]]:
             label = _blank_to_none(raw_option.get("label")) or _blank_to_none(raw_option.get("value"))
             value = _blank_to_none(raw_option.get("value")) or label
             option_id = _blank_to_none(raw_option.get("option_id")) or _blank_to_none(raw_option.get("optionId")) or f"option:{index}"
+            description = (
+                _blank_to_none(raw_option.get("description"))
+                or _blank_to_none(raw_option.get("why_recommended"))
+                or _blank_to_none(raw_option.get("whyRecommended"))
+            )
         else:
             label = str(raw_option or "").strip()
             value = label
             option_id = f"option:{index}"
+            description = None
         if not label:
             continue
-        options.append({"option_id": option_id, "label": label, "value": value})
+        item = {"option_id": option_id, "label": label, "value": value}
+        if description:
+            item["description"] = description
+        options.append(item)
     return options[:6]
 
 

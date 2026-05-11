@@ -209,11 +209,16 @@ class GeminiDirectBenchmarkAnalysisEngine:
                     metadata={"input_token_count": int(getattr(token_result, "total_tokens", 0) or 0)},
                 )
             )
+            max_output_tokens = _benchmark_analysis_max_output_tokens()
+            thinking_budget = _benchmark_analysis_thinking_budget()
             config = types.GenerateContentConfig(
                 temperature=0.1,
-                max_output_tokens=max(1024, int(settings.benchmark_analysis_max_output_tokens or 12000)),
+                max_output_tokens=max_output_tokens,
                 response_mime_type="application/json",
                 response_schema=GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA,
+                thinking_config=types.ThinkingConfig(thinking_budget=thinking_budget)
+                if thinking_budget is not None
+                else None,
             )
             self._emit_progress(
                 context,
@@ -242,7 +247,8 @@ class GeminiDirectBenchmarkAnalysisEngine:
                     metadata={
                         "response_char_count": len(str(getattr(response, "text", "") or "")),
                         "finish_reason": _finish_reason(response),
-                        "max_output_tokens": max(1024, int(settings.benchmark_analysis_max_output_tokens or 12000)),
+                        "max_output_tokens": max_output_tokens,
+                        "thinking_budget": thinking_budget,
                         **_usage_payload(response),
                     },
                 )
@@ -283,7 +289,8 @@ class GeminiDirectBenchmarkAnalysisEngine:
             "source_duration_sec": prepared_source.duration_sec if prepared_source is not None else None,
             "response_char_count": len(str(getattr(response, "text", "") or "")),
             "finish_reason": _finish_reason(response),
-            "max_output_tokens": max(1024, int(settings.benchmark_analysis_max_output_tokens or 12000)),
+            "max_output_tokens": max_output_tokens,
+            "thinking_budget": thinking_budget,
             "stage_timings": stage_timings,
             **_usage_payload(response),
         }
@@ -370,8 +377,14 @@ class GeminiDirectBenchmarkAnalysisEngine:
             return json.loads(normalized)
         except JSONDecodeError as exc:
             diagnostics = _json_error_diagnostics(normalized, exc)
+            is_truncated = _finish_reason(response) == "MAX_TOKENS"
+            prefix = (
+                "Gemini direct benchmark analysis was truncated before valid JSON"
+                if is_truncated
+                else "Gemini direct benchmark analysis returned malformed JSON"
+            )
             message = (
-                "Gemini direct benchmark analysis returned malformed JSON: "
+                f"{prefix}: "
                 f"line={diagnostics['line']} column={diagnostics['column']} pos={diagnostics['position']} "
                 f"response_chars={len(normalized)} "
                 f"brace_balance={diagnostics['open_braces'] - diagnostics['close_braces']} "
@@ -408,6 +421,17 @@ def _finish_reason(response: Any | None) -> str:
     first_candidate = candidates[0]
     finish_reason = getattr(first_candidate, "finish_reason", "") or ""
     return str(getattr(finish_reason, "name", finish_reason) or "")
+
+
+def _benchmark_analysis_max_output_tokens() -> int:
+    return max(1024, int(settings.benchmark_analysis_max_output_tokens or 16000))
+
+
+def _benchmark_analysis_thinking_budget() -> int | None:
+    value = int(settings.benchmark_analysis_thinking_budget or 0)
+    if value <= 0:
+        return None
+    return value
 
 
 def _json_error_diagnostics(raw_text: str, error: JSONDecodeError) -> dict[str, Any]:

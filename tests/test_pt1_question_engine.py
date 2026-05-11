@@ -50,6 +50,10 @@ def fake_readiness_result(*, core_score=2, can_generate_concept=False, can_gener
             "needs_follow_up": score < 3,
             "follow_up_goal": "",
         }
+    hard_blockers = [] if can_generate_concept else ["core_subject"]
+    soft_gaps = [] if can_generate_filming_guide else ([] if hard_blockers else ["proof_source"])
+    next_action = "proceed" if can_generate_filming_guide else "blocked" if hard_blockers else "ask_one"
+    next_question_slot = hard_blockers[0] if hard_blockers else soft_gaps[0] if soft_gaps else ""
     return {
         "slot_readiness": slots,
         "planning_readiness": {
@@ -57,11 +61,45 @@ def fake_readiness_result(*, core_score=2, can_generate_concept=False, can_gener
             "overall_score": 70,
             "can_generate_concept": can_generate_concept,
             "can_generate_filming_guide": can_generate_filming_guide,
-            "blocking_slots": [] if can_generate_concept else ["core_subject"],
-            "weak_slots": [],
+            "concept_ready": can_generate_concept,
+            "guide_ready": can_generate_filming_guide,
+            "finalize_ready": can_generate_filming_guide,
+            "next_action": next_action,
+            "blocking_slots": hard_blockers,
+            "weak_slots": soft_gaps,
+            "hard_blockers": hard_blockers,
+            "soft_gaps": soft_gaps,
             "strong_slots": [],
+            "highest_value_question_slot": next_question_slot,
+            "next_question": _fake_next_question(next_question_slot) if next_question_slot else {},
             "reason": "test planning readiness",
         },
+    }
+
+
+def _fake_next_question(slot: str):
+    return {
+        "slot": slot,
+        "slot_key": slot,
+        "question_id": f"pt2_q_{slot}",
+        "question_axis": "proof" if slot == "proof_source" else "subject",
+        "title": "추가 확인",
+        "question": (
+            "이 레퍼런스의 성공 구조는 실제 단서를 먼저 보여줘 판단 기준을 만드는 방식입니다. "
+            "이걸 테스트 홍보 대상에 적용하려면, 어떤 방향이 가장 가까운가요?"
+        ),
+        "reference_insight": "레퍼런스는 선택 기준을 먼저 보여줍니다.",
+        "reference_application": "사용자 아이디어에 맞는 선택형 보완 질문으로 변환합니다.",
+        "reason_why_asked": "이 답변은 후속 기획 품질을 높이는 데 쓰입니다.",
+        "response_type": "single_select_with_custom",
+        "options": [
+            {"id": "a", "label": "실제 사용 장면", "value": "실제 사용 장면"},
+            {"id": "b", "label": "전후 비교", "value": "전후 비교"},
+            {"id": "c", "label": "핵심 기능 클로즈업", "value": "핵심 기능 클로즈업"},
+        ],
+        "allow_custom": True,
+        "custom_placeholder": "직접 입력",
+        "required": True,
     }
 
 

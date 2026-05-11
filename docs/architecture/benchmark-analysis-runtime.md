@@ -257,12 +257,17 @@ Gemini Files API에 업로드하므로 업로드/처리/정리 단계가 실제 
 ```env
 BENCHMARK_ANALYSIS_ENGINE=gemini_direct
 BENCHMARK_ANALYSIS_MODEL_NAME=gemini-3-flash-preview
+BENCHMARK_ANALYSIS_MAX_OUTPUT_TOKENS=16000
+BENCHMARK_ANALYSIS_THINKING_BUDGET=1024
 GEMINI_REQUEST_TIMEOUT_SECONDS=600
 INSTAGRAM_COOKIES_FILE=/home/bukae/bukae-ai/instagram_cookies.txt
 TIKTOK_COOKIES_FILE=/home/bukae/bukae-ai/tiktok_cookies.txt
 ```
 
 `BENCHMARK_ANALYSIS_ENGINE`은 현재 `gemini_direct`만 지원한다. 다른 값을 넣으면 worker가 명시적으로 실패한다.
+`BENCHMARK_ANALYSIS_THINKING_BUDGET`은 Gemini 3 계열이 내부 thinking 토큰을 과도하게 사용해
+JSON 응답이 `MAX_TOKENS`로 잘리는 것을 막기 위한 운영 안전장치다. 0 이하로 두면 thinking budget을
+명시하지 않는다.
 
 ## Progress stage
 

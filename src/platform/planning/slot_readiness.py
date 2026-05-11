@@ -47,6 +47,8 @@ _WEAK_ALLOWED_SLOTS = {
     "production_constraints",
 }
 
+_ALLOWED_NEXT_ACTIONS = {"proceed", "ask_one", "blocked"}
+
 
 class SlotReadinessEvaluationError(RuntimeError):
     """Raised when LLM-only slot readiness evaluation cannot produce a valid score."""
@@ -148,82 +150,63 @@ def _normalize_slot_item(slot: str, item: dict[str, Any]) -> dict[str, Any]:
         "needs_follow_up": score < _MIN_USABLE_SCORE
         or bool(item.get("needs_follow_up", item.get("needsFollowUp", False))),
         "follow_up_goal": str(item.get("follow_up_goal") or item.get("followUpGoal") or "").strip(),
+        "confidence": _optional_float(item.get("confidence")),
+        "evidence_kind": str(item.get("evidence_kind") or item.get("evidenceKind") or "").strip(),
+        "gap_level": str(item.get("gap_level") or item.get("gapLevel") or "").strip(),
     }
 
 
 def _normalize_planning_item(item: dict[str, Any], slot_readiness: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    if not str(item.get("level") or "").strip():
+    level = str(item.get("level") or "").strip()
+    if not level:
         raise SlotReadinessEvaluationError("planning_readiness.level is required")
+    overall_score = _coerce_overall_score(item.get("overall_score", item.get("overallScore")))
 
-    scores = {slot: int(data.get("score", 0)) for slot, data in slot_readiness.items()}
-    blocking_slots = _compute_blocking_slots(scores)
-    weak_slots = _compute_weak_slots(scores=scores, blocking_slots=set(blocking_slots))
-    strong_slots = [slot for slot in PRODUCT_PROMOTION_READINESS_SLOTS if scores.get(slot, 0) >= _STRONG_SCORE]
-    can_generate_concept = all(scores.get(slot, 0) >= _MIN_USABLE_SCORE for slot in _CONCEPT_READY_REQUIRED_SLOTS)
-    can_generate_filming_guide = not blocking_slots and all(
-        scores.get(slot, 0) >= _MIN_USABLE_SCORE for slot in _GUIDE_READY_REQUIRED_SLOTS
-    )
-    level = (
-        "guide_ready"
-        if can_generate_filming_guide
-        else "concept_ready"
-        if can_generate_concept
-        else "needs_more_info"
-        if any(scores.values())
-        else "blocked"
-    )
+    hard_blockers = _string_list(item.get("hard_blockers") or item.get("hardBlockers"))
+    soft_gaps = _string_list(item.get("soft_gaps") or item.get("softGaps"))
+    blocking_slots = _string_list(item.get("blocking_slots") or item.get("blockingSlots") or hard_blockers)
+    weak_slots = _string_list(item.get("weak_slots") or item.get("weakSlots") or soft_gaps)
+    strong_slots = _string_list(item.get("strong_slots") or item.get("strongSlots"))
+    concept_ready = _optional_bool(item.get("concept_ready", item.get("conceptReady")))
+    guide_ready = _optional_bool(item.get("guide_ready", item.get("guideReady")))
+    finalize_ready = _optional_bool(item.get("finalize_ready", item.get("finalizeReady")))
+    if concept_ready is None:
+        concept_ready = bool(item.get("can_generate_concept", item.get("canGenerateConcept", False)))
+    if guide_ready is None:
+        guide_ready = bool(item.get("can_generate_filming_guide", item.get("canGenerateFilmingGuide", False)))
+    if finalize_ready is None:
+        raise SlotReadinessEvaluationError("planning_readiness.finalize_ready is required")
+    next_action = _normalize_next_action(item.get("next_action") or item.get("nextAction"))
+    next_question = _normalize_next_question(item.get("next_question") or item.get("nextQuestion"))
     llm_reason = str(item.get("reason") or "").strip()
-    deterministic_reason = _planning_readiness_reason(
-        level=level,
-        blocking_slots=blocking_slots,
-        weak_slots=weak_slots,
-    )
+    if next_action == "proceed" and not finalize_ready:
+        raise SlotReadinessEvaluationError("planning_readiness.next_action=proceed requires finalize_ready=true")
+    if next_action != "proceed" and finalize_ready:
+        raise SlotReadinessEvaluationError("planning_readiness.next_action conflicts with finalize_ready=true")
+    if next_action != "proceed" and not (hard_blockers or blocking_slots or soft_gaps or weak_slots):
+        raise SlotReadinessEvaluationError("planning_readiness must explain non-proceed action with hard_blockers or soft_gaps")
+    if next_action != "proceed":
+        _validate_next_question_card(next_question)
     return {
         "level": level,
-        "overall_score": _compute_overall_score(scores),
-        "can_generate_concept": can_generate_concept,
-        "can_generate_filming_guide": can_generate_filming_guide,
+        "overall_score": overall_score,
+        "can_generate_concept": concept_ready,
+        "can_generate_filming_guide": guide_ready,
+        "concept_ready": concept_ready,
+        "guide_ready": guide_ready,
+        "finalize_ready": finalize_ready,
+        "next_action": next_action,
         "blocking_slots": blocking_slots,
         "weak_slots": weak_slots,
+        "hard_blockers": hard_blockers or blocking_slots,
+        "soft_gaps": soft_gaps or weak_slots,
         "strong_slots": strong_slots,
-        "reason": f"{deterministic_reason} LLM 평가 근거: {llm_reason}" if llm_reason else deterministic_reason,
+        "highest_value_question_slot": str(
+            item.get("highest_value_question_slot") or item.get("highestValueQuestionSlot") or ""
+        ).strip(),
+        "next_question": next_question,
+        "reason": llm_reason,
     }
-
-
-def _compute_blocking_slots(scores: dict[str, int]) -> list[str]:
-    blocking_slots: list[str] = []
-    for slot in _GUIDE_READY_REQUIRED_SLOTS:
-        if scores.get(slot, 0) < _MIN_USABLE_SCORE:
-            blocking_slots.append(slot)
-    return blocking_slots
-
-
-def _compute_weak_slots(*, scores: dict[str, int], blocking_slots: set[str]) -> list[str]:
-    weak_slots: list[str] = []
-    for slot in PRODUCT_PROMOTION_READINESS_SLOTS:
-        score = scores.get(slot, 0)
-        if slot in blocking_slots:
-            continue
-        if score < _STRONG_SCORE or slot in _WEAK_ALLOWED_SLOTS and score < _MIN_USABLE_SCORE:
-            weak_slots.append(slot)
-    return weak_slots
-
-
-def _compute_overall_score(scores: dict[str, int]) -> int:
-    if not scores:
-        return 0
-    weighted_slots = list(_GUIDE_READY_REQUIRED_SLOTS) + ["production_constraints"]
-    weighted_total = sum(scores.get(slot, 0) for slot in weighted_slots)
-    weighted_max = len(weighted_slots) * _MAX_SLOT_SCORE
-    return int(round((weighted_total / weighted_max) * 100)) if weighted_max else 0
-
-
-def _planning_readiness_reason(*, level: str, blocking_slots: list[str], weak_slots: list[str]) -> str:
-    if blocking_slots:
-        return f"필수 슬롯이 아직 부족합니다: {', '.join(blocking_slots)}."
-    if weak_slots:
-        return f"생성은 가능하지만 보강하면 품질이 좋아지는 슬롯이 있습니다: {', '.join(weak_slots)}."
-    return f"필수 정보가 충분해 {level} 상태입니다."
 
 
 def _coerce_score(value: Any) -> int:
@@ -244,6 +227,113 @@ def _coerce_overall_score(value: Any) -> int:
     if score < 0 or score > 100:
         raise SlotReadinessEvaluationError(f"overall score out of range: {score}")
     return score
+
+
+def _optional_float(value: Any) -> float | None:
+    if value in (None, ""):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        raise SlotReadinessEvaluationError(f"invalid confidence: {value}") from None
+
+
+def _optional_bool(value: Any) -> bool | None:
+    if value is None:
+        return None
+    return bool(value)
+
+
+def _normalize_next_action(value: Any) -> str:
+    text = str(value or "").strip().lower()
+    if not text:
+        raise SlotReadinessEvaluationError("planning_readiness.next_action is required")
+    if text not in _ALLOWED_NEXT_ACTIONS:
+        raise SlotReadinessEvaluationError(f"invalid next_action: {value}")
+    return text
+
+
+def _normalize_next_question(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        return {}
+    question = str(value.get("question") or "").strip()
+    slot = str(value.get("slot") or value.get("slot_key") or value.get("slotKey") or "").strip()
+    if not question and not slot:
+        return {}
+    options = _normalize_question_options(value.get("options"))
+    return {
+        "question_id": str(value.get("question_id") or value.get("questionId") or f"pt2_q_{slot}").strip(),
+        "slot": slot,
+        "slot_key": slot,
+        "title": str(value.get("title") or "").strip(),
+        "question": question,
+        "reference_insight": str(value.get("reference_insight") or value.get("referenceInsight") or "").strip(),
+        "reference_application": str(
+            value.get("reference_application") or value.get("referenceApplication") or ""
+        ).strip(),
+        "reason": str(value.get("reason") or value.get("reason_why_asked") or value.get("reasonWhyAsked") or "").strip(),
+        "reason_why_asked": str(
+            value.get("reason_why_asked") or value.get("reasonWhyAsked") or value.get("reason") or ""
+        ).strip(),
+        "response_type": str(
+            value.get("response_type") or value.get("responseType") or value.get("question_type") or "single_select_with_custom"
+        ).strip(),
+        "options": options,
+        "allow_custom": value.get("allow_custom", value.get("allowCustom", True)) is not False,
+        "custom_placeholder": str(
+            value.get("custom_placeholder") or value.get("customPlaceholder") or "직접 입력"
+        ).strip(),
+        "required": value.get("required", True) is not False,
+        "priority": int(value.get("priority") or 1),
+        "question_axis": str(value.get("question_axis") or value.get("questionAxis") or "").strip(),
+        "source": str(value.get("source") or "llm_readiness").strip(),
+    }
+
+
+def _normalize_question_options(value: Any) -> list[dict[str, str]]:
+    if not isinstance(value, list):
+        return []
+    options: list[dict[str, str]] = []
+    seen_values: set[str] = set()
+    for index, raw in enumerate(value, start=1):
+        if not isinstance(raw, dict):
+            continue
+        label = str(raw.get("label") or "").strip()
+        option_value = str(raw.get("value") or label).strip()
+        if not label or not option_value:
+            continue
+        duplicate_key = f"{label}\n{option_value}"
+        if duplicate_key in seen_values:
+            continue
+        seen_values.add(duplicate_key)
+        option_id = str(raw.get("option_id") or raw.get("optionId") or raw.get("id") or chr(96 + index)).strip()
+        options.append({
+            "option_id": option_id,
+            "id": option_id,
+            "label": label,
+            "value": option_value,
+            "description": str(
+                raw.get("description") or raw.get("why_recommended") or raw.get("whyRecommended") or ""
+            ).strip(),
+        })
+    return options
+
+
+def _validate_next_question_card(question: dict[str, Any]) -> None:
+    slot = str(question.get("slot") or question.get("slot_key") or "").strip()
+    text = str(question.get("question") or "").strip()
+    response_type = str(question.get("response_type") or "").strip()
+    options = question.get("options") if isinstance(question.get("options"), list) else []
+    if not slot or not text:
+        raise SlotReadinessEvaluationError("planning_readiness.next_question requires slot and question")
+    if "이 레퍼런스의 성공 구조는" not in text or "이걸" not in text:
+        raise SlotReadinessEvaluationError("planning_readiness.next_question must use the reference-to-user template")
+    if response_type != "single_select_with_custom":
+        raise SlotReadinessEvaluationError("planning_readiness.next_question must be single_select_with_custom")
+    if question.get("allow_custom") is not True:
+        raise SlotReadinessEvaluationError("planning_readiness.next_question.allow_custom must be true")
+    if len(options) < 3 or len(options) > 5:
+        raise SlotReadinessEvaluationError("planning_readiness.next_question requires 3 to 5 options")
 
 
 def _level_for_score(score: int) -> str:
@@ -272,8 +362,44 @@ def _readiness_schema() -> dict[str, Any]:
             "reason": {"type": "string"},
             "needs_follow_up": {"type": "boolean"},
             "follow_up_goal": {"type": "string"},
+            "confidence": {"type": "number"},
+            "evidence_kind": {"type": "string"},
+            "gap_level": {"type": "string"},
         },
         "required": ["score", "level", "reason", "needs_follow_up"],
+    }
+    question_option_schema = {
+        "type": "object",
+        "properties": {
+            "id": {"type": "string"},
+            "option_id": {"type": "string"},
+            "label": {"type": "string"},
+            "value": {"type": "string"},
+            "description": {"type": "string"},
+            "why_recommended": {"type": "string"},
+        },
+        "required": ["label", "value"],
+    }
+    next_question_schema = {
+        "type": "object",
+        "properties": {
+            "question_id": {"type": "string"},
+            "slot": {"type": "string"},
+            "slot_key": {"type": "string"},
+            "question_axis": {"type": "string"},
+            "title": {"type": "string"},
+            "question": {"type": "string"},
+            "reference_insight": {"type": "string"},
+            "reference_application": {"type": "string"},
+            "reason_why_asked": {"type": "string"},
+            "response_type": {"type": "string"},
+            "options": {"type": "array", "items": question_option_schema},
+            "allow_custom": {"type": "boolean"},
+            "custom_placeholder": {"type": "string"},
+            "required": {"type": "boolean"},
+            "priority": {"type": "integer"},
+            "source": {"type": "string"},
+        },
     }
     return {
         "type": "object",
@@ -290,18 +416,28 @@ def _readiness_schema() -> dict[str, Any]:
                     "overall_score": {"type": "integer"},
                     "can_generate_concept": {"type": "boolean"},
                     "can_generate_filming_guide": {"type": "boolean"},
+                    "concept_ready": {"type": "boolean"},
+                    "guide_ready": {"type": "boolean"},
+                    "finalize_ready": {"type": "boolean"},
+                    "next_action": {"type": "string"},
                     "blocking_slots": {"type": "array", "items": {"type": "string"}},
                     "weak_slots": {"type": "array", "items": {"type": "string"}},
+                    "hard_blockers": {"type": "array", "items": {"type": "string"}},
+                    "soft_gaps": {"type": "array", "items": {"type": "string"}},
                     "strong_slots": {"type": "array", "items": {"type": "string"}},
+                    "highest_value_question_slot": {"type": "string"},
+                    "next_question": next_question_schema,
                     "reason": {"type": "string"},
                 },
                 "required": [
                     "level",
                     "overall_score",
-                    "can_generate_concept",
-                    "can_generate_filming_guide",
-                    "blocking_slots",
-                    "weak_slots",
+                    "concept_ready",
+                    "guide_ready",
+                    "finalize_ready",
+                    "next_action",
+                    "hard_blockers",
+                    "soft_gaps",
                     "strong_slots",
                     "reason",
                 ],
@@ -318,7 +454,8 @@ def _append_retry_instruction(prompt: str, attempt: int) -> str:
         f"{prompt}\n\n"
         f"[재시도 지시]\n"
         "이전 응답이 schema 검증에 실패했다. 모든 slot을 빠짐없이 포함하고, "
-        "score는 0~5 정수, overall_score는 0~100 정수로만 반환한다."
+        "score는 0~5 정수, overall_score는 0~100 정수로만 반환한다. "
+        "planning_readiness.next_action은 proceed, ask_one, blocked 중 하나로 반환한다."
     )
 
 
