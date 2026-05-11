@@ -52,6 +52,35 @@ Temporal worker:
 ./scripts/run_temporal_worker.sh
 ```
 
+## GPU 서버 Git 인증
+
+GPU 서버 `/home/bukae/bukae-ai`는 GitHub HTTPS 비밀번호 인증을 쓰지 않는다.
+
+- GitHub deploy key title: `bukae-ai-gpu-deploy`
+- GitHub deploy key permission: read-only
+- GPU 서버 SSH host alias: `github.com-bukae-ai`
+- GPU 서버 origin: `git@github.com-bukae-ai:SSamParkSoft/bukae-ai.git`
+- 확인된 deploy key fingerprint: `SHA256:ePmmUuRtv7ZH2NAvVwIXsiBX+HQny/pVeyqgnR8OTNQ`
+- 확인일: 2026-05-11
+
+GPU 서버에서 인증 확인:
+
+```bash
+ssh -T git@github.com-bukae-ai
+```
+
+정상이라면 GitHub가 shell access를 제공하지 않는다는 이유로 exit code는 1일 수 있지만,
+`Hi SSamParkSoft/bukae-ai! You've successfully authenticated` 메시지가 나오면 인증은 성공이다.
+
+GPU 서버에서 최신 main 확인:
+
+```bash
+cd /home/bukae/bukae-ai
+git fetch origin main
+git rev-parse --short HEAD
+git rev-parse --short origin/main
+```
+
 Python 테스트:
 
 ```bash
