@@ -49,6 +49,47 @@ _WEAK_ALLOWED_SLOTS = {
 
 _ALLOWED_NEXT_ACTIONS = {"proceed", "ask_one", "blocked"}
 
+_READINESS_OUTPUT_CONTRACT = """
+
+[공통 출력 계약 - 모든 카테고리 필수]
+- planning_readiness.next_action은 반드시 proceed, ask_one, blocked 중 하나다.
+- finalize_ready=true이면 next_action은 proceed여야 한다.
+- next_action이 ask_one 또는 blocked이면 next_question을 반드시 완성된 선택형 질문 카드로 작성한다.
+- next_question은 자유 서술형 질문이 아니다. 반드시 slot, question, response_type, options, allow_custom을 포함한다.
+- next_question.slot은 readiness_slots 중 하나여야 한다.
+- next_question.question은 반드시 아래 두 문장 구조를 따른다.
+  1문장: "이 레퍼런스의 성공 구조는 {{reference_success_structure}}입니다."
+  2문장: "이걸 {{user_subject}}에 적용하려면, {{slot_specific_follow_up}}?"
+- question에는 "이 레퍼런스의 성공 구조는"과 "이걸" 문구가 반드시 포함되어야 한다.
+- next_question.response_type은 반드시 single_select_with_custom이다.
+- next_question.allow_custom은 반드시 true다.
+- next_question.options는 3~5개이며 각 option은 label, value, description을 포함한다.
+- options 안에 "직접 입력" 선택지는 넣지 않는다. 직접 입력은 allow_custom=true로만 표현한다.
+- proceed이면 next_question은 빈 object로 둬도 된다.
+
+[next_question 예시]
+{
+  "slot": "proof_source",
+  "slot_key": "proof_source",
+  "question_id": "pt2_q_proof_source",
+  "title": "화면 근거 선택",
+  "question": "이 레퍼런스의 성공 구조는 실제 장면으로 주장에 대한 판단 기준을 먼저 만드는 방식입니다. 이걸 사용자의 아이디어에 적용하려면, 어떤 화면 근거를 가장 먼저 보여줄까요?",
+  "reference_insight": "레퍼런스는 말보다 실제 장면으로 신뢰를 만든다.",
+  "reference_application": "사용자 아이디어에서 촬영 가능한 증거 장면을 고른다.",
+  "reason_why_asked": "이 답변은 최종 촬영가이드의 증명 장면을 결정한다.",
+  "response_type": "single_select_with_custom",
+  "allow_custom": true,
+  "custom_placeholder": "직접 입력",
+  "required": true,
+  "priority": 1,
+  "options": [
+    {"id": "a", "label": "전후 비교", "value": "문제 상황과 해결 결과를 같은 구도로 비교한다.", "description": "레퍼런스의 즉시 납득 구조를 가장 직접적으로 옮긴다."},
+    {"id": "b", "label": "실제 사용 장면", "value": "대상이 실제로 쓰이는 순간을 클로즈업으로 보여준다.", "description": "사용자가 말한 아이디어를 화면 증거로 바꾼다."},
+    {"id": "c", "label": "결과 리액션", "value": "사용 후 표정이나 반응으로 변화가 느껴지게 한다.", "description": "시청자가 결과를 감정적으로 이해하기 쉽다."}
+  ]
+}
+"""
+
 
 class SlotReadinessEvaluationError(RuntimeError):
     """Raised when LLM-only slot readiness evaluation cannot produce a valid score."""
@@ -77,7 +118,7 @@ async def evaluate_product_promotion_readiness(
         filled_slots_dump=_json_dump(filled_slots or {}),
         slot_status_dump=_json_dump(slot_status or {}),
         context_summary_dump=_json_dump(context_summary or {}),
-    )
+    ) + _READINESS_OUTPUT_CONTRACT
     schema = _readiness_schema()
     last_error: Exception | None = None
     for attempt in range(1, max(1, max_attempts) + 1):
@@ -455,7 +496,10 @@ def _append_retry_instruction(prompt: str, attempt: int) -> str:
         f"[재시도 지시]\n"
         "이전 응답이 schema 검증에 실패했다. 모든 slot을 빠짐없이 포함하고, "
         "score는 0~5 정수, overall_score는 0~100 정수로만 반환한다. "
-        "planning_readiness.next_action은 proceed, ask_one, blocked 중 하나로 반환한다."
+        "planning_readiness.next_action은 proceed, ask_one, blocked 중 하나로 반환한다. "
+        "ask_one 또는 blocked이면 planning_readiness.next_question에 slot, question, "
+        "response_type=single_select_with_custom, allow_custom=true, options 3~5개를 반드시 포함한다. "
+        "question은 반드시 '이 레퍼런스의 성공 구조는 ...입니다. 이걸 ...에 적용하려면, ...?' 구조로 쓴다."
     )
 
 

@@ -725,6 +725,27 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         self.assertEqual(readiness["attempt_count"], 2)
         self.assertEqual(readiness["slot_readiness"]["core_subject"]["level"], "vague")
 
+    def test_slot_readiness_prompt_includes_next_question_contract_for_all_categories(self):
+        async_mock = AsyncMock(return_value=fake_readiness_result(core_score=1))
+        with patch("src.platform.planning.slot_readiness.is_planning_llm_available", return_value=True), patch(
+            "src.platform.planning.slot_readiness.llm_client.generate_json_structured_async",
+            async_mock,
+        ):
+            asyncio.run(
+                evaluate_product_promotion_readiness(
+                    {"core_subject": "권고사직 경험담"},
+                    raw_category="SELF_NARRATIVE",
+                    raw_variant="self_narrative",
+                )
+            )
+
+        prompt = async_mock.await_args.kwargs["prompt"]
+        self.assertIn("next_question은 자유 서술형 질문이 아니다", prompt)
+        self.assertIn("next_question.slot은 readiness_slots 중 하나", prompt)
+        self.assertIn("single_select_with_custom", prompt)
+        self.assertIn("이 레퍼런스의 성공 구조는", prompt)
+        self.assertIn("이걸", prompt)
+
     def test_product_promotion_readiness_raises_after_retries(self):
         async_mock = AsyncMock(return_value={"slot_readiness": {}, "planning_readiness": {}})
         with patch("src.platform.planning.slot_readiness.is_planning_llm_available", return_value=True), patch(
