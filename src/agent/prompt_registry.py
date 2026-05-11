@@ -8,6 +8,7 @@ CategoryPromptPurpose = Literal[
     "pt1_text_field_classifier",
     "slot_readiness_evaluator",
     "pt1_fast_question",
+    "pt1_missing_slot_repair",
     "pt2_micro_question_rewrite",
 ]
 
@@ -16,6 +17,7 @@ _CATEGORY_PROMPTS_BY_VARIANT: dict[str, dict[CategoryPromptPurpose, str]] = {
         "pt1_text_field_classifier": "product_promotion_pt1_text_field_classifier_prompt",
         "slot_readiness_evaluator": "product_promotion_slot_readiness_evaluator_prompt",
         "pt1_fast_question": "product_promotion_pt1_fast_question_prompt",
+        "pt1_missing_slot_repair": "product_promotion_pt1_missing_slot_repair_prompt",
         "pt2_micro_question_rewrite": "product_promotion_pt2_micro_question_rewrite_prompt",
     },
     "information": {

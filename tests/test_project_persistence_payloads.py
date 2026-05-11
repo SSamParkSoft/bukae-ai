@@ -82,6 +82,26 @@ class ProjectPersistencePayloadsTest(unittest.TestCase):
         self.assertEqual(failure_payload["source"], "benchmark")
         self.assertEqual(failure_payload["suggestedAction"], "1분 30초 이하의 레퍼런스 영상 URL로 다시 시도해 주세요.")
 
+    def test_build_project_failure_payload_guides_instagram_auth_refresh(self):
+        payload = build_project_failure_persistence_payload(
+            project_id="project-1",
+            signal_name="submitBenchmark",
+            operation_name="handle_benchmark_submission",
+            current_step="BENCHMARK_ANALYSIS",
+            failure={
+                "failureCategory": "benchmark_source_auth_required",
+                "summary": "Instagram/TikTok 영상 접근 세션이 유효하지 않아 원본 영상을 가져오지 못했습니다.",
+                "retryable": False,
+            },
+        )
+
+        failure_payload = payload["payload"]
+        self.assertEqual(failure_payload["failureCategory"], "benchmark_source_auth_required")
+        self.assertEqual(
+            failure_payload["suggestedAction"],
+            "Instagram/TikTok 접근 쿠키 또는 전용 수집 계정 세션을 갱신한 뒤 다시 시도해 주세요.",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+import subprocess
 
 from src.platform.benchmark.engines.gemini_direct_engine import (
     GeminiDirectAnalysisResponseError,
@@ -11,9 +12,11 @@ from src.platform.benchmark.engines.gemini_direct_engine import (
 from src.platform.benchmark.engines.base import BenchmarkAnalysisEngineContext
 from src.platform.benchmark.source_materializer import (
     BENCHMARK_SOURCE_TOO_LONG_MESSAGE,
+    BenchmarkSourceAuthenticationError,
     BenchmarkSourceDurationExceededError,
     PreparedBenchmarkSource,
     build_gallery_dl_command,
+    build_yt_dlp_download_command,
     prepare_benchmark_source,
     requires_local_video_upload,
 )
@@ -55,6 +58,21 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
         self.assertIn("--cookies", command)
         self.assertIn("/tmp/instagram-cookies.txt", command)
 
+    def test_build_yt_dlp_download_command_includes_platform_cookie_file(self):
+        with patch(
+            "src.platform.benchmark.source_materializer.settings.instagram_cookies_file",
+            "/tmp/instagram-cookies.txt",
+        ):
+            command = build_yt_dlp_download_command(
+                source_url="https://www.instagram.com/reel/demo/",
+                platform_type="INSTAGRAM",
+                output_dir=Path("/tmp/out"),
+            )
+
+        self.assertEqual(command[:5], ["yt-dlp", "--no-playlist", "--paths", "/tmp/out", "--output"])
+        self.assertIn("--cookies", command)
+        self.assertIn("/tmp/instagram-cookies.txt", command)
+
     def test_prepare_instagram_source_downloads_video_file(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             def fake_run(*args, **kwargs):
@@ -79,6 +97,75 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
         self.assertEqual(prepared.mime_type, "video/mp4")
         self.assertEqual(prepared.duration_sec, 42.5)
         self.assertTrue(str(prepared.file_uri).endswith("source.mp4"))
+
+    def test_prepare_instagram_source_falls_back_to_yt_dlp_when_gallery_dl_fails(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work_dir = Path(tmp_dir) / "benchmark_sources" / "project" / "submission"
+            commands: list[str] = []
+
+            def fake_run(*args, **kwargs):
+                command = args[0]
+                commands.append(command[0])
+                if command[0] == "gallery-dl":
+                    raise subprocess.CalledProcessError(4, command, stderr="[instagram][error] transient extractor error")
+                if command[0] == "yt-dlp":
+                    output_file = work_dir / "source.mp4"
+                    output_file.parent.mkdir(parents=True, exist_ok=True)
+                    output_file.write_bytes(b"video")
+                    return SimpleNamespace(returncode=0, stdout="")
+                if command[0] == "ffprobe":
+                    return SimpleNamespace(returncode=0, stdout='{"format":{"duration":"12.0"}}')
+                raise AssertionError(command)
+
+            with patch("src.platform.benchmark.source_materializer.settings.temp_dir", tmp_dir), \
+                 patch("src.platform.benchmark.source_materializer.settings.benchmark_local_download_providers", "gallery-dl,yt-dlp"), \
+                 patch("src.platform.benchmark.source_materializer.subprocess.run", side_effect=fake_run):
+                prepared = prepare_benchmark_source(
+                    source_url="https://www.instagram.com/reel/demo/",
+                    platform_type="INSTAGRAM",
+                    project_id="project",
+                    benchmark_submission_id="submission",
+                )
+
+        self.assertEqual(commands[:3], ["gallery-dl", "yt-dlp", "ffprobe"])
+        self.assertEqual(prepared.mode, "downloaded-video")
+        self.assertEqual(prepared.duration_sec, 12.0)
+
+    def test_prepare_instagram_source_raises_auth_error_for_login_redirect(self):
+        def fake_run(*args, **kwargs):
+            command = args[0]
+            raise subprocess.CalledProcessError(
+                4,
+                command,
+                stderr="[instagram][error] HTTP redirect to login page (https://www.instagram.com/accounts/login/)",
+            )
+
+        with tempfile.TemporaryDirectory() as tmp_dir, \
+             patch("src.platform.benchmark.source_materializer.settings.temp_dir", tmp_dir), \
+             patch("src.platform.benchmark.source_materializer.settings.benchmark_local_download_providers", "gallery-dl"), \
+             patch("src.platform.benchmark.source_materializer.subprocess.run", side_effect=fake_run):
+            with self.assertRaisesRegex(BenchmarkSourceAuthenticationError, "platform session is not valid"):
+                prepare_benchmark_source(
+                    source_url="https://www.instagram.com/reel/demo/",
+                    platform_type="INSTAGRAM",
+                    project_id="project",
+                    benchmark_submission_id="submission",
+                )
+
+    def test_prepare_instagram_source_rejects_configured_cookie_file_without_sessionid(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            cookie_file = Path(tmp_dir) / "instagram_cookies.txt"
+            cookie_file.write_text("# Netscape HTTP Cookie File\n.instagram.com\tTRUE\t/\tTRUE\t1\tcsrftoken\tabc\n")
+
+            with patch("src.platform.benchmark.source_materializer.settings.temp_dir", tmp_dir), \
+                 patch("src.platform.benchmark.source_materializer.settings.instagram_cookies_file", str(cookie_file)):
+                with self.assertRaisesRegex(BenchmarkSourceAuthenticationError, "does not contain sessionid"):
+                    prepare_benchmark_source(
+                        source_url="https://www.instagram.com/reel/demo/",
+                        platform_type="INSTAGRAM",
+                        project_id="project",
+                        benchmark_submission_id="submission",
+                    )
 
     def test_prepare_youtube_source_rejects_video_longer_than_limit(self):
         def fake_run(*args, **kwargs):

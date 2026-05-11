@@ -127,6 +127,12 @@ def _suggested_action(failure: dict[str, Any]) -> str:
     category = _string_value(failure.get("failureCategory"), "").upper()
     if category == "BENCHMARK_SOURCE_TOO_LONG":
         return "1분 30초 이하의 레퍼런스 영상 URL로 다시 시도해 주세요."
+    if category == "BENCHMARK_SOURCE_AUTH_REQUIRED":
+        return "Instagram/TikTok 접근 쿠키 또는 전용 수집 계정 세션을 갱신한 뒤 다시 시도해 주세요."
+    if category == "BENCHMARK_SOURCE_RATE_LIMITED":
+        return "플랫폼 요청 제한이 풀린 뒤 다시 시도해 주세요."
+    if category == "BENCHMARK_SOURCE_DOWNLOAD_FAILED":
+        return "레퍼런스 URL이 공개 상태인지 확인하고, 반복되면 downloader provider 상태를 점검해 주세요."
     if category == "PLANNING_PT1_FAILED":
         return "잠시 후 다시 시도해 주세요. 반복되면 벤치마크 분석부터 다시 진행해 주세요."
     if "AUTH" in category or "PERMISSION" in category:

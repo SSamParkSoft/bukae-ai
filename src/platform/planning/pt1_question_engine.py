@@ -199,15 +199,28 @@ async def generate_pt1_questions_once(
     for attempt in range(1, _MAX_QUESTION_GENERATION_ATTEMPTS + 1):
         attempt_slots = list(missing_target_slots)
         try:
-            llm_questions = await asyncio.wait_for(
-                _generate_llm_questions(
-                    user_intake=user_intake,
-                    slot_state={**slot_state, "target_slots": attempt_slots},
-                    benchmark_compact=benchmark_compact,
-                    category_context=category_context or resolve_planning_category_context({}),
-                ),
-                timeout=timeout_seconds,
-            )
+            if attempt == 1:
+                llm_questions = await asyncio.wait_for(
+                    _generate_llm_questions(
+                        user_intake=user_intake,
+                        slot_state={**slot_state, "target_slots": attempt_slots},
+                        benchmark_compact=benchmark_compact,
+                        category_context=category_context or resolve_planning_category_context({}),
+                    ),
+                    timeout=timeout_seconds,
+                )
+            else:
+                llm_questions = await asyncio.wait_for(
+                    _repair_missing_llm_questions(
+                        user_intake=user_intake,
+                        slot_state={**slot_state, "target_slots": attempt_slots},
+                        benchmark_compact=benchmark_compact,
+                        category_context=category_context or resolve_planning_category_context({}),
+                        missing_target_slots=attempt_slots,
+                        generated_slots=[str(item.get("slotKey") or "").strip() for item in normalized],
+                    ),
+                    timeout=timeout_seconds,
+                )
         except Exception as error:
             logger.warning(
                 "[FastPT1] LLM question generation failed: attempt=%d/%d type=%s timeout_seconds=%.1f detail=%s",
@@ -754,9 +767,55 @@ async def _generate_llm_questions(
         profile_dump=_json_dump(category_context["profile"]),
         user_intake_dump=_json_dump(user_intake),
         slot_state_dump=_json_dump(slot_state),
+        target_slots_dump=_json_dump(slot_state.get("target_slots") or []),
         benchmark_compact_dump=_json_dump(benchmark_compact),
     )
-    schema = {
+    response = await llm_client.generate_json_structured_async(
+        system_instruction=str(prompt_data.get("system_instruction", "")),
+        prompt=prompt,
+        schema=_pt1_question_response_schema(),
+        route="fast",
+        temperature=0.35,
+        prompt_name=prompt_name,
+    )
+    return list(response.get("questions") or [])
+
+
+async def _repair_missing_llm_questions(
+    *,
+    user_intake: dict[str, Any],
+    slot_state: dict[str, Any],
+    benchmark_compact: dict[str, Any],
+    category_context: dict[str, Any],
+    missing_target_slots: list[str],
+    generated_slots: list[str],
+) -> list[dict[str, Any]]:
+    prompt_name = resolve_category_prompt_name(
+        category_context["category"],
+        "pt1_missing_slot_repair",
+        raw_variant=category_context["variant"],
+    )
+    prompt_data = llm_client.load_prompt(prompt_name)
+    prompt = str(prompt_data.get("prompt_template", "")).format(
+        missing_target_slots_dump=_json_dump(missing_target_slots),
+        generated_slots_dump=_json_dump(generated_slots),
+        user_intake_dump=_json_dump(user_intake),
+        slot_state_dump=_json_dump(slot_state),
+        benchmark_compact_dump=_json_dump(benchmark_compact),
+    )
+    response = await llm_client.generate_json_structured_async(
+        system_instruction=str(prompt_data.get("system_instruction", "")),
+        prompt=prompt,
+        schema=_pt1_question_response_schema(),
+        route="fast",
+        temperature=0.2,
+        prompt_name=prompt_name,
+    )
+    return list(response.get("questions") or [])
+
+
+def _pt1_question_response_schema() -> dict[str, Any]:
+    return {
         "type": "object",
         "properties": {
             "questions": {
@@ -810,15 +869,6 @@ async def _generate_llm_questions(
         },
         "required": ["questions"],
     }
-    response = await llm_client.generate_json_structured_async(
-        system_instruction=str(prompt_data.get("system_instruction", "")),
-        prompt=prompt,
-        schema=schema,
-        route="fast",
-        temperature=0.35,
-        prompt_name=prompt_name,
-    )
-    return list(response.get("questions") or [])
 
 
 def _positive_float(value: Any, fallback: float) -> float:

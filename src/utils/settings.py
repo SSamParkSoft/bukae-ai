@@ -52,9 +52,12 @@ class Settings(BaseSettings):
     benchmark_analysis_thinking_budget: int = 1024
     benchmark_source_max_duration_seconds: float = 90.0
     benchmark_source_duration_probe_timeout_seconds: float = 30.0
+    benchmark_local_download_providers: str = "gallery-dl,yt-dlp"
     workflow_lock_ttl_seconds: int = 900
     instagram_cookies_file: str = ""
+    instagram_cookies_max_age_hours: float = 0.0
     tiktok_cookies_file: str = ""
+    tiktok_cookies_max_age_hours: float = 0.0
     gemini_file_processing_timeout_seconds: float = 120.0
     gemini_file_processing_poll_seconds: float = 2.0
     

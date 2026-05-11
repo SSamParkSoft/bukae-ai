@@ -4,6 +4,7 @@ import json
 import mimetypes
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
@@ -16,6 +17,21 @@ BENCHMARK_SOURCE_TOO_LONG_MESSAGE = "영상이 너무 깁니다. 1분 30초 이�
 
 
 class BenchmarkSourceMaterializationError(RuntimeError):
+    pass
+
+
+class BenchmarkSourceDownloaderError(BenchmarkSourceMaterializationError):
+    def __init__(self, message: str, *, provider: str = "", stderr: str = "") -> None:
+        super().__init__(message)
+        self.provider = provider
+        self.stderr = stderr
+
+
+class BenchmarkSourceAuthenticationError(BenchmarkSourceDownloaderError):
+    pass
+
+
+class BenchmarkSourceRateLimitedError(BenchmarkSourceDownloaderError):
     pass
 
 
@@ -78,36 +94,15 @@ def _prepare_benchmark_source_unlimited(
         shutil.rmtree(work_dir, ignore_errors=True)
     work_dir.mkdir(parents=True, exist_ok=True)
 
-    command = build_gallery_dl_command(
+    _download_local_video_source(
         source_url=normalized_url,
         platform_type=platform_type,
         output_dir=work_dir,
     )
-    try:
-        subprocess.run(
-            command,
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=180,
-        )
-    except FileNotFoundError as exc:
-        raise BenchmarkSourceMaterializationError(
-            "gallery-dl is required to analyze Instagram/TikTok benchmark URLs"
-        ) from exc
-    except subprocess.TimeoutExpired as exc:
-        raise BenchmarkSourceMaterializationError(
-            f"gallery-dl timed out while downloading benchmark source: {normalized_url}"
-        ) from exc
-    except subprocess.CalledProcessError as exc:
-        stderr = " ".join(str(exc.stderr or "").split())
-        raise BenchmarkSourceMaterializationError(
-            f"gallery-dl failed to download benchmark source: {stderr or exc.returncode}"
-        ) from exc
 
     local_path = _find_downloaded_video(work_dir)
     if local_path is None:
-        raise BenchmarkSourceMaterializationError("gallery-dl completed but no video file was produced")
+        raise BenchmarkSourceDownloaderError("benchmark source downloader completed but no video file was produced")
 
     try:
         duration_sec = _probe_local_video_duration_sec(local_path)
@@ -155,6 +150,143 @@ def build_gallery_dl_command(*, source_url: str, platform_type: str, output_dir:
     return command
 
 
+def build_yt_dlp_download_command(*, source_url: str, platform_type: str, output_dir: Path) -> list[str]:
+    command = [
+        "yt-dlp",
+        "--no-playlist",
+        "--paths",
+        str(output_dir),
+        "--output",
+        "source.%(ext)s",
+    ]
+    cookies_file = _cookies_file_for_platform(platform_type=platform_type, source_url=source_url)
+    if cookies_file:
+        command.extend(["--cookies", cookies_file])
+    command.append(source_url)
+    return command
+
+
+def _download_local_video_source(*, source_url: str, platform_type: str, output_dir: Path) -> None:
+    _validate_cookie_file_for_platform(platform_type=platform_type, source_url=source_url)
+    errors: list[BenchmarkSourceDownloaderError] = []
+    for provider in _configured_local_download_providers():
+        command = _download_command_for_provider(
+            provider=provider,
+            source_url=source_url,
+            platform_type=platform_type,
+            output_dir=output_dir,
+        )
+        try:
+            subprocess.run(
+                command,
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=180,
+            )
+            if _find_downloaded_video(output_dir) is not None:
+                return
+            errors.append(
+                BenchmarkSourceDownloaderError(
+                    f"{provider} completed but no video file was produced",
+                    provider=provider,
+                )
+            )
+        except FileNotFoundError:
+            errors.append(
+                BenchmarkSourceDownloaderError(
+                    f"{provider} is required to analyze Instagram/TikTok benchmark URLs",
+                    provider=provider,
+                )
+            )
+        except subprocess.TimeoutExpired:
+            errors.append(
+                BenchmarkSourceDownloaderError(
+                    f"{provider} timed out while downloading benchmark source: {source_url}",
+                    provider=provider,
+                )
+            )
+        except subprocess.CalledProcessError as exc:
+            stderr = " ".join(str(exc.stderr or "").split())
+            errors.append(_classify_provider_failure(provider=provider, stderr=stderr, returncode=exc.returncode))
+
+    if not errors:
+        raise BenchmarkSourceDownloaderError("no local benchmark source downloader providers are configured")
+    auth_error = next((error for error in errors if isinstance(error, BenchmarkSourceAuthenticationError)), None)
+    if auth_error is not None:
+        raise auth_error
+    rate_error = next((error for error in errors if isinstance(error, BenchmarkSourceRateLimitedError)), None)
+    if rate_error is not None:
+        raise rate_error
+    details = " | ".join(str(error) for error in errors)
+    raise BenchmarkSourceDownloaderError(f"all benchmark source downloaders failed: {details}")
+
+
+def _download_command_for_provider(
+    *,
+    provider: str,
+    source_url: str,
+    platform_type: str,
+    output_dir: Path,
+) -> list[str]:
+    normalized = provider.strip().lower()
+    if normalized == "gallery-dl":
+        return build_gallery_dl_command(source_url=source_url, platform_type=platform_type, output_dir=output_dir)
+    if normalized == "yt-dlp":
+        return build_yt_dlp_download_command(source_url=source_url, platform_type=platform_type, output_dir=output_dir)
+    raise BenchmarkSourceDownloaderError(f"unsupported benchmark source downloader provider: {provider}")
+
+
+def _configured_local_download_providers() -> list[str]:
+    raw = str(settings.benchmark_local_download_providers or "gallery-dl,yt-dlp")
+    providers: list[str] = []
+    for item in raw.split(","):
+        provider = item.strip()
+        if provider and provider not in providers:
+            providers.append(provider)
+    return providers
+
+
+def _classify_provider_failure(*, provider: str, stderr: str, returncode: int) -> BenchmarkSourceDownloaderError:
+    text = stderr.lower()
+    if _contains_any(
+        text,
+        (
+            "accounts/login",
+            "login page",
+            "login_required",
+            "authentication required",
+            "not logged in",
+            "challenge_required",
+            "checkpoint_required",
+            "checkpoint",
+        ),
+    ):
+        return BenchmarkSourceAuthenticationError(
+            (
+                f"{provider} could not access the benchmark source because the platform session is not valid: "
+                f"{stderr or returncode}"
+            ),
+            provider=provider,
+            stderr=stderr,
+        )
+    if _contains_any(text, ("rate limit", "too many requests", "http error 429", " 429 ")):
+        return BenchmarkSourceRateLimitedError(
+            f"{provider} was rate limited while downloading benchmark source: {stderr or returncode}",
+            provider=provider,
+            stderr=stderr,
+        )
+    return BenchmarkSourceDownloaderError(
+        f"{provider} failed to download benchmark source: {stderr or returncode}",
+        provider=provider,
+        stderr=stderr,
+    )
+
+
+def _contains_any(text: str, needles: tuple[str, ...]) -> bool:
+    return any(needle in text for needle in needles)
+
+
 def _cookies_file_for_platform(*, platform_type: str, source_url: str) -> str:
     platform = str(platform_type or "").strip().upper()
     host = urlparse(str(source_url or "").strip()).netloc.lower()
@@ -163,6 +295,39 @@ def _cookies_file_for_platform(*, platform_type: str, source_url: str) -> str:
     if platform == "TIKTOK" or "tiktok.com" in host:
         return str(settings.tiktok_cookies_file or "").strip()
     return ""
+
+
+def _cookie_max_age_hours_for_platform(*, platform_type: str, source_url: str) -> float:
+    platform = str(platform_type or "").strip().upper()
+    host = urlparse(str(source_url or "").strip()).netloc.lower()
+    if platform == "INSTAGRAM" or "instagram.com" in host:
+        return float(settings.instagram_cookies_max_age_hours or 0.0)
+    if platform == "TIKTOK" or "tiktok.com" in host:
+        return float(settings.tiktok_cookies_max_age_hours or 0.0)
+    return 0.0
+
+
+def _validate_cookie_file_for_platform(*, platform_type: str, source_url: str) -> None:
+    cookies_file = _cookies_file_for_platform(platform_type=platform_type, source_url=source_url)
+    if not cookies_file:
+        return
+    path = Path(cookies_file).expanduser()
+    if not path.is_file():
+        raise BenchmarkSourceAuthenticationError(f"platform cookies file does not exist: {path}")
+    try:
+        text = path.read_text(encoding="utf-8", errors="ignore")
+    except OSError as exc:
+        raise BenchmarkSourceAuthenticationError(f"platform cookies file is not readable: {path}") from exc
+    if "instagram.com" in urlparse(source_url).netloc.lower() and "sessionid" not in text:
+        raise BenchmarkSourceAuthenticationError(f"Instagram cookies file does not contain sessionid: {path}")
+    max_age_hours = _cookie_max_age_hours_for_platform(platform_type=platform_type, source_url=source_url)
+    if max_age_hours <= 0:
+        return
+    age_hours = (time.time() - path.stat().st_mtime) / 3600
+    if age_hours > max_age_hours:
+        raise BenchmarkSourceAuthenticationError(
+            f"platform cookies file is stale: path={path} age_hours={age_hours:.1f} max_age_hours={max_age_hours:.1f}"
+        )
 
 
 def _source_work_dir(*, project_id: str, benchmark_submission_id: str) -> Path:

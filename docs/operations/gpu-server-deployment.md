@@ -162,8 +162,9 @@ benchmark 분석 자체는 GPU를 요구하지 않는다. GPU/NVENC 점검은 �
 1. Python runtime
 2. Temporal worker 실행 환경
 3. `gallery-dl`
+4. `yt-dlp`
 
-Gemini direct benchmark 분석은 YouTube URL은 Gemini에 직접 전달한다. Instagram/TikTok URL은 `gallery-dl`로 임시 다운로드 후 Gemini Files API에 업로드한다. Ray actor, YOLO/OCR/CLIP 모델은 준비하지 않는다.
+Gemini direct benchmark 분석은 YouTube URL은 Gemini에 직접 전달한다. Instagram/TikTok URL은 `BENCHMARK_LOCAL_DOWNLOAD_PROVIDERS` 순서대로 원본 다운로드를 시도한 뒤 Gemini Files API에 업로드한다. 기본 provider 순서는 `gallery-dl`, `yt-dlp`다. Ray actor, YOLO/OCR/CLIP 모델은 준비하지 않는다.
 
 단, generation/render 계층이 별도 바이너리를 요구하는 경우에는 해당 worker 문서를 따른다.
 
@@ -200,8 +201,11 @@ BENCHMARK_ANALYSIS_THINKING_BUDGET=1024
 
 LOG_LEVEL=INFO
 TEMP_DIR=/srv/bukae/bukae-ai/temp
+BENCHMARK_LOCAL_DOWNLOAD_PROVIDERS=gallery-dl,yt-dlp
 INSTAGRAM_COOKIES_FILE=/srv/bukae/bukae-ai/instagram_cookies.txt
+INSTAGRAM_COOKIES_MAX_AGE_HOURS=0
 TIKTOK_COOKIES_FILE=/srv/bukae/bukae-ai/tiktok_cookies.txt
+TIKTOK_COOKIES_MAX_AGE_HOURS=0
 ```
 
 Vertex AI를 쓰는 경우:
@@ -310,7 +314,7 @@ tail -n 100 -F /home/bukae/bukae-ai/logs/bukae-ai-temporal.log
 
 YouTube benchmark 분석은 source video download cache를 만들지 않는다.
 
-Instagram/TikTok benchmark 분석은 원본 URL을 `gallery-dl`로 임시 다운로드한 뒤 Gemini Files API에 업로드한다. 다운로드 파일은 분석 요청 단위로 아래 경로에 생기고, 분석 종료 후 삭제한다.
+Instagram/TikTok benchmark 분석은 원본 URL을 local downloader provider로 임시 다운로드한 뒤 Gemini Files API에 업로드한다. 다운로드 파일은 분석 요청 단위로 아래 경로에 생기고, 분석 종료 후 삭제한다.
 
 ```text
 {TEMP_DIR}/benchmark_sources/{project_id}/{benchmark_submission_id}/...
@@ -327,6 +331,14 @@ Instagram/TikTok benchmark 분석은 원본 URL을 `gallery-dl`로 임시 다운
 - `gemini_file_cleanup` 85%
 - `analysis_normalization` 90%
 - `completed` 100%
+
+Instagram/TikTok 쿠키와 provider 상태는 실제 URL smoke로 확인한다.
+
+```bash
+python scripts/check_social_downloader_health.py --url "https://www.instagram.com/reel/..."
+```
+
+`AUTH_REQUIRED`가 나오면 쿠키 파일은 존재하더라도 플랫폼이 세션을 인정하지 않는 상태다. 전용 수집 계정 세션 또는 쿠키를 갱신한 뒤 다시 확인한다.
 
 fixture QA는 실제 외부 영상 접근 없이 아래 경로를 먼저 쓴다.
 

@@ -436,6 +436,15 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         self.assertEqual(by_slot["cta_goal"]["source"], "llm")
         self.assertIn("행동", by_slot["cta_goal"]["title"])
         self.assertEqual(async_mock.await_count, 2)
+        self.assertEqual(
+            async_mock.await_args_list[0].kwargs["prompt_name"],
+            "product_promotion_pt1_fast_question_prompt",
+        )
+        self.assertEqual(
+            async_mock.await_args_list[1].kwargs["prompt_name"],
+            "product_promotion_pt1_missing_slot_repair_prompt",
+        )
+        self.assertIn('"cta_goal"', async_mock.await_args_list[1].kwargs["prompt"])
 
     def test_generate_pt1_questions_accepts_proof_source_question(self):
         async_mock = AsyncMock(

@@ -260,14 +260,29 @@ BENCHMARK_ANALYSIS_MODEL_NAME=gemini-3-flash-preview
 BENCHMARK_ANALYSIS_MAX_OUTPUT_TOKENS=16000
 BENCHMARK_ANALYSIS_THINKING_BUDGET=1024
 GEMINI_REQUEST_TIMEOUT_SECONDS=600
+BENCHMARK_LOCAL_DOWNLOAD_PROVIDERS=gallery-dl,yt-dlp
 INSTAGRAM_COOKIES_FILE=/home/bukae/bukae-ai/instagram_cookies.txt
+INSTAGRAM_COOKIES_MAX_AGE_HOURS=0
 TIKTOK_COOKIES_FILE=/home/bukae/bukae-ai/tiktok_cookies.txt
+TIKTOK_COOKIES_MAX_AGE_HOURS=0
 ```
 
 `BENCHMARK_ANALYSIS_ENGINE`은 현재 `gemini_direct`만 지원한다. 다른 값을 넣으면 worker가 명시적으로 실패한다.
 `BENCHMARK_ANALYSIS_THINKING_BUDGET`은 Gemini 3 계열이 내부 thinking 토큰을 과도하게 사용해
 JSON 응답이 `MAX_TOKENS`로 잘리는 것을 막기 위한 운영 안전장치다. 0 이하로 두면 thinking budget을
 명시하지 않는다.
+`BENCHMARK_LOCAL_DOWNLOAD_PROVIDERS`는 Instagram/TikTok URL 기반 다운로드 provider 순서다.
+기본값은 `gallery-dl,yt-dlp`이며, 앞 provider가 실패하면 다음 provider를 시도한다.
+`INSTAGRAM_COOKIES_MAX_AGE_HOURS`, `TIKTOK_COOKIES_MAX_AGE_HOURS`는 0이면 mtime 기반 stale 검사를 끈다.
+운영에서 쿠키 교체 주기를 강제하고 싶으면 시간 단위 값을 넣는다.
+
+Instagram/TikTok은 플랫폼 로그인 세션이 무효화되면 URL이 공개되어 있어도 원본 다운로드가 실패할 수 있다.
+이 경우 worker는 `benchmark_source_auth_required`로 실패를 분류하고, 운영자는 쿠키 또는 전용 수집 계정 세션을 갱신해야 한다.
+서버에서 직접 점검할 때는 아래 smoke를 사용한다.
+
+```bash
+python scripts/check_social_downloader_health.py --url "https://www.instagram.com/reel/..."
+```
 
 ## Progress stage
 

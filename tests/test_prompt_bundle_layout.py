@@ -32,6 +32,7 @@ class PromptBundleLayoutTest(unittest.TestCase):
             prompt_files,
             [
                 "product_promotion_pt1_fast_question_prompt.yaml",
+                "product_promotion_pt1_missing_slot_repair_prompt.yaml",
                 "product_promotion_pt1_text_field_classifier_prompt.yaml",
                 "product_promotion_pt2_micro_question_rewrite_prompt.yaml",
                 "product_promotion_slot_readiness_evaluator_prompt.yaml",
@@ -55,6 +56,10 @@ class PromptBundleLayoutTest(unittest.TestCase):
             "product_promotion_pt1_fast_question_prompt",
         )
         self.assertEqual(
+            resolve_category_prompt_name(PRODUCT_PROMOTION, "pt1_missing_slot_repair"),
+            "product_promotion_pt1_missing_slot_repair_prompt",
+        )
+        self.assertEqual(
             resolve_category_prompt_name(PRODUCT_PROMOTION, "slot_readiness_evaluator"),
             "product_promotion_slot_readiness_evaluator_prompt",
         )
@@ -74,16 +79,17 @@ class PromptBundleLayoutTest(unittest.TestCase):
                 "tutorial",
             ],
         )
-        for prompt_by_purpose in registered.values():
-            self.assertEqual(
-                sorted(prompt_by_purpose),
-                [
-                    "pt1_fast_question",
-                    "pt1_text_field_classifier",
-                    "pt2_micro_question_rewrite",
-                    "slot_readiness_evaluator",
-                ],
-            )
+        base_purposes = [
+            "pt1_fast_question",
+            "pt1_text_field_classifier",
+            "pt2_micro_question_rewrite",
+            "slot_readiness_evaluator",
+        ]
+        for variant, prompt_by_purpose in registered.items():
+            expected = list(base_purposes)
+            if variant == "product_promotion":
+                expected.append("pt1_missing_slot_repair")
+            self.assertEqual(sorted(prompt_by_purpose), sorted(expected))
 
     def test_frontend_categories_resolve_distinct_prompt_variants(self):
         self.assertEqual(

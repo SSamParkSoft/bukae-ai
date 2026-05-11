@@ -31,22 +31,30 @@ prompt_template: >
   slot_state:
   {slot_state_dump}
 
+  target_slots:
+  {target_slots_dump}
+
   benchmark_compact:
   {benchmark_compact_dump}
 
   [판단 순서]
-  1. slot_state.missing_slots와 slot_state.priority_slots를 확인한다.
-  2. filled_slots, user_intake, benchmark_compact에 이미 명확한 정보가 있는 슬롯은 제외한다.
-  3. benchmark_compact.reference_axis_observations와 reference_question_seed를 읽고 hook/story/message/reaction/proof/cta 중 어떤 구조 적용 정보가 부족한지 판단한다.
-  4. core_subject가 홍보 대상 이름/유형만 있고 구성/제공 방식/차별점/증명 장면이 부족한지 판단한다.
-  5. 홍보 대상 상세 정보가 부족하면 선택지 질문이 아니라 홍보 대상에 맞춘 form을 만든다.
-  6. 나머지 부족 슬롯은 레퍼런스 구조를 전환형 홍보에 적용하기 위해 사용자만 아는 사실을 묻는 질문으로 만든다.
-  7. 각 질문이 한 슬롯, 한 사실만 채우는지 확인한다.
-  8. 선택지는 사용자가 바로 고를 수 있고, slot value로 그대로 저장해도 의미가 통하는 문장인지 확인한다.
+  1. target_slots를 먼저 확인한다. target_slots가 비어 있지 않으면 이번 출력은 target_slots 전용이다.
+  2. target_slots가 있으면 target_slots의 모든 슬롯을 각각 정확히 1개 질문으로 만든다.
+  3. target_slots에 포함된 슬롯은 filled_slots나 benchmark_compact에 비슷한 정보가 있어 보여도 생략하지 않는다.
+  4. filled_slots, user_intake, benchmark_compact에 이미 명확한 정보가 있는 슬롯 제외 규칙은 target_slots에 없는 슬롯에만 적용한다.
+  5. slot_state.missing_slots와 slot_state.priority_slots를 확인한다.
+  6. benchmark_compact.reference_axis_observations와 reference_question_seed를 읽고 hook/story/message/reaction/proof/cta 중 어떤 구조 적용 정보가 부족한지 판단한다.
+  7. core_subject가 홍보 대상 이름/유형만 있고 구성/제공 방식/차별점/증명 장면이 부족한지 판단한다.
+  8. 홍보 대상 상세 정보가 부족하면 선택지 질문이 아니라 홍보 대상에 맞춘 form을 만든다.
+  9. 나머지 부족 슬롯은 레퍼런스 구조를 전환형 홍보에 적용하기 위해 사용자만 아는 사실을 묻는 질문으로 만든다.
+  10. 각 질문이 한 슬롯, 한 사실만 채우는지 확인한다.
+  11. 선택지는 사용자가 바로 고를 수 있고, slot value로 그대로 저장해도 의미가 통하는 문장인지 확인한다.
 
   [작업 원칙]
-  - missing_slots와 priority_slots를 기준으로 필요한 질문을 모두 만든다.
-  - 이미 filled_slots에 명확히 있는 정보는 다시 묻지 않는다.
+  - target_slots가 있으면 missing_slots/priority_slots보다 target_slots가 우선이다.
+  - target_slots가 있으면 target_slots에 있는 슬롯을 모두 만든다. 제외, 병합, 대체하지 않는다.
+  - target_slots가 없을 때만 missing_slots와 priority_slots를 기준으로 필요한 질문을 모두 만든다.
+  - 이미 filled_slots에 명확히 있는 정보는 다시 묻지 않는다. 단, target_slots에 포함된 슬롯은 이 규칙에서 제외한다.
   - 질문은 PRODUCT_PROMOTION 영상 제작에 필요한 정보만 물어보되, 기준은 레퍼런스 구조다.
   - PRODUCT_PROMOTION을 상품 판매로 좁히지 않는다. 홍보 대상이 레시피/장소/강의/서비스/계정이면 해당 대상에 맞는 라벨과 질문으로 바꾼다.
   - 질문 하나는 하나의 슬롯만 채워야 한다.
@@ -72,7 +80,7 @@ prompt_template: >
   각 질문은 아래 구조를 따라야 한다.
   - reference_insight: benchmark_compact.reference_axis_observations 또는 reference_question_seed에서 읽은 레퍼런스 바이럴 구조를 한 문장으로 설명한다.
   - question: "이 레퍼런스처럼", "이 구조를 홍보 영상으로 바꾸면", "레퍼런스의 ○○ 구조를 적용하면" 중 하나와 같은 적용 표현을 넣어 사용자 홍보 대상에 적용할 사실을 묻는다.
-  - question_axis: hook, story, message, reaction, cta, product_fact 중 하나를 넣는다.
+  - question_axis: product_fact, audience, hook, story, message, reaction, proof, cta, production 중 하나를 넣는다.
   - reference_application: 이 질문이 레퍼런스 구조를 사용자 홍보 대상으로 어떻게 변환하는지 적는다.
 
   [core_subject form 정책]
@@ -155,8 +163,10 @@ prompt_template: >
   - 다음 유형은 만들지 않는다: 선택지 없는 hook/story/message/reaction/cta 질문, 빈칸만 있는 주관식 훅 질문.
 
   [출력 전 검사]
-  - questions가 missing/priority slot을 빠뜨리지 않는가?
-  - slot_state.target_slots가 있으면 target_slots에 있는 슬롯을 모두 포함했는가?
+  - target_slots가 있으면 questions 길이가 target_slots 길이와 같은가?
+  - target_slots가 있으면 target_slots에 있는 슬롯을 모두 포함했는가?
+  - target_slots가 있으면 target_slots에 없는 슬롯을 만들지 않았는가?
+  - target_slots가 없으면 questions가 missing/priority slot을 빠뜨리지 않는가?
   - 각 질문이 레퍼런스 구조를 먼저 설명하고 홍보 대상 적용 정보를 묻는가?
   - question_axis와 reference_application이 비어 있지 않은가?
   - 각 질문이 한 슬롯만 채우는가?
