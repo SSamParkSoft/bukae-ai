@@ -2,7 +2,7 @@ import json
 import time
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from src.agent.llm_client import GeminiClient
 from src.utils.settings import settings
@@ -56,6 +56,31 @@ class GeminiClientTest(unittest.TestCase):
 
         self.assertEqual(result, {"answer": "ok"})
         self.assertEqual(generate_mock.call_count, 2)
+
+    def test_generate_json_structured_async_passes_output_budget_and_timeout(self):
+        client = GeminiClient(model_name="gemini-test")
+        generate_mock = AsyncMock(return_value=SimpleNamespace(text="{\"answer\": \"ok\"}"))
+
+        with patch.object(client, "_generate_content_async", generate_mock):
+            result = self._run(
+                client.generate_json_structured_async(
+                    system_instruction="system",
+                    prompt="prompt",
+                    schema={
+                        "type": "object",
+                        "properties": {"answer": {"type": "string"}},
+                        "required": ["answer"],
+                    },
+                    prompt_name="budgeted_prompt",
+                    max_output_tokens=1234,
+                    timeout_seconds=12.5,
+                )
+            )
+
+        self.assertEqual(result, {"answer": "ok"})
+        kwargs = generate_mock.await_args.kwargs
+        self.assertEqual(kwargs["timeout_seconds"], 12.5)
+        self.assertEqual(getattr(kwargs["config"], "max_output_tokens"), 1234)
 
     def test_json_error_diagnostics_exposes_error_location(self):
         invalid = "{\n  \"items\": [\n    {\"a\": 1},\n    { }\n    {\"b\": 2}\n  ]\n}"

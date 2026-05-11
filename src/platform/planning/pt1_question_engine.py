@@ -28,6 +28,11 @@ FAST_PT1_SOURCE_TYPE = "fast_pt1_questions"
 _DEFAULT_QUESTION_TIMEOUT_SECONDS = 60.0
 _DEFAULT_TEXT_CLASSIFICATION_TIMEOUT_SECONDS = 30.0
 _MAX_QUESTION_GENERATION_ATTEMPTS = 2
+_READINESS_TO_PT1_SLOT_MAP = {
+    "viewer_problem": "hook_point",
+    "main_benefit": "core_message",
+    "benchmark_transfer_intent": "story_direction",
+}
 
 
 class FastPt1QuestionGenerationError(RuntimeError):
@@ -72,17 +77,26 @@ async def build_fast_pt1_question_result(
     )
     planning_readiness = dict(readiness_report["planning_readiness"])
     deterministic_blocking_slots = list(slot_state.get("blocking_slots") or [])
+    target_question_slots = _target_question_slots(slot_state)
     deterministic_blocks_questions = (
         str(slot_state.get("readiness_level") or "").upper() == "INSUFFICIENT"
         and bool(deterministic_blocking_slots)
     )
-    if (
-        bool(planning_readiness.get("can_generate_filming_guide"))
+    next_action = str(planning_readiness.get("next_action") or "").strip().lower()
+    guide_ready = bool(planning_readiness.get("can_generate_filming_guide") or planning_readiness.get("guide_ready"))
+    finalize_ready = bool(planning_readiness.get("finalize_ready"))
+    should_skip_questions = (
+        next_action == "proceed"
+        and guide_ready
+        and finalize_ready
+        and not target_question_slots
+        and not deterministic_blocking_slots
         and not planning_readiness.get("blocking_slots")
         and not deterministic_blocks_questions
-    ):
+    )
+    if should_skip_questions:
         questions = []
-    else:
+    elif target_question_slots:
         questions = await generate_pt1_questions_once(
             user_intake=user_intake,
             slot_state=slot_state,
@@ -90,12 +104,26 @@ async def build_fast_pt1_question_result(
             category_context=category_context,
             allow_llm=allow_llm,
         )
+    else:
+        questions = _questions_from_readiness_next_question(
+            planning_readiness,
+            allowed_slots=set(target_question_slots or PRODUCT_PROMOTION_PT1_COLLECTION_SLOTS),
+        )
     questions = _hydrate_question_field_defaults(questions, text_classification)
     ready_to_finalize = (
-        bool(planning_readiness.get("can_generate_filming_guide"))
+        next_action == "proceed"
+        and guide_ready
+        and finalize_ready
         and not questions
+        and not target_question_slots
+        and not deterministic_blocking_slots
+        and not planning_readiness.get("blocking_slots")
         and not deterministic_blocks_questions
     )
+    if not ready_to_finalize and not questions:
+        raise FastPt1QuestionGenerationError(
+            "PT1 requires user input but produced no clarifying questions"
+        )
     planning_status = "WAITING_FOR_USER"
     latest_summary = (
         "PT1 정보만으로 기획안과 스크립트 초안 생성을 진행할 수 있습니다."
@@ -889,6 +917,42 @@ def _target_question_slots(slot_state: dict[str, Any]) -> list[str]:
         if slot in set(slot_state.get("missing_slots", []))
     ]
     return missing
+
+
+def _questions_from_readiness_next_question(
+    planning_readiness: dict[str, Any],
+    *,
+    allowed_slots: set[str],
+) -> list[dict[str, Any]]:
+    raw_question = planning_readiness.get("next_question") or planning_readiness.get("nextQuestion")
+    if not isinstance(raw_question, dict):
+        return []
+    readiness_slot = str(
+        raw_question.get("slot")
+        or raw_question.get("slot_key")
+        or raw_question.get("slotKey")
+        or planning_readiness.get("highest_value_question_slot")
+        or planning_readiness.get("highestValueQuestionSlot")
+        or ""
+    ).strip()
+    pt1_slot = _pt1_slot_for_readiness_slot(readiness_slot)
+    if not pt1_slot or pt1_slot not in allowed_slots:
+        return []
+    normalized_source = dict(raw_question)
+    normalized_source["slot_key"] = pt1_slot
+    normalized_source["slotKey"] = pt1_slot
+    normalized_source.setdefault("question_axis", PRODUCT_PROMOTION_SLOT_AXIS_MAP.get(pt1_slot, ""))
+    normalized_source.setdefault("questionAxis", PRODUCT_PROMOTION_SLOT_AXIS_MAP.get(pt1_slot, ""))
+    normalized_source.setdefault("response_type", "single_select_with_custom")
+    normalized_source.setdefault("allow_custom", True)
+    normalized_source.setdefault("source", "llm_readiness")
+    return _normalize_questions([normalized_source], allowed_slots={pt1_slot})
+
+
+def _pt1_slot_for_readiness_slot(slot: str) -> str:
+    normalized = str(slot or "").strip()
+    mapped = _READINESS_TO_PT1_SLOT_MAP.get(normalized, normalized)
+    return mapped if mapped in PRODUCT_PROMOTION_PT1_COLLECTION_SLOTS else ""
 
 
 def _hydrate_question_field_defaults(

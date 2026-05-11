@@ -390,6 +390,8 @@ class GeminiClient:
         model_name: str | None = None,
         temperature: float | None = None,
         prompt_name: str | None = None,
+        max_output_tokens: int | None = None,
+        timeout_seconds: float | None = None,
     ) -> Dict[str, Any]:
         """
         API 자체 레벨에서 반환 포맷을 강제하는 JSON Structured Output 기능. (비동기)
@@ -403,7 +405,8 @@ class GeminiClient:
             f"[GeminiClient] {resolved_model_name} 추론 시작 (Structured JSON 모드 Async) "
             f"prompt={prompt_name or 'unknown'} route={route or 'default'} "
             f"prompt_length={len(prompt)} system_instruction_length={len(system_instruction)} "
-            f"schema_keys={self._schema_summary(schema)}"
+            f"schema_keys={self._schema_summary(schema)} "
+            f"max_output_tokens={max_output_tokens} timeout_seconds={timeout_seconds}"
         )
         system_instruction, prompt = protect_prompt(
             system_instruction=system_instruction,
@@ -416,7 +419,8 @@ class GeminiClient:
             temperature=0.2 if temperature is None else temperature, # 구조 안정성은 유지하되 프롬프트별 탐색 여지는 허용
             response_mime_type="application/json",
             # Gemini-specific schema parsing (google.genai SDK)
-            response_schema=schema
+            response_schema=schema,
+            max_output_tokens=max_output_tokens,
         )
         
         try:
@@ -426,6 +430,7 @@ class GeminiClient:
                 model_name=resolved_model_name,
                 route=route,
                 prompt_name=prompt_name,
+                timeout_seconds=timeout_seconds,
             )
             parsed = self._parse_json_response_text(response.text)
             self._log_slow_call(model_name=resolved_model_name, prompt_name=prompt_name, started_at=started_at)
@@ -455,7 +460,8 @@ class GeminiClient:
                 system_instruction=system_instruction,
                 temperature=0.0,
                 response_mime_type="application/json",
-                response_schema=schema
+                response_schema=schema,
+                max_output_tokens=max_output_tokens,
             )
             try:
                 retry_response = await self._generate_content_async(
@@ -464,6 +470,7 @@ class GeminiClient:
                     model_name=resolved_model_name,
                     route=route,
                     prompt_name=prompt_name,
+                    timeout_seconds=timeout_seconds,
                 )
                 parsed = self._parse_json_response_text(retry_response.text)
                 self._log_slow_call(model_name=resolved_model_name, prompt_name=prompt_name, started_at=started_at)

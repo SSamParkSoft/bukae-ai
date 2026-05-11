@@ -10,6 +10,7 @@ from src.agent.sanitized_context import sanitize_for_llm
 from src.domain.category_profiles import PRODUCT_PROMOTION
 from src.platform.planning.planning_llm_engine import is_planning_llm_available
 from src.utils.runtime_logger import logger
+from src.utils.settings import settings
 
 PRODUCT_PROMOTION_READINESS_SLOTS = [
     "core_subject",
@@ -22,8 +23,10 @@ PRODUCT_PROMOTION_READINESS_SLOTS = [
     "production_constraints",
 ]
 
-_RETRY_ATTEMPTS = 3
+_RETRY_ATTEMPTS = 2
 _RETRY_DELAY_SECONDS = 0.45
+_DEFAULT_MAX_OUTPUT_TOKENS = 4096
+_DEFAULT_TIMEOUT_SECONDS = 60.0
 _MAX_SLOT_SCORE = 5
 _MIN_USABLE_SCORE = 3
 _STRONG_SCORE = 4
@@ -66,6 +69,10 @@ _READINESS_OUTPUT_CONTRACT = """
 - next_question.options는 3~5개이며 각 option은 label, value, description을 포함한다.
 - options 안에 "직접 입력" 선택지는 넣지 않는다. 직접 입력은 allow_custom=true로만 표현한다.
 - proceed이면 next_question은 빈 object로 둬도 된다.
+- 최상위 key는 반드시 slot_readiness와 planning_readiness 두 개를 모두 포함한다.
+- 각 reason, reference_insight, reference_application, reason_why_asked는 120자 이내로 쓴다.
+- option.description은 80자 이내로 쓴다.
+- 설명을 반복하지 말고 JSON 외 문장, markdown, 코드블록을 절대 출력하지 않는다.
 
 [next_question 예시]
 {
@@ -88,6 +95,33 @@ _READINESS_OUTPUT_CONTRACT = """
     {"id": "c", "label": "결과 리액션", "value": "사용 후 표정이나 반응으로 변화가 느껴지게 한다.", "description": "시청자가 결과를 감정적으로 이해하기 쉽다."}
   ]
 }
+
+[필수 JSON 골격]
+{
+  "slot_readiness": {
+    "core_subject": {"score": 0, "level": "missing", "reason": "...", "needs_follow_up": true},
+    "target_audience": {"score": 0, "level": "missing", "reason": "...", "needs_follow_up": true},
+    "viewer_problem": {"score": 0, "level": "missing", "reason": "...", "needs_follow_up": true},
+    "main_benefit": {"score": 0, "level": "missing", "reason": "...", "needs_follow_up": true},
+    "proof_source": {"score": 0, "level": "missing", "reason": "...", "needs_follow_up": true},
+    "cta_goal": {"score": 0, "level": "missing", "reason": "...", "needs_follow_up": true},
+    "benchmark_transfer_intent": {"score": 0, "level": "missing", "reason": "...", "needs_follow_up": true},
+    "production_constraints": {"score": 0, "level": "missing", "reason": "...", "needs_follow_up": true}
+  },
+  "planning_readiness": {
+    "level": "needs_more_info",
+    "overall_score": 0,
+    "concept_ready": false,
+    "guide_ready": false,
+    "finalize_ready": false,
+    "next_action": "ask_one",
+    "hard_blockers": [],
+    "soft_gaps": [],
+    "strong_slots": [],
+    "next_question": {},
+    "reason": "..."
+  }
+}
 """
 
 
@@ -102,7 +136,7 @@ async def evaluate_product_promotion_readiness(
     context_summary: dict[str, Any] | None = None,
     raw_category: str | None = PRODUCT_PROMOTION,
     raw_variant: str | None = None,
-    max_attempts: int = _RETRY_ATTEMPTS,
+    max_attempts: int | None = None,
 ) -> dict[str, Any]:
     if not is_planning_llm_available():
         raise SlotReadinessEvaluationError("planning LLM is not available for slot readiness evaluation")
@@ -121,15 +155,29 @@ async def evaluate_product_promotion_readiness(
     ) + _READINESS_OUTPUT_CONTRACT
     schema = _readiness_schema()
     last_error: Exception | None = None
-    for attempt in range(1, max(1, max_attempts) + 1):
+    resolved_max_attempts = _positive_int(
+        max_attempts if max_attempts is not None else getattr(settings, "slot_readiness_retry_max_attempts", None),
+        _RETRY_ATTEMPTS,
+    )
+    max_output_tokens = _positive_int(
+        getattr(settings, "slot_readiness_max_output_tokens", None),
+        _DEFAULT_MAX_OUTPUT_TOKENS,
+    )
+    timeout_seconds = _positive_float(
+        getattr(settings, "slot_readiness_timeout_seconds", None),
+        _DEFAULT_TIMEOUT_SECONDS,
+    )
+    for attempt in range(1, resolved_max_attempts + 1):
         try:
             response = await llm_client.generate_json_structured_async(
                 system_instruction=str(prompt_data.get("system_instruction", "")),
-                prompt=_append_retry_instruction(prompt, attempt),
+                prompt=_append_retry_instruction(prompt, attempt, last_error),
                 schema=schema,
                 route="fast",
                 temperature=0.1 if attempt == 1 else 0.0,
                 prompt_name=prompt_name,
+                max_output_tokens=max_output_tokens,
+                timeout_seconds=timeout_seconds,
             )
             normalized = _normalize_readiness_response(response)
             normalized["evaluation_source"] = "llm"
@@ -140,12 +188,13 @@ async def evaluate_product_promotion_readiness(
             last_error = error
             logger.warning(
                 f"[SlotReadiness] LLM readiness evaluation failed "
-                f"attempt={attempt}/{max_attempts} type={type(error).__name__} detail={error}"
+                f"attempt={attempt}/{resolved_max_attempts} type={type(error).__name__} "
+                f"max_output_tokens={max_output_tokens} timeout_seconds={timeout_seconds:.1f} detail={error}"
             )
-            if attempt < max_attempts:
+            if attempt < resolved_max_attempts:
                 await asyncio.sleep(_RETRY_DELAY_SECONDS * attempt)
     raise SlotReadinessEvaluationError(
-        f"slot readiness LLM evaluation failed after {max_attempts} attempts: {last_error}"
+        f"slot readiness LLM evaluation failed after {resolved_max_attempts} attempts: {last_error}"
     ) from last_error
 
 
@@ -488,20 +537,40 @@ def _readiness_schema() -> dict[str, Any]:
     }
 
 
-def _append_retry_instruction(prompt: str, attempt: int) -> str:
+def _append_retry_instruction(prompt: str, attempt: int, last_error: Exception | None = None) -> str:
     if attempt <= 1:
         return prompt
+    failure_reason = str(last_error or "schema validation failed").strip()
     return (
         f"{prompt}\n\n"
         f"[재시도 지시]\n"
-        "이전 응답이 schema 검증에 실패했다. 모든 slot을 빠짐없이 포함하고, "
+        f"이전 응답이 schema 검증에 실패했다. 실패 사유: {failure_reason}\n"
+        "반드시 최상위 key slot_readiness와 planning_readiness를 둘 다 포함한다. "
+        "모든 slot을 빠짐없이 포함하고, "
         "score는 0~5 정수, overall_score는 0~100 정수로만 반환한다. "
         "planning_readiness.next_action은 proceed, ask_one, blocked 중 하나로 반환한다. "
         "ask_one 또는 blocked이면 planning_readiness.next_question에 slot, question, "
         "response_type=single_select_with_custom, allow_custom=true, options 3~5개를 반드시 포함한다. "
-        "question은 반드시 '이 레퍼런스의 성공 구조는 ...입니다. 이걸 ...에 적용하려면, ...?' 구조로 쓴다."
+        "question은 반드시 '이 레퍼런스의 성공 구조는 ...입니다. 이걸 ...에 적용하려면, ...?' 구조로 쓴다. "
+        "설명을 반복하지 말고 짧은 JSON만 반환한다."
     )
 
 
 def _json_dump(payload: Any) -> str:
     return json.dumps(sanitize_for_llm(payload), ensure_ascii=False)
+
+
+def _positive_int(value: Any, fallback: int) -> int:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return fallback
+    return parsed if parsed > 0 else fallback
+
+
+def _positive_float(value: Any, fallback: float) -> float:
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return fallback
+    return parsed if parsed > 0 else fallback

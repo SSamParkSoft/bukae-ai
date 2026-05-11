@@ -12,6 +12,7 @@ from src.platform.planning.pt1_question_engine import (
     generate_pt1_questions_once,
 )
 from src.platform.planning.slot_readiness import SlotReadinessEvaluationError, evaluate_product_promotion_readiness
+from src.utils.settings import settings
 
 
 def fake_readiness_result(*, core_score=2, can_generate_concept=False, can_generate_filming_guide=False):
@@ -711,6 +712,21 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         self.assertTrue(readiness["planning_readiness"]["can_generate_filming_guide"])
         self.assertEqual(readiness["slot_readiness"]["core_subject"]["score"], 3)
 
+    def test_product_promotion_readiness_uses_budgeted_llm_call(self):
+        async_mock = AsyncMock(return_value=fake_readiness_result(core_score=3, can_generate_concept=True))
+        with patch("src.platform.planning.slot_readiness.is_planning_llm_available", return_value=True), patch(
+            "src.platform.planning.slot_readiness.llm_client.generate_json_structured_async",
+            async_mock,
+        ), patch.object(settings, "slot_readiness_max_output_tokens", 2048), patch.object(
+            settings, "slot_readiness_timeout_seconds", 17.5
+        ), patch.object(settings, "slot_readiness_retry_max_attempts", 1):
+            readiness = asyncio.run(evaluate_product_promotion_readiness({"core_subject": "로봇청소기"}))
+
+        self.assertEqual(readiness["attempt_count"], 1)
+        kwargs = async_mock.await_args.kwargs
+        self.assertEqual(kwargs["max_output_tokens"], 2048)
+        self.assertEqual(kwargs["timeout_seconds"], 17.5)
+
     def test_product_promotion_readiness_retries_invalid_llm_response(self):
         invalid = {"slot_readiness": {}, "planning_readiness": {"level": "blocked", "overall_score": 0}}
         valid = fake_readiness_result(core_score=1)
@@ -1164,7 +1180,7 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         self.assertIn("readiness_level", result["canonicalSlotState"])
         self.assertEqual(result["sourceType"], "fast_pt1_questions")
 
-    def test_fast_pt1_returns_no_more_priority_questions_when_draftable(self):
+    def test_fast_pt1_surfaces_readiness_soft_gap_question_when_draftable(self):
         with patch(
             "src.platform.planning.pt1_question_engine.evaluate_product_promotion_readiness",
             new=AsyncMock(return_value=fake_readiness_result(core_score=3, can_generate_concept=True)),
@@ -1247,7 +1263,9 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
             )
 
         self.assertEqual(result["canonicalSlotState"]["readiness_level"], "ACTIONABLE")
-        self.assertEqual(result["clarifyingQuestions"], [])
+        self.assertEqual(len(result["clarifyingQuestions"]), 1)
+        self.assertEqual(result["clarifyingQuestions"][0]["slotKey"], "proof_source")
+        self.assertFalse(result["planningArtifacts"]["pt1_question_context"]["ready_to_finalize"])
 
     def test_fast_pt1_marks_ready_to_finalize_when_filming_guide_is_possible(self):
         with patch(
@@ -1290,6 +1308,14 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
                                     "selected_option_value": "잘못된 선택을 지적하는 방식으로 시작",
                                 },
                             },
+                            {
+                                "message_type": "slot_answer",
+                                "payload": {
+                                    "answer_source": "planning_pt1",
+                                    "slot_key": "core_message",
+                                    "selected_option_value": "청소를 맡기면 생활 시간이 다시 생긴다는 메시지",
+                                },
+                            },
                         ],
                     },
                     allow_llm=False,
@@ -1300,6 +1326,66 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         self.assertEqual(result["planningStatus"], "WAITING_FOR_USER")
         self.assertEqual(result["clarifyingQuestions"], [])
         self.assertTrue(result["planningArtifacts"]["pt1_question_context"]["ready_to_finalize"])
+
+    def test_fast_pt1_does_not_skip_questions_when_canonical_slots_are_missing(self):
+        generator = AsyncMock(
+            return_value=[
+                fake_question(
+                    slot="story_direction",
+                    options=[
+                        {"optionId": "a", "label": "결과 먼저", "value": "결과 먼저"},
+                        {"optionId": "b", "label": "문제 후 해결", "value": "문제 후 해결"},
+                    ],
+                )
+            ]
+        )
+        with patch(
+            "src.platform.planning.pt1_question_engine.evaluate_product_promotion_readiness",
+            new=AsyncMock(
+                return_value=fake_readiness_result(
+                    core_score=3,
+                    can_generate_concept=True,
+                    can_generate_filming_guide=True,
+                )
+            ),
+        ), patch(
+            "src.platform.planning.pt1_question_engine.classify_direct_text_fields_once",
+            new=AsyncMock(return_value={"source": "none", "fields": []}),
+        ), patch("src.platform.planning.pt1_question_engine.generate_pt1_questions_once", generator):
+            result = asyncio.run(
+                build_fast_pt1_question_result(
+                    {
+                        "projectId": "project-missing-story",
+                        "planningSessionId": "planning-missing-story",
+                        "category": "PRODUCT_PROMOTION",
+                        "productFactSheet": {
+                            "one_line_intro": "작은 집에서도 쉽게 쓰는 로봇청소기",
+                            "target_duration_sec": 30,
+                            "shoot_environment": "거실 사용 장면 촬영 가능",
+                            "target_customer": "청소 시간이 부족한 1인가구",
+                            "core_problem": "청소를 자주 미루는 불편",
+                            "cta_goal": "제품 상세페이지 방문",
+                            "core_benefits": ["자동으로 먼지를 관리하는 편리함"],
+                            "proof_points": ["실제 사용 장면"],
+                        },
+                        "messages": [
+                            {
+                                "message_type": "slot_answer",
+                                "payload": {
+                                    "answer_source": "planning_pt1",
+                                    "slot_key": "target_reaction",
+                                    "selected_option_value": "신뢰",
+                                },
+                            }
+                        ],
+                    },
+                    allow_llm=True,
+                )
+            )
+
+        self.assertEqual(generator.await_count, 1)
+        self.assertEqual(result["clarifyingQuestions"][0]["slotKey"], "story_direction")
+        self.assertFalse(result["planningArtifacts"]["pt1_question_context"]["ready_to_finalize"])
 
     def test_benchmark_compact_uses_existing_summary(self):
         compact = build_benchmark_compact_context(
