@@ -15,12 +15,12 @@
   - backend가 workflow를 시작한다.
 2. 레퍼런스 영상 분석
   - 다운로드, OCR, STT, 비전 분석을 수행한다.
-  - 분석이 약하면 fallback 전략을 결정한다.
+  - 분석 구조가 깨지면 구조적 복구 가능 여부를 판단하고, 의미 품질은 LLM 계약으로 다룬다.
 3. 초기 제약조건 반영
   - 카테고리, 길이, 촬영 제약, 플랫폼을 저장한다.
 4. pt.1 fast 질문 생성
-  - MVP에서는 `PRODUCT_PROMOTION` 필수 슬롯과 현재 빈 슬롯을 계산한다.
-  - LLM 1회 또는 fallback으로 질문 카드를 만든다.
+  - category registry에서 선택된 필수 슬롯과 현재 빈 슬롯을 계산한다.
+  - LLM 1회로 질문 카드를 만들고, 정상 JSON에서 target slot만 누락된 경우 canonical recovery question으로 surface를 복구한다.
   - heavy planning engine은 실행하지 않는다.
 5. pt.1 답변 수집
   - `slot_answer`는 슬롯 저장 / 경량 병합으로 처리한다.

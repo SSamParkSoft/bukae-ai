@@ -13,7 +13,6 @@
 - `architecture/planning-agent-schema.md`
 - `architecture/agent-test-runtime.md`
 - `architecture/benchmark-analysis-runtime.md`
-- `architecture/grounded-deep-dive-analysis.md`
 
 ## Operations
 
@@ -35,7 +34,6 @@
 - `product/slot-interview-spec.md`
 - `product/category-question-matrix.md`
 - `product/planning-exit-criteria.md`
-- `product/fallback-strategy.md`
 - `product/planning-flow.md`
 - `product/planning-pt2-api.md`
 - `product/planning-pt1-question-inventory.md`

@@ -11,12 +11,12 @@
 - `generation`
   - 산출물 생성 및 검수 단계 surface
 
-## fallback 규칙
+## 구조 복구 규칙
 
-- OCR 실패 시 visual + audio 중심 분석으로 전환한다.
-- STT 실패 시 OCR + visual 중심 분석으로 전환한다.
-- OCR/STT가 모두 약하면 비언어적 구조 분석 중심으로 질문 전략을 바꾼다.
-- fallback은 분석 축소가 아니라 질문 전략 변경으로 이어져야 한다.
+- LLM 분석/기획/생성 결과가 필수 구조를 만족하지 못하면 저품질 대체 문구로 성공 처리하지 않는다.
+- 구조 복구는 JSON shape, 필수 필드, failure source, retryability 정리에 한정한다.
+- CTA, 영상 구조, 바이럴 포인트, PT1/PT2 질문, 최종 기획안, 촬영가이드 같은 의미 판단은 LLM schema/evaluator가 담당한다.
+- LLM 재시도 후에도 의미 산출물이 부족하면 해당 단계 failure surface를 반환한다.
 
 ## UX 규칙
 

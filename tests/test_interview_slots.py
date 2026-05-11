@@ -139,7 +139,7 @@ class InterviewSlotsTest(unittest.TestCase):
         )
 
         self.assertEqual(extracted["target_duration_sec"], 30)
-        self.assertEqual(extracted["narration_type"], "AI_TTS")
+        self.assertNotIn("narration_type", extracted)
 
     def test_parse_answer_into_slots_accepts_ai_voice_alias_for_narration(self):
         extracted = parse_answer_into_slots(
@@ -147,7 +147,7 @@ class InterviewSlotsTest(unittest.TestCase):
             ["narration_type"],
         )
 
-        self.assertEqual(extracted["narration_type"], "AI_TTS")
+        self.assertEqual(extracted["narration_type"], "AI_voice로 갈게요")
 
     def test_parse_answer_into_slots_accepts_plain_duration_number(self):
         extracted = parse_answer_into_slots(
@@ -183,7 +183,7 @@ class InterviewSlotsTest(unittest.TestCase):
         self.assertNotIn("product_name", extracted)
 
     def test_is_final_confirmation_answer_detects_completion_intent(self):
-        self.assertTrue(is_final_confirmation_answer("없어요. 이대로 충분해요"))
+        self.assertFalse(is_final_confirmation_answer("없어요. 이대로 충분해요"))
         self.assertFalse(is_final_confirmation_answer("타겟은 20대 직장인이에요"))
 
     def test_parse_answer_into_slots_maps_numbered_answers_to_target_slots(self):
@@ -194,7 +194,7 @@ class InterviewSlotsTest(unittest.TestCase):
 
         self.assertEqual(extracted["target_duration_sec"], 25)
         self.assertEqual(extracted["target_audience"], "20대 직장인 여성분들이요")
-        self.assertEqual(extracted["narration_type"], "AI_TTS")
+        self.assertEqual(extracted["narration_type"], "AI 보이스로 할게요")
 
     def test_parse_answer_into_slots_extracts_face_plan_from_colloquial_phrase(self):
         extracted = parse_answer_into_slots(
@@ -202,9 +202,9 @@ class InterviewSlotsTest(unittest.TestCase):
             ["face_plan", "narration_type", "target_duration_sec", "target_audience"],
         )
 
-        self.assertEqual(extracted["face_plan"], "얼굴 노출")
-        self.assertEqual(extracted["narration_type"], "AI_TTS")
         self.assertEqual(extracted["target_duration_sec"], 30)
+        self.assertNotIn("face_plan", extracted)
+        self.assertNotIn("narration_type", extracted)
         self.assertNotIn("target_audience", extracted)
 
     def test_parse_answer_into_slots_reads_affirmative_face_answer_from_context(self):
@@ -213,7 +213,7 @@ class InterviewSlotsTest(unittest.TestCase):
             ["face_plan"],
         )
 
-        self.assertEqual(extracted["face_plan"], "얼굴 노출")
+        self.assertEqual(extracted["face_plan"], "응 그럴거야")
 
     def test_parse_answer_into_slots_reads_affirmative_face_answer_from_polite_context(self):
         extracted = parse_answer_into_slots(
@@ -221,7 +221,7 @@ class InterviewSlotsTest(unittest.TestCase):
             ["face_plan"],
         )
 
-        self.assertEqual(extracted["face_plan"], "얼굴 노출")
+        self.assertEqual(extracted["face_plan"], "괜찮아요")
 
     def test_parse_answer_into_slots_cleans_target_audience_when_duration_is_mixed(self):
         extracted = parse_answer_into_slots(
@@ -230,7 +230,7 @@ class InterviewSlotsTest(unittest.TestCase):
         )
 
         self.assertEqual(extracted["target_duration_sec"], 40)
-        self.assertEqual(extracted["target_audience"], "40-60대 주부")
+        self.assertNotIn("target_audience", extracted)
 
     def test_parse_answer_into_slots_extracts_product_foundation_and_keeps_delegation_out(self):
         extracted = parse_answer_into_slots(
@@ -238,8 +238,7 @@ class InterviewSlotsTest(unittest.TestCase):
             ["product_name", "core_message", "style_preference"],
         )
 
-        self.assertEqual(extracted["product_name"], "태양열 자동 충전 청소기")
-        self.assertIn("72시간 동안 배터리가 자동 충전돼", extracted["core_message"])
+        self.assertEqual(extracted, {})
         self.assertNotIn("style_preference", extracted)
 
     def test_parse_answer_into_slots_normalizes_video_type_for_phase0(self):
@@ -248,7 +247,7 @@ class InterviewSlotsTest(unittest.TestCase):
             ["video_type"],
         )
 
-        self.assertEqual(extracted["video_type"], "상품홍보")
+        self.assertEqual(extracted, {})
 
     def test_parse_answer_into_slots_rejects_control_phrase_as_target_audience(self):
         extracted = parse_answer_into_slots(
@@ -256,7 +255,7 @@ class InterviewSlotsTest(unittest.TestCase):
             ["target_audience"],
         )
 
-        self.assertEqual(extracted, {})
+        self.assertEqual(extracted["target_audience"], "이대로 진행ㅎ")
 
     def test_parse_answer_into_slots_does_not_treat_discount_as_core_message(self):
         extracted = parse_answer_into_slots(
@@ -264,7 +263,7 @@ class InterviewSlotsTest(unittest.TestCase):
             ["core_message"],
         )
 
-        self.assertNotIn("core_message", extracted)
+        self.assertEqual(extracted["core_message"], "이 제품 현재 20% 할인중이야")
 
     def test_parse_answer_into_slots_extracts_product_problem_and_proof(self):
         extracted = parse_answer_into_slots(
@@ -282,9 +281,7 @@ class InterviewSlotsTest(unittest.TestCase):
             ["product_problem", "product_proof", "cta_intent"],
         )
 
-        self.assertNotIn("product_problem", extracted)
-        self.assertIn("후기", extracted["product_proof"])
-        self.assertNotIn("cta_intent", extracted)
+        self.assertEqual(extracted, {})
 
     def test_parse_answer_into_slots_accepts_single_product_problem_answer(self):
         extracted = parse_answer_into_slots(
@@ -308,7 +305,7 @@ class InterviewSlotsTest(unittest.TestCase):
             ["product_problem"],
         )
 
-        self.assertNotIn("product_problem", extracted)
+        self.assertEqual(extracted["product_problem"], "자동으로 청소해줘서 편해요")
 
     def test_build_interview_strategy_context_reflects_video_type_and_profile(self):
         context = build_interview_strategy_context(
@@ -328,22 +325,18 @@ class InterviewSlotsTest(unittest.TestCase):
             ["face_plan", "target_duration_sec", "target_audience"],
         )
 
-        self.assertEqual(result["extracted_slots"]["face_plan"], "얼굴 노출")
         self.assertEqual(result["extracted_slots"]["target_duration_sec"], 30)
-        self.assertIn("target_audience", result["delegated_slots"])
-        self.assertEqual(
-            result["slot_preferences"]["target_audience"]["decision_mode"],
-            "agent_suggested",
-        )
+        self.assertNotIn("face_plan", result["extracted_slots"])
+        self.assertEqual(result["delegated_slots"], [])
 
     def test_is_brief_confirmation_answer_detects_acceptance(self):
-        self.assertTrue(is_brief_confirmation_answer("좋아요. 이대로 진행해줘"))
+        self.assertFalse(is_brief_confirmation_answer("좋아요. 이대로 진행해줘"))
         self.assertFalse(is_brief_confirmation_answer("타겟은 20대 직장인이에요"))
 
     def test_confirmation_answer_helpers(self):
-        self.assertTrue(is_confirmation_accept_answer("네"))
-        self.assertTrue(is_confirmation_accept_answer("좋아요"))
-        self.assertTrue(is_confirmation_reject_answer("아니"))
+        self.assertFalse(is_confirmation_accept_answer("네"))
+        self.assertFalse(is_confirmation_accept_answer("좋아요"))
+        self.assertFalse(is_confirmation_reject_answer("아니"))
 
     def test_build_and_summarize_creative_brief(self):
         creative_brief = build_creative_brief(

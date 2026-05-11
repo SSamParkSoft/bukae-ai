@@ -137,10 +137,9 @@ Quality target:
      metric derivation, not fallback copywriting.
    - Reject average-cut claims that are not backed by story segment cut counts or
      conflict with the derived value.
-   - Keep semantic judgment in the prompt, but add deterministic anti-pattern
-     gates for extremely thin visible fields, missing transfer language in
-     `directorComment`, repeated title-only summaries, and generic effect
-     phrases without visible evidence.
+   - Keep semantic judgment in the prompt or a future LLM review/repair step.
+     The normalizer must not use keyword/token heuristics for thin fields,
+     transfer language, title repetition, or generic effect phrases.
 
 4. Frontend mapper compatibility
    - Map `structure.directorComment` into the existing domain model so the
@@ -152,7 +151,8 @@ Quality target:
    - Normalization fails on too few editing directions.
    - Average cut length evidence is injected from story segment cut counts only.
    - Average cut length claims fail without cut-count basis or when inconsistent.
-   - Thin generic analysis fails instead of becoming a successful visible result.
+   - Generic or concise analysis text is not failed by the normalizer when the
+     required DTO fields are present.
    - Hidden detail objects are no longer required.
    - Director comment maps into the existing analyze view model.
 

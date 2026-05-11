@@ -361,9 +361,9 @@ class PlanningLlmEngineTest(unittest.TestCase):
              patch.object(planning_llm_engine.settings, "planning_llm_heavy_chain_enabled", True), \
              patch("src.platform.planning.planning_llm_engine._generate_json", side_effect=fake_generate_json), \
              patch("src.platform.planning.planning_llm_engine.logger.warning") as warning_mock:
-            result = asyncio.run(maybe_run_llm_planning_pipeline({}))
+            with self.assertRaises(ValueError):
+                asyncio.run(maybe_run_llm_planning_pipeline({}))
 
-        self.assertEqual(result, {})
         warning_message = warning_mock.call_args[0][0]
         self.assertIn("stage=blueprint_builder", warning_message)
         self.assertIn("ValueError", warning_message)

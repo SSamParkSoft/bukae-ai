@@ -109,7 +109,7 @@ frontend는 아래 조건이면 최종 생성 버튼을 노출한다.
 
 - `clarifyingQuestions.length === 0`
 - `planningArtifacts.ready_to_finalize === true` 또는 `planningSurface.ready_to_finalize === true`
-- 구버전 payload fallback으로는 `planningArtifacts.detail_gap_state.is_sufficient === true` 또는 `planningSurface.detail_gap_state.is_sufficient === true`
+- 구버전 projection 호환 신호로는 `planningArtifacts.detail_gap_state.is_sufficient === true` 또는 `planningSurface.detail_gap_state.is_sufficient === true`
 
 ## 7. Finalize 요청
 

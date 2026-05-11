@@ -7,4 +7,4 @@
 - hook, core message, target reaction, CTA가 결과물에 살아 있는가
 - 바이럴 포인트와 산출 근거가 납득 가능한가
 - 내부 quality review가 실제 결과물과 모순되지 않는가
-- fallback 분석 경로일 때도 결과물 톤과 구조가 설명 가능한가
+- sparse-input / structural-recovery 경로일 때도 결과물 톤과 구조가 설명 가능한가

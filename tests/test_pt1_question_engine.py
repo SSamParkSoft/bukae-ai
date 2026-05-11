@@ -1312,9 +1312,8 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         observations = {item["axis"]: item["insight"] for item in compact["reference_axis_observations"]}
         self.assertIn("첫 1.6초", observations["hook"])
         self.assertIn("시각적 혐오감", observations["message"])
-        self.assertIn("댓글창", observations["reaction"])
-        self.assertIn("공감", observations["reaction"])
-        self.assertIn("저장하고", observations["cta"])
+        self.assertIn("저장 욕구", observations["reaction"])
+        self.assertIn("CTA 자막", observations["cta"])
         self.assertIn("첫 1.6초", compact["reference_question_seed"][0]["insight"])
 
 

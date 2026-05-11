@@ -20,9 +20,8 @@ Status: MVP canonical
 - LLM 분류 실패 시 PT1은 hard fail 처리한다.
 - PT1 질문 생성은 LLM hard dependency로 본다.
   - LLM 호출 실패, timeout, invalid JSON은 hard fail 처리한다.
-  - 단, 정상 JSON 응답이 일부 target slot을 누락한 경우에는 누락 slot만 `PRODUCT_PROMOTION_FALLBACK_QUESTIONS`로 보강한다.
-  - 이 fallback은 질문 surface 복구 전용이며 readiness/slot score를 규칙으로 올리지 않는다.
-  - fallback 질문은 `source=fallback`으로 남겨 QA와 운영 로그에서 LLM 누락을 식별한다.
+  - 정상 JSON 응답이 일부 target slot을 누락한 경우에는 누락 slot만 LLM에 재요청한다.
+  - 재시도 후에도 누락되면 질문 템플릿으로 보강하지 않고 hard fail 처리한다.
 - readiness 평가는 `product_promotion_slot_readiness_evaluator_prompt` LLM 평가를 canonical 기준으로 사용한다.
 
 ## 입력 source
@@ -54,8 +53,10 @@ LLM classifier 결과는 아래 구조를 목표로 한다.
 - `source_prefill.slot_prefill`
   - `core_subject`
   - `target_audience`
-  - `viewer_problem`
-  - `main_benefit`
+  - `hook_point`
+  - `story_direction`
+  - `core_message`
+  - `target_reaction`
   - `proof_source`
   - `cta_goal`
   - `shoot_environment`
@@ -66,11 +67,12 @@ LLM classifier 결과는 아래 구조를 목표로 한다.
 
 - `core_subject`
 - `target_audience`
-- `viewer_problem`
-- `main_benefit`
+- `hook_point`
+- `story_direction`
+- `core_message`
+- `target_reaction`
 - `proof_source`
 - `cta_goal`
-- `benchmark_transfer_intent`
 - `production_constraints`
 
 ## core_subject 판정
@@ -127,8 +129,8 @@ field key는 DTO 호환을 위해 유지하지만, field label과 placeholder는
 MVP 판정 기준:
 
 - `core_subject`는 반드시 충분해야 한다.
-- 8개 canonical 슬롯을 모두 수집 대상으로 본다.
-- 핵심 6개(`core_subject`, `target_audience`, `viewer_problem`, `main_benefit`, `proof_source`, `cta_goal`)가 우선 Draftable 판단의 중심이다.
+- 9개 canonical 슬롯을 모두 수집 대상으로 본다.
+- 핵심 슬롯(`core_subject`, `target_audience`, `hook_point`, `story_direction`, `core_message`, `target_reaction`, `proof_source`, `cta_goal`)이 Draftable 판단의 중심이다.
 - `proof_source`가 비어 있으면 follow-up 우선순위를 높인다.
 - 단순 답변 개수로 readiness를 올리지 않는다.
 
@@ -136,12 +138,13 @@ MVP 판정 기준:
 
 1. `core_subject`
 2. `target_audience`
-3. `viewer_problem`
-4. `main_benefit`
-5. `proof_source`
-6. `cta_goal`
-7. `benchmark_transfer_intent`
-8. `production_constraints`
+3. `hook_point`
+4. `story_direction`
+5. `core_message`
+6. `target_reaction`
+7. `proof_source`
+8. `cta_goal`
+9. `production_constraints`
 
 질문 수는 6개로 제한하지 않는다. 필요한 canonical 슬롯을 모두 질문 surface로 내릴 수 있다.
 
@@ -166,8 +169,9 @@ MVP 판정 기준:
 
 `responseType=form`이면 `fields`가 비어 있으면 안 된다.
 
-## MVP 이후 확장
+## 카테고리 확장 기준
 
-다른 카테고리는 같은 구조의 category runtime contract를 추가한 뒤 활성화한다.
+이 문서는 `PRODUCT_PROMOTION` 전용 PT1 품질 기준이다.
 
-MVP 출시 전에는 `PRODUCT_PROMOTION`만 QA 기준으로 본다.
+다른 카테고리는 같은 question contract를 공유하되 category registry의 전용 prompt variant와 slot profile을 따른다.
+카테고리별 현재 범위는 `docs/product/category-question-matrix.md`를 기준으로 본다.

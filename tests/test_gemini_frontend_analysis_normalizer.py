@@ -24,7 +24,7 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
         self.assertEqual(payload["benchmarkProfile"]["edit_pace"], "fast")
         self.assertIn("따라 하고 싶게", tabs["structure"]["ctaStrategy"])
         self.assertFalse(any("평균 컷 길이" in item for item in tabs["hook"]["evidence"]))
-        self.assertEqual(tabs["structure"]["editingDirections"][0]["key"], "emphasis")
+        self.assertEqual(tabs["structure"]["editingDirections"][0]["key"], "visual_focus")
         self.assertEqual(tabs["structure"]["scenes"][0]["scene_role"], "hook")
         self.assertEqual(len(tabs["structure"]["viralPointCards"]), 4)
 
@@ -126,12 +126,19 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
         with self.assertRaisesRegex(GeminiFrontendAnalysisNormalizationError, "average cut length evidence is inconsistent"):
             normalize_gemini_frontend_analysis(payload, source_url="https://www.youtube.com/shorts/demo")
 
-    def test_rejects_generic_thin_analysis_text(self):
+    def test_allows_generic_short_analysis_text_at_normalization_boundary(self):
         payload = _sample_payload()
         payload["normalized_analysis_tabs"]["hook"]["coreAnalysis"] = "시각적 자극으로 호기심을 유발합니다."
 
-        with self.assertRaisesRegex(GeminiFrontendAnalysisNormalizationError, "hook.coreAnalysis.*too thin"):
-            normalize_gemini_frontend_analysis(payload, source_url="https://www.youtube.com/shorts/demo")
+        normalized = normalize_gemini_frontend_analysis(
+            payload,
+            source_url="https://www.youtube.com/shorts/demo",
+        )
+
+        self.assertEqual(
+            normalized["normalized_analysis_tabs"]["hook"]["coreAnalysis"],
+            "시각적 자극으로 호기심을 유발합니다.",
+        )
 
     def test_allows_concise_scene_point_when_scene_evidence_is_dense(self):
         payload = _sample_payload()
@@ -159,7 +166,36 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
             "실제 손동작이 보여 따라 하기 장벽을 낮춥니다.",
         )
 
-    def test_rejects_director_comment_without_transfer_language(self):
+    def test_allows_overview_as_concise_summary_without_visible_evidence(self):
+        payload = _sample_payload()
+        payload["normalized_analysis_tabs"]["structure"][
+            "overview"
+        ] = "가성비와 편의성을 앞세운 실사용 리뷰로 신뢰와 구매 욕구를 함께 만들고, 마지막에는 상세 확인 행동까지 유도하는 문제 해결형 숏폼입니다."
+
+        normalized = normalize_gemini_frontend_analysis(
+            payload,
+            source_url="https://www.youtube.com/shorts/demo",
+        )
+
+        self.assertIn("가성비와 편의성", normalized["normalized_analysis_tabs"]["structure"]["overview"])
+
+    def test_allows_concise_editing_direction_summary(self):
+        payload = _sample_payload()
+        payload["normalized_analysis_tabs"]["structure"]["editingDirections"][3][
+            "summary"
+        ] = "빠른 컷 전환으로 제품 기능을 짧게 보여주고, 반복 설명 없이 시청 흐름을 끝까지 유지합니다."
+
+        normalized = normalize_gemini_frontend_analysis(
+            payload,
+            source_url="https://www.youtube.com/shorts/demo",
+        )
+
+        self.assertIn(
+            "빠른 컷 전환",
+            normalized["normalized_analysis_tabs"]["structure"]["editingDirections"][3]["summary"],
+        )
+
+    def test_allows_director_comment_without_rule_based_transfer_language(self):
         payload = _sample_payload()
         comment = (
             "첫 화면은 완성 비주얼과 추천 문장을 함께 보여줍니다. "
@@ -170,10 +206,11 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
         payload["directorComment"] = comment
         payload["normalized_analysis_tabs"]["structure"]["directorComment"] = comment
 
-        with self.assertRaisesRegex(GeminiFrontendAnalysisNormalizationError, "transferable strategy language"):
-            normalize_gemini_frontend_analysis(payload, source_url="https://www.youtube.com/shorts/demo")
+        normalized = normalize_gemini_frontend_analysis(payload, source_url="https://www.youtube.com/shorts/demo")
 
-    def test_rejects_top_level_director_comment_without_transfer_language(self):
+        self.assertEqual(normalized["directorComment"], comment)
+
+    def test_allows_top_level_director_comment_without_rule_based_transfer_language(self):
         payload = _sample_payload()
         payload["directorComment"] = (
             "첫 화면은 완성 비주얼과 추천 문장을 함께 보여줍니다. "
@@ -182,8 +219,9 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
             "이 분석은 화면 근거와 시청자 행동을 설명하지만 이후 제작 방향은 말하지 않습니다."
         )
 
-        with self.assertRaisesRegex(GeminiFrontendAnalysisNormalizationError, "directorComment requires transferable"):
-            normalize_gemini_frontend_analysis(payload, source_url="https://www.youtube.com/shorts/demo")
+        normalized = normalize_gemini_frontend_analysis(payload, source_url="https://www.youtube.com/shorts/demo")
+
+        self.assertEqual(normalized["directorComment"], payload["directorComment"])
 
     def test_rejects_empty_cta_strategy_instead_of_fallback_success(self):
         payload = _sample_payload()

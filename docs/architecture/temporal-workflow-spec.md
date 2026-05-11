@@ -2,7 +2,7 @@
 
 ## 1. 문서 상태
 
-- 기준일: `2026-04-01`
+- 기준일: `2026-05-11`
 - 역할: `ProjectWorkflow`의 start / signal / activity 계약 정리
 
 ## 2. 현재 구조 요약
@@ -84,18 +84,20 @@
 {
   "projectId": "uuid",
   "intakeSubmissionId": "uuid",
-  "category": "PRODUCT_PROMOTION | REVIEW | INFORMATION_TUTORIAL | DAILY_VLOG | PERSONAL_BRANDING | EVENT_PROMOTION | ENTERTAINMENT",
+  "category": "PRODUCT_PROMOTION | INFORMATION | REVIEW | TUTORIAL | VLOG | SELF_NARRATIVE | CHALLENGE_MEME | INTERVIEW_TALK",
   "normalizedPayload": {}
 }
 ```
 
 현재 특이점:
 
-- category baseline은 위 7개 canonical category까지 열어뒀다.
-- legacy alias(`TUTORIAL`, `VLOG`, `VENUE_PROMOTION`)는 Python 쪽에서 canonical category로 정규화한다.
+- category baseline은 프론트 8개 카테고리를 각각 보존한다.
+- Spring은 category를 canonical enum으로 보존하고, AI runtime은 이를 prompt variant로 변환한다.
+- prompt variant는 `product_promotion`, `information`, `review`, `tutorial`, `daily_vlog`, `self_narrative`, `challenge_meme`, `interview_talk`이다.
+- category context에는 `categoryVariant`, `category_variant`, `frontendCategoryKey`, `frontend_category_key`, `planningCategoryKey`, `videoCategory`, `categoryKey` 같은 variant-like field가 함께 실릴 수 있고, Python은 이 값을 우선 사용해 prompt bundle을 고른다.
 - completeness 관련 `missing_fields`, `input_quality` 계산은 backend normalization 단계가 맡는다.
 - MVP에서 `submitIntake`는 heavy planning engine을 바로 실행하지 않는다.
-- `submitIntake` 이후 AI worker는 `PRODUCT_PROMOTION` fast pt.1 질문 생성 결과를 `planningStatus=WAITING_FOR_USER`로 저장한다.
+- `submitIntake` 이후 AI worker는 category별 fast pt.1 질문 생성 결과를 `planningStatus=WAITING_FOR_USER`로 저장한다.
 - fast pt.1 질문 생성은 LLM 1회를 목표로 하며, 전체 benchmark raw payload 대신 compact context만 사용한다.
 
 ### `submitPlanningMessage`
@@ -219,6 +221,8 @@ MVP 단계 분리:
 - benchmark summary
 - benchmark-derived reference cues
 - intake completeness
+- `categoryProfile`
+- `category_variant`
 - latest brief
 - latest generation feedback
 - `evaluationTrace.evaluationPolicyVersion`

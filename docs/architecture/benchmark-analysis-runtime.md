@@ -40,6 +40,7 @@ flowchart TD
 - `src/platform/benchmark/normalizers/gemini_frontend_analysis.py`
   - Gemini 응답을 기존 프론트 DTO shape으로 정규화한다.
   - 누락된 필수 분석 항목은 fallback으로 채우지 않고 실패시킨다.
+  - 분석문이 일반론인지, 전문적인지, 근거가 충분한지는 문자열 규칙으로 판정하지 않는다. 이 품질 판단은 prompt와 LLM 출력 계약에서 다룬다.
 
 ## Payload 계약
 
@@ -184,7 +185,7 @@ Gemini가 영상과 URL metadata를 기반으로 썸네일/첫 프레임 성격�
 - 없으면 `structure.scenes.length`를 컷 수로 사용한다.
 - `durationSec / cutCount`로 평균 컷 길이를 계산한다.
 
-### Visible analysis density rule
+### Visible analysis writing guide
 
 Gemini direct 분석은 프론트에 보이는 필드 안에서 충분히 구체적이어야 한다. 별도 hidden detail object를 늘리지 않는다.
 
@@ -225,6 +226,9 @@ Gemini direct 분석은 프론트에 보이는 필드 안에서 충분히 구체
 - `structure.scenes.length`는 주요 전개 구간 수일 수 있으므로 사용자 노출 문장에서는 컷 수처럼 말하지 않는다.
 - normalizer는 평균 컷 길이 문장이 `storySegments` 기반 계산과 충돌하면 실패시킨다.
 
+정규화 단계의 hard fail은 DTO 구조, 필수 필드, 타입, scene 수, pacing 수치 정합성처럼 기계적으로 확인 가능한 계약 위반에만 사용한다.
+`coreAnalysis`, `directorComment`, `trendContext`, `ctaStrategy` 같은 분석문 품질은 코드의 문구 목록이나 글자 수 기준으로 실패시키지 않는다.
+
 ## 실패 처리
 
 품질 산출물은 fallback 성공 처리하지 않는다.
@@ -238,11 +242,9 @@ Gemini direct 분석은 프론트에 보이는 필드 안에서 충분히 구체
 - pacing 값이 지원 범위를 벗어나면 실패
 - scene이 비어 있으면 실패
 - evidence summary 필수 항목이 비어 있으면 실패
-- `directorComment`, `thumbnail.coreAnalysis`, `hook.coreAnalysis`, `trendContext`, `ctaStrategy`가 지나치게 얇으면 실패
 - `평균 컷 길이` 문장이 실제 컷 수 근거 없이 들어오거나 계산값과 충돌하면 실패
-- 일반적인 효과어만 있고 화면 근거가 없는 분석문은 실패
 
-이 정책은 저품질 분석을 사용자에게 정상 결과처럼 보여주지 않기 위한 것이다.
+이 정책은 깨진 구조를 정상 결과처럼 저장하지 않기 위한 것이다. 문장 품질 개선은 Gemini prompt, schema, LLM review/repair 설계에서 처리한다.
 
 ## Progress
 

@@ -282,8 +282,8 @@
 
 ## 8. 현재 문서상 중요한 한계
 
-1. intake canonical input은 MVP 기준 상품홍보에 집중돼 있다.
-2. category 확장에 맞는 fact sheet 표준화는 아직 더 필요하다.
+1. intake canonical input은 8개 카테고리를 보존하며, category registry가 카테고리별 fact sheet와 slot profile을 선택한다.
+2. category별 fact sheet의 세부 필드 표준화는 계속 확장 중이다.
 3. `latest_generation_feedback`는 runtime extension이지 planner canonical schema 자체는 아니다.
 
 ## 9. 한 문장 결론

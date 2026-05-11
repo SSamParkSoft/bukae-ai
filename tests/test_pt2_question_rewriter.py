@@ -74,19 +74,17 @@ class Pt2QuestionRewriterTest(unittest.TestCase):
         self.assertEqual(result["reason_why_asked"], "이 답변은 중반 proof 컷과 자막 근거로 쓰입니다.")
         self.assertEqual(async_mock.await_count, 1)
 
-    def test_keeps_template_question_when_llm_unavailable(self):
+    def test_fails_when_llm_unavailable(self):
         with patch("src.platform.planning.pt2_question_rewriter.is_planning_llm_available", return_value=False):
-            result = asyncio.run(
-                rewrite_pt2_detail_question(
-                    context={},
-                    state={},
-                    detail_gap_state={},
-                    next_question={"slot": "proof_source", "question": "기본 질문입니다."},
+            with self.assertRaises(RuntimeError):
+                asyncio.run(
+                    rewrite_pt2_detail_question(
+                        context={},
+                        state={},
+                        detail_gap_state={},
+                        next_question={"slot": "proof_source", "question": "기본 질문입니다."},
+                    )
                 )
-            )
-
-        self.assertEqual(result["question"], "기본 질문입니다.")
-        self.assertEqual(result["question_source"], "template")
 
 
 if __name__ == "__main__":

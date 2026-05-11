@@ -38,7 +38,7 @@
 - 제안형 선택지를 우선하고 `직접 입력` 옵션을 남긴다.
 - 이미 충분히 채워진 슬롯은 다시 묻지 않는다.
 - 단, 수정 요청이나 reviewer corrective action이 특정 슬롯을 가리키면 그 슬롯은 다시 연다.
-- fallback 분석 경로일 때는 남은 신호에 맞게 질문 형식을 바꾼다.
+- sparse input / structural recovery 경로에서는 LLM이 사용 가능한 근거를 기준으로 질문 형식을 바꾼다.
 
 ## 예시
 

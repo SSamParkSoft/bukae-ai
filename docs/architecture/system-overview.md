@@ -24,7 +24,7 @@
   - 사용자가 이미 갖고 있는 아이디어는 별도 2.5단계 seed field가 아니라 planning pt.1 질문 카드와 pt.2 대화에서 수집한다.
 - 슬롯 충족형 인터뷰
   - `hook_point`, `story_direction`, `core_message`, `target_reaction`, `cta_goal`을 우선 수집한다.
-  - 카테고리별 우선 슬롯과 fallback 질문 전략을 적용한다.
+  - 카테고리별 우선 슬롯과 LLM 기반 누락 슬롯 재시도 전략을 적용한다.
 - 기획안 합성
   - 채워진 슬롯과 분석 근거를 합쳐 한 줄 기획 요약, 훅, 전체 흐름, 바이럴 포인트, CTA 방향을 만든다.
 - 산출물 생성

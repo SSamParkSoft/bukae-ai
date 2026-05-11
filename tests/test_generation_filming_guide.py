@@ -207,7 +207,7 @@ class GenerationFilmingGuideTest(unittest.TestCase):
         self.assertEqual(guide["scenes"][0]["subject"], "1번 장면")
         self.assertEqual(guide["scenes"][-1]["subject"], "3번 장면")
 
-    def test_product_promotion_four_scene_contract_rewrites_duplicate_subjects_by_role(self):
+    def test_product_promotion_four_scene_contract_only_rewrites_empty_or_duplicate_subjects(self):
         repeated_visual = "핵심 재료(불닭, 계란, 냉면육수)를 빠르게 클로즈업"
         guide = build_filming_guide(
             context={
@@ -291,11 +291,12 @@ class GenerationFilmingGuideTest(unittest.TestCase):
         scenes = guide["scenes"]
         self.assertEqual([scene["scene_role"] for scene in scenes], ["hook", "problem", "proof", "cta"])
         self.assertEqual(len({scene["subject"] for scene in scenes}), 4)
-        self.assertIn("기존 방식", scenes[1]["subject"])
+        self.assertEqual(scenes[1]["subject"], repeated_visual)
         self.assertIn("근거/시연", scenes[2]["subject"])
-        self.assertIn("저장/공유 유도", scenes[3]["subject"])
-        self.assertIn("저장/공유 유도", scenes[3]["narration"])
-        self.assertIn("저장/공유 유도", scenes[3]["subtitle_text"])
+        self.assertEqual(
+            scenes[3]["subject"],
+            "핸드헬드 시연으로 계란과 냉면육수가 섞이는 순간을 클로즈업",
+        )
         self.assertEqual(scenes[3].get("proof_insertion"), "")
         self.assertEqual(scenes[3].get("proof_requirement"), "")
         for scene in scenes:

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from typing import Any
 
 
@@ -102,12 +101,6 @@ def build_output_audit_report(
     validation_context: dict[str, Any],
 ) -> dict[str, Any]:
     beats = list(script_payload.get("beats") or [])
-    rendered_text = "\n".join(
-        [
-            json.dumps(filming_guide, ensure_ascii=False),
-            json.dumps(script_payload, ensure_ascii=False),
-        ]
-    )
     passed_checks: list[str] = []
     failed_checks: list[str] = []
     warnings: list[str] = []
@@ -121,24 +114,6 @@ def build_output_audit_report(
         passed_checks.append("cta_scene_present")
     else:
         failed_checks.append("cta_scene_missing")
-
-    selection_policy = generation_strategy_context.get("selection_policy", {}) or {}
-    priority_dimensions = list(selection_policy.get("priority_dimensions") or [])
-    product_facts = generation_strategy_context.get("product_facts", {}) or {}
-    requires_proof = bool(priority_dimensions and "proof" in priority_dimensions) or bool(
-        product_facts.get("proof_points")
-    )
-    if requires_proof:
-        proof_present = any(
-            _string_value(beat.get("scene_role"), "") == "proof"
-            or _string_value(beat.get("proof_insertion"), "")
-            or _string_value(beat.get("proof_requirement"), "")
-            for beat in beats
-        )
-        if proof_present:
-            passed_checks.append("proof_scene_present")
-        else:
-            failed_checks.append("proof_scene_missing")
 
     required_role_groups = {
         "hook": {"hook"},
@@ -171,80 +146,21 @@ def build_output_audit_report(
     else:
         passed_checks.append("scene_rationale_mapping")
 
-    must_show_missing = []
-    must_say_missing = []
     budget_violations = []
-    forbidden_violations = []
     for beat in beats:
         scene_number = int(beat.get("scene_number", 0) or 0)
-        scene_text = " ".join(
-            [
-                _string_value(beat.get("subject"), ""),
-                _string_value(beat.get("narration"), ""),
-                _string_value(beat.get("subtitle_text"), ""),
-            ]
-        )
-        for token in beat.get("must_show", []) or []:
-            token_text = _string_value(token, "")
-            if token_text and token_text not in scene_text:
-                must_show_missing.append(f"{scene_number}:{token_text}")
-        for token in beat.get("must_say", []) or []:
-            token_text = _string_value(token, "")
-            if token_text and token_text not in scene_text:
-                must_say_missing.append(f"{scene_number}:{token_text}")
         line_budget = _safe_int(beat.get("line_budget_chars"), default=None)
         subtitle_budget = _safe_int(beat.get("subtitle_budget_chars"), default=None)
         if line_budget and len(_string_value(beat.get("narration"), "")) > line_budget:
             budget_violations.append(f"{scene_number}:narration")
         if subtitle_budget and len(_string_value(beat.get("subtitle_text"), "")) > subtitle_budget:
             budget_violations.append(f"{scene_number}:subtitle")
-        for forbidden in beat.get("forbidden_moves", []) or []:
-            forbidden_text = _string_value(forbidden, "")
-            forbidden_keywords = _extract_audit_keywords(forbidden_text)
-            if forbidden_text and forbidden_keywords and all(keyword in scene_text for keyword in forbidden_keywords):
-                forbidden_violations.append(f"{scene_number}:{forbidden_text}")
-
-    if must_show_missing:
-        failed_checks.append("must_show_coverage")
-        warnings.append(f"누락된 must_show: {', '.join(must_show_missing[:4])}")
-    else:
-        passed_checks.append("must_show_coverage")
-
-    if must_say_missing:
-        failed_checks.append("must_say_coverage")
-        warnings.append(f"누락된 must_say: {', '.join(must_say_missing[:4])}")
-    else:
-        passed_checks.append("must_say_coverage")
 
     if budget_violations:
         failed_checks.append("line_budget")
         warnings.append(f"예산 초과 라인: {', '.join(budget_violations[:4])}")
     else:
         passed_checks.append("line_budget")
-
-    if forbidden_violations:
-        failed_checks.append("forbidden_moves")
-        warnings.append(f"금지 규칙 위반 가능성: {', '.join(forbidden_violations[:4])}")
-    else:
-        passed_checks.append("forbidden_moves")
-
-    product_facts = dict(generation_strategy_context.get("product_facts", {}) or {})
-    fact_tokens = _dedupe(
-        [
-            _string_value(product_facts.get("product_name"), ""),
-            _first_list_item(product_facts.get("primary_benefits")),
-            _first_list_item(product_facts.get("proof_points")),
-        ]
-    )
-    if any(token and token in rendered_text for token in fact_tokens):
-        passed_checks.append("product_fact_surface")
-    else:
-        failed_checks.append("product_fact_surface")
-
-    generic_risk_terms = ["좋아요", "한 번 써보세요", "추천합니다"]
-    generic_hits = [term for term in generic_risk_terms if term and term in rendered_text]
-    if generic_hits:
-        warnings.append(f"generic phrase risk: {', '.join(generic_hits)}")
 
     total_checks = len(passed_checks) + len(failed_checks)
     audit_score = round(len(passed_checks) / max(1, total_checks), 3)
@@ -256,7 +172,6 @@ def build_output_audit_report(
         "coverage": {
             "scene_count": len(beats),
             "required_cut_count": int(validation_context.get("total_cuts") or 0),
-            "fact_tokens_checked": fact_tokens,
         },
     }
 
@@ -267,27 +182,6 @@ def _normalize_string_list(value: Any) -> list[str]:
     if isinstance(value, str):
         return [value] if value else []
     return []
-
-
-def _extract_audit_keywords(text: str) -> list[str]:
-    tokens = [token.strip() for token in text.replace("/", " ").replace(",", " ").split()]
-    stopwords = {"금지", "주의", "장면", "구도", "표현", "사용", "노출"}
-    return [
-        token
-        for token in tokens
-        if len(token) >= 2 and token not in stopwords
-    ]
-
-
-def _first_list_item(values: Any) -> str:
-    if isinstance(values, list):
-        for item in values:
-            text = _string_value(item, "")
-            if text:
-                return text
-    if isinstance(values, str):
-        return values
-    return ""
 
 
 def _string_value(value: Any, fallback: str) -> str:
@@ -302,17 +196,6 @@ def _safe_int(value: Any, *, default: int | None) -> int | None:
         return int(value)
     except (TypeError, ValueError):
         return default
-
-
-def _dedupe(values: list[str]) -> list[str]:
-    seen: set[str] = set()
-    result: list[str] = []
-    for value in values:
-        text = _string_value(value, "")
-        if text and text not in seen:
-            seen.add(text)
-            result.append(text)
-    return result
 
 
 def _markdown_cell(value: Any) -> str:

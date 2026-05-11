@@ -224,7 +224,6 @@ def validate_generated_outputs(filming_guide: dict, script_markdown: str, valida
     if validation_context:
         benchmark_cps = float(validation_context["cps"])
         benchmark_silence_ratio = float(validation_context["silence_ratio"])
-        face_appears_in_video = bool(validation_context["face_appears_in_video"])
         video_type = str(validation_context.get("video_type", "미분류"))
 
         recommended_cut_count = int(production_specs.get("recommended_cut_count", 0))
@@ -241,17 +240,6 @@ def validate_generated_outputs(filming_guide: dict, script_markdown: str, valida
 
         if abs(len(scenes) - recommended_cut_count) > 2:
             raise ArtifactValidationError("scene count diverges too much from recommended_cut_count")
-
-        if _requires_face_free_output(validation_context, face_appears_in_video):
-            forbidden_tokens = ("얼굴", "인물", "사람", "표정")
-            for scene in scenes:
-                subject = str(scene.get("subject", ""))
-                if any(token in subject for token in forbidden_tokens):
-                    raise ArtifactValidationError("face-restricted output generated a face-oriented scene subject")
-
-            face_instruction = str(camera_guide.get("face_instruction", ""))
-            if "절대" not in face_instruction and "금지" not in face_instruction:
-                raise ArtifactValidationError("face-restricted output requires a restrictive face_instruction")
 
         differentiation = filming_guide.get("differentiation", {})
         cta_text = str(differentiation.get("cta", "")).strip()
@@ -285,84 +273,9 @@ def _validate_product_promo_scene_contract(scenes: list[dict]) -> None:
             )
 
 
-def _requires_face_free_output(validation_context: dict, benchmark_face_appears: bool) -> bool:
-    plan = str(validation_context.get("face_exposure_plan") or "").strip().lower()
-    if not plan:
-        return not benchmark_face_appears
-
-    restricted_markers = (
-        "face_off",
-        "face-free",
-        "face_free",
-        "hands-only",
-        "hands only",
-        "voice-only",
-        "voice only",
-        "no face",
-        "얼굴 노출 불가",
-        "얼굴 없이",
-        "얼굴 없음",
-        "얼굴 금지",
-        "손만",
-        "손/신체",
-        "제품/손",
-        "보이스만",
-    )
-    if any(marker in plan for marker in restricted_markers):
-        return True
-
-    allowed_markers = (
-        "face_on",
-        "face-cam",
-        "face_cam",
-        "face led",
-        "face-led",
-        "얼굴 노출",
-        "얼굴 포함",
-        "직접 출연",
-        "출연 가능",
-        "표정",
-        "인물",
-    )
-    if any(marker in plan for marker in allowed_markers):
-        return False
-
-    return not benchmark_face_appears
-
-
 def _is_product_promo_video_type(video_type: str) -> bool:
     normalized = str(video_type or "").strip().upper()
     return normalized in {"상품홍보", "PRODUCT_PROMOTION"}
-
-
-def _product_promo_scene_role_group(scene: dict) -> str:
-    role = str(scene.get("scene_role") or scene.get("role") or scene.get("beat_role") or "").strip().lower()
-    if role in {"cta", "closing", "close", "cta_closing"}:
-        return "cta_closing"
-    if role == "hook":
-        return "hook"
-    if role in {"problem", "context", "pain", "context_problem"}:
-        return "context_problem"
-    if role in {"proof", "story", "demo", "evidence", "proof_story"}:
-        return "proof_story"
-
-    beat_id = str(scene.get("beat_id") or "").strip().lower()
-    role_text = " ".join(
-        [
-            role,
-            beat_id,
-            str(scene.get("role_purpose") or "").strip().lower(),
-        ]
-    )
-    if any(token in role_text for token in ("cta", "closing", "close")):
-        return "cta_closing"
-    if "hook" in role_text:
-        return "hook"
-    if any(token in role_text for token in ("problem", "context", "pain")):
-        return "context_problem"
-    if any(token in role_text for token in ("proof", "story", "demo", "evidence")):
-        return "proof_story"
-    return role
 
 
 def validate_uploaded_artifact(local_file_path: str, uploaded_url: str, artifact_label: str) -> None:

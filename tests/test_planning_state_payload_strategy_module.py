@@ -106,7 +106,7 @@ class PlanningStatePayloadStrategyModuleTest(unittest.TestCase):
 
         self.assertEqual(winning_angle["angle_id"], "angle_1")
         self.assertGreaterEqual(scorecard[0].overall, scorecard[1].overall)
-        self.assertEqual(scorecard[0].scores["selection_fidelity"], 0.97)
+        self.assertEqual(scorecard[0].scores["selection_fidelity"], 0.88)
 
 
 if __name__ == "__main__":

@@ -23,7 +23,7 @@ def build_filming_guide(
     total_cuts = 4 if _is_product_promotion_context(context=context, strategy_context=strategy_context) else source_total_cuts
     cps = max(0.1, float(validation_context.get("cps") or 4.5))
     silence_ratio = min(0.95, max(0.0, float(validation_context.get("silence_ratio") or 0.15)))
-    face_appears_in_video = _allows_face_or_person_scenes(validation_context)
+    face_appears_in_video = bool(validation_context.get("face_appears_in_video"))
     silent_scene_count = max(0, round(total_cuts * silence_ratio))
     benchmark_scenes = list(benchmark_breakdown.get("scenes") or [])
     hook_direction = _string_value(
@@ -427,18 +427,7 @@ def _polish_product_promo_scene_contract(
         scene["planning_rationale"] = _scene_planning_rationale(role=role, strategy_context=strategy_context)
         scene["reference_mapping"] = _scene_reference_mapping(role=role, benchmark_profile=benchmark_profile)
         subject = _string_value(scene.get("subject"), "")
-        if (
-            not subject
-            or subject in seen_subjects
-            or _product_promo_subject_is_role_misaligned(subject=subject, role=role)
-            or _product_promo_subject_missing_role_anchor(
-                subject=subject,
-                role=role,
-                fact_sheet=fact_sheet,
-                strategy_context=strategy_context,
-            )
-            or role == "cta"
-        ):
+        if not subject or subject in seen_subjects:
             scene["subject"] = _product_promo_scene_subject(
                 role=role,
                 product_name=product_name,
@@ -469,7 +458,7 @@ def _polish_product_promo_scene_contract(
             scene["proof_requirement"] = ""
         narration = _string_value(scene.get("narration"), "")
         subtitle = _string_value(scene.get("subtitle_text"), "")
-        if role == "cta" or _product_promo_text_is_role_misaligned(text=narration, role=role):
+        if not narration:
             scene["narration"] = _product_promo_scene_narration(
                 role=role,
                 product_name=product_name,
@@ -479,7 +468,7 @@ def _polish_product_promo_scene_contract(
                 strategy_context=strategy_context,
             )
             narration = _string_value(scene.get("narration"), "")
-        if role == "cta" or _product_promo_text_is_role_misaligned(text=subtitle, role=role):
+        if not subtitle:
             scene["subtitle_text"] = _product_promo_scene_subtitle(
                 role=role,
                 product_name=product_name,
@@ -651,57 +640,6 @@ def _product_promo_scene_must_say(
     return [_budget_scene_text(core_message or product_name, 18)]
 
 
-def _product_promo_subject_is_role_misaligned(*, subject: str, role: str) -> bool:
-    normalized = str(subject or "").strip()
-    if not normalized:
-        return True
-    proof_tokens = ("시연", "조리", "섞", "비교", "근거", "흡입", "사용 장면", "클로즈업")
-    cta_tokens = ("저장", "공유", "구매", "문의", "댓글", "팔로우", "확인", "CTA", "행동")
-    if role == "cta":
-        return not any(token in normalized for token in cta_tokens)
-    if role == "problem":
-        return any(token in normalized for token in [*cta_tokens, *proof_tokens])
-    if role == "proof":
-        return any(token in normalized for token in cta_tokens)
-    if role == "hook":
-        return False
-    return any(token in normalized for token in proof_tokens)
-
-
-def _product_promo_subject_missing_role_anchor(
-    *,
-    subject: str,
-    role: str,
-    fact_sheet: dict[str, Any],
-    strategy_context: dict[str, Any],
-) -> bool:
-    if role != "proof":
-        return False
-    filled_slots = dict(strategy_context.get("filled_slots") or {})
-    proof_source = _string_value(
-        filled_slots.get("proof_source") or _first_list_item(fact_sheet.get("proof_points")),
-        "",
-    )
-    if not proof_source:
-        return False
-    return proof_source not in str(subject or "")
-
-
-def _product_promo_text_is_role_misaligned(*, text: str, role: str) -> bool:
-    normalized = str(text or "").strip()
-    if not normalized:
-        return True
-    cta_tokens = ("저장", "공유", "구매", "문의", "댓글", "팔로우", "확인")
-    proof_tokens = ("보여", "시연", "근거", "증명", "비교", "섞", "완성", "흡입")
-    if role == "cta":
-        return not any(token in normalized for token in cta_tokens)
-    if role in {"hook", "problem"}:
-        return any(token in normalized for token in cta_tokens)
-    if role == "proof":
-        return any(token in normalized for token in cta_tokens) and not any(token in normalized for token in proof_tokens)
-    return False
-
-
 def _budget_scene_text(value: Any, budget: int) -> str:
     text = _string_value(value, "")
     if not text or budget <= 0 or len(text) <= budget:
@@ -841,49 +779,6 @@ def _scene_subject(role: str, product_name: str, face_appears_in_video: bool) ->
     if role == "proof":
         return f"{product_name} 핵심 기능 클로즈업"
     return f"{product_name} 제품/손 디테일"
-
-
-def _allows_face_or_person_scenes(validation_context: dict[str, Any]) -> bool:
-    plan = _string_value(validation_context.get("face_exposure_plan"), "").lower()
-    if plan:
-        restricted_markers = (
-            "face_off",
-            "face-free",
-            "face_free",
-            "hands-only",
-            "hands only",
-            "voice-only",
-            "voice only",
-            "no face",
-            "얼굴 노출 불가",
-            "얼굴 없이",
-            "얼굴 없음",
-            "얼굴 금지",
-            "손만",
-            "손/신체",
-            "제품/손",
-            "보이스만",
-        )
-        if any(marker in plan for marker in restricted_markers):
-            return False
-
-        allowed_markers = (
-            "face_on",
-            "face-cam",
-            "face_cam",
-            "face led",
-            "face-led",
-            "얼굴 노출",
-            "얼굴 포함",
-            "직접 출연",
-            "출연 가능",
-            "표정",
-            "인물",
-        )
-        if any(marker in plan for marker in allowed_markers):
-            return True
-
-    return bool(validation_context.get("face_appears_in_video"))
 
 
 def _scene_emphasis_for_role(role: str, scene_emphasis: dict[str, Any], retention_devices: list[str]) -> str:

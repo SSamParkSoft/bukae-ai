@@ -3,101 +3,114 @@
 Owner: `bukae-ai`
 Role: planning runtime 질문 생성 기준 문서
 
-이 문서는 AI worker가 PT1 질문을 생성/보정할 때 따르는 레퍼런스 구조 기반 질문 인벤토리다.  
+이 문서는 AI worker가 PT1 질문을 생성/보정할 때 따르는 current fast-question slot/axis inventory와 category prompt routing을 정리한다.  
 프론트/API가 렌더링해야 하는 카드 DTO shape는 `bukae-backend/docs/product/planning-pt1-question-inventory.md`를 함께 본다.
 
 ## 목적
 
-이 문서는 `bukae-ai` planning runtime이 `AI 기획 pt.1` 질문 카드를 생성할 때 따라야 하는 표준 질문 인벤토리다.
+이 문서는 `bukae-ai` planning runtime이 `AI 기획 pt.1` 질문 카드를 생성할 때 따라야 하는 current inventory를 정리한다.
 
-이 문서는 카테고리별 고정 질문폼을 정의하지 않는다. PT1 질문의 기준은 레퍼런스 영상에서 분석된 바이럴 구조이며, 카테고리는 그 구조를 상품홍보 결과물로 변환하는 보정값이다.
+이 문서는 카테고리별 고정 질문폼을 정의하지 않는다. PT1 질문의 기준은 레퍼런스 구조이고, category bundle은 그 구조를 어떤 콘텐츠 의도로 변환할지 보정한다.
 
 이 문서는 아래를 정의한다.
 
-- 레퍼런스 질문 축
-- 상품홍보 canonical 실행 슬롯
+- 8-category routing contract
+- current PT1 `slotKey` / `questionAxis`
 - 축과 슬롯의 매핑
-- 각 슬롯의 질문 문구 방향
-- 대표 선택지 초안
-- 질문을 묻는 이유
-- pt.2에서 추가 보강해야 하는 포인트
+- category bundle별 PT1 / PT2 focus
+- LLM 재시도와 readiness 관련 현재 제약
 
-## 기본 규칙
+## Category Routing Contract
 
-- MVP에서는 `PRODUCT_PROMOTION` 질문 카드만 우선 구현한다.
-- pt.1 질문 생성은 `PRODUCT_PROMOTION` 기준표, intake fixed inputs, benchmark compact context를 사용한 LLM 1회 호출을 목표로 한다.
-- 질문은 레퍼런스의 hook/story/message/reaction/CTA/proof 구조를 먼저 설명하고, 그 구조를 사용자 상품홍보에 어떻게 적용할지 묻는다.
-- 전체 benchmark raw payload를 질문 prompt에 넣지 않는다.
-- LLM 실패 / timeout 시 낮은 품질의 rule-based fallback 질문으로 대체하지 않고 planning activity를 실패 처리한다.
-- 단, LLM이 정상 JSON을 반환했지만 target slot 일부를 누락한 경우에는 누락 slot만 fallback 질문으로 보강한다.
-  - fallback은 질문 surface 복구 전용이며 readiness/slot score를 규칙으로 올리지 않는다.
-  - fallback 질문은 `source=fallback`으로 남긴다.
-- pt.1에서는 후보 기획안 생성, blueprint 생성, critic bundle, repair loop를 실행하지 않는다.
-- 질문 수는 기본 5개, 최대 6개를 목표로 하며, `PRODUCT_PROMOTION` canonical 8개 필드 중 생성 차단 정보가 부족한 항목을 우선 노출한다.
-- 질문은 선택지 우선이다.
-- `직접 입력`은 항상 보조 수단으로 열어둘 수 있다.
-- `idea_maturity`는 직접 묻지 않고 `coreMaterial`과 초기 응답 구체성으로 내부 추론한다.
-- 이미 intake나 existing fact sheet에 있는 값은 다시 묻지 않는다.
+- canonical category:
+  - `PRODUCT_PROMOTION`, `INFORMATION`, `REVIEW`, `TUTORIAL`, `VLOG`, `SELF_NARRATIVE`, `CHALLENGE_MEME`, `INTERVIEW_TALK`
+- prompt variant:
+  - `product_promotion`, `information`, `review`, `tutorial`, `daily_vlog`, `self_narrative`, `challenge_meme`, `interview_talk`
+- prompt purpose:
+  - `pt1_text_field_classifier`
+  - `pt1_fast_question`
+  - `slot_readiness_evaluator`
+  - `pt2_micro_question_rewrite`
+- prompt bundle path:
+  - `src/agent/prompts/planning/categories/<prompt_variant>/`
 
-## 레퍼런스 질문 축
+PT1 / PT2 focus는 category마다 다르다.
 
-- `product_fact`
-  - 상품명, 모델명, 핵심 기능, 차별점, 보여줄 근거
-- `hook`
-  - 초반 3초에서 시선을 멈추게 할 문제, 변화, 반전, 강한 결과
-- `story`
-  - 결과 먼저, 문제 후 해결, 전후 비교, 과정 축적 같은 전개 방식
-- `message`
-  - 영상이 끝난 뒤 제품에 대해 남길 핵심 인식
-- `reaction`
-  - 신뢰, 공감, 구매 욕구, 댓글, 저장/공유 등 원하는 시청자 반응
-- `cta`
-  - 상세페이지, 구매, 문의, 댓글, 저장/공유 등 마지막 행동
-- `proof`
-  - 실제 사용 장면, 데모, 전후 비교, 리뷰, 수치 근거
+| Prompt variant | PT1 should collect | PT2 should clarify |
+| --- | --- | --- |
+| `product_promotion` | 홍보 대상, 타겟, 훅, 메시지, 증명 소재, CTA | 약한 proof, vague target, weak CTA, 실행 가능한 장면 |
+| `information` | 주제, 대상 지식 수준, 핵심 주장, 구조, 근거, takeaway | 불명확한 claim, 근거 부족, 저장 가치 부족 |
+| `tutorial` | 목표 결과, 준비물/조건, 단계, 실패 방지 포인트, 완료 근거 | 단계 누락, 제약 누락, before/after 부족 |
+| `review` | 리뷰 대상, 사용 맥락, 평가 기준, 장단점, verdict, 근거 | 실사용 증거 부족, 기준 불명확, 추천 결론 약함 |
+| `daily_vlog` | 하루/이벤트 테마, 감정선, 핵심 장면, 톤, 여운 | 이야기 축 약함, 순간 포인트 부족, 감정 payoff 약함 |
+| `self_narrative` | 개인 premise, 갈등, 전환점, 교훈, resonance | episode 구체성 부족, transformation 불명확 |
+| `challenge_meme` | 밈 문법, twist, 참여 장치, 리듬, payoff | trend grammar 불명확, twist 약함, 참여 action 부재 |
+| `interview_talk` | 주제/게스트, 질문 arc, 핵심 발언, 인사이트, CTA | 질문 흐름 약함, quote moment 부족, takeaway 불명확 |
 
-## 상품홍보 canonical 슬롯
+## Current PT1 Slot Inventory
 
-### 상품 홍보형
+현재 fast PT1 card가 surface하는 `slotKey`:
 
 - `core_subject`
+  - 현재 콘텐츠의 핵심 대상 / 주제 / 리뷰 대상 / 이야기 주체
 - `target_audience`
-- `viewer_problem`
-- `main_benefit`
+  - 가장 먼저 설득하거나 공감시킬 시청자
+- `hook_point`
+  - 초반 2~3초에서 멈추게 할 포인트
+- `story_direction`
+  - 전개 순서와 구조 선택
+- `core_message`
+  - 영상 종료 후 남겨야 할 핵심 인식
+- `target_reaction`
+  - 저장, 공감, 신뢰, 구매 비교, 댓글 등 목표 반응
 - `proof_source`
+  - 화면으로 보여줄 수 있는 근거 / 시연 / 인용 / 장면
 - `cta_goal`
-- `benchmark_transfer_intent`
+  - 마지막 행동 목표
 - `production_constraints`
+  - 실제로 찍거나 제시할 수 있는 환경, 자료, 컷 제약
+
+현재 `questionAxis`:
+
+- `product_fact`
+- `audience`
+- `hook`
+- `story`
+- `message`
+- `reaction`
+- `cta`
+- `proof`
+- `production`
 
 축과 슬롯 매핑:
 
 - `product_fact -> core_subject`
-- `hook -> viewer_problem`
-- `story -> benchmark_transfer_intent`
-- `message -> main_benefit`
-- `reaction -> target_audience`
+- `audience -> target_audience`
+- `hook -> hook_point`
+- `story -> story_direction`
+- `message -> core_message`
+- `reaction -> target_reaction`
 - `cta -> cta_goal`
 - `proof -> proof_source`
+- `production -> production_constraints`
 
-## 질문 생성 원칙
+## 현재 제약과 해석 규칙
 
-- 레퍼런스 구조 축과 상품홍보 canonical 슬롯을 매핑해 빈 슬롯만 남긴다.
-- 상품 식별이 약하면 `product_fact/core_subject` form을 우선한다.
-- 그 외에는 hook, story, message, reaction, CTA, proof 중 부족한 축을 우선한다.
-- `questionAxis`, `referenceInsight`, `referenceApplication`을 질문 카드에 보존한다.
-- 기본 5장, 필요 시 최대 6장까지 확장한다.
-
-## pt.2 인터뷰 모드
-
-- `lead`
-  - 아이디어가 거의 없고 AI 제안 주도가 필요
-- `refine`
-  - 아이디어는 있으나 구조화가 덜 됨
-- `validate`
-  - 이미 구체적이라 검증과 수렴이 필요
+- PT1 prompt는 benchmark compact context만 사용한다.
+- category bundle은 wording과 sufficiency focus를 바꾸지만 DTO shape는 shared slot/axis namespace를 유지한다.
+- 이미 intake나 existing fact sheet에 있는 값은 다시 묻지 않는다.
+- 질문은 선택지 우선이다.
+- `직접 입력`은 보조 수단으로만 둔다.
+- `core_subject`가 generic하면 form 질문을 우선한다.
+- pt.1에서는 blueprint / critic / repair / full brief generation을 실행하지 않는다.
+- LLM 실패 / timeout 시 낮은 품질 질문으로 대체하지 않고 planning activity를 실패 처리한다.
+- LLM이 정상 JSON을 반환했지만 target slot 일부를 누락한 경우에는 누락 slot만 LLM에 재요청한다.
+- 재시도 후에도 target slot 일부가 누락되면 질문 템플릿으로 보강하지 않고 planning activity를 실패 처리한다.
+- readiness / bridge payload 일부는 호환성 키 `viewer_problem`, `main_benefit`, `benchmark_transfer_intent`를 유지한다.
+  - 이 키들은 현재 PT1 card main slot 이름이 아니라 evaluation / bridge compatibility layer다.
 
 ## 상세 참조
 
-구체 질문 문구, 선택지 초안, 질문 이유, pt.2 보강 포인트는 backend 저장소의 아래 문서를 표준 원본으로 본다.
+구체 DTO shape와 API payload 예시는 backend 저장소 문서를 함께 본다.
 
 - [planning-pt1-question-inventory.md](/Users/sehyeon/bukae/bukae-backend/docs/product/planning-pt1-question-inventory.md)

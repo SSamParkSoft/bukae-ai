@@ -121,48 +121,7 @@ def _is_pt2_gap_already_actionable(
         "production_constraints",
     }:
         return True
-    if slot in {
-        "proof_source",
-        "main_benefit",
-        "viewer_problem",
-        "benchmark_transfer_intent",
-        "production_constraints",
-    }:
-        return _is_core_story_context_actionable(slot_readiness=slot_readiness, filled_slots=filled_slots)
     return False
-
-
-def _is_core_story_context_actionable(
-    *,
-    slot_readiness: dict[str, Any],
-    filled_slots: dict[str, Any],
-) -> bool:
-    proof_item = dict(slot_readiness.get("proof_source") or {})
-    proof_score = _safe_int(proof_item.get("score"), default=0)
-    proof_text = " ".join(
-        str(value or "")
-        for value in (
-            filled_slots.get("proof_source"),
-            filled_slots.get("product_proof"),
-            filled_slots.get("shoot_environment"),
-            filled_slots.get("pt2_context_evidence"),
-            proof_item.get("value_preview"),
-            proof_item.get("reason"),
-        )
-    )
-    if proof_score < 3 or not _looks_like_shootable_proof(proof_text):
-        return False
-    benefit_problem_text = " ".join(
-        str(value or "")
-        for value in (
-            filled_slots.get("main_benefit"),
-            filled_slots.get("viewer_problem"),
-            filled_slots.get("product_problem"),
-            filled_slots.get("core_message"),
-            filled_slots.get("pt2_context_evidence"),
-        )
-    )
-    return _looks_like_user_pain_or_benefit(benefit_problem_text)
 
 
 def _is_production_constraint_covered_by_proof(
@@ -177,71 +136,7 @@ def _is_production_constraint_covered_by_proof(
         return False
     proof_item = dict(slot_readiness.get("proof_source") or {})
     proof_score = _safe_int(proof_item.get("score"), default=0)
-    proof_text = " ".join(
-        str(value or "")
-        for value in (
-            filled_slots.get("proof_source"),
-            filled_slots.get("product_proof"),
-            filled_slots.get("shoot_environment"),
-            proof_item.get("value_preview"),
-            proof_item.get("reason"),
-        )
-    )
-    return proof_score >= 3 and _looks_like_shootable_proof(proof_text)
-
-
-def _looks_like_shootable_proof(value: str) -> bool:
-    text = str(value or "").strip().lower()
-    if not text:
-        return False
-    scene_terms = [
-        "식탁",
-        "바닥",
-        "거실",
-        "주방",
-        "책상",
-        "소파",
-        "아래",
-        "위",
-        "먼지",
-        "가루",
-        "머리카락",
-        "반려동물",
-        "털",
-        "흡입",
-        "제거",
-        "전후",
-        "비교",
-        "테스트",
-        "데모",
-        "장면",
-        "촬영",
-        "왕복",
-    ]
-    return sum(1 for term in scene_terms if term in text) >= 2
-
-
-def _looks_like_user_pain_or_benefit(value: str) -> bool:
-    text = str(value or "").strip().lower()
-    if not text:
-        return False
-    terms = [
-        "번거",
-        "귀찮",
-        "편",
-        "시간",
-        "스트레스",
-        "손",
-        "닿",
-        "허리",
-        "직접",
-        "매번",
-        "반복",
-        "해방",
-        "쓸어",
-        "청소",
-    ]
-    return any(term in text for term in terms)
+    return proof_score >= 3
 
 
 def _gap_severity(

@@ -22,8 +22,10 @@ async def rewrite_pt2_detail_question(
     detail_gap_state: dict[str, Any],
     next_question: dict[str, Any],
 ) -> dict[str, Any]:
-    if not next_question or not is_planning_llm_available():
-        return _with_rewrite_source(next_question, "template")
+    if not next_question:
+        return {}
+    if not is_planning_llm_available():
+        raise RuntimeError("planning LLM is not available for PT2 question rewrite")
     try:
         rewritten = await asyncio.wait_for(
             _rewrite_with_llm(
@@ -36,9 +38,9 @@ async def rewrite_pt2_detail_question(
         )
     except Exception as error:
         logger.warning(
-            f"[PT2QuestionRewrite] rewrite failed, keeping template question: {type(error).__name__}: {error}"
+            f"[PT2QuestionRewrite] rewrite failed: {type(error).__name__}: {error}"
         )
-        return _with_rewrite_source(next_question, "template_fallback")
+        raise
     return rewritten
 
 
@@ -103,13 +105,6 @@ def _normalize_rewrite(response: dict[str, Any], *, next_question: dict[str, Any
         rewritten["reason_why_asked"] = reason_why_asked
     rewritten["question_source"] = "llm_rewrite"
     return rewritten
-
-
-def _with_rewrite_source(next_question: dict[str, Any], source: str) -> dict[str, Any]:
-    question = dict(next_question or {})
-    if question:
-        question["question_source"] = source
-    return question
 
 
 def _recent_pt2_messages(context: dict[str, Any]) -> list[dict[str, str]]:

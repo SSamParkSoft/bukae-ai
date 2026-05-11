@@ -201,8 +201,8 @@ class RuntimeEntrypointsTest(unittest.TestCase):
             force_ready=False,
         )
 
-        self.assertIn("cta_goal", result["canonicalSlotState"]["reopened_slots"])
-        self.assertEqual(result["canonicalSlotState"]["priority_slots"][0], "cta_goal")
+        self.assertNotIn("cta_goal", result["canonicalSlotState"]["reopened_slots"])
+        self.assertNotEqual(result["canonicalSlotState"]["priority_slots"][0], "cta_goal")
 
     def test_build_planning_result_async_applies_llm_artifacts(self):
         llm_updates = {
@@ -656,6 +656,11 @@ class RuntimeEntrypointsTest(unittest.TestCase):
         ), patch(
             "src.platform.runtime_entrypoints.maybe_run_llm_planning_pipeline",
             new=AsyncMock(side_effect=AssertionError("detail loop should not call heavy planning")),
+        ), patch(
+            "src.platform.runtime_entrypoints.rewrite_pt2_detail_question",
+            new=AsyncMock(
+                side_effect=lambda **kwargs: {**kwargs["next_question"], "question_source": "llm_rewrite"}
+            ),
         ):
             result = asyncio.run(
                 build_planning_detail_result_async(
@@ -730,6 +735,11 @@ class RuntimeEntrypointsTest(unittest.TestCase):
         with patch(
             "src.platform.runtime_entrypoints.evaluate_product_promotion_readiness",
             new=AsyncMock(return_value=readiness),
+        ), patch(
+            "src.platform.runtime_entrypoints.rewrite_pt2_detail_question",
+            new=AsyncMock(
+                side_effect=lambda **kwargs: {**kwargs["next_question"], "question_source": "llm_rewrite"}
+            ),
         ):
             result = asyncio.run(
                 build_planning_detail_result_async(
@@ -806,6 +816,11 @@ class RuntimeEntrypointsTest(unittest.TestCase):
         with patch(
             "src.platform.runtime_entrypoints.evaluate_product_promotion_readiness",
             new=AsyncMock(return_value=readiness),
+        ), patch(
+            "src.platform.runtime_entrypoints.rewrite_pt2_detail_question",
+            new=AsyncMock(
+                side_effect=lambda **kwargs: {**kwargs["next_question"], "question_source": "llm_rewrite"}
+            ),
         ):
             result = asyncio.run(
                 build_planning_detail_result_async(
@@ -880,6 +895,11 @@ class RuntimeEntrypointsTest(unittest.TestCase):
         with patch(
             "src.platform.runtime_entrypoints.evaluate_product_promotion_readiness",
             new=AsyncMock(return_value=readiness),
+        ), patch(
+            "src.platform.runtime_entrypoints.rewrite_pt2_detail_question",
+            new=AsyncMock(
+                side_effect=lambda **kwargs: {**kwargs["next_question"], "question_source": "llm_rewrite"}
+            ),
         ):
             result = asyncio.run(
                 build_planning_detail_result_async(

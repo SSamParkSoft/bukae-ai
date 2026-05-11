@@ -100,12 +100,7 @@ def _build_angle_scorecard(
     proof_available = bool(_first_list_item((state.get("product_facts", {}) or {}).get("proof_points")))
     scored: list[Any] = []
     for index, angle in enumerate(candidate_angles, start=1):
-        text = f"{angle.title} {angle.summary}".lower()
         selection_fit = 0.72 + (0.04 * min(len(selected_dimensions), 4))
-        if "문제" in text and "문제" in (updated_brief.hook_direction or ""):
-            selection_fit += 0.06
-        if "proof" in text or "데모" in text:
-            selection_fit += 0.03
 
         product_fit = 0.7
         if updated_brief.target_audience:
@@ -240,10 +235,6 @@ def _build_dimension_evidence(
 
 
 def _derive_dimension_action(dimension_id: str, selection_note: str) -> str:
-    note = selection_note.lower()
-    if any(token in note for token in ["피하고", "금지", "avoid", "카피", "과하게"]):
-        if dimension_id in {"subtitle_style", "tone"}:
-            return "avoid"
     if dimension_id in {"structure", "edit_pace"}:
         return "keep"
     return "adapt"

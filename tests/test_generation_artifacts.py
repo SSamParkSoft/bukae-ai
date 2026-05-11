@@ -129,10 +129,10 @@ class GenerationArtifactsTest(unittest.TestCase):
 
         self.assertIn("hook_scene_present", report["passed_checks"])
         self.assertIn("cta_scene_present", report["passed_checks"])
-        self.assertIn("proof_scene_missing", report["failed_checks"])
+        self.assertNotIn("proof_scene_missing", report["failed_checks"])
         self.assertEqual(report["coverage"]["required_cut_count"], 2)
 
-    def test_output_audit_forbidden_moves_requires_full_forbidden_phrase_match(self):
+    def test_output_audit_does_not_apply_forbidden_phrase_rules(self):
         filming_guide = {"scenes": []}
         script_payload = {
             "beats": [
@@ -217,7 +217,6 @@ class GenerationArtifactsTest(unittest.TestCase):
             validation_context={"total_cuts": 4},
         )
 
-        self.assertIn("forbidden_moves", report["passed_checks"])
         self.assertNotIn("forbidden_moves", report["failed_checks"])
 
 

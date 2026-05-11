@@ -29,14 +29,14 @@ Follow `docs/quality/prompt-engineering-guidelines.md`:
 - Write rules as a decision order.
 - Prefer "do X instead" over only "do not X".
 - Use short good/bad examples only where the model is likely to drift.
-- Keep validation in runtime code; do not rely on prompt text alone.
+- Keep runtime validation limited to deterministic DTO contracts. Do not judge sentence quality with keyword or length heuristics.
 
 Follow `docs/plans/active/gemini-direct-visible-field-density-plan.md`:
 
 - Do not add frontend fields.
 - Do not rely on hidden detail objects.
 - Do not synthesize fallback copy in the normalizer.
-- Fail when visible analysis is too thin.
+- Improve thin visible analysis through prompt/schema/LLM review design, not normalizer hard fail.
 
 ## Target Output Shape
 

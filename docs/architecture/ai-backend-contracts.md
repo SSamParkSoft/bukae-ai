@@ -9,7 +9,7 @@
   - 사용자에게 노출되는 DTO surface를 책임진다.
 - ai
   - 멀티모달 분석, fast pt.1 질문 생성, pt.2 대화형 기획안 생성, 산출물 생성 activity를 실행한다.
-  - fallback 분석과 failure 분류를 수행한다.
+  - failure 분류와 구조적 복구 가능 여부를 판단한다.
   - persistence payload를 조립한다.
 
 ## 공통 도메인 언어
@@ -39,7 +39,7 @@
 - persistence task queue: `project-persistence`
 - planning refresh API는 별도 signal이 아니라 `refresh_request` 타입의 planning message로 변환된다.
 - MVP에서 `submitIntake`는 heavy planning engine을 바로 실행하지 않는다.
-  - `submitIntake` 이후 AI worker는 `PRODUCT_PROMOTION` fast pt.1 질문 생성만 수행한다.
+  - `submitIntake` 이후 AI worker는 category별 fast pt.1 질문 생성을 수행한다.
   - `planning_workspace_entered` planning message는 pt.2 detail mode 진입 기록이다.
   - `slot_answer`는 pt.1 슬롯 저장 / 경량 병합 대상으로 보고, 답변마다 blueprint / critic / repair pipeline을 실행하지 않는다.
   - pt.2의 `free_text`, `revision_note`, `refresh_request`도 heavy planning을 즉시 실행하지 않는다.
@@ -56,19 +56,24 @@
     - 제작 환경 / 사용 가능 소스 조건을 담는 canonical 촬영 제약이다.
   - `coreMaterial: string`
     - 사용자가 이미 가진 제품 정보, 경험, 참고사항, 제약 메모
-- backend canonical category enum은 `PRODUCT_PROMOTION`, `REVIEW`, `TUTORIAL`, `VLOG`, `PERSONAL_BRANDING`, `VENUE_PROMOTION`, `ENTERTAINMENT`다.
-- AI runtime은 category profile을 위해 legacy alias를 아래처럼 정규화한다.
-  - `TUTORIAL` -> `INFORMATION_TUTORIAL`
-  - `VLOG` -> `DAILY_VLOG`
-  - `VENUE_PROMOTION` -> `EVENT_PROMOTION`
+- backend canonical category enum은 `PRODUCT_PROMOTION`, `INFORMATION`, `REVIEW`, `TUTORIAL`, `VLOG`, `SELF_NARRATIVE`, `CHALLENGE_MEME`, `INTERVIEW_TALK`다.
+- AI runtime은 category profile을 위해 canonical category를 prompt variant로 변환한다.
+  - `PRODUCT_PROMOTION` -> `product_promotion`
+  - `INFORMATION` -> `information`
+  - `REVIEW` -> `review`
+  - `TUTORIAL` -> `tutorial`
+  - `VLOG` -> `daily_vlog`
+  - `SELF_NARRATIVE` -> `self_narrative`
+  - `CHALLENGE_MEME` -> `challenge_meme`
+  - `INTERVIEW_TALK` -> `interview_talk`
 - planning bridge는 이를 `filled_slots`, `product_facts`, generation context로 전달한다.
 - `shootEnvironment`가 비어 있으면 fixed input completeness에서 follow-up 대상으로 남긴다.
 - backend는 `coreMaterial`을 해석하지 않고 원문으로 전달한다.
-- 자유서술 선분류는 AI runtime의 category prompt registry가 `PRODUCT_PROMOTION + pt1_text_field_classifier`를 `product_promotion_pt1_text_field_classifier_prompt`로 해석해 호출한다. 결과는 `source_prefill`로 `canonicalSlotState`와 planning artifacts에 보존한다.
-- 카테고리별 prompt 파일은 `src/agent/prompts/planning/categories/<category_slug>/`에 둔다. 현재 active category-specific bundle은 `product_promotion`이다.
+- 자유서술 선분류는 AI runtime의 category prompt registry가 category variant와 `pt1_text_field_classifier` 목적에 맞는 `*_pt1_text_field_classifier_prompt`를 선택해 호출한다. 결과는 `source_prefill`로 `canonicalSlotState`와 planning artifacts에 보존한다.
+- 카테고리별 prompt 파일은 `src/agent/prompts/planning/categories/<category_slug>/`에 둔다. 현재 planning category-specific bundle은 8개 category variant를 모두 가진다.
 - 분류에는 규칙 기반 fallback을 사용하지 않는다. LLM 분류 실패 시 누락 슬롯을 pt.1 질문으로 회수한다.
 - planning response는 `canonicalSlotState`를 함께 노출한다.
-  - MVP 상품홍보 필수 슬롯: `core_subject`, `target_audience`, `viewer_problem`, `main_benefit`, `proof_source`, `cta_goal`, `benchmark_transfer_intent`, `production_constraints`
+  - `PRODUCT_PROMOTION` PT1 collection slot: `core_subject`, `target_audience`, `hook_point`, `story_direction`, `core_message`, `target_reaction`, `proof_source`, `cta_goal`, `production_constraints`
   - supporting slot: `target_duration_sec`, `face_plan`, `shoot_environment`, `core_material`
   - `readiness_level`: `BLOCKED | INSUFFICIENT | DRAFTABLE | ACTIONABLE | HIGH_CONFIDENCE`
   - `slot_readiness`: LLM-only field-level readiness score. 각 필드는 `score(0~3)`, `level`, `reason`, `needs_follow_up`, `follow_up_goal`을 포함한다.
@@ -78,15 +83,14 @@
   - 수정 요청이 들어오면 `reopened_slots`, `priority_slots`, `revision_target_slots`, `requested_values`를 함께 노출해 어떤 슬롯을 다시 확인 중인지 드러낸다.
   - pt.1 질문 카드 surface는 `clarifyingQuestions` 또는 동등한 typed question list로 제공하며, 필요한 필드 수만큼 모두 노출할 수 있어야 한다.
   - pt.1 질문 prompt는 전체 benchmark raw payload가 아니라 benchmark compact context만 사용한다.
-  - pt.1 질문 LLM이 정상 JSON을 반환했지만 target slot 일부를 누락하면 누락 slot만 `PRODUCT_PROMOTION_FALLBACK_QUESTIONS`로 보강한다.
-    - 이 fallback은 질문 surface 복구 전용이며 readiness/slot score를 규칙으로 올리지 않는다.
-    - fallback 질문은 `source=fallback`으로 남겨 QA와 운영 로그에서 LLM 누락을 구분한다.
-    - LLM 호출 실패, timeout, 자유서술 classifier 실패는 fallback으로 숨기지 않고 activity 실패로 남긴다.
+  - pt.1 질문 LLM이 정상 JSON을 반환했지만 target slot 일부를 누락하면 누락 slot만 다시 LLM에 요청한다.
+    - 재시도 후에도 누락되면 질문 템플릿으로 보강하지 않고 activity 실패로 남긴다.
+    - LLM 호출 실패, timeout, 자유서술 classifier 실패도 대체 질문으로 숨기지 않고 activity 실패로 남긴다.
   - pt.2 projection은 `detail_gap_state`, `next_question`, `ready_to_finalize` surface를 읽을 수 있어야 한다.
   - pt.2 질문 문장은 `clarifyingQuestions[0].question`과 `assistantMessage`에 같은 의미로 노출된다.
   - pt.2 사용자 답변은 `question_text`, `raw_answer`, `slot_key`, `question_id`를 포함해 저장되어야 하며 AI worker는 이를 `pt2_context_evidence`로 `canonicalSlotState`에 반영한다.
     - LLM readiness evaluator는 `pt2_context_evidence`를 교차 슬롯 근거로 사용한다.
-    - 예: `proof_source` 질문 답변의 "소파 아래 먼지"와 `main_benefit` 질문 답변의 "손이 안 닿아서 편하다"는 `viewer_problem`, `production_constraints` 판단에도 쓰일 수 있다.
+    - 예: `proof_source` 질문 답변의 "소파 아래 먼지"와 `core_message` 질문 답변의 "손이 닿지 않는 곳까지 관리된다"는 `hook_point`, `production_constraints` 판단에도 쓰일 수 있다.
     - `planning_readiness.can_generate_filming_guide=true`이고 `planning_readiness.blocking_slots=[]`이면 detail-gap loop는 `detail_gap_state.is_sufficient=true`, `remaining_gap_count=0`, `next_question=null`로 종료한다.
     - `weak_slots`는 optional improvement로 취급하며, MVP에서는 weak slot만 남았다는 이유로 다음 질문을 생성하지 않는다.
     - 특정 slot이 LLM score 2 이상이고 pt.2 답변이 1회 이상 있으면, selector는 blocking list에 남아 있어도 같은 slot을 반복 질문하지 않는다.

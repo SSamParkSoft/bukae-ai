@@ -464,9 +464,9 @@ async def maybe_run_llm_planning_pipeline(state: dict[str, Any]) -> dict[str, An
         logger.warning(
             f"[PlanningLLM] planning chain failed at stage={current_stage}, "
             f"stage_elapsed_ms={stage_elapsed_ms()} total_elapsed_ms={total_elapsed_ms} "
-            f"error_type={type(exc).__name__} fallback planner will be used: {exc}"
+            f"error_type={type(exc).__name__}: {exc}"
         )
-        return {}
+        raise
 
 
 async def _run_reference_forensics(state: dict[str, Any]) -> list[dict[str, Any]]:

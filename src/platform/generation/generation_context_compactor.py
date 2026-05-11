@@ -134,7 +134,7 @@ def _build_user_intent_pack(strategy_context: dict[str, Any]) -> dict[str, Any]:
 
 def _build_benchmark_contract(validation_context: dict[str, Any], filming_guide: dict[str, Any]) -> dict[str, Any]:
     production_specs = dict(filming_guide.get("production_specs") or {})
-    face_restricted = _requires_face_free_output(validation_context)
+    face_restricted = bool(validation_context.get("face_restricted"))
     face_rule = (
         "user face_exposure_plan restricts faces/persons; do not introduce face/person subjects"
         if face_restricted
@@ -156,52 +156,6 @@ def _build_benchmark_contract(validation_context: dict[str, Any], filming_guide:
             face_rule,
         ],
     }
-
-
-def _requires_face_free_output(validation_context: dict[str, Any]) -> bool:
-    plan = str(validation_context.get("face_exposure_plan") or "").strip().lower()
-    benchmark_face_appears = bool(validation_context.get("face_appears_in_video"))
-    if not plan:
-        return not benchmark_face_appears
-
-    restricted_markers = (
-        "face_off",
-        "face-free",
-        "face_free",
-        "hands-only",
-        "hands only",
-        "voice-only",
-        "voice only",
-        "no face",
-        "얼굴 노출 불가",
-        "얼굴 없이",
-        "얼굴 없음",
-        "얼굴 금지",
-        "손만",
-        "손/신체",
-        "제품/손",
-        "보이스만",
-    )
-    if any(marker in plan for marker in restricted_markers):
-        return True
-
-    allowed_markers = (
-        "face_on",
-        "face-cam",
-        "face_cam",
-        "face led",
-        "face-led",
-        "얼굴 노출",
-        "얼굴 포함",
-        "직접 출연",
-        "출연 가능",
-        "표정",
-        "인물",
-    )
-    if any(marker in plan for marker in allowed_markers):
-        return False
-
-    return not benchmark_face_appears
 
 
 def _build_benchmark_story_pattern(strategy_context: dict[str, Any]) -> dict[str, Any]:

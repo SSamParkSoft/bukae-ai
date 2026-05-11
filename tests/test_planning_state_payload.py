@@ -146,7 +146,7 @@ class PlanningStatePayloadTest(unittest.TestCase):
         self.assertTrue(planning_output["planning_artifacts"]["angle_scorecard"])
         self.assertEqual(
             planning_output["planning_artifacts"]["angle_scorecard"][0]["scores"]["selection_fidelity"],
-            0.94,
+            0.88,
         )
         self.assertTrue(planning_output["planning_artifacts"]["storyboard_rewrite_plan"][0]["must_show"])
         self.assertEqual(planning_output["clarifying_questions"][0]["title"], "마지막 행동 유도")

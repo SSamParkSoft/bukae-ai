@@ -33,7 +33,6 @@ def normalize_gemini_frontend_analysis(
     _validate_user_supplied_average_cut_claims(tabs)
     _inject_hook_pacing_evidence(tabs)
     _normalize_top_level(payload, tabs)
-    _validate_visible_analysis_quality(payload, tabs)
 
     payload["normalized_analysis_tabs"] = tabs
     return payload
@@ -308,8 +307,8 @@ def _build_analysis_evidence_summary(normalized_payload: dict[str, Any], tabs: d
 
     headline = _string(normalized_payload.get("directorComment")) or _string(structure.get("directorComment"))
     hook_summary = _string(hook.get("coreAnalysis"))
-    editing_summary = _summarize_directions(directions, ("cut", "emphasis", "camera", "visual", "전환", "구도", "강조"))
-    subtitle_summary = _summarize_directions(directions, ("graphic", "subtitle", "text", "자막", "그래픽", "텍스트"))
+    editing_summary = _summarize_directions(directions)
+    subtitle_summary = _summarize_directions(directions)
     audio_summary = _visible_audio_summary(tabs)
     proof_summary = _join_sentence_parts(
         [_string(scene.get("why_it_works")) for scene in scenes[:3]]
@@ -336,26 +335,19 @@ def _build_analysis_evidence_summary(normalized_payload: dict[str, Any], tabs: d
     return result
 
 
-def _summarize_directions(directions: list[Any], keywords: tuple[str, ...]) -> str:
+def _summarize_directions(directions: list[Any]) -> str:
     matched: list[str] = []
     for item in directions:
         if not isinstance(item, dict):
             continue
-        haystack = " ".join([_string(item.get("key")), _string(item.get("title")), _string(item.get("summary"))]).lower()
-        if any(keyword.lower() in haystack for keyword in keywords):
-            matched.append(_string(item.get("summary")))
-    if not matched:
-        matched = [_string(item.get("summary")) for item in directions if isinstance(item, dict)]
+        matched.append(_string(item.get("summary")))
     return _join_sentence_parts(matched[:2])
 
 
 def _visible_audio_summary(tabs: dict[str, Any]) -> str:
     structure = dict(tabs.get("structure") or {})
     directions = list(structure.get("editingDirections") or [])
-    audio_summary = _summarize_directions(
-        directions,
-        ("bgm", "audio", "voice", "sound", "오디오", "음성", "내레이션", "효과음", "소리"),
-    )
+    audio_summary = _summarize_directions(directions)
     if audio_summary:
         return audio_summary
     scenes = list(structure.get("scenes") or [])
@@ -428,186 +420,6 @@ def _validate_user_supplied_average_cut_claims(tabs: dict[str, Any]) -> None:
             )
 
 
-def _validate_visible_analysis_quality(payload: dict[str, Any], tabs: dict[str, Any]) -> None:
-    thumbnail = dict(tabs.get("thumbnail") or {})
-    hook = dict(tabs.get("hook") or {})
-    structure = dict(tabs.get("structure") or {})
-
-    _require_text_density(
-        thumbnail.get("coreAnalysis"),
-        "normalized_analysis_tabs.thumbnail.coreAnalysis",
-        min_chars=45,
-        min_sentences=2,
-    )
-    _require_text_density(
-        hook.get("coreAnalysis"),
-        "normalized_analysis_tabs.hook.coreAnalysis",
-        min_chars=55,
-        min_sentences=2,
-    )
-    _require_text_density(
-        structure.get("overview"),
-        "normalized_analysis_tabs.structure.overview",
-        min_chars=55,
-        min_sentences=1,
-    )
-    _require_text_density(
-        structure.get("directorComment"),
-        "normalized_analysis_tabs.structure.directorComment",
-        min_chars=140,
-        min_sentences=3,
-    )
-    _require_transfer_language(
-        structure.get("directorComment"),
-        "normalized_analysis_tabs.structure.directorComment",
-    )
-    _require_text_density(
-        structure.get("trendContext"),
-        "normalized_analysis_tabs.structure.trendContext",
-        min_chars=90,
-        min_sentences=2,
-    )
-    _require_text_density(
-        structure.get("ctaStrategy"),
-        "normalized_analysis_tabs.structure.ctaStrategy",
-        min_chars=85,
-        min_sentences=2,
-    )
-
-    for index, item in enumerate(list(structure.get("editingDirections") or []), start=1):
-        if not isinstance(item, dict):
-            continue
-        summary = _require_text_density(
-            item.get("summary"),
-            f"normalized_analysis_tabs.structure.editingDirections[{index}].summary",
-            min_chars=45,
-            min_sentences=1,
-        )
-        title = _string(item.get("title"))
-        if title and summary.replace(" ", "") == title.replace(" ", ""):
-            raise GeminiFrontendAnalysisNormalizationError(
-                f"editingDirections[{index}].summary repeats title without analysis"
-            )
-
-    for index, item in enumerate(list(structure.get("viralPointCards") or []), start=1):
-        if not isinstance(item, dict):
-            continue
-        _require_text_density(
-            item.get("summary"),
-            f"normalized_analysis_tabs.structure.viralPointCards[{index}].summary",
-            min_chars=55,
-            min_sentences=1,
-        )
-
-    for index, scene in enumerate(list(structure.get("scenes") or []), start=1):
-        if not isinstance(scene, dict):
-            continue
-        _required_text(
-            scene.get("scene_point"),
-            f"normalized_analysis_tabs.structure.scenes[{index}].scene_point",
-        )
-        _require_text_density(
-            scene.get("why_it_works"),
-            f"normalized_analysis_tabs.structure.scenes[{index}].why_it_works",
-            min_chars=24,
-            min_sentences=1,
-        )
-        _require_text_density(
-            scene.get("transfer_note"),
-            f"normalized_analysis_tabs.structure.scenes[{index}].transfer_note",
-            min_chars=24,
-            min_sentences=1,
-        )
-
-    _require_text_density(
-        payload.get("directorComment"),
-        "directorComment",
-        min_chars=140,
-        min_sentences=3,
-    )
-    _require_transfer_language(payload.get("directorComment"), "directorComment")
-
-
-def _require_text_density(value: Any, key: str, *, min_chars: int, min_sentences: int) -> str:
-    text = _required_text(value, key)
-    if len(text) < min_chars:
-        raise GeminiFrontendAnalysisNormalizationError(
-            f"{key} is too thin: requires at least {min_chars} chars"
-        )
-    sentence_count = _sentence_count(text)
-    if sentence_count < min_sentences:
-        raise GeminiFrontendAnalysisNormalizationError(
-            f"{key} is too thin: requires at least {min_sentences} sentences"
-        )
-    _reject_low_context_generic_text(text, key)
-    return text
-
-
-def _require_transfer_language(value: Any, key: str) -> None:
-    text = _string(value)
-    transfer_markers = (
-        "다음 기획",
-        "다음 콘텐츠",
-        "새 영상",
-        "새 콘텐츠",
-        "다른 영상",
-        "가져가",
-        "활용",
-        "적용",
-        "복제",
-        "그대로",
-        "바꿔",
-        "옮겨",
-        "변환",
-        "주의",
-        "전이",
-    )
-    if not any(marker in text for marker in transfer_markers):
-        raise GeminiFrontendAnalysisNormalizationError(
-            f"{key} requires transferable strategy language"
-        )
-
-
-def _reject_low_context_generic_text(text: str, key: str) -> None:
-    generic_phrases = (
-        "호기심을 유발",
-        "몰입감을 높",
-        "이탈을 방지",
-        "신뢰감을 줍",
-        "구매 욕구를 자극",
-        "시각적으로 증명",
-        "전문성을 부여",
-        "바이럴 요소",
-    )
-    concrete_markers = (
-        "자막",
-        "문구",
-        "화면",
-        "장면",
-        "구도",
-        "색",
-        "소리",
-        "효과음",
-        "컷",
-        "제품",
-        "가격",
-        "얼굴",
-        "표정",
-        "손",
-        "댓글",
-        "저장",
-        "구매",
-        "방문",
-        "팔로우",
-        "00:",
-        "초",
-    )
-    if any(phrase in text for phrase in generic_phrases) and not any(marker in text for marker in concrete_markers):
-        raise GeminiFrontendAnalysisNormalizationError(f"{key} uses generic analysis without visible evidence")
-    if any(phrase in text for phrase in generic_phrases) and len(text) < 65:
-        raise GeminiFrontendAnalysisNormalizationError(f"{key} uses generic analysis without enough context")
-
-
 def _visible_analysis_texts(tabs: dict[str, Any]) -> list[str]:
     texts: list[str] = []
     thumbnail = dict(tabs.get("thumbnail") or {})
@@ -660,22 +472,21 @@ def _visible_analysis_texts(tabs: dict[str, Any]) -> list[str]:
     return [text for text in texts if text]
 
 
-def _sentence_count(text: str) -> int:
-    parts = [part.strip() for part in re.split(r"[.!?。！？\n]+", text) if part.strip()]
-    if parts:
-        return len(parts)
-    return 1 if _string(text) else 0
-
-
 def _normalize_pacing(value: Any) -> str:
     text = _string(value).lower()
-    if any(token in text for token in ("fast", "빠름", "빠른", "고속", "high", "dense")):
-        return "fast"
-    if any(token in text for token in ("medium", "중간", "보통", "balanced", "균형")):
-        return "medium"
-    if any(token in text for token in ("slow", "느림", "느린", "낮은")):
-        return "slow"
-    raise GeminiFrontendAnalysisNormalizationError(f"unsupported pacing value: {value}")
+    mapping = {
+        "fast": "fast",
+        "빠름": "fast",
+        "medium": "medium",
+        "중간": "medium",
+        "보통": "medium",
+        "slow": "slow",
+        "느림": "slow",
+    }
+    normalized = mapping.get(text)
+    if not normalized:
+        raise GeminiFrontendAnalysisNormalizationError(f"unsupported pacing value: {value}")
+    return normalized
 
 
 def _normalize_hook_range(value: Any) -> str:
@@ -716,19 +527,16 @@ def _normalize_scene_role(value: Any) -> str:
 
 def _normalize_editing_key(value: Any) -> str:
     text = _string(value).lower()
-    if any(token in text for token in ("cut", "컷", "전환", "rhythm")):
-        return "cut"
-    if any(token in text for token in ("graphic", "subtitle", "자막", "그래픽", "text")):
-        return "graphic"
-    if any(token in text for token in ("bgm", "audio", "voice", "오디오", "음성", "내레이션")):
-        return "bgm"
-    if any(token in text for token in ("camera", "composition", "angle", "카메라", "구도", "앵글", "클로즈업")):
-        return "camera"
-    if any(token in text for token in ("color", "space", "background", "색", "공간", "배경")):
-        return "color"
-    if any(token in text for token in ("emphasis", "강조", "focus", "visual")):
-        return "emphasis"
-    return text or "custom"
+    mapping = {
+        "cut": "cut",
+        "graphic": "graphic",
+        "bgm": "bgm",
+        "camera": "camera",
+        "color": "color",
+        "emphasis": "emphasis",
+        "custom": "custom",
+    }
+    return mapping.get(text) or text or "custom"
 
 
 def _korean_display_label(value: Any) -> str:

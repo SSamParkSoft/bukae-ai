@@ -12,7 +12,6 @@ from src.platform.planning.category_context import resolve_planning_category_con
 from src.platform.planning.planning_llm_engine import is_planning_llm_available
 from src.platform.planning.pt1_question_profiles import (
     PRODUCT_PROMOTION_AXIS_SLOT_MAP,
-    PRODUCT_PROMOTION_FALLBACK_QUESTIONS,
     PRODUCT_PROMOTION_PT1_COLLECTION_SLOTS,
     PRODUCT_PROMOTION_PRIORITY_SLOTS,
     PRODUCT_PROMOTION_REFERENCE_AXES,
@@ -620,15 +619,6 @@ def _build_reference_axis_observations(
         _compact_reference_sentence(evidence.get("headline"), limit=150),
     )
     reaction = _first_text(
-        _extract_reference_reaction_phrase(
-            profile.get("emotion_summary"),
-            dna.get("emotion_model"),
-            evidence.get("focus_points"),
-            deep_dive.get("final_deep_dive"),
-            intrinsic.get("viral_point_breakdown"),
-            intrinsic.get("target_audience_profile"),
-            profile.get("target_audience_guess"),
-        ),
         _compact_reference_sentence(evidence.get("focus_points"), limit=160),
         _compact_reference_sentence(intrinsic.get("viral_point_breakdown"), limit=170),
         _compact_reference_sentence(intrinsic.get("target_audience_profile"), limit=160),
@@ -642,16 +632,6 @@ def _build_reference_axis_observations(
         dna.get("proof_style"),
     )
     cta = _first_text(
-        _extract_reference_action_phrase(
-            metadata_description,
-            description,
-            evidence.get("cta_summary"),
-            profile.get("cta_summary"),
-            dna.get("cta_model"),
-            dna.get("cta_style"),
-            cta_scene,
-            deep_dive.get("final_deep_dive"),
-        ),
         _compact_reference_sentence(evidence.get("cta_summary"), limit=150),
         _compact_reference_sentence(description, limit=150),
         cta_scene,
@@ -688,17 +668,6 @@ def _scene_visual_highlights(raw: dict[str, Any]) -> dict[str, str]:
     )
     highlights["first"] = _scene_summary_sentence(sorted_summaries[0])
     highlights["last"] = _scene_summary_sentence(sorted_summaries[-1])
-    for item in sorted_summaries:
-        contribution = str(item.get("hookContribution") or "").lower()
-        summary_text = _scene_summary_sentence(item)
-        if not summary_text:
-            continue
-        if "hook" in contribution or "훅" in contribution:
-            highlights.setdefault("hook", summary_text)
-        if any(term in contribution for term in ("demo", "proof", "데모", "근거", "proof")):
-            highlights.setdefault("demo", summary_text)
-        if "cta" in contribution or "closing" in contribution or "마무리" in contribution:
-            highlights.setdefault("cta", summary_text)
     return highlights
 
 
@@ -723,115 +692,6 @@ def _compact_reference_sentence(value: Any, *, limit: int = 180) -> str:
         if 20 <= index <= limit:
             return text[: index + len(separator)].strip()
     return f"{text[:limit].rstrip()}..."
-
-
-_CTA_KEYWORDS = (
-    "저장",
-    "공유",
-    "댓글",
-    "팔로우",
-    "구매",
-    "문의",
-    "상담",
-    "신청",
-    "예약",
-    "확인",
-    "클릭",
-    "링크",
-    "dm",
-    "DM",
-)
-
-
-_REACTION_KEYWORDS = (
-    "댓글",
-    "논쟁",
-    "공감",
-    "반응",
-    "참여",
-    "저장",
-    "공유",
-    "구매 욕구",
-    "구매욕구",
-    "신뢰",
-    "궁금",
-    "호기심",
-    "대리만족",
-)
-
-
-def _extract_reference_reaction_phrase(*values: Any) -> str:
-    candidates: list[str] = []
-    for value in values:
-        text = _first_text(value)
-        if not text:
-            continue
-        normalized = text.replace("\\n", "\n")
-        for separator in (".", "!", "?", "\n", " / ", ";"):
-            normalized = normalized.replace(separator, "|")
-        candidates.extend(part.strip(" '\"“”‘’()[]{}") for part in normalized.split("|"))
-    scored: list[tuple[int, str]] = []
-    for candidate in candidates:
-        compact = " ".join(candidate.split())
-        if not compact or len(compact) < 6 or len(compact) > 120:
-            continue
-        if not any(keyword in compact for keyword in _REACTION_KEYWORDS):
-            continue
-        score = 0
-        if any(keyword in compact for keyword in ("댓글", "논쟁", "공감", "반응", "참여")):
-            score += 6
-        if any(keyword in compact for keyword in ("저장", "공유")):
-            score += 4
-        if any(keyword in compact for keyword in ("구매 욕구", "구매욕구", "신뢰", "대리만족")):
-            score += 3
-        if any(keyword in compact for keyword in ("유도", "이끌", "높입니다", "자극")):
-            score += 2
-        if any(keyword in compact for keyword in ("가장 큰 바이럴 포인트", "타겟", "세대", "층")):
-            score -= 2
-        score += min(len(compact), 50) // 12
-        scored.append((score, compact))
-    if not scored:
-        return ""
-    scored.sort(key=lambda item: (-item[0], len(item[1])))
-    return scored[0][1]
-
-
-def _extract_reference_action_phrase(*values: Any) -> str:
-    candidates: list[str] = []
-    for value in values:
-        text = _first_text(value)
-        if not text:
-            continue
-        normalized = text.replace("\\n", "\n")
-        for separator in (".", "!", "?", "\n", " / ", ";"):
-            normalized = normalized.replace(separator, "|")
-        candidates.extend(part.strip(" '\"“”‘’()[]{}") for part in normalized.split("|"))
-    scored: list[tuple[int, str]] = []
-    for candidate in candidates:
-        compact = " ".join(candidate.split())
-        if not compact or len(compact) < 4 or len(compact) > 90:
-            continue
-        if not any(keyword in compact for keyword in _CTA_KEYWORDS):
-            continue
-        if compact in {"틈", "저장 가치"}:
-            continue
-        score = 0
-        if any(keyword in compact for keyword in ("저장", "공유", "댓글", "팔로우")):
-            score += 5
-        if any(keyword in compact for keyword in ("구매", "문의", "상담", "신청", "예약", "확인", "클릭", "링크", "DM", "dm")):
-            score += 4
-        if any(keyword in compact for keyword in ("꼭", "바로", "마지막", "CTA", "행동")):
-            score += 1
-        if any(keyword in compact for keyword in ("하세요", "해보", "드셔보", "방문", "문의", "구매")):
-            score += 2
-        if any(keyword in compact for keyword in ("저장 수", "저장률", "알고리즘", "지표", "중반")):
-            score -= 4
-        score += min(len(compact), 40) // 10
-        scored.append((score, compact))
-    if not scored:
-        return ""
-    scored.sort(key=lambda item: (-item[0], len(item[1])))
-    return scored[0][1]
 
 
 def _build_reference_question_seed(
@@ -1004,82 +864,6 @@ def _hydrate_question_field_defaults(
         item["prefilledFields"] = defaults
         hydrated.append(item)
     return hydrated
-
-
-def _fallback_questions_for_target_slots(
-    target_slots: list[str],
-    *,
-    offset: int = 0,
-    benchmark_compact: dict[str, Any] | None = None,
-) -> list[dict[str, Any]]:
-    fallback_by_slot = {
-        str(item.get("slotKey") or ""): item
-        for item in PRODUCT_PROMOTION_FALLBACK_QUESTIONS
-        if isinstance(item, dict)
-    }
-    axis_insights = _benchmark_axis_insights(benchmark_compact or {})
-    questions: list[dict[str, Any]] = []
-    for index, slot in enumerate(target_slots, start=1):
-        fallback = dict(fallback_by_slot.get(slot) or {})
-        if not fallback:
-            continue
-        axis = _normalize_question_axis(fallback.get("questionAxis") or PRODUCT_PROMOTION_SLOT_AXIS_MAP.get(slot))
-        fallback = _apply_compact_reference_to_fallback(fallback, axis=axis, insight=axis_insights.get(axis, ""))
-        item = {
-            **fallback,
-            "priority": offset + index,
-            "source": "fallback",
-        }
-        questions.append(item)
-    return questions
-
-
-def _benchmark_axis_insights(benchmark_compact: dict[str, Any]) -> dict[str, str]:
-    insights: dict[str, str] = {}
-    for item in benchmark_compact.get("reference_axis_observations") or []:
-        if not isinstance(item, dict):
-            continue
-        axis = _normalize_question_axis(item.get("axis"))
-        insight = _compact_reference_sentence(item.get("insight"), limit=130)
-        if axis and insight:
-            insights[axis] = insight
-    fallback_map = {
-        "hook": benchmark_compact.get("hook_pattern"),
-        "story": benchmark_compact.get("story_pattern"),
-        "message": benchmark_compact.get("message_pattern"),
-        "reaction": benchmark_compact.get("emotion_pattern"),
-        "proof": benchmark_compact.get("proof_pattern"),
-        "cta": benchmark_compact.get("cta_pattern"),
-    }
-    for axis, value in fallback_map.items():
-        insights.setdefault(axis, _compact_reference_sentence(value, limit=130))
-    return {axis: insight for axis, insight in insights.items() if insight}
-
-
-def _apply_compact_reference_to_fallback(fallback: dict[str, Any], *, axis: str, insight: str) -> dict[str, Any]:
-    if not insight or axis == "product_fact":
-        return fallback
-    item = dict(fallback)
-    item["referenceInsight"] = insight
-    if axis == "hook":
-        item["question"] = "이 레퍼런스처럼 초반 문제 제기로 붙잡으려면, 먼저 어떤 방향을 찌르는 게 좋을까요?"
-        item["referenceApplication"] = "레퍼런스의 초반 정지 장치를 홍보 대상이 해결할 불편이나 변화 장면으로 변환합니다."
-    elif axis == "story":
-        item["question"] = "레퍼런스의 전개 구조를 홍보 영상으로 바꾸면, 어떤 흐름이 가장 적합할까요?"
-        item["referenceApplication"] = "레퍼런스의 전개 순서를 대상의 문제, 장점, 근거 순서로 재배치합니다."
-    elif axis == "message":
-        item["question"] = "레퍼런스가 강한 인식을 남긴 것처럼, 홍보 대상에 대해 무엇을 가장 기억시키고 싶나요?"
-        item["referenceApplication"] = "레퍼런스의 인식 형성 구조를 홍보 대상의 핵심 변화나 장점으로 변환합니다."
-    elif axis == "reaction":
-        item["question"] = "레퍼런스의 반응 유도 구조를 적용하면, 시청자가 어떤 감정이나 행동을 보이길 원하시나요?"
-        item["referenceApplication"] = "레퍼런스의 댓글, 공감, 저장 반응 구조를 홍보 대상의 설득 톤과 CTA 강도로 변환합니다."
-    elif axis == "proof":
-        item["question"] = "레퍼런스처럼 말보다 화면 근거로 설득하려면, 실제로 보여줄 수 있는 근거는 무엇인가요?"
-        item["referenceApplication"] = "레퍼런스의 화면 근거 구조를 사용 장면, 전후 비교, 후기, 수치 같은 증명 소재로 변환합니다."
-    elif axis == "cta":
-        item["question"] = "레퍼런스의 마지막 행동 유도처럼, 영상 끝에서 어떤 행동을 유도할까요?"
-        item["referenceApplication"] = "레퍼런스의 명확한 행동 요청을 구매, 문의, 저장, 공유 같은 전환 행동으로 변환합니다."
-    return item
 
 
 def _product_field_defaults_from_classification(text_classification: dict[str, Any]) -> dict[str, str]:

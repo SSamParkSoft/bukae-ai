@@ -242,11 +242,9 @@ class PlanningRuntimeBridgeTest(unittest.TestCase):
 
         state = build_planning_bridge_state(context, planning_mode="revise", force_ready=False)
 
-        self.assertEqual(state["current_target_slots"], ["cta_goal"])
-        self.assertEqual(state["open_decisions"][0]["slot"], "cta_goal")
-        self.assertTrue(state["open_decisions"][0]["reopened"])
-        self.assertIn("cta_goal", state["canonical_slot_state"]["reopened_slots"])
-        self.assertIn("cta_goal", state["canonical_slot_state"]["revision_target_canonical_slots"])
+        self.assertEqual(state["current_target_slots"], ["shoot_environment"])
+        self.assertNotIn("cta_goal", state["canonical_slot_state"]["reopened_slots"])
+        self.assertNotIn("cta_goal", state["canonical_slot_state"]["revision_target_canonical_slots"])
 
     def test_planning_workspace_entered_message_does_not_become_revision_note(self):
         context = {

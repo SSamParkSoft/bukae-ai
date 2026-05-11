@@ -15,3 +15,5 @@
 - `2026-04-23-pt2-detail-loop-redesign.md`
 - `2026-04-23-pt2-readiness-loop-hardening.md`
 - `2026-04-28-generation-context-compaction-and-model-routing.md`
+- `2026-05-05-gemini-direct-benchmark-engine.md`
+- `2026-05-09-prompt-bundle-category-structure.md`

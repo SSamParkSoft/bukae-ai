@@ -176,7 +176,7 @@ Temporal은 제품 lifecycle orchestration의 필수 경계다. benchmark 분석
 - benchmark compact context 조립
 - 자유서술 텍스트 1회 분류
 - slot state 계산
-- PT1 질문 생성 / fallback / hydrate
+- PT1 질문 생성 / LLM 누락 슬롯 재시도 / hydrate
 
 즉, 질문 설계와 질문 surface 책임이다.
 

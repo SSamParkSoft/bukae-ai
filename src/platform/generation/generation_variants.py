@@ -186,19 +186,6 @@ def _prioritize_generation_variant(specs: list[dict[str, Any]], variant_id: str)
 
 
 def _find_generation_proof_index(items: list[dict[str, Any]]) -> int:
-    for index, item in enumerate(items):
-        text = " ".join(
-            [
-                _string_value(item.get("beat_id"), ""),
-                _string_value(item.get("beat_goal"), ""),
-                _string_value(item.get("spoken_intent"), ""),
-                _string_value(item.get("subtitle_intent"), ""),
-                _string_value(item.get("proof_insertion"), ""),
-                " ".join(str(value) for value in item.get("reference_dimensions", []) or []),
-            ]
-        ).lower()
-        if "proof" in text or "근거" in text or "증거" in text:
-            return index
     return 1 if len(items) > 1 else 0
 
 
@@ -210,10 +197,7 @@ def _compact_variant_line(text: str) -> str:
 
 
 def _build_direct_cta_line(cta_direction: str) -> str:
-    base = _string_value(cta_direction, "지금 바로 확인하기")
-    if any(keyword in base for keyword in ("지금", "바로", "확인", "클릭", "보세요")):
-        return base
-    return f"{base} 지금 바로 확인해 보세요."
+    return _string_value(cta_direction, "지금 바로 확인하기")
 
 
 def _first_list_item(values: Any) -> str:
