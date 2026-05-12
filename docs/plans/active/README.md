@@ -5,8 +5,7 @@
 ## Current Active Inventory
 
 - `2026-05-05-benchmark-progress-temporalization.md`: active / deferred temporalization.
-- `2026-05-09-server-category-rollout.md`: active / live category smoke pending.
-- `2026-05-11-category-readiness-quality-hardening.md`: active / runtime smoke pending.
+- `2026-05-09-server-category-rollout.md`: active / full PT2-finalize-generation category rollout pending.
 - `2026-05-12-pt1-readiness-llm-contract-hardening.md`: active / phase 1 implemented, structural cleanup pending.
 
-Completed reference-driven product promotion, Gemini direct, planning heavy-chain, and planning temporal-boundary cleanup plans were moved to `docs/plans/completed` on 2026-05-12.
+Completed reference-driven product promotion, Gemini direct, planning heavy-chain, planning temporal-boundary cleanup, and category readiness quality hardening plans were moved to `docs/plans/completed` on 2026-05-12.

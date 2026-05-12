@@ -178,7 +178,15 @@ Recommended extended validation:
 ./venv/bin/python scripts/check_agent_docs.py
 ```
 
-Full confidence requires a deployed smoke test per category once Spring can submit non-product categories.
+Server foundation confidence was refreshed on 2026-05-12:
+
+- GPU unit/regression suite passed:
+  - `scripts/check_agent_docs.py`
+  - `python -m unittest tests.test_category_profiles tests.test_prompt_bundle_layout tests.test_category_readiness_prompt_quality tests.test_pt1_question_engine tests.test_planning_llm_engine tests.test_planning_runtime_bridge tests.test_runtime_entrypoints tests.test_llm_client tests.test_prompt_budgeting`
+- GPU live readiness smoke passed for all eight canonical categories:
+  - `scripts/run_category_readiness_smoke.py --categories all --out-dir temp/category_readiness_smoke/all-20260512 --max-attempts 2`
+
+Full rollout confidence still requires deployed PT1 -> PT2 -> finalize -> generation smoke per category once Spring can submit non-product categories end to end.
 
 ## 9. Remaining Risks
 

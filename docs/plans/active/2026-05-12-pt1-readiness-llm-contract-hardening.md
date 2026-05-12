@@ -3,7 +3,7 @@
 Status: active / phase 1 implemented, structural cleanup pending  
 Owner: AI / Temporal worker  
 Frontend scope: read-only. Do not edit `bukae_client` in this rollout.  
-Related plan: `docs/plans/active/2026-05-11-category-readiness-quality-hardening.md`
+Related plan: `docs/plans/completed/2026-05-11-category-readiness-quality-hardening.md`
 
 ## 1. Summary
 

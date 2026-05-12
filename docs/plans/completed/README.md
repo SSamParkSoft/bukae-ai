@@ -22,3 +22,4 @@
 - `2026-05-05-planning-heavy-chain-slimming.md`
 - `2026-05-05-planning-temporal-boundary-simplification.md`
 - `2026-05-09-prompt-bundle-category-structure.md`
+- `2026-05-11-category-readiness-quality-hardening.md`

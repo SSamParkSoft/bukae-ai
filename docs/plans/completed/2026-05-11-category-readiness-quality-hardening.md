@@ -1,14 +1,20 @@
 # Category Readiness Quality Hardening Plan
 
-Status: active / runtime smoke pending  
+Status: completed on 2026-05-12  
 Owner: AI / Temporal server  
 Frontend scope: read-only. Do not edit `bukae_client` in this rollout.
 
 ## Current Progress
 
-- Stage 1 implementation started.
-- Non-product `slot_readiness_evaluator` prompts are being hardened to v2-level guidance.
-- Prompt quality regression tests are being added so category prompts keep shared-slot coverage and selected-answer PT2 question-card contracts.
+- Stage 1 implementation completed.
+- Non-product `slot_readiness_evaluator` prompts were hardened to v2-level guidance.
+- Prompt quality regression tests cover shared-slot coverage and selected-answer PT2 question-card contracts.
+- GPU smoke passed on 2026-05-12:
+  - `scripts/check_agent_docs.py`
+  - `python -m unittest tests.test_category_profiles tests.test_prompt_bundle_layout tests.test_category_readiness_prompt_quality tests.test_pt1_question_engine tests.test_planning_llm_engine tests.test_planning_runtime_bridge tests.test_runtime_entrypoints tests.test_llm_client tests.test_prompt_budgeting`
+  - `scripts/run_category_readiness_smoke.py --categories high-risk --out-dir temp/category_readiness_smoke/high-risk-20260512 --max-attempts 2`
+  - `scripts/run_category_readiness_smoke.py --categories all --out-dir temp/category_readiness_smoke/all-20260512 --max-attempts 2`
+- Runtime note: most non-product category first attempts still omitted a full `next_question` card and were corrected by the LLM repair path. This rollout is complete because the user-facing normalized result passes, but future prompt work should reduce repair dependency.
 
 ## 1. Goal
 
