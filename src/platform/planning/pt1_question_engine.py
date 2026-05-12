@@ -825,6 +825,7 @@ async def _repair_missing_llm_questions(
     )
     prompt_data = llm_client.load_prompt(prompt_name)
     prompt = str(prompt_data.get("prompt_template", "")).format(
+        profile_dump=_json_dump(category_context["profile"]),
         missing_target_slots_dump=_json_dump(missing_target_slots),
         generated_slots_dump=_json_dump(generated_slots),
         user_intake_dump=_json_dump(user_intake),

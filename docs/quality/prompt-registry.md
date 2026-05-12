@@ -1,7 +1,7 @@
 # Prompt Registry
 
 Status: current default runtime 기준
-Last updated: 2026-05-05
+Last updated: 2026-05-12
 
 이 문서는 `src/agent/prompts` 하위 용도별 prompt bundle과 benchmark direct prompt의 운영 상태를 정리한다.
 상태 기준은 코드 참조 여부가 아니라 기본 설정으로 실제 실행되는지 여부다.
@@ -38,7 +38,21 @@ Last updated: 2026-05-05
 | `planning/categories/product_promotion/product_promotion_pt1_text_field_classifier_prompt.yaml` | active-default | PRODUCT_PROMOTION intake with text fields | PT1 직접 입력 필드 분류 및 홍보 대상 유형 판단 |
 | `planning/categories/product_promotion/product_promotion_slot_readiness_evaluator_prompt.yaml` | active-default | PRODUCT_PROMOTION intake/planning readiness evaluation | 전환형 홍보 슬롯 충분성 평가 |
 | `planning/categories/product_promotion/product_promotion_pt1_fast_question_prompt.yaml` | active-default | PRODUCT_PROMOTION PT1 question generation | 레퍼런스 기반 PT1 질문 생성 및 대상별 form label 생성 |
+| `planning/categories/product_promotion/product_promotion_pt1_missing_slot_repair_prompt.yaml` | active-default | PRODUCT_PROMOTION PT1 fast question omitted one or more target slots | 누락된 PT1 target slot 질문만 LLM으로 재생성 |
 | `planning/categories/product_promotion/product_promotion_pt2_micro_question_rewrite_prompt.yaml` | active-default | PT2 detail gap question rewrite when gap exists | PT2 단일 follow-up 질문 문장 보정 |
+
+## Category PT1/PT2
+
+All eight category variants resolve the same planning prompt purposes:
+
+- `pt1_text_field_classifier`
+- `slot_readiness_evaluator`
+- `pt1_fast_question`
+- `pt1_missing_slot_repair`
+- `pt2_micro_question_rewrite`
+
+Non-product variants use `planning/shared/pt1_missing_slot_repair_prompt.yaml` for PT1 missing-slot repair.
+This repair prompt is LLM-led and category-aware through `category_profile`; it does not synthesize fallback questions in Python.
 
 ## Planning Fast Finalize
 

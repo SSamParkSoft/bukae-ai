@@ -13,6 +13,7 @@ from src.platform.planning.pt1_question_engine import (
     generate_pt1_questions_once,
 )
 from src.platform.planning.slot_readiness import SlotReadinessEvaluationError, evaluate_product_promotion_readiness
+from src.platform.planning.category_context import resolve_planning_category_context
 from src.utils.settings import settings
 
 
@@ -447,6 +448,117 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
             "product_promotion_pt1_missing_slot_repair_prompt",
         )
         self.assertIn('"cta_goal"', async_mock.await_args_list[1].kwargs["prompt"])
+
+    def test_generate_information_pt1_questions_uses_shared_repair_for_omitted_target_slots(self):
+        async_mock = AsyncMock(
+            side_effect=[
+                {
+                    "questions": [
+                        {
+                            "question_id": "q_proof_source",
+                            "slot_key": "proof_source",
+                            "title": "보여줄 근거",
+                            "question": "이미 허용되지 않은 슬롯 질문입니다.",
+                            "options": [
+                                {"id": "a", "label": "자료", "value": "자료"},
+                                {"id": "b", "label": "사례", "value": "사례"},
+                            ],
+                        }
+                    ]
+                },
+                {
+                    "questions": [
+                        {
+                            "question_id": "q_core_subject",
+                            "slot_key": "core_subject",
+                            "title": "정보 주제 구체화",
+                            "question": "이 레퍼런스의 성공 구조는 판단 기준을 먼저 세우는 방식입니다. 이걸 정보 주제에 적용하려면 어떤 내용을 다룰까요?",
+                            "response_type": "form",
+                            "question_axis": "product_fact",
+                            "reference_insight": "레퍼런스는 초반에 판단 기준을 제시합니다.",
+                            "reference_application": "정보형 주제의 범위와 근거를 먼저 고정합니다.",
+                            "reason_why_asked": "이 답변은 정보 구조의 핵심 주제를 정합니다.",
+                            "fields": [
+                                {"field_key": "topic", "label": "정보 주제", "required": True},
+                                {"field_key": "key_points", "label": "다룰 포인트", "required": True},
+                            ],
+                        },
+                        {
+                            "question_id": "q_target_audience",
+                            "slot_key": "target_audience",
+                            "title": "대상 지식 수준",
+                            "question": "이 레퍼런스의 성공 구조는 누구에게 필요한지 빠르게 좁히는 방식입니다. 이걸 정보 주제에 적용하려면 누구에게 먼저 설명할까요?",
+                            "question_axis": "audience",
+                            "reference_insight": "레퍼런스는 대상의 필요를 빠르게 지정합니다.",
+                            "reference_application": "정보형 주제의 설명 난이도를 정합니다.",
+                            "reason_why_asked": "이 답변은 자막과 설명 깊이를 결정합니다.",
+                            "options": [
+                                {"id": "a", "label": "완전 초보", "value": "완전 초보"},
+                                {"id": "b", "label": "문제 경험자", "value": "문제 경험자"},
+                                {"id": "c", "label": "비교 중인 사람", "value": "비교 중인 사람"},
+                            ],
+                        },
+                        {
+                            "question_id": "q_cta_goal",
+                            "slot_key": "cta_goal",
+                            "title": "마지막 행동 목표",
+                            "question": "이 레퍼런스의 성공 구조는 저장할 이유를 마지막에 남기는 방식입니다. 이걸 정보 주제에 적용하려면 어떤 행동을 유도할까요?",
+                            "question_axis": "cta",
+                            "reference_insight": "레퍼런스는 마지막 행동을 단순하게 남깁니다.",
+                            "reference_application": "정보형 콘텐츠의 저장/공유 목표를 고릅니다.",
+                            "reason_why_asked": "이 답변은 마지막 CTA를 결정합니다.",
+                            "options": [
+                                {"id": "a", "label": "저장", "value": "저장"},
+                                {"id": "b", "label": "공유", "value": "공유"},
+                                {"id": "c", "label": "댓글 질문", "value": "댓글 질문"},
+                            ],
+                        },
+                    ]
+                },
+            ]
+        )
+        category_context = resolve_planning_category_context({
+            "category": "INFORMATION",
+            "intakeContext": {"category": "INFORMATION"},
+        })
+        with patch("src.platform.planning.pt1_question_engine.is_planning_llm_available", return_value=True), patch(
+            "src.platform.planning.pt1_question_engine.llm_client.generate_json_structured_async",
+            async_mock,
+        ):
+            questions = asyncio.run(
+                generate_pt1_questions_once(
+                    user_intake={"core_material": "퇴사 후 실업급여 기준"},
+                    slot_state={
+                        "filled_slots": {"viewer_problem": "자격 기준을 모름"},
+                        "missing_slots": ["core_subject", "target_audience", "cta_goal"],
+                        "priority_slots": ["core_subject", "target_audience", "cta_goal"],
+                        "blocking_slots": ["core_subject"],
+                        "slot_status": {},
+                        "readiness_level": "INSUFFICIENT",
+                    },
+                    benchmark_compact={"hook_pattern": "저장형 체크리스트"},
+                    category_context=category_context,
+                    allow_llm=True,
+                )
+            )
+
+        by_slot = {item["slotKey"]: item for item in questions}
+        self.assertEqual(sorted(by_slot), ["core_subject", "cta_goal", "target_audience"])
+        self.assertEqual(by_slot["core_subject"]["responseType"], "form")
+        self.assertEqual(by_slot["target_audience"]["responseType"], "single_select_with_custom")
+        self.assertEqual(async_mock.await_count, 2)
+        self.assertEqual(
+            async_mock.await_args_list[0].kwargs["prompt_name"],
+            "information_pt1_fast_question_prompt",
+        )
+        self.assertEqual(
+            async_mock.await_args_list[1].kwargs["prompt_name"],
+            "pt1_missing_slot_repair_prompt",
+        )
+        repair_prompt = async_mock.await_args_list[1].kwargs["prompt"]
+        self.assertIn("category_profile", repair_prompt)
+        self.assertIn('"cta_goal"', repair_prompt)
+        self.assertIn("정보 전달형", repair_prompt)
 
     def test_generate_pt1_questions_accepts_proof_source_question(self):
         async_mock = AsyncMock(

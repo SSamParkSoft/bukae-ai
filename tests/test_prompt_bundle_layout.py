@@ -46,6 +46,20 @@ class PromptBundleLayoutTest(unittest.TestCase):
             for prompt_name in prompt_by_purpose.values():
                 self.assertIn(prompt_name, prompt_files)
 
+    def test_pt1_fast_question_prompts_include_target_slot_contract(self):
+        for prompt_name in registered_category_prompt_names().values():
+            fast_prompt_name = prompt_name["pt1_fast_question"]
+            prompt_path = next(PROMPTS_DIR.rglob(f"{fast_prompt_name}.yaml"))
+            text = prompt_path.read_text(encoding="utf-8")
+
+            with self.subTest(prompt=fast_prompt_name):
+                self.assertIn("target_slots:", text)
+                self.assertIn("{target_slots_dump}", text)
+                self.assertTrue(
+                    "target_slots의 각 slot마다 정확히 1개 질문" in text
+                    or "target_slots의 모든 슬롯을 각각 정확히 1개 질문" in text
+                )
+
     def test_product_promotion_prompt_purposes_are_explicit(self):
         self.assertEqual(
             resolve_category_prompt_name(PRODUCT_PROMOTION, "pt1_fast_question"),
@@ -79,22 +93,39 @@ class PromptBundleLayoutTest(unittest.TestCase):
                 "tutorial",
             ],
         )
-        base_purposes = [
+        expected_purposes = [
             "pt1_fast_question",
+            "pt1_missing_slot_repair",
             "pt1_text_field_classifier",
             "pt2_micro_question_rewrite",
             "slot_readiness_evaluator",
         ]
         for variant, prompt_by_purpose in registered.items():
-            expected = list(base_purposes)
-            if variant == "product_promotion":
-                expected.append("pt1_missing_slot_repair")
-            self.assertEqual(sorted(prompt_by_purpose), sorted(expected))
+            self.assertEqual(sorted(prompt_by_purpose), sorted(expected_purposes))
+
+    def test_non_product_categories_use_shared_pt1_missing_slot_repair_prompt(self):
+        registered = registered_category_prompt_names()
+        non_product_variants = sorted(set(registered) - {"product_promotion"})
+
+        for variant in non_product_variants:
+            with self.subTest(variant=variant):
+                self.assertEqual(
+                    registered[variant]["pt1_missing_slot_repair"],
+                    "pt1_missing_slot_repair_prompt",
+                )
+                self.assertEqual(
+                    resolve_category_prompt_name(variant.upper(), "pt1_missing_slot_repair", raw_variant=variant),
+                    "pt1_missing_slot_repair_prompt",
+                )
 
     def test_frontend_categories_resolve_distinct_prompt_variants(self):
         self.assertEqual(
             resolve_category_prompt_name("INFORMATION", "pt1_fast_question", raw_variant="information"),
             "information_pt1_fast_question_prompt",
+        )
+        self.assertEqual(
+            resolve_category_prompt_name("INFORMATION", "pt1_missing_slot_repair", raw_variant="information"),
+            "pt1_missing_slot_repair_prompt",
         )
         self.assertEqual(
             resolve_category_prompt_name("TUTORIAL", "pt1_fast_question", raw_variant="tutorial"),

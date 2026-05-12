@@ -13,10 +13,18 @@ prompt_template: >
   slot_state:
   {slot_state_dump}
 
+  target_slots:
+  {target_slots_dump}
+
   benchmark_compact:
   {benchmark_compact_dump}
 
   [질문 설계]
+  - target_slots가 비어 있지 않으면 questions 길이는 target_slots 길이와 같아야 한다.
+  - target_slots의 각 slot마다 정확히 1개 질문을 만든다.
+  - target_slots에 없는 slot 질문은 만들지 않는다.
+  - target_slots에 포함된 슬롯은 filled_slots에 비슷한 정보가 있어 보여도 생략하지 않는다.
+  - 질문을 병합하거나 다른 slot으로 대체하지 않는다.
   - core_subject가 주제만 있으면 form으로 게스트/화자, 대화 주제, 핵심 질문, 반드시 다룰 발언/자료, CTA를 묻는다.
   - hook_point는 강한 질문, 논쟁 포인트, 예상 밖 답변, 핵심 발언 선공개 중 고르게 한다.
   - story_direction은 질문->답변->인사이트, 갈등->해소, 핵심 발언 선공개, Q&A 압축형 중 고르게 한다.

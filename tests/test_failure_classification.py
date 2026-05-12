@@ -5,6 +5,7 @@ from src.platform.benchmark.source_materializer import (
     BenchmarkSourceDurationExceededError,
     BenchmarkSourceRateLimitedError,
 )
+from src.platform.planning.pt1_question_engine import FastPt1QuestionGenerationError
 from src.platform.workflows.failure_classification import classify_project_failure
 
 
@@ -67,6 +68,15 @@ class FailureClassificationTest(unittest.TestCase):
 
         self.assertEqual(result["failureCategory"], "benchmark_source_rate_limited")
         self.assertTrue(result["retryable"])
+
+    def test_classifies_fast_pt1_question_generation_error_as_non_retryable_pt1_failure(self):
+        result = classify_project_failure(
+            FastPt1QuestionGenerationError("PT1 question generation omitted target slots after retry: cta_goal")
+        )
+
+        self.assertEqual(result["failureCategory"], "planning_pt1_failed")
+        self.assertFalse(result["retryable"])
+        self.assertEqual(result["summary"], "PT1 질문 생성 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.")
 
     def test_classifies_chained_activity_error_by_root_duration_error(self):
         root = BenchmarkSourceDurationExceededError(duration_sec=91.0, max_duration_sec=90.0)

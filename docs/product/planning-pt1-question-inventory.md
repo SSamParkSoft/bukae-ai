@@ -29,6 +29,7 @@ Role: planning runtime 질문 생성 기준 문서
 - prompt purpose:
   - `pt1_text_field_classifier`
   - `pt1_fast_question`
+  - `pt1_missing_slot_repair`
   - `slot_readiness_evaluator`
   - `pt2_micro_question_rewrite`
 - prompt bundle path:
@@ -105,6 +106,7 @@ PT1 / PT2 focus는 category마다 다르다.
 - pt.1에서는 blueprint / critic / repair / full brief generation을 실행하지 않는다.
 - LLM 실패 / timeout 시 낮은 품질 질문으로 대체하지 않고 planning activity를 실패 처리한다.
 - LLM이 정상 JSON을 반환했지만 target slot 일부를 누락한 경우에는 누락 slot만 LLM에 재요청한다.
+- `PRODUCT_PROMOTION`은 전용 missing-slot repair prompt를 사용하고, non-product category는 shared category-aware repair prompt를 사용한다.
 - 재시도 후에도 target slot 일부가 누락되면 질문 템플릿으로 보강하지 않고 planning activity를 실패 처리한다.
 - readiness / bridge payload 일부는 호환성 키 `viewer_problem`, `main_benefit`, `benchmark_transfer_intent`를 유지한다.
   - 이 키들은 현재 PT1 card main slot 이름이 아니라 evaluation / bridge compatibility layer다.
