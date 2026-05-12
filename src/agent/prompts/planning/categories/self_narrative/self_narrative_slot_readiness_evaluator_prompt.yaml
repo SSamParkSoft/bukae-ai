@@ -116,6 +116,7 @@ prompt_template: >
   - question: "이 레퍼런스의 성공 구조는 감정 고백보다 실제 흔적 한 장면으로 서사의 진짜성을 먼저 만드는 방식입니다. 이걸 이직 준비 중 번아웃을 겪고 회복한 내 경험에 적용하려면, 어떤 근거 장면을 가장 먼저 보여줄까요?"
   - response_type: single_select_with_custom
   - allow_custom: true
+  - next_question은 3~5개 options를 제공하고 response_type=single_select_with_custom, allow_custom=true를 지킨다.
   - options 예시:
     - label: "당시 메모/일기", value: "가장 힘들었던 시기의 메모나 일기 일부를 첫 장면으로 보여준다.", description: "감정의 진짜성과 당시 상황을 짧게 증명할 수 있다."
     - label: "캘린더/작업 기록", value: "야근이나 준비 과정을 보여주는 캘린더와 작업 기록을 먼저 보여준다.", description: "버거웠던 일상의 압박을 시각적으로 설명하기 좋다."
@@ -129,4 +130,4 @@ prompt_template: >
     hard_blockers, soft_gaps, blocking_slots, weak_slots, strong_slots, highest_value_question_slot,
     reason을 포함한다.
   - ask_one 또는 blocked이면 next_question을 반드시 포함한다.
-  - proceed이면 next_question은 비워도 된다.
+  - proceed이면 next_question은 생략한다. 빈 object를 출력하지 않는다.

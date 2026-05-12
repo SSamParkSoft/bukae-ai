@@ -230,6 +230,73 @@ class GeminiClient:
         usage = getattr(response, "usage_metadata", None)
         return format_gemini_cost_summary(model_name, usage)
 
+    @staticmethod
+    def _response_text(response: Any | None) -> str:
+        return str(getattr(response, "text", "") or "")
+
+    @staticmethod
+    def _response_payload_dict(response: Any | None) -> dict[str, Any] | None:
+        if response is None:
+            return None
+        if isinstance(response, dict):
+            return response
+        for method_name in ("to_json_dict", "model_dump"):
+            dump_method = getattr(response, method_name, None)
+            if not callable(dump_method):
+                continue
+            try:
+                payload = dump_method()
+            except Exception:
+                continue
+            if isinstance(payload, dict):
+                return payload
+        return None
+
+    @staticmethod
+    def _normalize_finish_reason(finish_reason: Any) -> str:
+        if finish_reason is None:
+            return ""
+        if isinstance(finish_reason, dict):
+            for key in ("name", "value", "reason"):
+                normalized = str(finish_reason.get(key) or "").strip()
+                if normalized:
+                    return normalized
+            return ""
+        return str(getattr(finish_reason, "name", finish_reason) or "").strip()
+
+    @classmethod
+    def _candidate_finish_reason(cls, candidate: Any) -> str:
+        if candidate is None:
+            return ""
+        if isinstance(candidate, dict):
+            finish_reason = candidate.get("finish_reason") or candidate.get("finishReason")
+        else:
+            finish_reason = (
+                getattr(candidate, "finish_reason", None)
+                or getattr(candidate, "finishReason", None)
+            )
+        return cls._normalize_finish_reason(finish_reason)
+
+    @classmethod
+    def _extract_finish_reason(cls, response: Any | None) -> str:
+        if response is None:
+            return ""
+
+        candidates = getattr(response, "candidates", None) or []
+        if candidates:
+            finish_reason = cls._candidate_finish_reason(candidates[0])
+            if finish_reason:
+                return finish_reason
+
+        payload = cls._response_payload_dict(response)
+        if isinstance(payload, dict):
+            payload_candidates = payload.get("candidates")
+            if isinstance(payload_candidates, list) and payload_candidates:
+                finish_reason = cls._candidate_finish_reason(payload_candidates[0])
+                if finish_reason:
+                    return finish_reason
+        return ""
+
     def _generate_content_sync(self, *, contents, config, model_name: str):
         client = self._create_client()
         try:
@@ -432,23 +499,28 @@ class GeminiClient:
                 prompt_name=prompt_name,
                 timeout_seconds=timeout_seconds,
             )
-            parsed = self._parse_json_response_text(response.text)
+            response_text = self._response_text(response)
+            finish_reason = self._extract_finish_reason(response) or "unknown"
+            parsed = self._parse_json_response_text(response_text)
             self._log_slow_call(model_name=resolved_model_name, prompt_name=prompt_name, started_at=started_at)
             logger.info(
                 f"[GeminiClient] {resolved_model_name} 추론 완료 "
                 f"prompt={prompt_name or 'unknown'} elapsed_ms={int((time.perf_counter() - started_at) * 1000)} "
-                f"response_length={len(getattr(response, 'text', '') or '')} "
+                f"response_length={len(response_text)} finish_reason={finish_reason} "
                 f"root_keys={','.join(list(parsed.keys())[:8]) or 'none'} "
                 f"{self._usage_summary(response, model_name=resolved_model_name)}"
             )
             return parsed
         except json.JSONDecodeError as je:
-            response_text = getattr(locals().get("response"), "text", "") or ""
+            response = locals().get("response")
+            response_text = self._response_text(response)
+            finish_reason = self._extract_finish_reason(response) or "unknown"
             diagnostics = self._json_error_diagnostics(response_text, je)
             logger.warning(
                 f"[GeminiClient] Structured JSON 파싱 실패 - prompt={prompt_name or 'unknown'} "
                 f"model={resolved_model_name} elapsed_ms={int((time.perf_counter() - started_at) * 1000)} "
                 f"prompt_length={len(prompt)} response_length={len(response_text)} "
+                f"finish_reason={finish_reason} "
                 f"schema_keys={self._schema_summary(schema)} "
                 f"line={diagnostics['line']} column={diagnostics['column']} pos={diagnostics['position']} "
                 f"brace_balance={diagnostics['open_braces'] - diagnostics['close_braces']} "
@@ -472,25 +544,31 @@ class GeminiClient:
                     prompt_name=prompt_name,
                     timeout_seconds=timeout_seconds,
                 )
-                parsed = self._parse_json_response_text(retry_response.text)
+                retry_text = self._response_text(retry_response)
+                retry_finish_reason = self._extract_finish_reason(retry_response) or "unknown"
+                parsed = self._parse_json_response_text(retry_text)
                 self._log_slow_call(model_name=resolved_model_name, prompt_name=prompt_name, started_at=started_at)
                 logger.info(
                     f"[GeminiClient] {resolved_model_name} 저온 재시도 성공 "
                     f"prompt={prompt_name or 'unknown'} elapsed_ms={int((time.perf_counter() - started_at) * 1000)} "
-                    f"response_length={len(getattr(retry_response, 'text', '') or '')} "
+                    f"response_length={len(retry_text)} finish_reason={retry_finish_reason} "
                     f"root_keys={','.join(list(parsed.keys())[:8]) or 'none'} "
                     f"{self._usage_summary(retry_response, model_name=resolved_model_name)}"
                 )
                 return parsed
             except json.JSONDecodeError as retry_error:
-                retry_text = getattr(locals().get("retry_response"), "text", "") or ""
+                retry_response = locals().get("retry_response")
+                retry_text = self._response_text(retry_response)
+                retry_finish_reason = self._extract_finish_reason(retry_response) or "unknown"
                 retry_diagnostics = self._json_error_diagnostics(retry_text or response_text, retry_error)
                 logger.error(
                     f"[GeminiClient] Gemini가 유효하지 않은 JSON을 반환했습니다: "
                     f"prompt={prompt_name or 'unknown'} model={resolved_model_name} "
                     f"elapsed_ms={int((time.perf_counter() - started_at) * 1000)} "
                     f"prompt_length={len(prompt)} first_response_length={len(response_text)} "
-                    f"retry_response_length={len(retry_text)} schema_keys={self._schema_summary(schema)} "
+                    f"retry_response_length={len(retry_text)} "
+                    f"first_finish_reason={finish_reason} retry_finish_reason={retry_finish_reason} "
+                    f"schema_keys={self._schema_summary(schema)} "
                     f"retry_line={retry_diagnostics['line']} retry_column={retry_diagnostics['column']} "
                     f"retry_pos={retry_diagnostics['position']} "
                     f"retry_brace_balance={retry_diagnostics['open_braces'] - retry_diagnostics['close_braces']} "
@@ -555,22 +633,27 @@ class GeminiClient:
                 prompt_name=resolved_prompt_name,
                 timeout_seconds=timeout_seconds,
             )
-            parsed = self._parse_json_response_text(response.text)
+            response_text = self._response_text(response)
+            finish_reason = self._extract_finish_reason(response) or "unknown"
+            parsed = self._parse_json_response_text(response_text)
             self._log_slow_call(model_name=resolved_model_name, prompt_name=resolved_prompt_name, started_at=started_at)
             logger.info(
                 f"[GeminiClient] {resolved_model_name} 추론 완료 "
                 f"prompt={resolved_prompt_name} elapsed_ms={int((time.perf_counter() - started_at) * 1000)} "
-                f"response_length={len(getattr(response, 'text', '') or '')} "
+                f"response_length={len(response_text)} finish_reason={finish_reason} "
                 f"root_keys={','.join(list(parsed.keys())[:8]) or 'none'} "
                 f"{self._usage_summary(response, model_name=resolved_model_name)}"
             )
             return parsed
         except json.JSONDecodeError as je:
-            response_text = getattr(locals().get("response"), "text", "") or ""
+            response = locals().get("response")
+            response_text = self._response_text(response)
+            finish_reason = self._extract_finish_reason(response) or "unknown"
             logger.error(
                 f"[GeminiClient] Grounded JSON 응답 파싱 실패: prompt={resolved_prompt_name} "
                 f"model={resolved_model_name} elapsed_ms={int((time.perf_counter() - started_at) * 1000)} "
                 f"prompt_length={len(prompt)} response_length={len(response_text)} "
+                f"finish_reason={finish_reason} "
                 f"preview={self._preview_text(response_text)}"
             )
             raise je
@@ -714,7 +797,9 @@ class GeminiClient:
                 model_name=resolved_model_name,
                 prompt_name="vision_deep_dive",
             )
-            result = self._parse_json_response_text(response.text)
+            response_text = self._response_text(response)
+            finish_reason = self._extract_finish_reason(response) or "unknown"
+            result = self._parse_json_response_text(response_text)
             self._log_slow_call(
                 model_name=resolved_model_name,
                 prompt_name="vision_deep_dive",
@@ -723,11 +808,17 @@ class GeminiClient:
             logger.info(
                 f"[GeminiClient] Vision 분석 완료 → "
                 f"콘텐츠: {result.get('detected_content_type', '미상')}, "
-                f"게임: {result.get('game_title_guess', '없음')}"
+                f"게임: {result.get('game_title_guess', '없음')} "
+                f"finish_reason={finish_reason}"
             )
             return result
         except json.JSONDecodeError as je:
-            logger.error(f"[GeminiClient] Vision 응답 JSON 파싱 실패: {je}")
+            response = locals().get("response")
+            logger.error(
+                f"[GeminiClient] Vision 응답 JSON 파싱 실패: {je} "
+                f"response_length={len(self._response_text(response))} "
+                f"finish_reason={self._extract_finish_reason(response) or 'unknown'}"
+            )
             raise je
         except Exception as e:
             logger.error(f"[GeminiClient] Vision API 오류: {e}")
@@ -842,15 +933,27 @@ class GeminiClient:
                 model_name=resolved_model_name,
                 prompt_name="thumbnail_image_analysis",
             )
-            result = self._parse_json_response_text(response.text)
+            response_text = self._response_text(response)
+            finish_reason = self._extract_finish_reason(response) or "unknown"
+            result = self._parse_json_response_text(response_text)
             self._log_slow_call(
                 model_name=resolved_model_name,
                 prompt_name="thumbnail_image_analysis",
                 started_at=started_at,
             )
+            logger.info(
+                f"[GeminiClient] Thumbnail Vision 분석 완료 "
+                f"response_length={len(response_text)} finish_reason={finish_reason} "
+                f"root_keys={','.join(list(result.keys())[:8]) or 'none'}"
+            )
             return result
         except json.JSONDecodeError as je:
-            logger.error(f"[GeminiClient] Thumbnail Vision 응답 JSON 파싱 실패: {je}")
+            response = locals().get("response")
+            logger.error(
+                f"[GeminiClient] Thumbnail Vision 응답 JSON 파싱 실패: {je} "
+                f"response_length={len(self._response_text(response))} "
+                f"finish_reason={self._extract_finish_reason(response) or 'unknown'}"
+            )
             raise je
         except Exception as e:
             logger.error(f"[GeminiClient] Thumbnail Vision API 오류: {e}")
@@ -931,15 +1034,27 @@ class GeminiClient:
                 model_name=resolved_model_name,
                 prompt_name="scene_visual_summary",
             )
-            result = self._parse_json_response_text(response.text)
+            response_text = self._response_text(response)
+            finish_reason = self._extract_finish_reason(response) or "unknown"
+            result = self._parse_json_response_text(response_text)
             self._log_slow_call(
                 model_name=resolved_model_name,
                 prompt_name="scene_visual_summary",
                 started_at=started_at,
             )
+            logger.info(
+                f"[GeminiClient] Scene Vision 분석 완료 "
+                f"scene={scene_number} response_length={len(response_text)} "
+                f"finish_reason={finish_reason} root_keys={','.join(list(result.keys())[:8]) or 'none'}"
+            )
             return result
         except json.JSONDecodeError as je:
-            logger.error(f"[GeminiClient] Scene Vision 응답 JSON 파싱 실패: {je}")
+            response = locals().get("response")
+            logger.error(
+                f"[GeminiClient] Scene Vision 응답 JSON 파싱 실패: {je} "
+                f"scene={scene_number} response_length={len(self._response_text(response))} "
+                f"finish_reason={self._extract_finish_reason(response) or 'unknown'}"
+            )
             raise je
         except Exception as e:
             logger.error(f"[GeminiClient] Scene Vision API 오류: {e}")

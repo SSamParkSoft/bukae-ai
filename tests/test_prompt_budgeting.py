@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from src.platform.prompt_budgeting import budgeted_json_dump, estimate_json_size
+from src.platform.prompt_budgeting import _section_char_budget, budgeted_json_dump, estimate_json_size
 
 
 class PromptBudgetingTest(unittest.TestCase):
@@ -46,6 +46,25 @@ class PromptBudgetingTest(unittest.TestCase):
         )
 
         self.assertLessEqual(len(dumped), 700)
+        self.assertIsInstance(json.loads(dumped), dict)
+
+    def test_budgeted_json_dump_uses_slot_readiness_wildcard_budget(self):
+        self.assertEqual(
+            _section_char_budget(
+                "self_narrative_slot_readiness_evaluator_prompt",
+                "context_summary_dump",
+            ),
+            4200,
+        )
+
+        payload = {"context_summary": {"notes": "x" * 20000}, "filled_slots": {"core_subject": "y" * 5000}}
+        dumped = budgeted_json_dump(
+            prompt_name="self_narrative_slot_readiness_evaluator_prompt",
+            section_name="context_summary_dump",
+            payload=payload,
+        )
+
+        self.assertLessEqual(len(dumped), 4200)
         self.assertIsInstance(json.loads(dumped), dict)
 
     def test_budgeted_json_dump_preserves_candidate_angle_structure(self):

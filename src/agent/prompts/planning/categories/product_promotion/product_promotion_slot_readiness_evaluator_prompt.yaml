@@ -187,7 +187,7 @@ prompt_template: >
     hard_blockers, soft_gaps, blocking_slots, weak_slots, strong_slots, highest_value_question_slot,
     reason을 포함한다.
   - ask_one 또는 blocked이면 next_question을 반드시 포함한다.
-  - proceed이면 next_question은 비워도 된다.
+  - proceed이면 next_question은 생략한다. 빈 object를 출력하지 않는다.
   - 출력 전 검사:
     - 모든 readiness_slots가 포함되었는가?
     - blocking_slots와 weak_slots를 혼동하지 않았는가?

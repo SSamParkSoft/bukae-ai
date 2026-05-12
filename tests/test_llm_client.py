@@ -16,6 +16,24 @@ class GeminiClientTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Gemini API key is not configured"):
                 client._create_client()
 
+    def test_extract_finish_reason_from_candidate_object(self):
+        response = SimpleNamespace(
+            candidates=[SimpleNamespace(finish_reason=SimpleNamespace(name="MAX_TOKENS"))]
+        )
+
+        finish_reason = GeminiClient._extract_finish_reason(response)
+
+        self.assertEqual(finish_reason, "MAX_TOKENS")
+
+    def test_extract_finish_reason_from_response_dump(self):
+        class DumpOnlyResponse:
+            def model_dump(self):
+                return {"candidates": [{"finishReason": {"name": "STOP"}}]}
+
+        finish_reason = GeminiClient._extract_finish_reason(DumpOnlyResponse())
+
+        self.assertEqual(finish_reason, "STOP")
+
     def test_parse_json_response_text_recovers_json_from_markdown_wrapper(self):
         parsed = GeminiClient._parse_json_response_text(
             "```json\n{\"answer\": \"ok\"}\n```"
@@ -81,6 +99,112 @@ class GeminiClientTest(unittest.TestCase):
         kwargs = generate_mock.await_args.kwargs
         self.assertEqual(kwargs["timeout_seconds"], 12.5)
         self.assertEqual(getattr(kwargs["config"], "max_output_tokens"), 1234)
+
+    def test_generate_json_structured_async_logs_finish_reason_on_success(self):
+        client = GeminiClient(model_name="gemini-test")
+        response = SimpleNamespace(
+            text="{\"answer\": \"ok\"}",
+            candidates=[SimpleNamespace(finish_reason=SimpleNamespace(name="STOP"))],
+        )
+        generate_mock = AsyncMock(return_value=response)
+
+        with patch.object(client, "_generate_content_async", generate_mock), \
+             patch("src.agent.llm_client.logger.info") as info_log:
+            result = self._run(
+                client.generate_json_structured_async(
+                    system_instruction="system",
+                    prompt="prompt",
+                    schema={
+                        "type": "object",
+                        "properties": {"answer": {"type": "string"}},
+                        "required": ["answer"],
+                    },
+                    prompt_name="logged_prompt",
+                )
+            )
+
+        self.assertEqual(result, {"answer": "ok"})
+        completion_logs = [
+            call.args[0]
+            for call in info_log.call_args_list
+            if call.args and "추론 완료" in call.args[0]
+        ]
+        self.assertTrue(completion_logs)
+        self.assertTrue(any("finish_reason=STOP" in message for message in completion_logs))
+
+    def test_generate_json_structured_async_logs_finish_reason_on_retry_path(self):
+        client = GeminiClient(model_name="gemini-test")
+        responses = [
+            SimpleNamespace(
+                text="{\n  \"answer\": ",
+                candidates=[SimpleNamespace(finish_reason=SimpleNamespace(name="MAX_TOKENS"))],
+            ),
+            SimpleNamespace(
+                text="{\"answer\": \"ok\"}",
+                candidates=[SimpleNamespace(finish_reason=SimpleNamespace(name="STOP"))],
+            ),
+        ]
+        generate_mock = AsyncMock(side_effect=responses)
+
+        with patch.object(client, "_generate_content_async", generate_mock), \
+             patch("src.agent.llm_client.logger.warning") as warning_log, \
+             patch("src.agent.llm_client.logger.info") as info_log:
+            result = self._run(
+                client.generate_json_structured_async(
+                    system_instruction="system",
+                    prompt="prompt",
+                    schema={
+                        "type": "object",
+                        "properties": {"answer": {"type": "string"}},
+                        "required": ["answer"],
+                    },
+                    prompt_name="retry_logged_prompt",
+                )
+            )
+
+        self.assertEqual(result, {"answer": "ok"})
+        warning_messages = [call.args[0] for call in warning_log.call_args_list if call.args]
+        retry_success_logs = [
+            call.args[0]
+            for call in info_log.call_args_list
+            if call.args and "저온 재시도 성공" in call.args[0]
+        ]
+        self.assertTrue(any("finish_reason=MAX_TOKENS" in message for message in warning_messages))
+        self.assertTrue(any("finish_reason=STOP" in message for message in retry_success_logs))
+
+    def test_generate_json_structured_async_logs_finish_reason_on_double_json_failure(self):
+        client = GeminiClient(model_name="gemini-test")
+        responses = [
+            SimpleNamespace(
+                text="{\n  \"answer\": ",
+                candidates=[SimpleNamespace(finish_reason=SimpleNamespace(name="MAX_TOKENS"))],
+            ),
+            SimpleNamespace(
+                text="{\n  \"answer\": ",
+                candidates=[SimpleNamespace(finish_reason=SimpleNamespace(name="MAX_TOKENS"))],
+            ),
+        ]
+        generate_mock = AsyncMock(side_effect=responses)
+
+        with patch.object(client, "_generate_content_async", generate_mock), \
+             patch("src.agent.llm_client.logger.error") as error_log:
+            with self.assertRaises(json.JSONDecodeError):
+                self._run(
+                    client.generate_json_structured_async(
+                        system_instruction="system",
+                        prompt="prompt",
+                        schema={
+                            "type": "object",
+                            "properties": {"answer": {"type": "string"}},
+                            "required": ["answer"],
+                        },
+                        prompt_name="double_failure_prompt",
+                    )
+                )
+
+        error_messages = [call.args[0] for call in error_log.call_args_list if call.args]
+        self.assertTrue(any("first_finish_reason=MAX_TOKENS" in message for message in error_messages))
+        self.assertTrue(any("retry_finish_reason=MAX_TOKENS" in message for message in error_messages))
 
     def test_json_error_diagnostics_exposes_error_location(self):
         invalid = "{\n  \"items\": [\n    {\"a\": 1},\n    { }\n    {\"b\": 2}\n  ]\n}"

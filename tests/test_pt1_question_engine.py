@@ -2,6 +2,7 @@ import asyncio
 import unittest
 from unittest.mock import AsyncMock, patch
 
+from src.platform.planning import slot_readiness as slot_readiness_module
 from src.platform.planning.pt1_question_engine import (
     FastPt1QuestionGenerationError,
     FastPt1TextClassificationError,
@@ -94,9 +95,9 @@ def _fake_next_question(slot: str):
         "reason_why_asked": "이 답변은 후속 기획 품질을 높이는 데 쓰입니다.",
         "response_type": "single_select_with_custom",
         "options": [
-            {"id": "a", "label": "실제 사용 장면", "value": "실제 사용 장면"},
-            {"id": "b", "label": "전후 비교", "value": "전후 비교"},
-            {"id": "c", "label": "핵심 기능 클로즈업", "value": "핵심 기능 클로즈업"},
+            {"id": "a", "label": "실제 사용 장면", "value": "실제 사용 장면", "description": "실제 화면 근거를 바로 보여준다."},
+            {"id": "b", "label": "전후 비교", "value": "전후 비교", "description": "변화를 한눈에 비교하게 한다."},
+            {"id": "c", "label": "핵심 기능 클로즈업", "value": "핵심 기능 클로즈업", "description": "주요 증거를 가까이 보여준다."},
         ],
         "allow_custom": True,
         "custom_placeholder": "직접 입력",
@@ -727,6 +728,53 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         self.assertEqual(kwargs["max_output_tokens"], 2048)
         self.assertEqual(kwargs["timeout_seconds"], 17.5)
 
+    def test_readiness_schema_constrains_renderable_next_question_cards(self):
+        schema = slot_readiness_module._readiness_schema()
+        planning_schema = schema["properties"]["planning_readiness"]["properties"]
+        next_question_schema = planning_schema["next_question"]
+        option_schema = next_question_schema["properties"]["options"]
+
+        self.assertEqual(
+            next_question_schema.get("required"),
+            ["slot", "question", "response_type", "options", "allow_custom"],
+        )
+        self.assertEqual(
+            next_question_schema["properties"]["response_type"].get("enum"),
+            ["single_select_with_custom"],
+        )
+        self.assertEqual(option_schema.get("minItems"), 3)
+        self.assertEqual(option_schema.get("maxItems"), 5)
+
+    def test_readiness_schema_bounds_high_risk_text_fields(self):
+        schema = slot_readiness_module._readiness_schema()
+        slot_item_schema = schema["properties"]["slot_readiness"]["properties"]["core_subject"]["properties"]
+        planning_schema = schema["properties"]["planning_readiness"]["properties"]
+        next_question_schema = planning_schema["next_question"]["properties"]
+        option_schema = planning_schema["next_question"]["properties"]["options"]["items"]["properties"]
+        high_risk_fields = {
+            "slot_readiness.core_subject.reason": slot_item_schema["reason"],
+            "slot_readiness.core_subject.follow_up_goal": slot_item_schema["follow_up_goal"],
+            "planning_readiness.reason": planning_schema["reason"],
+            "planning_readiness.next_question.question": next_question_schema["question"],
+            "planning_readiness.next_question.reference_insight": next_question_schema["reference_insight"],
+            "planning_readiness.next_question.reference_application": next_question_schema["reference_application"],
+            "planning_readiness.next_question.reason_why_asked": next_question_schema["reason_why_asked"],
+            "planning_readiness.next_question.options[].value": option_schema["value"],
+            "planning_readiness.next_question.options[].description": option_schema["description"],
+        }
+
+        missing_bounds = [
+            path
+            for path, field_schema in high_risk_fields.items()
+            if not isinstance(field_schema.get("maxLength"), int) or field_schema.get("maxLength", 0) <= 0
+        ]
+
+        self.assertEqual(missing_bounds, [])
+        self.assertEqual(slot_item_schema["reason"]["maxLength"], 120)
+        self.assertEqual(planning_schema["reason"]["maxLength"], 120)
+        self.assertEqual(next_question_schema["reference_insight"]["maxLength"], 120)
+        self.assertEqual(option_schema["description"]["maxLength"], 80)
+
     def test_product_promotion_readiness_retries_invalid_llm_response(self):
         invalid = {"slot_readiness": {}, "planning_readiness": {"level": "blocked", "overall_score": 0}}
         valid = fake_readiness_result(core_score=1)
@@ -740,6 +788,144 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         self.assertEqual(async_mock.await_count, 2)
         self.assertEqual(readiness["attempt_count"], 2)
         self.assertEqual(readiness["slot_readiness"]["core_subject"]["level"], "vague")
+
+    def test_product_promotion_readiness_repair_prompt_uses_structured_contract_errors_for_invalid_next_question(self):
+        invalid = fake_readiness_result(core_score=1)
+        invalid["planning_readiness"]["next_question"]["options"] = invalid["planning_readiness"]["next_question"][
+            "options"
+        ][:2]
+        repaired = fake_readiness_result(core_score=1)
+        async_mock = AsyncMock(side_effect=[invalid, repaired])
+        with patch("src.platform.planning.slot_readiness.is_planning_llm_available", return_value=True), patch(
+            "src.platform.planning.slot_readiness.llm_client.generate_json_structured_async",
+            async_mock,
+        ):
+            readiness = asyncio.run(
+                evaluate_product_promotion_readiness(
+                    {"core_subject": "권고사직 경험담"},
+                    raw_category="SELF_NARRATIVE",
+                    raw_variant="self_narrative",
+                    max_attempts=2,
+                )
+            )
+
+        self.assertEqual(len(readiness["planning_readiness"]["next_question"]["options"]), 3)
+        repair_prompt = async_mock.await_args_list[1].kwargs["prompt"]
+        self.assertEqual(async_mock.await_args_list[1].kwargs["prompt_name"], "slot_readiness_repair_prompt")
+        self.assertIn("<PREVIOUS_RESPONSE>", repair_prompt)
+        self.assertIn("<REQUIRED_CONTRACT>", repair_prompt)
+        self.assertIn("contract_errors", repair_prompt)
+        self.assertIn('"path": "planning_readiness.next_question.options"', repair_prompt)
+
+    def test_product_promotion_readiness_repair_prompt_rejects_options_without_descriptions(self):
+        invalid = fake_readiness_result(core_score=1)
+        for option in invalid["planning_readiness"]["next_question"]["options"]:
+            option.pop("description", None)
+        repaired = fake_readiness_result(core_score=1)
+        async_mock = AsyncMock(side_effect=[invalid, repaired])
+        with patch("src.platform.planning.slot_readiness.is_planning_llm_available", return_value=True), patch(
+            "src.platform.planning.slot_readiness.llm_client.generate_json_structured_async",
+            async_mock,
+        ):
+            readiness = asyncio.run(
+                evaluate_product_promotion_readiness(
+                    {"core_subject": "권고사직 경험담"},
+                    raw_category="SELF_NARRATIVE",
+                    raw_variant="self_narrative",
+                    max_attempts=2,
+                )
+            )
+
+        self.assertEqual(len(readiness["planning_readiness"]["next_question"]["options"]), 3)
+        repair_prompt = async_mock.await_args_list[1].kwargs["prompt"]
+        self.assertEqual(async_mock.await_args_list[1].kwargs["prompt_name"], "slot_readiness_repair_prompt")
+        self.assertIn('"path": "planning_readiness.next_question.options"', repair_prompt)
+
+    def test_product_promotion_readiness_repair_prompt_rejects_missing_response_type(self):
+        invalid = fake_readiness_result(core_score=1)
+        invalid["planning_readiness"]["next_question"].pop("response_type", None)
+        repaired = fake_readiness_result(core_score=1)
+        async_mock = AsyncMock(side_effect=[invalid, repaired])
+        with patch("src.platform.planning.slot_readiness.is_planning_llm_available", return_value=True), patch(
+            "src.platform.planning.slot_readiness.llm_client.generate_json_structured_async",
+            async_mock,
+        ):
+            asyncio.run(
+                evaluate_product_promotion_readiness(
+                    {"core_subject": "권고사직 경험담"},
+                    raw_category="SELF_NARRATIVE",
+                    raw_variant="self_narrative",
+                    max_attempts=2,
+                )
+            )
+
+        repair_prompt = async_mock.await_args_list[1].kwargs["prompt"]
+        self.assertIn('"path": "planning_readiness.next_question.response_type"', repair_prompt)
+
+    def test_product_promotion_readiness_repair_prompt_rejects_missing_allow_custom(self):
+        invalid = fake_readiness_result(core_score=1)
+        invalid["planning_readiness"]["next_question"].pop("allow_custom", None)
+        repaired = fake_readiness_result(core_score=1)
+        async_mock = AsyncMock(side_effect=[invalid, repaired])
+        with patch("src.platform.planning.slot_readiness.is_planning_llm_available", return_value=True), patch(
+            "src.platform.planning.slot_readiness.llm_client.generate_json_structured_async",
+            async_mock,
+        ):
+            asyncio.run(
+                evaluate_product_promotion_readiness(
+                    {"core_subject": "권고사직 경험담"},
+                    raw_category="SELF_NARRATIVE",
+                    raw_variant="self_narrative",
+                    max_attempts=2,
+                )
+            )
+
+        repair_prompt = async_mock.await_args_list[1].kwargs["prompt"]
+        self.assertIn('"path": "planning_readiness.next_question.allow_custom"', repair_prompt)
+
+    def test_product_promotion_readiness_repair_prompt_uses_structured_contract_errors_for_missing_root_objects(self):
+        partial = {"slot_readiness": fake_readiness_result(core_score=1)["slot_readiness"]}
+        repaired = fake_readiness_result(core_score=1)
+        async_mock = AsyncMock(side_effect=[partial, repaired])
+        with patch("src.platform.planning.slot_readiness.is_planning_llm_available", return_value=True), patch(
+            "src.platform.planning.slot_readiness.llm_client.generate_json_structured_async",
+            async_mock,
+        ):
+            readiness = asyncio.run(
+                evaluate_product_promotion_readiness(
+                    {"core_subject": "로봇청소기"},
+                    max_attempts=2,
+                )
+            )
+
+        self.assertEqual(readiness["planning_readiness"]["next_action"], "blocked")
+        repair_prompt = async_mock.await_args_list[1].kwargs["prompt"]
+        self.assertEqual(async_mock.await_args_list[1].kwargs["prompt_name"], "slot_readiness_repair_prompt")
+        self.assertIn("<PREVIOUS_RESPONSE>", repair_prompt)
+        self.assertIn("<REQUIRED_CONTRACT>", repair_prompt)
+        self.assertIn("contract_errors", repair_prompt)
+        self.assertIn('"path": "planning_readiness"', repair_prompt)
+
+    def test_product_promotion_readiness_repair_prompt_points_to_specific_omitted_slot_path(self):
+        partial = fake_readiness_result(core_score=1)
+        del partial["slot_readiness"]["proof_source"]
+        repaired = fake_readiness_result(core_score=1)
+        async_mock = AsyncMock(side_effect=[partial, repaired])
+        with patch("src.platform.planning.slot_readiness.is_planning_llm_available", return_value=True), patch(
+            "src.platform.planning.slot_readiness.llm_client.generate_json_structured_async",
+            async_mock,
+        ):
+            readiness = asyncio.run(
+                evaluate_product_promotion_readiness(
+                    {"core_subject": "로봇청소기"},
+                    max_attempts=2,
+                )
+            )
+
+        self.assertEqual(readiness["planning_readiness"]["next_action"], "blocked")
+        repair_prompt = async_mock.await_args_list[1].kwargs["prompt"]
+        self.assertIn("contract_errors", repair_prompt)
+        self.assertIn('"path": "slot_readiness.proof_source"', repair_prompt)
 
     def test_slot_readiness_prompt_includes_next_question_contract_for_all_categories(self):
         async_mock = AsyncMock(return_value=fake_readiness_result(core_score=1))

@@ -78,6 +78,18 @@ class CategoryReadinessPromptQualityTest(unittest.TestCase):
                 for term in COMMON_CONTRACT_TERMS:
                     self.assertIn(term, text)
 
+    def test_non_product_readiness_prompts_explicitly_bound_renderable_option_cards(self):
+        for category, path in NON_PRODUCT_READINESS_PROMPTS.items():
+            with self.subTest(category=category):
+                text = path.read_text(encoding="utf-8")
+
+                self.assertIn("3~5개 options", text)
+                self.assertTrue(
+                    "response_type=single_select_with_custom" in text
+                    or "response_type: single_select_with_custom" in text
+                )
+                self.assertTrue("allow_custom=true" in text or "allow_custom: true" in text)
+
     def test_non_product_readiness_prompt_templates_are_format_safe(self):
         for category, path in NON_PRODUCT_READINESS_PROMPTS.items():
             with self.subTest(category=category):

@@ -10,6 +10,15 @@ logger = logging.getLogger("BukaePromptBudget")
 
 
 _SECTION_CHAR_BUDGETS: dict[str, dict[str, int]] = {
+    "*_slot_readiness_evaluator_prompt": {
+        "readiness_slots_dump": 800,
+        "filled_slots_dump": 1800,
+        "slot_status_dump": 900,
+        "context_summary_dump": 4200,
+        "previous_response_dump": 3600,
+        "contract_error_dump": 900,
+        "required_contract_dump": 1800,
+    },
     "planning_reference_forensics_prompt": {
         "benchmark_profile_dump": 1200,
         "benchmark_dna_dump": 1000,
@@ -124,10 +133,7 @@ def estimate_json_size(payload: Any) -> int:
 
 
 def budgeted_json_dump(*, prompt_name: str, section_name: str, payload: Any) -> str:
-    max_chars = (
-        _SECTION_CHAR_BUDGETS.get(prompt_name, {}).get(section_name)
-        or 1600
-    )
+    max_chars = _section_char_budget(prompt_name, section_name)
     sanitized = sanitize_for_llm(payload)
     rendered = json.dumps(sanitized, ensure_ascii=False)
     if len(rendered) <= max_chars:
@@ -175,6 +181,17 @@ def budgeted_json_dump(*, prompt_name: str, section_name: str, payload: Any) -> 
         f"from={len(rendered)} to={len(fallback_rendered)} budget={max_chars}"
     )
     return fallback_rendered
+
+
+def _section_char_budget(prompt_name: str, section_name: str) -> int:
+    exact = _SECTION_CHAR_BUDGETS.get(prompt_name, {}).get(section_name)
+    if exact:
+        return exact
+    if prompt_name.endswith("_slot_readiness_evaluator_prompt"):
+        wildcard = _SECTION_CHAR_BUDGETS["*_slot_readiness_evaluator_prompt"].get(section_name)
+        if wildcard:
+            return wildcard
+    return 1600
 
 
 def _shrink_payload(

@@ -1,14 +1,13 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from typing import Any
 
 from src.agent.llm_client import llm_client
 from src.agent.prompt_registry import resolve_category_prompt_name
-from src.agent.sanitized_context import sanitize_for_llm
 from src.domain.category_profiles import PRODUCT_PROMOTION
 from src.platform.planning.planning_llm_engine import is_planning_llm_available
+from src.platform.prompt_budgeting import budgeted_json_dump
 from src.utils.runtime_logger import logger
 from src.utils.settings import settings
 
@@ -25,8 +24,9 @@ PRODUCT_PROMOTION_READINESS_SLOTS = [
 
 _RETRY_ATTEMPTS = 2
 _RETRY_DELAY_SECONDS = 0.45
-_DEFAULT_MAX_OUTPUT_TOKENS = 4096
-_DEFAULT_TIMEOUT_SECONDS = 60.0
+_DEFAULT_MAX_OUTPUT_TOKENS = 8192
+_DEFAULT_TIMEOUT_SECONDS = 90.0
+_REPAIR_PROMPT_NAME = "slot_readiness_repair_prompt"
 _MAX_SLOT_SCORE = 5
 _MIN_USABLE_SCORE = 3
 _STRONG_SCORE = 4
@@ -51,10 +51,16 @@ _WEAK_ALLOWED_SLOTS = {
 }
 
 _ALLOWED_NEXT_ACTIONS = {"proceed", "ask_one", "blocked"}
+_REASON_MAX_CHARS = 120
+_QUESTION_MAX_CHARS = 260
+_OPTION_VALUE_MAX_CHARS = 180
+_OPTION_DESCRIPTION_MAX_CHARS = 80
 
 _READINESS_OUTPUT_CONTRACT = """
 
 [공통 출력 계약 - 모든 카테고리 필수]
+- 최상위 key는 반드시 planning_readiness와 slot_readiness 두 개를 모두 포함한다.
+- planning_readiness를 먼저 작성한 뒤 slot_readiness를 작성한다.
 - planning_readiness.next_action은 반드시 proceed, ask_one, blocked 중 하나다.
 - finalize_ready=true이면 next_action은 proceed여야 한다.
 - next_action이 ask_one 또는 blocked이면 next_question을 반드시 완성된 선택형 질문 카드로 작성한다.
@@ -68,8 +74,7 @@ _READINESS_OUTPUT_CONTRACT = """
 - next_question.allow_custom은 반드시 true다.
 - next_question.options는 3~5개이며 각 option은 label, value, description을 포함한다.
 - options 안에 "직접 입력" 선택지는 넣지 않는다. 직접 입력은 allow_custom=true로만 표현한다.
-- proceed이면 next_question은 빈 object로 둬도 된다.
-- 최상위 key는 반드시 slot_readiness와 planning_readiness 두 개를 모두 포함한다.
+- proceed이면 next_question은 생략한다. 빈 object를 출력하지 않는다.
 - 각 reason, reference_insight, reference_application, reason_why_asked는 120자 이내로 쓴다.
 - option.description은 80자 이내로 쓴다.
 - 설명을 반복하지 말고 JSON 외 문장, markdown, 코드블록을 절대 출력하지 않는다.
@@ -98,6 +103,18 @@ _READINESS_OUTPUT_CONTRACT = """
 
 [필수 JSON 골격]
 {
+  "planning_readiness": {
+    "level": "needs_more_info",
+    "overall_score": 0,
+    "concept_ready": false,
+    "guide_ready": false,
+    "finalize_ready": false,
+    "next_action": "proceed",
+    "hard_blockers": [],
+    "soft_gaps": [],
+    "strong_slots": [],
+    "reason": "..."
+  },
   "slot_readiness": {
     "core_subject": {"score": 0, "level": "missing", "reason": "...", "needs_follow_up": true},
     "target_audience": {"score": 0, "level": "missing", "reason": "...", "needs_follow_up": true},
@@ -107,19 +124,6 @@ _READINESS_OUTPUT_CONTRACT = """
     "cta_goal": {"score": 0, "level": "missing", "reason": "...", "needs_follow_up": true},
     "benchmark_transfer_intent": {"score": 0, "level": "missing", "reason": "...", "needs_follow_up": true},
     "production_constraints": {"score": 0, "level": "missing", "reason": "...", "needs_follow_up": true}
-  },
-  "planning_readiness": {
-    "level": "needs_more_info",
-    "overall_score": 0,
-    "concept_ready": false,
-    "guide_ready": false,
-    "finalize_ready": false,
-    "next_action": "ask_one",
-    "hard_blockers": [],
-    "soft_gaps": [],
-    "strong_slots": [],
-    "next_question": {},
-    "reason": "..."
   }
 }
 """
@@ -147,14 +151,21 @@ async def evaluate_product_promotion_readiness(
         raw_variant=raw_variant,
     )
     prompt_data = llm_client.load_prompt(prompt_name)
+    prompt_context = {
+        "readiness_slots": list(PRODUCT_PROMOTION_READINESS_SLOTS),
+        "filled_slots": dict(filled_slots or {}),
+        "slot_status": dict(slot_status or {}),
+        "context_summary": dict(context_summary or {}),
+    }
     prompt = str(prompt_data.get("prompt_template", "")).format(
-        readiness_slots_dump=_json_dump(PRODUCT_PROMOTION_READINESS_SLOTS),
-        filled_slots_dump=_json_dump(filled_slots or {}),
-        slot_status_dump=_json_dump(slot_status or {}),
-        context_summary_dump=_json_dump(context_summary or {}),
+        readiness_slots_dump=_prompt_dump(prompt_name, "readiness_slots_dump", PRODUCT_PROMOTION_READINESS_SLOTS),
+        filled_slots_dump=_prompt_dump(prompt_name, "filled_slots_dump", filled_slots or {}),
+        slot_status_dump=_prompt_dump(prompt_name, "slot_status_dump", slot_status or {}),
+        context_summary_dump=_prompt_dump(prompt_name, "context_summary_dump", context_summary or {}),
     ) + _READINESS_OUTPUT_CONTRACT
     schema = _readiness_schema()
     last_error: Exception | None = None
+    last_response: dict[str, Any] | None = None
     resolved_max_attempts = _positive_int(
         max_attempts if max_attempts is not None else getattr(settings, "slot_readiness_retry_max_attempts", None),
         _RETRY_ATTEMPTS,
@@ -168,28 +179,45 @@ async def evaluate_product_promotion_readiness(
         _DEFAULT_TIMEOUT_SECONDS,
     )
     for attempt in range(1, resolved_max_attempts + 1):
+        repair_attempt = attempt > 1 and last_response is not None
+        response: dict[str, Any] | None = None
         try:
-            response = await llm_client.generate_json_structured_async(
-                system_instruction=str(prompt_data.get("system_instruction", "")),
-                prompt=_append_retry_instruction(prompt, attempt, last_error),
-                schema=schema,
-                route="fast",
-                temperature=0.1 if attempt == 1 else 0.0,
-                prompt_name=prompt_name,
-                max_output_tokens=max_output_tokens,
-                timeout_seconds=timeout_seconds,
-            )
+            if repair_attempt:
+                response = await _repair_readiness_response(
+                    prompt_name=prompt_name,
+                    prompt_context=prompt_context,
+                    previous_response=last_response,
+                    contract_error=last_error,
+                    schema=schema,
+                    max_output_tokens=max_output_tokens,
+                    timeout_seconds=timeout_seconds,
+                )
+            else:
+                response = await llm_client.generate_json_structured_async(
+                    system_instruction=str(prompt_data.get("system_instruction", "")),
+                    prompt=_append_retry_instruction(prompt, attempt, last_error),
+                    schema=schema,
+                    route="fast",
+                    temperature=0.1 if attempt == 1 else 0.0,
+                    prompt_name=prompt_name,
+                    max_output_tokens=max_output_tokens,
+                    timeout_seconds=timeout_seconds,
+                )
             normalized = _normalize_readiness_response(response)
             normalized["evaluation_source"] = "llm"
             normalized["prompt_version"] = str(prompt_data.get("prompt_version") or prompt_name)
             normalized["attempt_count"] = attempt
+            normalized["repair_attempt_count"] = 1 if repair_attempt else 0
             return normalized
         except Exception as error:
             last_error = error
+            if isinstance(response, dict):
+                last_response = response
             logger.warning(
                 f"[SlotReadiness] LLM readiness evaluation failed "
                 f"attempt={attempt}/{resolved_max_attempts} type={type(error).__name__} "
-                f"max_output_tokens={max_output_tokens} timeout_seconds={timeout_seconds:.1f} detail={error}"
+                f"repair_attempt={repair_attempt} max_output_tokens={max_output_tokens} "
+                f"timeout_seconds={timeout_seconds:.1f} detail={error}"
             )
             if attempt < resolved_max_attempts:
                 await asyncio.sleep(_RETRY_DELAY_SECONDS * attempt)
@@ -230,6 +258,9 @@ def _normalize_slot_item(slot: str, item: dict[str, Any]) -> dict[str, Any]:
     reason = str(item.get("reason") or "").strip()
     if not reason:
         raise SlotReadinessEvaluationError(f"slot {slot} is missing reason")
+    _require_max_length(f"slot_readiness.{slot}.reason", reason, _REASON_MAX_CHARS)
+    follow_up_goal = str(item.get("follow_up_goal") or item.get("followUpGoal") or "").strip()
+    _require_max_length(f"slot_readiness.{slot}.follow_up_goal", follow_up_goal, _REASON_MAX_CHARS)
     return {
         "slot": slot,
         "label": str(item.get("label") or slot).strip(),
@@ -239,7 +270,7 @@ def _normalize_slot_item(slot: str, item: dict[str, Any]) -> dict[str, Any]:
         "reason": reason,
         "needs_follow_up": score < _MIN_USABLE_SCORE
         or bool(item.get("needs_follow_up", item.get("needsFollowUp", False))),
-        "follow_up_goal": str(item.get("follow_up_goal") or item.get("followUpGoal") or "").strip(),
+        "follow_up_goal": follow_up_goal,
         "confidence": _optional_float(item.get("confidence")),
         "evidence_kind": str(item.get("evidence_kind") or item.get("evidenceKind") or "").strip(),
         "gap_level": str(item.get("gap_level") or item.get("gapLevel") or "").strip(),
@@ -269,6 +300,9 @@ def _normalize_planning_item(item: dict[str, Any], slot_readiness: dict[str, dic
     next_action = _normalize_next_action(item.get("next_action") or item.get("nextAction"))
     next_question = _normalize_next_question(item.get("next_question") or item.get("nextQuestion"))
     llm_reason = str(item.get("reason") or "").strip()
+    if not llm_reason:
+        raise SlotReadinessEvaluationError("planning_readiness.reason is required")
+    _require_max_length("planning_readiness.reason", llm_reason, _REASON_MAX_CHARS)
     if next_action == "proceed" and not finalize_ready:
         raise SlotReadinessEvaluationError("planning_readiness.next_action=proceed requires finalize_ready=true")
     if next_action != "proceed" and finalize_ready:
@@ -366,10 +400,10 @@ def _normalize_next_question(value: Any) -> dict[str, Any]:
             value.get("reason_why_asked") or value.get("reasonWhyAsked") or value.get("reason") or ""
         ).strip(),
         "response_type": str(
-            value.get("response_type") or value.get("responseType") or value.get("question_type") or "single_select_with_custom"
+            value.get("response_type") or value.get("responseType") or value.get("question_type") or ""
         ).strip(),
         "options": options,
-        "allow_custom": value.get("allow_custom", value.get("allowCustom", True)) is not False,
+        "allow_custom": value.get("allow_custom", value.get("allowCustom")) is True,
         "custom_placeholder": str(
             value.get("custom_placeholder") or value.get("customPlaceholder") or "직접 입력"
         ).strip(),
@@ -389,8 +423,11 @@ def _normalize_question_options(value: Any) -> list[dict[str, str]]:
         if not isinstance(raw, dict):
             continue
         label = str(raw.get("label") or "").strip()
-        option_value = str(raw.get("value") or label).strip()
-        if not label or not option_value:
+        option_value = str(raw.get("value") or "").strip()
+        description = str(
+            raw.get("description") or raw.get("why_recommended") or raw.get("whyRecommended") or ""
+        ).strip()
+        if not label or not option_value or not description:
             continue
         duplicate_key = f"{label}\n{option_value}"
         if duplicate_key in seen_values:
@@ -402,9 +439,7 @@ def _normalize_question_options(value: Any) -> list[dict[str, str]]:
             "id": option_id,
             "label": label,
             "value": option_value,
-            "description": str(
-                raw.get("description") or raw.get("why_recommended") or raw.get("whyRecommended") or ""
-            ).strip(),
+            "description": description,
         })
     return options
 
@@ -416,6 +451,22 @@ def _validate_next_question_card(question: dict[str, Any]) -> None:
     options = question.get("options") if isinstance(question.get("options"), list) else []
     if not slot or not text:
         raise SlotReadinessEvaluationError("planning_readiness.next_question requires slot and question")
+    _require_max_length("planning_readiness.next_question.question", text, _QUESTION_MAX_CHARS)
+    _require_max_length(
+        "planning_readiness.next_question.reference_insight",
+        str(question.get("reference_insight") or "").strip(),
+        _REASON_MAX_CHARS,
+    )
+    _require_max_length(
+        "planning_readiness.next_question.reference_application",
+        str(question.get("reference_application") or "").strip(),
+        _REASON_MAX_CHARS,
+    )
+    _require_max_length(
+        "planning_readiness.next_question.reason_why_asked",
+        str(question.get("reason_why_asked") or question.get("reason") or "").strip(),
+        _REASON_MAX_CHARS,
+    )
     if "이 레퍼런스의 성공 구조는" not in text or "이걸" not in text:
         raise SlotReadinessEvaluationError("planning_readiness.next_question must use the reference-to-user template")
     if response_type != "single_select_with_custom":
@@ -424,6 +475,29 @@ def _validate_next_question_card(question: dict[str, Any]) -> None:
         raise SlotReadinessEvaluationError("planning_readiness.next_question.allow_custom must be true")
     if len(options) < 3 or len(options) > 5:
         raise SlotReadinessEvaluationError("planning_readiness.next_question requires 3 to 5 options")
+    for index, option in enumerate(options, start=1):
+        label = str(option.get("label") or "").strip()
+        value = str(option.get("value") or "").strip()
+        description = str(option.get("description") or "").strip()
+        if not label or not value or not description:
+            raise SlotReadinessEvaluationError(
+                f"planning_readiness.next_question.options[{index}] requires label, value, description"
+            )
+        _require_max_length(
+            f"planning_readiness.next_question.options[{index}].value",
+            value,
+            _OPTION_VALUE_MAX_CHARS,
+        )
+        _require_max_length(
+            f"planning_readiness.next_question.options[{index}].description",
+            description,
+            _OPTION_DESCRIPTION_MAX_CHARS,
+        )
+
+
+def _require_max_length(path: str, value: str, max_chars: int) -> None:
+    if value and len(value) > max_chars:
+        raise SlotReadinessEvaluationError(f"{path} exceeds {max_chars} chars")
 
 
 def _level_for_score(score: int) -> str:
@@ -445,13 +519,26 @@ def _readiness_schema() -> dict[str, Any]:
     slot_item_schema = {
         "type": "object",
         "properties": {
-            "score": {"type": "integer"},
-            "level": {"type": "string"},
+            "score": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": _MAX_SLOT_SCORE,
+                "description": "0~5 integer readiness score judged by the LLM.",
+            },
+            "level": {"type": "string", "description": "missing, vague, weak, usable, strong, or sufficient."},
             "label": {"type": "string"},
             "value_preview": {"type": "string"},
-            "reason": {"type": "string"},
+            "reason": {
+                "type": "string",
+                "description": "Concise Korean reason, 120 chars or less.",
+                "maxLength": _REASON_MAX_CHARS,
+            },
             "needs_follow_up": {"type": "boolean"},
-            "follow_up_goal": {"type": "string"},
+            "follow_up_goal": {
+                "type": "string",
+                "description": "One short sentence describing what more is needed.",
+                "maxLength": _REASON_MAX_CHARS,
+            },
             "confidence": {"type": "number"},
             "evidence_kind": {"type": "string"},
             "gap_level": {"type": "string"},
@@ -464,11 +551,19 @@ def _readiness_schema() -> dict[str, Any]:
             "id": {"type": "string"},
             "option_id": {"type": "string"},
             "label": {"type": "string"},
-            "value": {"type": "string"},
-            "description": {"type": "string"},
+            "value": {
+                "type": "string",
+                "description": "Concrete answer text that can be reflected in planning.",
+                "maxLength": _OPTION_VALUE_MAX_CHARS,
+            },
+            "description": {
+                "type": "string",
+                "description": "Why this option fits, 80 chars or less.",
+                "maxLength": _OPTION_DESCRIPTION_MAX_CHARS,
+            },
             "why_recommended": {"type": "string"},
         },
-        "required": ["label", "value"],
+        "required": ["label", "value", "description"],
     }
     next_question_schema = {
         "type": "object",
@@ -478,38 +573,39 @@ def _readiness_schema() -> dict[str, Any]:
             "slot_key": {"type": "string"},
             "question_axis": {"type": "string"},
             "title": {"type": "string"},
-            "question": {"type": "string"},
-            "reference_insight": {"type": "string"},
-            "reference_application": {"type": "string"},
-            "reason_why_asked": {"type": "string"},
-            "response_type": {"type": "string"},
-            "options": {"type": "array", "items": question_option_schema},
+            "question": {"type": "string", "maxLength": _QUESTION_MAX_CHARS},
+            "reference_insight": {"type": "string", "maxLength": _REASON_MAX_CHARS},
+            "reference_application": {"type": "string", "maxLength": _REASON_MAX_CHARS},
+            "reason_why_asked": {"type": "string", "maxLength": _REASON_MAX_CHARS},
+            "response_type": {"type": "string", "enum": ["single_select_with_custom"]},
+            "options": {
+                "type": "array",
+                "items": question_option_schema,
+                "minItems": 3,
+                "maxItems": 5,
+            },
             "allow_custom": {"type": "boolean"},
             "custom_placeholder": {"type": "string"},
             "required": {"type": "boolean"},
             "priority": {"type": "integer"},
             "source": {"type": "string"},
         },
+        "required": ["slot", "question", "response_type", "options", "allow_custom"],
     }
     return {
         "type": "object",
         "properties": {
-            "slot_readiness": {
-                "type": "object",
-                "properties": {slot: slot_item_schema for slot in PRODUCT_PROMOTION_READINESS_SLOTS},
-                "required": list(PRODUCT_PROMOTION_READINESS_SLOTS),
-            },
             "planning_readiness": {
                 "type": "object",
                 "properties": {
                     "level": {"type": "string"},
-                    "overall_score": {"type": "integer"},
+                    "overall_score": {"type": "integer", "minimum": 0, "maximum": 100},
                     "can_generate_concept": {"type": "boolean"},
                     "can_generate_filming_guide": {"type": "boolean"},
                     "concept_ready": {"type": "boolean"},
                     "guide_ready": {"type": "boolean"},
                     "finalize_ready": {"type": "boolean"},
-                    "next_action": {"type": "string"},
+                    "next_action": {"type": "string", "enum": ["proceed", "ask_one", "blocked"]},
                     "blocking_slots": {"type": "array", "items": {"type": "string"}},
                     "weak_slots": {"type": "array", "items": {"type": "string"}},
                     "hard_blockers": {"type": "array", "items": {"type": "string"}},
@@ -517,7 +613,7 @@ def _readiness_schema() -> dict[str, Any]:
                     "strong_slots": {"type": "array", "items": {"type": "string"}},
                     "highest_value_question_slot": {"type": "string"},
                     "next_question": next_question_schema,
-                    "reason": {"type": "string"},
+                    "reason": {"type": "string", "maxLength": _REASON_MAX_CHARS},
                 },
                 "required": [
                     "level",
@@ -532,8 +628,109 @@ def _readiness_schema() -> dict[str, Any]:
                     "reason",
                 ],
             },
+            "slot_readiness": {
+                "type": "object",
+                "properties": {slot: slot_item_schema for slot in PRODUCT_PROMOTION_READINESS_SLOTS},
+                "required": list(PRODUCT_PROMOTION_READINESS_SLOTS),
+            },
         },
-        "required": ["slot_readiness", "planning_readiness"],
+        "required": ["planning_readiness", "slot_readiness"],
+    }
+
+
+async def _repair_readiness_response(
+    *,
+    prompt_name: str,
+    prompt_context: dict[str, Any],
+    previous_response: dict[str, Any],
+    contract_error: Exception | None,
+    schema: dict[str, Any],
+    max_output_tokens: int,
+    timeout_seconds: float,
+) -> dict[str, Any]:
+    repair_prompt_data = llm_client.load_prompt(_REPAIR_PROMPT_NAME)
+    repair_prompt = str(repair_prompt_data.get("prompt_template", "")).format(
+        source_prompt_name=prompt_name,
+        readiness_slots_dump=_prompt_dump(prompt_name, "readiness_slots_dump", prompt_context.get("readiness_slots") or []),
+        filled_slots_dump=_prompt_dump(prompt_name, "filled_slots_dump", prompt_context.get("filled_slots") or {}),
+        slot_status_dump=_prompt_dump(prompt_name, "slot_status_dump", prompt_context.get("slot_status") or {}),
+        context_summary_dump=_prompt_dump(prompt_name, "context_summary_dump", prompt_context.get("context_summary") or {}),
+        previous_response_dump=_prompt_dump(
+            prompt_name,
+            "previous_response_dump",
+            {"previous_response": previous_response},
+        ),
+        contract_error_dump=_prompt_dump(prompt_name, "contract_error_dump", _contract_error_summary(contract_error)),
+        required_contract_dump=_prompt_dump(
+            prompt_name,
+            "required_contract_dump",
+            {"required_contract": _repair_contract_summary()},
+        ),
+    )
+    return await llm_client.generate_json_structured_async(
+        system_instruction=str(repair_prompt_data.get("system_instruction", "")),
+        prompt=repair_prompt,
+        schema=schema,
+        route="fast",
+        temperature=0.0,
+        prompt_name=_REPAIR_PROMPT_NAME,
+        max_output_tokens=max_output_tokens,
+        timeout_seconds=timeout_seconds,
+    )
+
+
+def _repair_contract_summary() -> dict[str, Any]:
+    return {
+        "root_required": ["planning_readiness", "slot_readiness"],
+        "readiness_slots": list(PRODUCT_PROMOTION_READINESS_SLOTS),
+        "next_action_enum": sorted(_ALLOWED_NEXT_ACTIONS),
+        "next_question_when_required": {
+            "required_fields": ["slot", "question", "response_type", "options", "allow_custom"],
+            "response_type": "single_select_with_custom",
+            "allow_custom": True,
+            "options_min": 3,
+            "options_max": 5,
+            "question_required_phrases": ["이 레퍼런스의 성공 구조는", "이걸"],
+        },
+        "python_role": "contract validation only; the LLM must decide all semantic scores, blockers, and option text.",
+    }
+
+
+def _contract_error_summary(error: Exception | None) -> dict[str, Any]:
+    message = str(error or "unknown contract validation failure")
+    path = "unknown"
+    if "slot_readiness and planning_readiness" in message:
+        path = "planning_readiness"
+    elif "omitted slots" in message:
+        omitted = message.split("omitted slots:", 1)[-1].strip()
+        first_slot = omitted.split(",", 1)[0].strip()
+        path = f"slot_readiness.{first_slot}" if first_slot else "slot_readiness"
+    elif "next_question requires 3 to 5 options" in message:
+        path = "planning_readiness.next_question.options"
+    elif "requires label, value, description" in message:
+        path = "planning_readiness.next_question.options"
+    elif "next_question requires slot and question" in message:
+        path = "planning_readiness.next_question"
+    elif "next_question must use the reference-to-user template" in message:
+        path = "planning_readiness.next_question.question"
+    elif "next_question.allow_custom" in message:
+        path = "planning_readiness.next_question.allow_custom"
+    elif "next_question must be single_select_with_custom" in message:
+        path = "planning_readiness.next_question.response_type"
+    elif "exceeds" in message:
+        path = message.split(" exceeds ", 1)[0].strip() or "unknown"
+    elif "planning_readiness.reason" in message:
+        path = "planning_readiness.reason"
+    elif "next_action" in message:
+        path = "planning_readiness.next_action"
+    return {
+        "contract_errors": [
+            {
+                "path": path,
+                "type": type(error).__name__ if error else "unknown",
+                "message": message,
+            }
+        ]
     }
 
 
@@ -556,8 +753,12 @@ def _append_retry_instruction(prompt: str, attempt: int, last_error: Exception |
     )
 
 
-def _json_dump(payload: Any) -> str:
-    return json.dumps(sanitize_for_llm(payload), ensure_ascii=False)
+def _prompt_dump(prompt_name: str, section_name: str, payload: Any) -> str:
+    return budgeted_json_dump(
+        prompt_name=prompt_name,
+        section_name=section_name,
+        payload=payload,
+    )
 
 
 def _positive_int(value: Any, fallback: int) -> int:

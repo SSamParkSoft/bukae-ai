@@ -83,8 +83,8 @@ class Settings(BaseSettings):
     planning_llm_force_product_promotion_fast_finalize: bool = True
     planning_llm_heavy_chain_enabled: bool = False
     planning_llm_finalize_readiness_enabled: bool = False
-    slot_readiness_max_output_tokens: int = 4096
-    slot_readiness_timeout_seconds: float = 60.0
+    slot_readiness_max_output_tokens: int = 8192
+    slot_readiness_timeout_seconds: float = 90.0
     slot_readiness_retry_max_attempts: int = 2
     fast_pt1_question_timeout_seconds: float = 60.0
     fast_pt1_text_classification_timeout_seconds: float = 30.0

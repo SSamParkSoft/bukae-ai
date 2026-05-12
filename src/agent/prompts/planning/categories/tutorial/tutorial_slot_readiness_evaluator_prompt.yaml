@@ -115,6 +115,7 @@ prompt_template: >
   - question: "이 레퍼런스의 성공 구조는 초보가 가장 많이 틀리는 한 순간을 먼저 짚고 바로 해결법으로 넘어가는 방식입니다. 이걸 에어프라이어로 바삭한 냉동만두 굽기 튜토리얼에 적용하려면, 어떤 실패 지점을 가장 먼저 잡아줄까요?"
   - response_type: single_select_with_custom
   - allow_custom: true
+  - next_question은 3~5개 options를 제공하고 response_type=single_select_with_custom, allow_custom=true를 지킨다.
   - options 예시:
     - label: "겉만 타는 문제", value: "겉은 타는데 속은 아직 차가운 실패를 첫 장면 문제로 잡는다.", description: "초보가 가장 바로 공감할 수 있는 대표 실패다."
     - label: "눅눅하게 끝나는 문제", value: "시간은 맞췄는데 바삭하지 않고 눅눅하게 끝나는 문제를 먼저 보여준다.", description: "결과 차이가 명확해 해결 팁의 효익을 크게 느끼게 한다."
@@ -128,4 +129,4 @@ prompt_template: >
     hard_blockers, soft_gaps, blocking_slots, weak_slots, strong_slots, highest_value_question_slot,
     reason을 포함한다.
   - ask_one 또는 blocked이면 next_question을 반드시 포함한다.
-  - proceed이면 next_question은 비워도 된다.
+  - proceed이면 next_question은 생략한다. 빈 object를 출력하지 않는다.
