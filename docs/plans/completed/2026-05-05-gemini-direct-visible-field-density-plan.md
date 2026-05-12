@@ -1,5 +1,9 @@
 # Gemini Direct visible-field density plan
 
+Status: completed
+Closed at: 2026-05-12
+Completion note: visible-field density rules are reflected in the Gemini direct prompt, normalizer, and tests.
+
 ## Goal
 
 Make the benchmark-analysis result feel concrete without expanding the frontend-facing DTO.

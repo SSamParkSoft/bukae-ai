@@ -1,5 +1,9 @@
 # Planning Heavy Chain Slimming
 
+Status: completed
+Closed at: 2026-05-12
+Completion note: runtime defaults and tests now keep the heavy planning chain opt-in.
+
 ## 배경
 
 `finalize_planning`은 최종 기획안 / brief / generation blueprint를 만드는 지점이다.

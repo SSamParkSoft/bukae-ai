@@ -154,20 +154,18 @@ Gemini가 영상과 URL metadata를 기반으로 썸네일/첫 프레임 성격�
 - `storyStructure`
 - `storySegments`
 - `editingPoints`
-- `editingAnalysis`
-- `subtitleAnalysis`
-- `audioNarrationAnalysis`
 - `editingDirections`
 - `targetAudience`
 - `viralPoints`
 - `viralPointCards`
 - `trendContext`
 - `ctaStrategy`
-- `ctaAnalysis`
 - `scenes`
 - `pacingMetrics`
 
 `pacingMetrics`는 direct engine이 기존 UI 호환을 위해 계산해 넣는다.
+
+`editingAnalysis`, `subtitleAnalysis`, `audioNarrationAnalysis`, `ctaAnalysis` 같은 hidden detail object는 더 이상 필수 분석 계약이 아니다. 해당 관찰은 `editingDirections`, `viralPointCards.summary`, `ctaStrategy`, `directorComment`처럼 이미 화면에 보이는 필드로 흡수한다.
 
 ```json
 {

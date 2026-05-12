@@ -1,5 +1,9 @@
 # Planning Temporal Boundary Simplification
 
+Status: completed
+Closed at: 2026-05-12
+Completion note: Spring now treats `planning_workspace_entered` as a lightweight planning event and the workflow docs reflect the boundary.
+
 ## 배경
 
 현재 planning 구간은 작은 UI 이벤트까지 Temporal workflow로 들어갈 수 있다.

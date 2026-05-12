@@ -1,6 +1,8 @@
 # Reference-Driven Product Promotion Planning Redesign
 
-Status: active
+Status: completed
+Closed at: 2026-05-12
+Completion note: implementation and regression coverage landed; final live sample review is tracked under the active category/runtime smoke plans.
 Created at: 2026-04-30
 Owner: bukae-ai
 Scope: `PRODUCT_PROMOTION` only

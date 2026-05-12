@@ -15,5 +15,10 @@
 - `2026-04-23-pt2-detail-loop-redesign.md`
 - `2026-04-23-pt2-readiness-loop-hardening.md`
 - `2026-04-28-generation-context-compaction-and-model-routing.md`
+- `2026-04-30-reference-driven-product-promotion-planning.md`
 - `2026-05-05-gemini-direct-benchmark-engine.md`
+- `2026-05-05-gemini-direct-analysis-depth-hardening.md`
+- `2026-05-05-gemini-direct-visible-field-density-plan.md`
+- `2026-05-05-planning-heavy-chain-slimming.md`
+- `2026-05-05-planning-temporal-boundary-simplification.md`
 - `2026-05-09-prompt-bundle-category-structure.md`

@@ -1,6 +1,6 @@
 # Category Readiness Quality Hardening Plan
 
-Status: active / implementation  
+Status: active / runtime smoke pending  
 Owner: AI / Temporal server  
 Frontend scope: read-only. Do not edit `bukae_client` in this rollout.
 

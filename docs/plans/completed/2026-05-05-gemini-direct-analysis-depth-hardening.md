@@ -1,5 +1,9 @@
 # Gemini Direct Analysis Depth Hardening Plan
 
+Status: completed
+Closed at: 2026-05-12
+Completion note: Gemini direct prompt and normalizer now prioritize concrete visible analysis without frontend DTO changes.
+
 ## Goal
 
 Gemini direct benchmark analysis should read as concrete reference analysis, not
@@ -31,7 +35,7 @@ Follow `docs/quality/prompt-engineering-guidelines.md`:
 - Use short good/bad examples only where the model is likely to drift.
 - Keep runtime validation limited to deterministic DTO contracts. Do not judge sentence quality with keyword or length heuristics.
 
-Follow `docs/plans/active/gemini-direct-visible-field-density-plan.md`:
+Follow `docs/plans/completed/2026-05-05-gemini-direct-visible-field-density-plan.md`:
 
 - Do not add frontend fields.
 - Do not rely on hidden detail objects.

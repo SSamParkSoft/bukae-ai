@@ -1,5 +1,8 @@
 # Benchmark Progress Temporalization Plan
 
+Status: active / deferred temporalization
+Reason active: current production path still uses the short-term HTTP progress DB sink; the Temporal-only progress persistence target remains future work.
+
 ## 배경
 
 현재 benchmark 분석 진행률은 아래 경로로 프론트 polling API에 반영된다.
@@ -197,4 +200,3 @@ benchmark 분석 activity를 여러 activity로 분리하고, 각 activity 완�
 - `src/platform/contracts.py`
 - Backend: `ProjectTemporalActivities.updateBenchmarkProgress`
 - Backend: `ProjectRuntimeInternalService.updateBenchmarkProgress`
-
