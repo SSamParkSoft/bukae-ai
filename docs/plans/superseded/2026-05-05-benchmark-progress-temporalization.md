@@ -1,6 +1,6 @@
 # Benchmark Progress Temporalization Plan
 
-Status: active / deferred temporalization
+Status: superseded by `docs/plans/active/2026-05-12-runtime-hardening-backlog.md`
 Reason active: current production path still uses the short-term HTTP progress DB sink; the Temporal-only progress persistence target remains future work.
 
 ## 배경

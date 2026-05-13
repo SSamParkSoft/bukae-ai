@@ -9,7 +9,8 @@ class Settings(BaseSettings):
     # Supabase (Storage)
     supabase_url: str = ""
     supabase_key: str = ""
-    supabase_bucket_name: str = "bukae-agent-sources"
+    supabase_service_role_key: str = ""
+    supabase_bucket_name: str = "bukae-project-artifacts"
     redis_url: str = ""
 
     # System

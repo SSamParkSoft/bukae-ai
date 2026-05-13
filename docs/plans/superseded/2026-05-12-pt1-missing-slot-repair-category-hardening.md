@@ -1,9 +1,9 @@
 # PT1 Missing Slot Repair Category Hardening Plan
 
-Status: active / implemented locally, GPU validation pending  
-Owner: AI / Temporal worker  
-Frontend scope: read-only. Do not edit `bukae_client` in this rollout.  
-Related plan: `docs/plans/active/2026-05-12-pt1-readiness-llm-contract-hardening.md`
+Status: superseded by `docs/plans/active/2026-05-12-runtime-hardening-backlog.md`
+Owner: AI / Temporal worker
+Frontend scope: read-only. Do not edit `bukae_client` in this rollout.
+Related plan: `docs/plans/superseded/2026-05-12-pt1-readiness-llm-contract-hardening.md`
 
 ## 1. Incident Summary
 
@@ -422,7 +422,7 @@ Update:
 ```text
 docs/product/planning-pt1-question-inventory.md
 docs/quality/prompt-registry.md
-docs/plans/active/2026-05-12-pt1-readiness-llm-contract-hardening.md
+docs/plans/superseded/2026-05-12-pt1-readiness-llm-contract-hardening.md
 ```
 
 Document:

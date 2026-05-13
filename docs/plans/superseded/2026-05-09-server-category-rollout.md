@@ -1,7 +1,7 @@
 # Server Category Rollout Plan
 
-Status: active / live category smoke pending  
-Owner: AI / Temporal server  
+Status: superseded by `docs/plans/active/2026-05-12-runtime-hardening-backlog.md`
+Owner: AI / Temporal server
 Frontend scope: read-only. `bukae_client` is locked to `product-promo` for current testing and must not be edited in this rollout.
 
 ## 1. Goal

@@ -1,8 +1,8 @@
 # PT1 Readiness LLM Contract Hardening Plan
 
-Status: active / phase 1 implemented, structural cleanup pending  
-Owner: AI / Temporal worker  
-Frontend scope: read-only. Do not edit `bukae_client` in this rollout.  
+Status: superseded by `docs/plans/active/2026-05-12-runtime-hardening-backlog.md`
+Owner: AI / Temporal worker
+Frontend scope: read-only. Do not edit `bukae_client` in this rollout.
 Related plan: `docs/plans/completed/2026-05-11-category-readiness-quality-hardening.md`
 
 ## 1. Summary
