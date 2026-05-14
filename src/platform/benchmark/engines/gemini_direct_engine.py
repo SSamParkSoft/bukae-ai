@@ -26,6 +26,10 @@ from src.platform.benchmark.source_materializer import (
     cleanup_prepared_benchmark_source,
     prepare_benchmark_source,
 )
+from src.platform.benchmark.thumbnail_assets import (
+    attach_thumbnail_asset_to_analysis_raw_payload,
+    create_benchmark_thumbnail_asset,
+)
 from src.utils.runtime_logger import logger
 from src.utils.concurrency import thread_concurrency_limit
 from src.utils.settings import settings
@@ -52,10 +56,15 @@ class GeminiDirectBenchmarkAnalysisEngine:
             raw_payload,
             source_url=context.source_url,
         )
+        public_token_probe = {key: value for key, value in token_probe.items() if key != "thumbnail_asset"}
         analysis_raw_payload = build_gemini_direct_analysis_raw_payload(
             normalized_payload,
             source_url=context.source_url,
-            token_probe=token_probe,
+            token_probe=public_token_probe,
+        )
+        analysis_raw_payload = attach_thumbnail_asset_to_analysis_raw_payload(
+            analysis_raw_payload,
+            token_probe.get("thumbnail_asset"),
         )
         elapsed_ms = int((time.perf_counter() - started_at) * 1000)
         logger.info(
@@ -103,6 +112,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
             raise RuntimeError("Gemini API key is not configured")
         client = self._create_client()
         prepared_source: PreparedBenchmarkSource | None = None
+        thumbnail_asset = None
         uploaded_file_name = ""
         stage_timings: list[dict[str, Any]] = []
         try:
@@ -119,6 +129,13 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 platform_type=context.platform_type,
                 project_id=context.project_id,
                 benchmark_submission_id=context.benchmark_submission_id,
+            )
+            thumbnail_asset = create_benchmark_thumbnail_asset(
+                prepared_source=prepared_source,
+                project_id=context.project_id,
+                user_id=context.user_id,
+                benchmark_submission_id=context.benchmark_submission_id,
+                source_url=context.source_url,
             )
             stage_timings.append(
                 _stage_timing(
@@ -292,6 +309,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
             "max_output_tokens": max_output_tokens,
             "thinking_budget": thinking_budget,
             "stage_timings": stage_timings,
+            "thumbnail_asset": thumbnail_asset,
             **_usage_payload(response),
         }
 

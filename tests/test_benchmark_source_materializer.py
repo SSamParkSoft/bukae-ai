@@ -187,7 +187,7 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
         def fake_run(*args, **kwargs):
             command = args[0]
             self.assertEqual(command[0], "yt-dlp")
-            return SimpleNamespace(returncode=0, stdout='{"duration":90}')
+            return SimpleNamespace(returncode=0, stdout='{"duration":90,"thumbnail":"https://img.youtube.com/demo.jpg"}')
 
         with patch("src.platform.benchmark.source_materializer.subprocess.run", side_effect=fake_run), \
              patch("src.platform.benchmark.source_materializer.settings.benchmark_source_max_duration_seconds", 90):
@@ -200,6 +200,7 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
 
         self.assertEqual(prepared.mode, "direct-url")
         self.assertEqual(prepared.duration_sec, 90.0)
+        self.assertEqual(prepared.thumbnail_url, "https://img.youtube.com/demo.jpg")
 
     def test_prepare_downloaded_source_rejects_video_longer_than_limit_and_cleans_up(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -267,6 +268,10 @@ class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
                  patch(
                      "src.platform.benchmark.engines.gemini_direct_engine.prepare_benchmark_source",
                      return_value=prepared_source,
+                 ), \
+                 patch(
+                     "src.platform.benchmark.engines.gemini_direct_engine.create_benchmark_thumbnail_asset",
+                     return_value=None,
                  ), \
                  patch(
                      "src.platform.benchmark.engines.gemini_direct_engine.settings.benchmark_analysis_max_output_tokens",

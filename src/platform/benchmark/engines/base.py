@@ -12,6 +12,7 @@ class BenchmarkAnalysisEngineContext:
     project_id: str
     benchmark_submission_id: str
     source_url: str
+    user_id: str = ""
     platform_type: str = ""
     progress_callback: BenchmarkEngineProgressCallback | None = None
 

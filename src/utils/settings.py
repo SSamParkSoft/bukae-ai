@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     supabase_key: str = ""
     supabase_service_role_key: str = ""
     supabase_bucket_name: str = "bukae-project-artifacts"
+    supabase_signed_url_ttl_seconds: int = 900
     redis_url: str = ""
 
     # System
@@ -54,6 +55,7 @@ class Settings(BaseSettings):
     benchmark_analysis_thinking_budget: int = 1024
     benchmark_source_max_duration_seconds: float = 90.0
     benchmark_source_duration_probe_timeout_seconds: float = 30.0
+    benchmark_thumbnail_extract_timeout_seconds: float = 30.0
     benchmark_local_download_providers: str = "gallery-dl,yt-dlp"
     workflow_lock_ttl_seconds: int = 900
     instagram_cookies_file: str = ""

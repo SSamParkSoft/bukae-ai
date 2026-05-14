@@ -50,6 +50,7 @@ class PreparedBenchmarkSource:
     local_path: Path | None = None
     cleanup_dir: Path | None = None
     duration_sec: float | None = None
+    thumbnail_url: str = ""
 
 
 def prepare_benchmark_source(
@@ -80,13 +81,15 @@ def _prepare_benchmark_source_unlimited(
         raise BenchmarkSourceMaterializationError("benchmark source_url is empty")
 
     if not requires_local_video_upload(source_url=normalized_url, platform_type=platform_type):
-        duration_sec = _probe_direct_video_duration_sec(normalized_url)
+        metadata = _probe_direct_video_metadata(normalized_url)
+        duration_sec = _duration_from_metadata(metadata)
         _validate_video_duration(duration_sec)
         return PreparedBenchmarkSource(
             mode="direct-url",
             file_uri=normalized_url,
             mime_type="video/*",
             duration_sec=duration_sec,
+            thumbnail_url=_thumbnail_url_from_metadata(metadata),
         )
 
     work_dir = _source_work_dir(project_id=project_id, benchmark_submission_id=benchmark_submission_id)
@@ -352,6 +355,10 @@ def _find_downloaded_video(work_dir: Path) -> Path | None:
 
 
 def _probe_direct_video_duration_sec(source_url: str) -> float:
+    return _duration_from_metadata(_probe_direct_video_metadata(source_url))
+
+
+def _probe_direct_video_metadata(source_url: str) -> dict[str, object]:
     command = [
         "yt-dlp",
         "--dump-single-json",
@@ -380,10 +387,37 @@ def _probe_direct_video_duration_sec(source_url: str) -> float:
         payload = json.loads(result.stdout or "{}")
     except json.JSONDecodeError as exc:
         raise BenchmarkSourceMaterializationError("yt-dlp returned invalid video metadata JSON") from exc
+    return payload
+
+
+def _duration_from_metadata(payload: dict[str, object]) -> float:
     duration_sec = _positive_float(payload.get("duration"))
     if duration_sec is None:
         raise BenchmarkSourceMaterializationError("benchmark video duration could not be verified")
     return duration_sec
+
+
+def _thumbnail_url_from_metadata(payload: dict[str, object]) -> str:
+    direct = str(payload.get("thumbnail") or "").strip()
+    if direct:
+        return direct
+    thumbnails = payload.get("thumbnails")
+    if not isinstance(thumbnails, list):
+        return ""
+    candidates: list[tuple[int, str]] = []
+    for item in thumbnails:
+        if not isinstance(item, dict):
+            continue
+        url = str(item.get("url") or "").strip()
+        if not url:
+            continue
+        width = int(_positive_float(item.get("width")) or 0)
+        height = int(_positive_float(item.get("height")) or 0)
+        candidates.append((width * height, url))
+    if not candidates:
+        return ""
+    candidates.sort(reverse=True)
+    return candidates[0][1]
 
 
 def _probe_local_video_duration_sec(path: Path) -> float:

@@ -39,6 +39,7 @@ async def build_benchmark_analysis_async(
     progress_callback: BenchmarkProgressCallback | None = None,
 ) -> dict[str, Any]:
     project_id = _string_value(context.get("projectId"), "project")
+    user_id = _string_value(context.get("userId"), "")
     benchmark_submission_id = _string_value(context.get("benchmarkSubmissionId"), project_id)
     source_url = _string_value(context.get("normalizedSourceUrl"), _string_value(context.get("sourceUrl"), ""))
     platform_type = _string_value(context.get("platformType"), "")
@@ -96,6 +97,7 @@ async def build_benchmark_analysis_async(
             project_id=project_id,
             benchmark_submission_id=benchmark_submission_id,
             source_url=source_url,
+            user_id=user_id,
             platform_type=platform_type,
             progress_callback=_engine_progress,
         )
