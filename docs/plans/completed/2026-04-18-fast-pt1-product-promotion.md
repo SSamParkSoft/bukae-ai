@@ -101,7 +101,7 @@ LLM에는 전체 benchmark raw payload를 넣지 않는다. 아래 compact conte
 
 ## LLM 호출 정책
 
-- 모델: `gemini-3.1-flash-lite-preview`
+- 모델: `gemini-3.1-flash-lite`
 - 호출 횟수: 1회
 - 프롬프트 목표 길이: 4k-8k chars
 - 출력: `questions` 최대 6개

@@ -70,8 +70,8 @@ class Settings(BaseSettings):
     google_cloud_project: str = ""
     google_cloud_location: str = "global"
     gemini_api_key: str = ""
-    gemini_model_name: str = "gemini-3.1-flash-lite-preview"
-    gemini_fast_model_name: str = "gemini-3.1-flash-lite-preview"
+    gemini_model_name: str = "gemini-3.1-flash-lite"
+    gemini_fast_model_name: str = "gemini-3.1-flash-lite"
     gemini_quality_model_name: str = "gemini-2.5-flash"
     gemini_review_model_name: str = "gemini-2.5-pro"
     gemini_request_timeout_seconds: float = 600.0
@@ -92,7 +92,7 @@ class Settings(BaseSettings):
     fast_pt1_question_timeout_seconds: float = 60.0
     fast_pt1_text_classification_timeout_seconds: float = 30.0
     generation_llm_guide_enabled: bool = False
-    generation_guide_model_name: str = "gemini-3.1-flash-lite-preview"
+    generation_guide_model_name: str = "gemini-3.1-flash-lite"
     generation_variant_max_count: int = 4
 
     # Observability

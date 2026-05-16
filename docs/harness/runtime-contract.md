@@ -151,7 +151,7 @@
 
 ## Planning LLM 라우팅
 
-- pt.1 질문 생성은 `gemini_fast_model_name=gemini-3.1-flash-lite-preview` 단일 호출을 목표로 한다.
+- pt.1 질문 생성은 `gemini_fast_model_name=gemini-3.1-flash-lite` 단일 호출을 목표로 한다.
 - pt.1 prompt는 `PRODUCT_PROMOTION` 기준표, intake fixed inputs, benchmark compact context만 사용한다.
 - pt.1 LLM 실패 / timeout / invalid JSON은 planning activity 실패로 남긴다.
 - 단, LLM이 정상 JSON을 반환했지만 target slot 일부를 누락하면 누락 slot만 canonical recovery question으로 보강한다.

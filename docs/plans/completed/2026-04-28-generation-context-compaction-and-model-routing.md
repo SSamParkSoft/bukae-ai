@@ -31,7 +31,7 @@
 현재 `src/utils/settings.py`의 기본 라우팅은 다음과 같다.
 
 ```python
-gemini_fast_model_name = "gemini-3.1-flash-lite-preview"
+gemini_fast_model_name = "gemini-3.1-flash-lite"
 gemini_quality_model_name = "gemini-2.5-flash"
 gemini_review_model_name = "gemini-2.5-pro"
 planning_llm_review_route = "fast"
@@ -41,7 +41,7 @@ planning_llm_review_route = "fast"
 
 | route | 기본 모델 | 현재 용도 |
 | --- | --- | --- |
-| `fast` | `gemini-3.1-flash-lite-preview` | PT1/PT2 질문 생성, 슬롯 판정, 단순 critic, rewriter |
+| `fast` | `gemini-3.1-flash-lite` | PT1/PT2 질문 생성, 슬롯 판정, 단순 critic, rewriter |
 | `quality` | `gemini-2.5-flash` | planning creative stages, generation polish |
 | `review` | `gemini-2.5-pro` | final reviewer, 일부 deep dive/review |
 
@@ -422,7 +422,7 @@ LLM compaction은 매 호출마다 하지 않는다. generation 시작 전에 �
 
 사용 모델:
 
-- 기본: `fast` route, `gemini-3.1-flash-lite-preview`
+- 기본: `fast` route, `gemini-3.1-flash-lite`
 - grounded conflict resolution 또는 high-risk claim: `review` route, `gemini-2.5-pro`
 
 출력 schema:
@@ -470,7 +470,7 @@ explicit caching은 구현량이 늘어난다. 다음 조건에서만 적용한�
 ### 11.1 권장 기본값
 
 ```env
-GEMINI_FAST_MODEL_NAME=gemini-3.1-flash-lite-preview
+GEMINI_FAST_MODEL_NAME=gemini-3.1-flash-lite
 GEMINI_QUALITY_MODEL_NAME=gemini-2.5-flash
 GEMINI_REVIEW_MODEL_NAME=gemini-2.5-pro
 PLANNING_LLM_REVIEW_ROUTE=fast

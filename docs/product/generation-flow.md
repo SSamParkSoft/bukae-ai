@@ -41,7 +41,7 @@ generation LLM loop는 deterministic draft를 먼저 만든 뒤, 원본 benchmar
 | 단계 | 기본 route | 기본 모델 | 비고 |
 | --- | --- | --- | --- |
 | global generation polish | `quality` | `gemini-2.5-flash` | compact context 기반 전체 polish |
-| hook/proof/CTA/director targeted polish | `fast` | `gemini-3.1-flash-lite-preview` | patch-only 보정 |
+| hook/proof/CTA/director targeted polish | `fast` | `gemini-3.1-flash-lite` | patch-only 보정 |
 | output reviewer | `review` | `gemini-2.5-pro` | 최종 검수와 corrective action 판단 |
 | generation repair | `quality` | `gemini-2.5-flash` | reviewer blocker가 있을 때만 수행 |
 
