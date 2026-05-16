@@ -81,6 +81,26 @@ git rev-parse --short HEAD
 git rev-parse --short origin/main
 ```
 
+## 로컬 변경의 GPU 서버 반영 규칙
+
+`bukae-ai` 변경은 로컬 저장소에서 commit/push 한 뒤 GPU 서버에서 pull 받는 방식을 기본으로 한다.
+Codex가 `bukae-ai` 코드를 수정했고 사용자가 별도로 막지 않았다면 아래 흐름까지 책임지고 수행한다.
+
+```bash
+# local
+cd /Users/sehyeon/bukae/bukae-ai
+git status --short
+git add <changed-files>
+git commit -m "<message>"
+git push
+
+# GPU server
+ssh bukae-gpu 'cd /home/bukae/bukae-ai && git pull'
+```
+
+GPU 서버의 `.env`, cookie 파일, 로그, temp 산출물은 서버 로컬 런타임 상태다.
+명시 요청이 없는 한 scp나 수동 덮어쓰기로 배포하지 않고 git 기반 동기화만 사용한다.
+
 Python 테스트:
 
 ```bash
