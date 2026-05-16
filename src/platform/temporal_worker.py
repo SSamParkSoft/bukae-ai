@@ -25,6 +25,13 @@ from src.platform.workflows.project_workflow import ProjectWorkflow
 from src.platform.workflows.failure_classification import classify_project_failure
 from src.utils.concurrency import positive_limit_or_none
 from src.utils.logging_config import configure_runtime_logging
+from src.utils.metrics import (
+    mark_worker_heartbeat,
+    set_temporal_client_up,
+    set_worker_up,
+    start_metrics_server_once,
+    worker_heartbeat_loop,
+)
 from src.utils.settings import settings
 
 logger = logging.getLogger("BukaeTemporalWorker")
@@ -59,61 +66,74 @@ async def run_temporal_worker() -> None:
         thread_name_prefix="bukae-worker",
     )
     asyncio.get_running_loop().set_default_executor(default_executor)
-    client = await Client.connect(
-        settings.temporal_target_host,
-        namespace=settings.temporal_namespace,
-    )
-    logger.info(
-        "Temporal client 연결 완료: target=%s namespace=%s",
-        settings.temporal_target_host,
-        settings.temporal_namespace,
-    )
+    metrics_enabled = start_metrics_server_once()
+    heartbeat_task: asyncio.Task[None] | None = None
+    if metrics_enabled:
+        set_worker_up(True)
+        set_temporal_client_up(False)
+        mark_worker_heartbeat()
+        heartbeat_task = asyncio.create_task(worker_heartbeat_loop())
 
     try:
-        prewarm_result = prewarm_analysis_runtime()
-        logger.info(
-            "Temporal worker startup analysis prewarm 상태: prewarmed=%s reason=%s",
-            prewarm_result.get("prewarmed"),
-            prewarm_result.get("reason", "ready"),
+        client = await Client.connect(
+            settings.temporal_target_host,
+            namespace=settings.temporal_namespace,
         )
-    except Exception as exc:
-        logger.warning("Temporal worker startup analysis prewarm 실패; lazy warmup으로 계속 진행: %s", exc)
+        set_temporal_client_up(True)
+        logger.info(
+            "Temporal client 연결 완료: target=%s namespace=%s",
+            settings.temporal_target_host,
+            settings.temporal_namespace,
+        )
 
-    worker = Worker(
-        client,
-        task_queue=settings.temporal_project_task_queue,
-        workflows=[ProjectWorkflow],
-        activities=[
-            handle_benchmark_submission,
-            handle_intake_submission,
-            handle_planning_message,
-            handle_brief_approval,
-            handle_brief_revision_request,
-            handle_generation_request,
-        ],
-        max_concurrent_activities=positive_limit_or_none(settings.temporal_max_concurrent_activities),
-        max_concurrent_workflow_tasks=positive_limit_or_none(settings.temporal_max_concurrent_workflow_tasks),
-        max_concurrent_activity_task_polls=positive_limit_or_none(settings.temporal_max_concurrent_activity_task_polls),
-        max_concurrent_workflow_task_polls=positive_limit_or_none(settings.temporal_max_concurrent_workflow_task_polls),
-    )
-    logger.info(
-        "Temporal worker 등록 완료: task_queue=%s workflows=%s activities=%s persistence_task_queue=%s",
-        settings.temporal_project_task_queue,
-        ["ProjectWorkflow"],
-        [
-            "handle_benchmark_submission",
-            "handle_intake_submission",
-            "handle_planning_message",
-            "handle_brief_approval",
-            "handle_brief_revision_request",
-            "handle_generation_request",
-        ],
-        settings.temporal_project_persistence_task_queue,
-    )
+        try:
+            prewarm_result = prewarm_analysis_runtime()
+            logger.info(
+                "Temporal worker startup analysis prewarm 상태: prewarmed=%s reason=%s",
+                prewarm_result.get("prewarmed"),
+                prewarm_result.get("reason", "ready"),
+            )
+        except Exception as exc:
+            logger.warning("Temporal worker startup analysis prewarm 실패; lazy warmup으로 계속 진행: %s", exc)
 
-    try:
+        worker = Worker(
+            client,
+            task_queue=settings.temporal_project_task_queue,
+            workflows=[ProjectWorkflow],
+            activities=[
+                handle_benchmark_submission,
+                handle_intake_submission,
+                handle_planning_message,
+                handle_brief_approval,
+                handle_brief_revision_request,
+                handle_generation_request,
+            ],
+            max_concurrent_activities=positive_limit_or_none(settings.temporal_max_concurrent_activities),
+            max_concurrent_workflow_tasks=positive_limit_or_none(settings.temporal_max_concurrent_workflow_tasks),
+            max_concurrent_activity_task_polls=positive_limit_or_none(settings.temporal_max_concurrent_activity_task_polls),
+            max_concurrent_workflow_task_polls=positive_limit_or_none(settings.temporal_max_concurrent_workflow_task_polls),
+        )
+        logger.info(
+            "Temporal worker 등록 완료: task_queue=%s workflows=%s activities=%s persistence_task_queue=%s",
+            settings.temporal_project_task_queue,
+            ["ProjectWorkflow"],
+            [
+                "handle_benchmark_submission",
+                "handle_intake_submission",
+                "handle_planning_message",
+                "handle_brief_approval",
+                "handle_brief_revision_request",
+                "handle_generation_request",
+            ],
+            settings.temporal_project_persistence_task_queue,
+        )
+
         await worker.run()
     finally:
+        set_temporal_client_up(False)
+        set_worker_up(False)
+        if heartbeat_task is not None:
+            heartbeat_task.cancel()
         default_executor.shutdown(wait=False, cancel_futures=True)
 
 

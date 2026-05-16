@@ -98,6 +98,10 @@ class Settings(BaseSettings):
     # Observability
     otel_service_name: str = "bukae-ai-agent"
     otel_exporter_otlp_endpoint: str = ""
+    metrics_enabled: bool = False
+    metrics_host: str = "127.0.0.1"
+    metrics_port: int = 9808
+    metrics_heartbeat_interval_seconds: float = 15.0
 
     class Config:
         env_file = ".env"

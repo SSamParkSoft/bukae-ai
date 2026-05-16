@@ -6,6 +6,7 @@ from temporalio import activity
 from src.platform.latency_observability import attach_generation_latency_trace
 from src.platform.runtime_entrypoints import build_generation_result_async
 from src.utils.concurrency import async_concurrency_limit
+from src.utils.metrics import track_temporal_activity
 from src.utils.settings import settings
 
 SCRIPT_LOG_PREVIEW_CHARS = 800
@@ -35,6 +36,7 @@ def _script_preview(result: dict[str, Any]) -> tuple[int, str]:
 
 
 @activity.defn
+@track_temporal_activity("brief_approval")
 async def handle_brief_approval(payload: dict[str, Any]) -> dict[str, Any]:
     activity.logger.info(
         (
@@ -52,6 +54,7 @@ async def handle_brief_approval(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 @activity.defn
+@track_temporal_activity("generation")
 async def handle_generation_request(context: dict[str, Any]) -> dict[str, Any]:
     started_at = perf_counter()
     summary = _generation_context_summary(context)

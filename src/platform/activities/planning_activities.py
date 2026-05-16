@@ -8,6 +8,7 @@ from src.platform.latency_observability import attach_planning_latency_trace
 from src.platform.planning.pt1_question_engine import build_fast_pt1_question_result
 from src.platform.runtime_entrypoints import build_planning_detail_result_async, build_planning_result_async
 from src.utils.concurrency import async_concurrency_limit
+from src.utils.metrics import track_temporal_activity
 from src.utils.settings import settings
 
 
@@ -277,6 +278,7 @@ def _log_pt2_questions(event_name: str, result: dict[str, Any], summary: dict[st
 
 
 @activity.defn
+@track_temporal_activity("planning_intake")
 async def handle_intake_submission(context: dict[str, Any]) -> dict[str, Any]:
     started_at = perf_counter()
     summary = _planning_context_summary(context)
@@ -317,6 +319,7 @@ async def handle_intake_submission(context: dict[str, Any]) -> dict[str, Any]:
 
 
 @activity.defn
+@track_temporal_activity("planning_message")
 async def handle_planning_message(context: dict[str, Any]) -> dict[str, Any]:
     started_at = perf_counter()
     summary = _planning_context_summary(context)
@@ -393,6 +396,7 @@ async def handle_planning_message(context: dict[str, Any]) -> dict[str, Any]:
 
 
 @activity.defn
+@track_temporal_activity("brief_revision")
 async def handle_brief_revision_request(context: dict[str, Any]) -> dict[str, Any]:
     started_at = perf_counter()
     summary = _planning_context_summary(context)

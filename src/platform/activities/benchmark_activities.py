@@ -9,6 +9,7 @@ from src.platform.latency_observability import attach_benchmark_latency_trace
 from src.platform.benchmark.benchmark_runtime import build_benchmark_analysis_async
 from src.utils.concurrency import async_concurrency_limit
 from src.utils.json_safety import make_json_safe
+from src.utils.metrics import track_temporal_activity
 from src.utils.settings import settings
 
 
@@ -97,6 +98,7 @@ async def _persist_benchmark_progress(progress: dict[str, Any]) -> None:
 
 
 @activity.defn
+@track_temporal_activity("benchmark")
 async def handle_benchmark_submission(context: dict[str, Any]) -> dict[str, Any]:
     started_at = perf_counter()
     summary = _payload_summary(context)
