@@ -50,8 +50,9 @@ class Settings(BaseSettings):
     bukae_api_internal_token: str = ""
     benchmark_progress_db_sink_timeout_seconds: float = 2.0
     benchmark_analysis_engine: str = "gemini_direct"
-    benchmark_analysis_model_name: str = "gemini-3-flash-preview"
+    benchmark_analysis_model_name: str = "gemini-3.1-flash-lite"
     benchmark_analysis_max_output_tokens: int = 16000
+    benchmark_analysis_thinking_level: str = "low"
     benchmark_analysis_thinking_budget: int = 1024
     benchmark_source_max_duration_seconds: float = 90.0
     benchmark_source_duration_probe_timeout_seconds: float = 30.0

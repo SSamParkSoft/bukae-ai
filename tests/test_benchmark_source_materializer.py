@@ -8,6 +8,7 @@ import subprocess
 from src.platform.benchmark.engines.gemini_direct_engine import (
     GeminiDirectAnalysisResponseError,
     GeminiDirectBenchmarkAnalysisEngine,
+    _benchmark_analysis_thinking_config,
 )
 from src.platform.benchmark.engines.base import BenchmarkAnalysisEngineContext
 from src.platform.benchmark.source_materializer import (
@@ -230,6 +231,31 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
 
 
 class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
+    def test_gemini_3_benchmark_uses_thinking_level(self):
+        with patch(
+            "src.platform.benchmark.engines.gemini_direct_engine.settings.benchmark_analysis_thinking_level",
+            "low",
+        ):
+            thinking_config, trace = _benchmark_analysis_thinking_config("gemini-3.1-flash-lite")
+
+        self.assertIsNotNone(thinking_config)
+        self.assertEqual(trace["thinking_level"], "low")
+        self.assertIsNone(trace["thinking_budget"])
+        self.assertEqual(getattr(getattr(thinking_config, "thinking_level", None), "value", None), "LOW")
+        self.assertIsNone(getattr(thinking_config, "thinking_budget", None))
+
+    def test_non_gemini_3_benchmark_keeps_thinking_budget(self):
+        with patch(
+            "src.platform.benchmark.engines.gemini_direct_engine.settings.benchmark_analysis_thinking_budget",
+            1024,
+        ):
+            thinking_config, trace = _benchmark_analysis_thinking_config("gemini-2.5-flash")
+
+        self.assertIsNotNone(thinking_config)
+        self.assertIsNone(trace["thinking_level"])
+        self.assertEqual(trace["thinking_budget"], 1024)
+        self.assertEqual(getattr(thinking_config, "thinking_budget", None), 1024)
+
     def test_instagram_source_is_uploaded_to_gemini_file_api(self):
         with tempfile.NamedTemporaryFile(suffix=".mp4") as local_file:
             local_path = Path(local_file.name)

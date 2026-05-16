@@ -227,15 +227,13 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 )
             )
             max_output_tokens = _benchmark_analysis_max_output_tokens()
-            thinking_budget = _benchmark_analysis_thinking_budget()
+            thinking_config, thinking_trace = _benchmark_analysis_thinking_config(model_name)
             config = types.GenerateContentConfig(
                 temperature=0.1,
                 max_output_tokens=max_output_tokens,
                 response_mime_type="application/json",
                 response_schema=GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA,
-                thinking_config=types.ThinkingConfig(thinking_budget=thinking_budget)
-                if thinking_budget is not None
-                else None,
+                thinking_config=thinking_config,
             )
             self._emit_progress(
                 context,
@@ -265,7 +263,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                         "response_char_count": len(str(getattr(response, "text", "") or "")),
                         "finish_reason": _finish_reason(response),
                         "max_output_tokens": max_output_tokens,
-                        "thinking_budget": thinking_budget,
+                        **thinking_trace,
                         **_usage_payload(response),
                     },
                 )
@@ -307,7 +305,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
             "response_char_count": len(str(getattr(response, "text", "") or "")),
             "finish_reason": _finish_reason(response),
             "max_output_tokens": max_output_tokens,
-            "thinking_budget": thinking_budget,
+            **thinking_trace,
             "stage_timings": stage_timings,
             "thumbnail_asset": thumbnail_asset,
             **_usage_payload(response),
@@ -450,6 +448,45 @@ def _benchmark_analysis_thinking_budget() -> int | None:
     if value <= 0:
         return None
     return value
+
+
+def _benchmark_analysis_thinking_config(model_name: str) -> tuple[types.ThinkingConfig | None, dict[str, Any]]:
+    if _is_gemini_3_model(model_name):
+        level = _benchmark_analysis_thinking_level()
+        if not level:
+            return None, {"thinking_level": None, "thinking_budget": None}
+        return types.ThinkingConfig(thinking_level=level), {
+            "thinking_level": level,
+            "thinking_budget": None,
+        }
+
+    thinking_budget = _benchmark_analysis_thinking_budget()
+    return (
+        types.ThinkingConfig(thinking_budget=thinking_budget)
+        if thinking_budget is not None
+        else None,
+        {"thinking_level": None, "thinking_budget": thinking_budget},
+    )
+
+
+def _benchmark_analysis_thinking_level() -> str | None:
+    value = str(getattr(settings, "benchmark_analysis_thinking_level", "") or "").strip().lower()
+    if not value:
+        return None
+    allowed = {"minimal", "low", "medium", "high"}
+    if value in allowed:
+        return value
+    logger.warning(
+        f"[GeminiDirectBenchmarkAnalysisEngine] invalid BENCHMARK_ANALYSIS_THINKING_LEVEL={value}; falling back to low"
+    )
+    return "low"
+
+
+def _is_gemini_3_model(model_name: str) -> bool:
+    normalized = str(model_name or "").strip().lower()
+    if normalized.startswith("models/"):
+        normalized = normalized.removeprefix("models/")
+    return normalized.startswith("gemini-3")
 
 
 def _json_error_diagnostics(raw_text: str, error: JSONDecodeError) -> dict[str, Any]:
