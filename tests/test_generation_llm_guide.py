@@ -7,6 +7,7 @@ from src.platform.generation.generation_llm_guide import (
     _build_generation_context_dump,
     _build_generation_context_dump_v2,
     _normalize_llm_guide,
+    _response_schema,
     build_llm_filming_guide,
 )
 from src.platform.runtime_entrypoints import build_generation_result_async
@@ -45,12 +46,19 @@ def _llm_response() -> dict:
             "tone_anchors": ["빠르게", "맛있게"],
             "execution_guardrails": ["레퍼런스 문구 복제 금지"],
         },
+        "duration_check": {
+            "max_duration_sec": 30,
+            "scene_duration_sum_sec": 21,
+            "scene_count": 5,
+            "coverage_complete": True,
+            "reasoning": "5개 씬, 21초 안에 완성 훅, 간편함 증명, 맛 증명, 저장 CTA가 모두 전달되어 30초를 채우지 않았습니다.",
+        },
         "scenes": [
             {
                 "beat_id": "scene_1_result_hook",
                 "scene_role": "결과 선공개",
                 "role_purpose": "초반 이탈 방지",
-                "duration_sec": 3.5,
+                "duration_sec": 3.0,
                 "shot_type": "익스트림 클로즈업",
                 "camera_action": "젓가락으로 완성된 마라샹궈를 들어 올림",
                 "subject": "완성된 마라샹궈를 젓가락으로 들어 올리는 클로즈업",
@@ -76,7 +84,7 @@ def _llm_response() -> dict:
                 "beat_id": "scene_2_prep",
                 "scene_role": "간편함 증명",
                 "role_purpose": "기존 방식 대비 간편함 제시",
-                "duration_sec": 6.5,
+                "duration_sec": 4.0,
                 "shot_type": "클로즈업",
                 "camera_action": "냉동재료를 팬에 바로 붓는 손동작",
                 "subject": "냉동재료를 팬에 바로 붓고 볶기 시작하는 장면",
@@ -100,35 +108,61 @@ def _llm_response() -> dict:
             },
             {
                 "beat_id": "scene_3_proof",
-                "scene_role": "맛 증명",
-                "role_purpose": "맛과 반응으로 신뢰 확보",
-                "duration_sec": 14.0,
+                "scene_role": "소스 증명",
+                "role_purpose": "맛의 근거를 시각적으로 제시",
+                "duration_sec": 5.0,
                 "shot_type": "클로즈업",
-                "camera_action": "소스가 끓는 팬과 한입 리액션을 하드컷 연결",
-                "subject": "소스가 코팅되는 팬과 직접 먹고 감탄하는 리얼 반응",
+                "camera_action": "소스가 재료에 코팅되는 팬을 클로즈업",
+                "subject": "소스가 재료에 코팅되는 팬 클로즈업",
                 "narration": "핵심은 간편한데도 파는 맛처럼 진하게 올라오는 소스입니다.",
                 "subtitle_text": "3분인데 맛은 진하게",
                 "transition": "hard_cut",
-                "reference_dimensions": ["proof", "payoff"],
-                "proof_insertion": "먹고 감탄하는 리액션",
-                "must_show": ["소스 코팅", "한입 리액션"],
+                "reference_dimensions": ["proof"],
+                "proof_insertion": "소스 코팅 클로즈업",
+                "must_show": ["소스 코팅", "팬", "재료 질감"],
                 "must_say": ["파는 맛처럼"],
                 "emotion_target": "신뢰",
-                "retention_trigger": "리액션",
-                "proof_requirement": "직접 먹는 반응",
+                "retention_trigger": "질감 클로즈업",
+                "proof_requirement": "소스가 실제로 코팅되는 장면",
                 "forbidden_moves": ["근거 없는 과장 금지"],
                 "line_budget_chars": 46,
                 "subtitle_budget_chars": 24,
-                "scene_emphasis": "맛 증명",
-                "planning_rationale": "사용자가 선택한 리얼 반응을 레퍼런스의 사회적 증거 구조와 연결합니다.",
-                "reference_mapping": "시식 반응 구조를 직접 먹고 감탄하는 컷으로 전이합니다.",
-                "director_note": "팬 클로즈업 뒤 표정 대신 손짓이나 고개 끄덕임으로 반응을 짧게 넣습니다.",
+                "scene_emphasis": "소스 질감 증명",
+                "planning_rationale": "레퍼런스의 증명 구간은 말보다 화면 근거로 설득력을 만듭니다. 사용자 입력의 간편하지만 진한 맛이라는 메시지를 소스 코팅 클로즈업으로 반영합니다. 이 scene은 맛 주장을 실제 조리 화면으로 뒷받침하는 역할을 합니다.",
+                "reference_mapping": "레퍼런스의 제품 근거 클로즈업을 소스가 재료에 붙는 팬 클로즈업으로 전이합니다.",
+                "director_note": "팬을 화면 중앙에 두고 소스가 재료 표면에 붙는 순간을 5초 안에 보여주세요. 자막은 하단 안전영역에 고정하고, 불필요한 손동작이나 긴 팬 이동은 넣지 마세요.",
             },
             {
-                "beat_id": "scene_4_cta",
+                "beat_id": "scene_4_reaction",
+                "scene_role": "리액션 증명",
+                "role_purpose": "직접 먹는 반응으로 신뢰 확보",
+                "duration_sec": 5.0,
+                "shot_type": "미디엄 클로즈업",
+                "camera_action": "한입 먹고 손짓으로 감탄하는 리액션",
+                "subject": "한입 먹고 감탄하는 손짓 리액션",
+                "narration": "한입 먹으면 배달 생각이 바로 줄어듭니다.",
+                "subtitle_text": "배달 대신 이 한입",
+                "transition": "hard_cut",
+                "reference_dimensions": ["payoff"],
+                "proof_insertion": "먹고 감탄하는 리액션",
+                "must_show": ["한입 리액션", "젓가락", "완성 음식"],
+                "must_say": ["배달 대신"],
+                "emotion_target": "식욕",
+                "retention_trigger": "리액션",
+                "proof_requirement": "직접 먹는 반응",
+                "forbidden_moves": ["과장된 표정 연기 금지"],
+                "line_budget_chars": 42,
+                "subtitle_budget_chars": 22,
+                "scene_emphasis": "맛 payoff",
+                "planning_rationale": "레퍼런스의 payoff는 결과를 체감하는 반응으로 시청자의 납득을 만듭니다. 사용자 입력의 파는 맛 같은 만족감을 실제 한입 반응으로 바꿔 보여줍니다. 이 scene은 조리 증명 뒤 감정적 확신을 붙이는 역할을 합니다.",
+                "reference_mapping": "시식 반응 구조를 직접 먹고 감탄하는 손짓 리액션으로 전이합니다.",
+                "director_note": "음식을 입에 넣은 뒤 1초 안에 고개 끄덕임이나 엄지 손짓을 보여주세요. 얼굴 노출이 부담되면 입 아래와 손만 잡고, 다음 컷은 완성 접시로 하드컷 전환하세요.",
+            },
+            {
+                "beat_id": "scene_5_cta",
                 "scene_role": "저장 유도",
                 "role_purpose": "행동 유도",
-                "duration_sec": 6.0,
+                "duration_sec": 4.0,
                 "shot_type": "미디엄 클로즈업",
                 "camera_action": "완성 접시를 고정하고 저장 자막을 올림",
                 "subject": "완성 접시와 저장하고 오늘 저녁에 따라 하기 자막",
@@ -163,6 +197,8 @@ class GenerationLLMGuideTest(unittest.TestCase):
         self.assertIn("사용자 입력 또는 PT1/PT2 답변", prompt)
         self.assertIn("director_note에는 아래 요소 중 최소 5개", prompt)
         self.assertIn("CTA는 단순 행동명으로 끝내지 말고", prompt)
+        self.assertIn("target_duration_sec는 최종 영상의 최대 길이", prompt)
+        self.assertIn("duration_check.scene_duration_sum_sec는 실제 scenes[].duration_sec 합계", prompt)
 
     def test_generation_context_dump_includes_coverage_and_visible_field_contracts(self):
         dump = _build_generation_context_dump(
@@ -278,6 +314,10 @@ class GenerationLLMGuideTest(unittest.TestCase):
         self.assertNotIn("reference_transfer_requirements", dump)
         self.assertEqual(dump["user_answer_pack"]["promotion_subject_type"], "recipe")
         self.assertEqual(dump["user_answer_pack"]["coverage_requirements"]["product_name"], "5분 마라탕 레시피")
+        duration_contract = dump["generation_contract"]["duration_contract"]
+        self.assertEqual(duration_contract["max_duration_sec"], 30)
+        self.assertIn("simple", duration_contract["recommended_scene_count_by_density"])
+        self.assertLess(sum(duration_contract["valid_examples_for_30s_max"][0]), 30)
         self.assertLessEqual(len(dump["reference_video_pack"]["story_beats"]), 8)
         self.assertLessEqual(len(dump["reference_video_pack"]["evidence_beats"]), 6)
         self.assertLessEqual(len(dump["planning_pack"]["planning_blueprint"]["storyboard_rewrite_plan"]), 8)
@@ -298,26 +338,56 @@ class GenerationLLMGuideTest(unittest.TestCase):
                 "delivery_strategy": {},
                 "scenes": [],
             },
-            target_duration_sec=30,
+            max_duration_sec=30,
         )
 
         scenes = guide["scenes"]
-        self.assertEqual([scene["scene_role"] for scene in scenes], ["결과 선공개", "간편함 증명", "맛 증명", "저장 유도"])
-        self.assertEqual([scene["duration_sec"] for scene in scenes], [3.5, 6.5, 14.0, 6.0])
-        self.assertEqual(guide["production_specs"]["recommended_cut_count"], 4)
+        self.assertEqual([scene["scene_role"] for scene in scenes], ["결과 선공개", "간편함 증명", "소스 증명", "리액션 증명", "저장 유도"])
+        self.assertEqual([scene["duration_sec"] for scene in scenes], [3.0, 4.0, 5.0, 5.0, 4.0])
+        self.assertEqual(guide["duration_check"]["scene_duration_sum_sec"], 21.0)
+        self.assertEqual(guide["production_specs"]["recommended_cut_count"], 5)
         self.assertNotIn("기존 방식의 번거로움 지적", scenes[0]["subject"])
         self.assertIn("냉동재료", scenes[1]["subject"])
         self.assertIn("레퍼런스", scenes[2]["planning_rationale"])
 
-    def test_normalize_llm_guide_rejects_duration_mismatch(self):
+    def test_normalize_llm_guide_rejects_duration_over_max(self):
         response = _llm_response()
         response["scenes"][0]["duration_sec"] = 30
+        response["duration_check"]["scene_duration_sum_sec"] = 48
         with self.assertRaises(GenerationGuideLLMError):
             _normalize_llm_guide(
                 response=response,
                 seed_guide={"meta": {"target_duration_sec": 30}, "production_specs": {}, "scenes": []},
-                target_duration_sec=30,
+                max_duration_sec=30,
             )
+
+    def test_normalize_llm_guide_rejects_duration_check_mismatch(self):
+        response = _llm_response()
+        response["duration_check"]["scene_duration_sum_sec"] = 30
+        with self.assertRaises(GenerationGuideLLMError):
+            _normalize_llm_guide(
+                response=response,
+                seed_guide={"meta": {"target_duration_sec": 30}, "production_specs": {}, "scenes": []},
+                max_duration_sec=30,
+            )
+
+    def test_normalize_llm_guide_rejects_incomplete_duration_coverage(self):
+        response = _llm_response()
+        response["duration_check"]["coverage_complete"] = False
+        with self.assertRaises(GenerationGuideLLMError):
+            _normalize_llm_guide(
+                response=response,
+                seed_guide={"meta": {"target_duration_sec": 30}, "production_specs": {}, "scenes": []},
+                max_duration_sec=30,
+            )
+
+    def test_response_schema_requires_duration_check(self):
+        schema = _response_schema()
+
+        self.assertIn("duration_check", schema["required"])
+        self.assertEqual(schema["properties"]["duration_check"]["type"], "object")
+        self.assertIn("scene_duration_sum_sec", schema["properties"]["duration_check"]["required"])
+        self.assertEqual(schema["properties"]["scenes"]["items"]["properties"]["duration_sec"]["maximum"], 8.0)
 
     def test_build_llm_filming_guide_uses_structured_prompt_response(self):
         async def run_test():
@@ -358,8 +428,55 @@ class GenerationLLMGuideTest(unittest.TestCase):
                     benchmark_breakdown={"scenes": []},
                 )
                 self.assertTrue(generate_json.await_count)
-                self.assertEqual(guide["scenes"][0]["duration_sec"], 3.5)
+                self.assertEqual(guide["scenes"][0]["duration_sec"], 3.0)
                 self.assertIn("마라샹궈", guide["scenes"][0]["subject"])
+
+        import asyncio
+
+        asyncio.run(run_test())
+
+    def test_build_llm_filming_guide_repairs_invalid_duration_contract_with_llm(self):
+        async def run_test():
+            invalid_response = _llm_response()
+            invalid_response["duration_check"]["scene_duration_sum_sec"] = 30
+            with patch(
+                "src.platform.generation.generation_llm_guide.llm_client.generate_json_structured_async",
+                new=AsyncMock(side_effect=[invalid_response, _llm_response()]),
+            ) as generate_json:
+                guide = await build_llm_filming_guide(
+                    context={
+                        "category": "PRODUCT_PROMOTION",
+                        "projectBrief": {
+                            "hook_direction": "완성 비주얼 선공개",
+                            "core_message": "누구나 5분 만에 파는 맛을 낸다",
+                            "cta_direction": "저장하고 오늘 저녁에 따라 하기",
+                        },
+                        "productFactSheet": {
+                            "product_name": "3분완성 마라샹궈",
+                            "target_duration_sec": 30,
+                            "cta_goal": "저장하고 오늘 저녁에 따라 하기",
+                        },
+                    },
+                    validation_context={
+                        "total_cuts": 5,
+                        "cps": 5.0,
+                        "silence_ratio": 0.0,
+                        "face_appears_in_video": False,
+                        "video_type": "상품홍보",
+                    },
+                    strategy_context={
+                        "video_type": "상품홍보",
+                        "filled_slots": {
+                            "hook_point": "완성 비주얼 선공개",
+                            "proof_source": "직접 먹어보고 감탄하는 리얼 반응",
+                            "cta_goal": "저장하고 오늘 저녁에 따라 하기",
+                        },
+                    },
+                    benchmark_breakdown={"scenes": []},
+                )
+
+            self.assertEqual(generate_json.await_count, 2)
+            self.assertEqual(guide["duration_check"]["scene_duration_sum_sec"], 21.0)
 
         import asyncio
 
@@ -387,7 +504,7 @@ class GenerationLLMGuideTest(unittest.TestCase):
                     "planning_blueprint": {},
                     "scenes": [],
                 },
-                target_duration_sec=30,
+                max_duration_sec=30,
             )
             context = {
                 "projectId": "project-llm-generation",
@@ -426,7 +543,7 @@ class GenerationLLMGuideTest(unittest.TestCase):
             self.assertTrue(build_llm.await_count)
             scenes = result["guideContent"]["filming_guide"]["scenes"]
             self.assertEqual(scenes[0]["scene_role"], "결과 선공개")
-            self.assertEqual([scene["duration_sec"] for scene in scenes], [3.5, 6.5, 14.0, 6.0])
+            self.assertEqual([scene["duration_sec"] for scene in scenes], [3.0, 4.0, 5.0, 5.0, 4.0])
 
         import asyncio
 

@@ -144,6 +144,9 @@ class PromptBundleLayoutTest(unittest.TestCase):
         self.assertTrue(
             (PROMPTS_DIR / "generation" / "shared" / "generation_filming_guide_prompt.yaml").exists()
         )
+        self.assertTrue(
+            (PROMPTS_DIR / "generation" / "shared" / "generation_filming_guide_duration_repair_prompt.yaml").exists()
+        )
 
 
 if __name__ == "__main__":

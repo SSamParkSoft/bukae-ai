@@ -9,6 +9,7 @@ from src.platform.generation.generation_filming_guide import build_filming_guide
 from src.utils.settings import settings
 
 _PROMPT_NAME = "generation_filming_guide_prompt"
+_REPAIR_PROMPT_NAME = "generation_filming_guide_duration_repair_prompt"
 
 
 class GenerationGuideLLMError(RuntimeError):
@@ -48,10 +49,54 @@ async def build_llm_filming_guide(
         temperature=0.28,
         prompt_name=_PROMPT_NAME,
     )
-    return _normalize_llm_guide(
-        response=response,
-        seed_guide=seed_guide,
-        target_duration_sec=int(seed_guide.get("meta", {}).get("target_duration_sec") or 30),
+    max_duration_sec = int(seed_guide.get("meta", {}).get("target_duration_sec") or 30)
+    try:
+        return _normalize_llm_guide(
+            response=response,
+            seed_guide=seed_guide,
+            max_duration_sec=max_duration_sec,
+        )
+    except GenerationGuideLLMError as exc:
+        repaired_response = await _repair_llm_guide_response(
+            invalid_response=response,
+            validation_error=str(exc),
+            generation_context=generation_context,
+            max_duration_sec=max_duration_sec,
+        )
+        return _normalize_llm_guide(
+            response=repaired_response,
+            seed_guide=seed_guide,
+            max_duration_sec=max_duration_sec,
+        )
+
+
+async def _repair_llm_guide_response(
+    *,
+    invalid_response: dict[str, Any],
+    validation_error: str,
+    generation_context: dict[str, Any],
+    max_duration_sec: int,
+) -> dict[str, Any]:
+    prompt_data = llm_client.load_prompt(_REPAIR_PROMPT_NAME)
+    repair_context = {
+        "validation_error": validation_error,
+        "max_duration_sec": max_duration_sec,
+        "duration_contract": _build_duration_contract(max_duration_sec=max_duration_sec),
+        "required_scene_fields": _required_scene_fields(),
+        "invalid_response": sanitize_for_llm(invalid_response, max_length=2400),
+        "original_generation_context": generation_context,
+    }
+    prompt = str(prompt_data.get("prompt_template", "")).format(
+        repair_context_dump=_json_dump(repair_context)
+    )
+    return await llm_client.generate_json_structured_async(
+        system_instruction=str(prompt_data.get("system_instruction", "")),
+        prompt=prompt,
+        schema=_response_schema(),
+        route="quality",
+        model_name=settings.generation_guide_model_name,
+        temperature=0.18,
+        prompt_name=_REPAIR_PROMPT_NAME,
     )
 
 
@@ -167,6 +212,9 @@ def _build_generation_context_dump_v2(
             "generation_contract": {
                 "validation_context": _compact_validation_context(validation_context),
                 "scene_count_hint": len(list((seed_guide.get("scenes") or []))),
+                "duration_contract": _build_duration_contract(
+                    max_duration_sec=int(seed_guide.get("meta", {}).get("target_duration_sec") or 30)
+                ),
                 "seed_guide_shape": {
                     "top_level_keys": list(seed_guide.keys()),
                     "scene_field_keys": list((seed_guide.get("scenes") or [{}])[0].keys()),
@@ -188,6 +236,45 @@ def _build_generation_context_dump_v2(
         },
         max_length=1400,
     )
+
+
+def _build_duration_contract(*, max_duration_sec: int) -> dict[str, Any]:
+    return {
+        "max_duration_sec": max_duration_sec,
+        "total_duration_rule": (
+            "sum(scenes[].duration_sec) must be <= max_duration_sec and must cover all required content"
+        ),
+        "duration_semantics": "duration_sec is final timeline scene duration, not a single cut duration",
+        "storyboard_count_is_not_required_scene_count": True,
+        "scene_count_rule": (
+            "choose 3 to 8 scenes from content density; do not hard-code scene count from max duration"
+        ),
+        "recommended_scene_count_by_density": {
+            "simple": {"min": 3, "max": 4},
+            "standard": {"min": 4, "max": 6},
+            "dense": {"min": 6, "max": 8},
+        },
+        "scene_duration_bands": {
+            "hook_or_opening": {"min": 2.0, "max": 4.0},
+            "context_or_problem": {"min": 3.0, "max": 5.0},
+            "demo_or_proof": {"min": 4.0, "max": 6.5},
+            "cta_or_closing": {"min": 2.0, "max": 4.0},
+        },
+        "valid_examples_for_30s_max": [
+            [3.0, 4.0, 5.5, 3.5],
+            [3.0, 4.0, 5.0, 5.0, 4.0],
+            [3.0, 4.0, 4.5, 5.0, 5.0, 4.0],
+            [3.0, 4.0, 4.5, 4.5, 5.0, 5.0, 4.0],
+        ],
+        "self_check_before_return": [
+            "count scenes",
+            "sum duration_sec",
+            "confirm sum <= max_duration_sec",
+            "confirm all required content is covered",
+            "remove filler scenes",
+            "split overlong scenes only when the split adds meaning",
+        ],
+    }
 
 
 def _merge_filled_slots(*slot_maps: dict[str, Any]) -> dict[str, Any]:
@@ -621,13 +708,18 @@ def _normalize_llm_guide(
     *,
     response: dict[str, Any],
     seed_guide: dict[str, Any],
-    target_duration_sec: int,
+    max_duration_sec: int,
 ) -> dict[str, Any]:
     scenes = list(response.get("scenes") or [])
     if not 2 <= len(scenes) <= 8:
         raise GenerationGuideLLMError("LLM generation guide must contain 2 to 8 scenes")
 
-    normalized_scenes = _normalize_scenes(scenes, target_duration_sec=target_duration_sec)
+    normalized_scenes = _normalize_scenes(scenes, max_duration_sec=max_duration_sec)
+    duration_check = _normalize_duration_check(
+        response.get("duration_check"),
+        normalized_scenes=normalized_scenes,
+        max_duration_sec=max_duration_sec,
+    )
     guide = dict(seed_guide)
     guide["hook_strategy"] = _string_value(response.get("hook_strategy"), guide.get("hook_strategy"))
     guide["viral_point"] = _string_value(response.get("viral_point"), guide.get("viral_point"))
@@ -642,16 +734,17 @@ def _normalize_llm_guide(
     production_specs = dict(guide.get("production_specs") or {})
     production_specs["recommended_cut_count"] = len(normalized_scenes)
     guide["production_specs"] = production_specs
+    guide["duration_check"] = duration_check
     guide["scenes"] = normalized_scenes
     return guide
 
 
-def _normalize_scenes(raw_scenes: list[Any], *, target_duration_sec: int) -> list[dict[str, Any]]:
+def _normalize_scenes(raw_scenes: list[Any], *, max_duration_sec: int) -> list[dict[str, Any]]:
     durations = [_positive_float(dict(scene or {}).get("duration_sec")) for scene in raw_scenes]
     duration_sum = round(sum(durations), 2)
-    if abs(duration_sum - float(target_duration_sec)) > max(2.0, float(target_duration_sec) * 0.12):
+    if duration_sum > float(max_duration_sec) + 0.1:
         raise GenerationGuideLLMError(
-            f"LLM scene durations must sum close to target duration: sum={duration_sum} target={target_duration_sec}"
+            f"LLM scene durations exceed max duration: sum={duration_sum} max={max_duration_sec}"
         )
 
     normalized: list[dict[str, Any]] = []
@@ -711,6 +804,47 @@ def _normalize_scenes(raw_scenes: list[Any], *, target_duration_sec: int) -> lis
     return normalized
 
 
+def _normalize_duration_check(
+    value: Any,
+    *,
+    normalized_scenes: list[dict[str, Any]],
+    max_duration_sec: int,
+) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise GenerationGuideLLMError("LLM response must include duration_check")
+
+    actual_sum = round(sum(float(scene.get("duration_sec") or 0.0) for scene in normalized_scenes), 2)
+    declared_max = _positive_float(value.get("max_duration_sec"))
+    declared_sum = _positive_float(value.get("scene_duration_sum_sec"))
+    declared_count = _positive_int(value.get("scene_count"), 0)
+    if abs(declared_max - float(max_duration_sec)) > 0.1:
+        raise GenerationGuideLLMError(
+            f"LLM duration_check max_duration_sec mismatch: value={declared_max} max={max_duration_sec}"
+        )
+    if abs(declared_sum - actual_sum) > 0.1:
+        raise GenerationGuideLLMError(
+            f"LLM duration_check scene_duration_sum_sec mismatch: value={declared_sum} actual={actual_sum}"
+        )
+    if declared_sum > float(max_duration_sec) + 0.1:
+        raise GenerationGuideLLMError(
+            f"LLM duration_check exceeds max duration: value={declared_sum} max={max_duration_sec}"
+        )
+    if declared_count != len(normalized_scenes):
+        raise GenerationGuideLLMError(
+            f"LLM duration_check scene_count mismatch: value={declared_count} actual={len(normalized_scenes)}"
+        )
+    if value.get("coverage_complete") is not True:
+        raise GenerationGuideLLMError("LLM duration_check coverage_complete must be true")
+
+    return {
+        "max_duration_sec": declared_max,
+        "scene_duration_sum_sec": declared_sum,
+        "scene_count": declared_count,
+        "coverage_complete": True,
+        "reasoning": _string_value(value.get("reasoning"), ""),
+    }
+
+
 def _response_schema() -> dict[str, Any]:
     string_array = {"type": "array", "items": {"type": "string"}}
     scene_schema = {
@@ -719,7 +853,15 @@ def _response_schema() -> dict[str, Any]:
             "beat_id": {"type": "string"},
             "scene_role": {"type": "string"},
             "role_purpose": {"type": "string"},
-            "duration_sec": {"type": "number"},
+            "duration_sec": {
+                "type": "number",
+                "minimum": 1.5,
+                "maximum": 8.0,
+                "description": (
+                    "Final timeline duration of this scene in seconds. "
+                    "The sum across all scenes must be less than or equal to max_duration_sec."
+                ),
+            },
             "shot_type": {"type": "string"},
             "camera_action": {"type": "string"},
             "subject": {"type": "string"},
@@ -741,26 +883,29 @@ def _response_schema() -> dict[str, Any]:
             "reference_mapping": {"type": "string"},
             "director_note": {"type": "string"},
         },
+        "required": _required_scene_fields(),
+    }
+    duration_check_schema = {
+        "type": "object",
+        "properties": {
+            "max_duration_sec": {"type": "number"},
+            "scene_duration_sum_sec": {"type": "number"},
+            "scene_count": {"type": "integer"},
+            "coverage_complete": {"type": "boolean"},
+            "reasoning": {"type": "string"},
+        },
         "required": [
-            "scene_role",
-            "role_purpose",
-            "duration_sec",
-            "shot_type",
-            "camera_action",
-            "subject",
-            "narration",
-            "subtitle_text",
-            "transition",
-            "must_show",
-            "must_say",
-            "planning_rationale",
-            "reference_mapping",
-            "director_note",
+            "max_duration_sec",
+            "scene_duration_sum_sec",
+            "scene_count",
+            "coverage_complete",
+            "reasoning",
         ],
     }
     return {
         "type": "object",
         "properties": {
+            "duration_check": duration_check_schema,
             "hook_strategy": {"type": "string"},
             "viral_point": {"type": "string"},
             "benchmark_rationale": {"type": "string"},
@@ -826,6 +971,7 @@ def _response_schema() -> dict[str, Any]:
             "scenes": {"type": "array", "items": scene_schema},
         },
         "required": [
+            "duration_check",
             "hook_strategy",
             "viral_point",
             "benchmark_rationale",
@@ -836,6 +982,25 @@ def _response_schema() -> dict[str, Any]:
             "scenes",
         ],
     }
+
+
+def _required_scene_fields() -> list[str]:
+    return [
+        "scene_role",
+        "role_purpose",
+        "duration_sec",
+        "shot_type",
+        "camera_action",
+        "subject",
+        "narration",
+        "subtitle_text",
+        "transition",
+        "must_show",
+        "must_say",
+        "planning_rationale",
+        "reference_mapping",
+        "director_note",
+    ]
 
 
 def _compact_list(*values: Any) -> list[str]:

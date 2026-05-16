@@ -77,6 +77,18 @@ def classify_project_failure(exc: BaseException) -> dict[str, Any]:
     ):
         category = "planning_pt1_failed"
         retryable = False
+    elif _chain_contains_type(exc, "GenerationGuideLLMError") or _contains_any(
+        lowered,
+        (
+            "generationguidellmerror",
+            "llm scene durations exceed max duration",
+            "llm duration_check",
+            "llm response must include duration_check",
+            "coverage_complete must be true",
+        ),
+    ):
+        category = "generation_guide_failed"
+        retryable = True
     elif _contains_any(lowered, ("timeout", "timed out", "deadline exceeded")):
         category = "timeout"
         retryable = True
@@ -165,6 +177,8 @@ def _build_summary(category: str, exception_type: str, message: str) -> str:
         return "레퍼런스 영상 원본을 가져오지 못했습니다. URL 공개 상태와 플랫폼 접근 상태를 확인해 주세요."
     if category == "planning_pt1_failed":
         return "PT1 질문 생성 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
+    if category == "generation_guide_failed":
+        return "촬영가이드 생성 중 시간 배분이 맞지 않았습니다. 다시 시도해 주세요."
     if category == "benchmark_quality_failed":
         return "분석 생성에 실패했습니다. 다시 시도해 주세요."
     if category == "timeout":

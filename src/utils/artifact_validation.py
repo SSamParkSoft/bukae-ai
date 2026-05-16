@@ -201,10 +201,12 @@ def validate_generated_outputs(filming_guide: dict, script_markdown: str, valida
     if duration is None or float(duration) < 15 or float(duration) > 60:
         raise ArtifactValidationError("target_duration_sec must be between 15 and 60")
 
-    target_duration = float(duration)
+    max_duration = float(duration)
     total_scene_duration = sum(float(scene.get("duration_sec", 0.0)) for scene in scenes)
-    if abs(total_scene_duration - target_duration) > max(3.0, target_duration * 0.15):
-        raise ArtifactValidationError("sum of scene durations diverges too much from target_duration_sec")
+    if total_scene_duration <= 0:
+        raise ArtifactValidationError("sum of scene durations must be positive")
+    if total_scene_duration > max_duration + 0.1:
+        raise ArtifactValidationError("sum of scene durations must not exceed target_duration_sec")
 
     if "target_cps" not in production_specs or "target_silence_ratio" not in production_specs or "recommended_cut_count" not in production_specs:
         raise ArtifactValidationError("production_specs is missing required benchmark fields")

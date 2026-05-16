@@ -597,7 +597,7 @@ class ArtifactValidationTest(unittest.TestCase):
                 ),
             )
 
-    def test_validate_generated_outputs_rejects_duration_sum_mismatch(self):
+    def test_validate_generated_outputs_rejects_duration_sum_over_max(self):
         with self.assertRaises(ArtifactValidationError):
             validate_generated_outputs(
                 {
@@ -610,8 +610,8 @@ class ArtifactValidationTest(unittest.TestCase):
                     "camera_guide": {"face_instruction": "절대 얼굴 등장 금지"},
                     "differentiation": {"cta": "지금 구매", "core_message": "핵심"},
                     "scenes": [
-                        {"scene_number": 1, "duration_sec": 5, "subject": "제품", "camera_action": "고정", "director_note": "장점"},
-                        {"scene_number": 2, "duration_sec": 5, "subject": "텍스트", "camera_action": "고정", "director_note": "CTA"},
+                        {"scene_number": 1, "duration_sec": 16, "subject": "제품", "camera_action": "고정", "director_note": "장점"},
+                        {"scene_number": 2, "duration_sec": 16, "subject": "텍스트", "camera_action": "고정", "director_note": "CTA"},
                     ],
                 },
                 "| 타임라인 |\n| :--- |\n| row |",

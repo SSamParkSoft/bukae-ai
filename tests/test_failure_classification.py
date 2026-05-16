@@ -6,6 +6,7 @@ from src.platform.benchmark.source_materializer import (
     BenchmarkSourceRateLimitedError,
 )
 from src.platform.planning.pt1_question_engine import FastPt1QuestionGenerationError
+from src.platform.generation.generation_llm_guide import GenerationGuideLLMError
 from src.platform.workflows.failure_classification import classify_project_failure
 
 
@@ -77,6 +78,15 @@ class FailureClassificationTest(unittest.TestCase):
         self.assertEqual(result["failureCategory"], "planning_pt1_failed")
         self.assertFalse(result["retryable"])
         self.assertEqual(result["summary"], "PT1 질문 생성 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.")
+
+    def test_classifies_generation_guide_contract_error_as_retryable_generation_failure(self):
+        result = classify_project_failure(
+            GenerationGuideLLMError("LLM duration_check scene_duration_sum_sec mismatch: value=30 actual=21")
+        )
+
+        self.assertEqual(result["failureCategory"], "generation_guide_failed")
+        self.assertTrue(result["retryable"])
+        self.assertEqual(result["summary"], "촬영가이드 생성 중 시간 배분이 맞지 않았습니다. 다시 시도해 주세요.")
 
     def test_classifies_chained_activity_error_by_root_duration_error(self):
         root = BenchmarkSourceDurationExceededError(duration_sec=91.0, max_duration_sec=90.0)
