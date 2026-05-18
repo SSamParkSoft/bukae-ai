@@ -36,6 +36,12 @@ def classify_project_failure(exc: BaseException) -> dict[str, Any]:
     ):
         category = "benchmark_source_auth_required"
         retryable = False
+    elif _contains_any(lowered, ("gemini", "llm", "model", "generatecontent")) and _contains_any(
+        lowered,
+        ("rate limit", "too many requests", "quota exceeded"),
+    ):
+        category = "llm_rate_limited"
+        retryable = True
     elif _chain_contains_type(exc, "BenchmarkSourceRateLimitedError") or _contains_any(
         lowered,
         ("benchmarksourceratelimitederror", "http error 429", "too many requests"),
@@ -59,6 +65,21 @@ def classify_project_failure(exc: BaseException) -> dict[str, Any]:
     ):
         category = "benchmark_quality_failed"
         retryable = False
+    elif _contains_any(lowered, ("no prompt registered", "prompt registered for category_variant")):
+        category = "llm_contract_failed"
+        retryable = False
+    elif _chain_contains_type(exc, "GenerationGuideLLMError") or _contains_any(
+        lowered,
+        (
+            "generationguidellmerror",
+            "llm scene durations exceed max duration",
+            "llm duration_check",
+            "llm response must include duration_check",
+            "coverage_complete must be true",
+        ),
+    ):
+        category = "generation_guide_contract_failed"
+        retryable = True
     elif _chain_contains_any_type(
         exc,
         {
@@ -73,24 +94,13 @@ def classify_project_failure(exc: BaseException) -> dict[str, Any]:
             "pt1 text classification failed",
             "slot readiness llm evaluation failed",
             "planning llm is not available for pt1",
+            "omitted target slots after retry",
         ),
     ):
         category = "planning_pt1_failed"
-        retryable = False
-    elif _chain_contains_type(exc, "GenerationGuideLLMError") or _contains_any(
-        lowered,
-        (
-            "generationguidellmerror",
-            "llm scene durations exceed max duration",
-            "llm duration_check",
-            "llm response must include duration_check",
-            "coverage_complete must be true",
-        ),
-    ):
-        category = "generation_guide_failed"
         retryable = True
     elif _contains_any(lowered, ("timeout", "timed out", "deadline exceeded")):
-        category = "timeout"
+        category = "llm_timeout" if _contains_any(lowered, ("gemini", "llm", "model", "generatecontent")) else "timeout"
         retryable = True
     elif _contains_any(
         lowered,
@@ -111,6 +121,29 @@ def classify_project_failure(exc: BaseException) -> dict[str, Any]:
         retryable = True
     elif _contains_any(lowered, ("rate limit", "too many requests", "quota exceeded")):
         category = "rate_limited"
+        retryable = True
+    elif _chain_contains_any_type(
+        exc,
+        {
+            "JSONDecodeError",
+            "GeminiDirectAnalysisResponseError",
+            "GeminiFrontendAnalysisNormalizationError",
+        },
+    ) or _contains_any(
+        lowered,
+        (
+            "json decode",
+            "jsondecodeerror",
+            "gemini direct benchmark analysis",
+            "geminifrontendanalysisnormalizationerror",
+            "structured output",
+            "response_mime_type",
+            "response_json_schema",
+            "repair_prompt",
+            "schema validation failed",
+        ),
+    ):
+        category = "llm_structured_output_failed"
         retryable = True
     elif exception_type in {"ValueError", "ValidationError", "ArtifactValidationError"} or _contains_any(
         lowered,
@@ -177,8 +210,16 @@ def _build_summary(category: str, exception_type: str, message: str) -> str:
         return "레퍼런스 영상 원본을 가져오지 못했습니다. URL 공개 상태와 플랫폼 접근 상태를 확인해 주세요."
     if category == "planning_pt1_failed":
         return "PT1 질문 생성 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
-    if category == "generation_guide_failed":
+    if category == "generation_guide_contract_failed":
         return "촬영가이드 생성 중 시간 배분이 맞지 않았습니다. 다시 시도해 주세요."
+    if category == "llm_contract_failed":
+        return "AI 프롬프트 계약 처리 중 오류가 발생했습니다. 설정을 점검한 뒤 다시 시도해야 합니다."
+    if category == "llm_timeout":
+        return "AI 모델 응답이 지연되어 처리하지 못했습니다. 다시 시도해 주세요."
+    if category == "llm_rate_limited":
+        return "AI 모델 요청 제한으로 처리하지 못했습니다. 잠시 후 다시 시도해 주세요."
+    if category == "llm_structured_output_failed":
+        return "AI 응답 구조를 검증하지 못했습니다. 다시 시도해 주세요."
     if category == "benchmark_quality_failed":
         return "분석 생성에 실패했습니다. 다시 시도해 주세요."
     if category == "timeout":

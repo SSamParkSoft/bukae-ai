@@ -52,6 +52,7 @@ class SubmitIntakeSignalInput(WorkflowPayloadModel):
 class SubmitPlanningMessageSignalInput(WorkflowPayloadModel):
     project_id: str = Field(alias="projectId")
     planning_session_id: str = Field(alias="planningSessionId")
+    attempt_id: str | None = Field(default=None, alias="attemptId")
     message_type: str = Field(alias="messageType")
     message: str
     payload: dict[str, Any] = Field(default_factory=dict)
@@ -65,6 +66,8 @@ class ApproveBriefSignalInput(WorkflowPayloadModel):
 
 class RequestBriefRevisionSignalInput(WorkflowPayloadModel):
     project_id: str = Field(alias="projectId")
+    planning_session_id: str | None = Field(default=None, alias="planningSessionId")
+    attempt_id: str | None = Field(default=None, alias="attemptId")
     brief_version_id: str = Field(alias="briefVersionId")
     revision_note: str = Field(alias="revisionNote")
 

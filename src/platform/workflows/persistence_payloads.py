@@ -17,12 +17,18 @@ def build_benchmark_analysis_persistence_payload(
 def build_planning_result_persistence_payload(
     project_id: str,
     planning_result: dict[str, Any],
+    attempt_id: str | None = None,
 ) -> dict[str, Any]:
-    return _build_result_persistence_payload(
+    payload = _build_result_persistence_payload(
         project_id=project_id,
         result=planning_result,
         planning_session_id=planning_result.get("planningSessionId"),
     )
+    resolved_attempt_id = attempt_id or planning_result.get("attemptId") or planning_result.get("planningAttemptId")
+    if resolved_attempt_id:
+        payload["attemptId"] = str(resolved_attempt_id)
+        payload["payload"]["attemptId"] = str(resolved_attempt_id)
+    return payload
 
 
 def build_generation_result_persistence_payload(
@@ -45,6 +51,7 @@ def build_project_failure_persistence_payload(
     failure: dict[str, Any],
     current_step: str,
     planning_session_id: str | None = None,
+    attempt_id: str | None = None,
     generation_request_id: str | None = None,
 ) -> dict[str, Any]:
     payload = {
@@ -66,6 +73,9 @@ def build_project_failure_persistence_payload(
     if planning_session_id:
         payload["planningSessionId"] = planning_session_id
         payload["payload"]["planningSessionId"] = planning_session_id
+    if attempt_id:
+        payload["attemptId"] = attempt_id
+        payload["payload"]["attemptId"] = attempt_id
     if generation_request_id:
         payload["generationRequestId"] = generation_request_id
         payload["payload"]["generationRequestId"] = generation_request_id
@@ -112,12 +122,17 @@ def _source_from_signal(signal_name: str, operation_name: str, current_step: str
     token = " ".join([signal_name, operation_name, current_step]).lower()
     if "generation" in token or "brief_approval" in token:
         return "generation"
+    if (
+        "handle_intake_submission" in token
+        or "handle_planning_message" in token
+        or "handle_brief_revision_request" in token
+        or "planning" in token
+    ):
+        return "planning"
     if "intake" in token:
         return "intake"
     if "reference" in token or "category" in token or "benchmark" in token:
         return "benchmark"
-    if "planning" in token:
-        return "planning"
     if "persist" in token:
         return "persistence"
     return "project"
@@ -135,6 +150,8 @@ def _suggested_action(failure: dict[str, Any]) -> str:
         return "레퍼런스 URL이 공개 상태인지 확인하고, 반복되면 downloader provider 상태를 점검해 주세요."
     if category == "PLANNING_PT1_FAILED":
         return "잠시 후 다시 시도해 주세요. 반복되면 벤치마크 분석부터 다시 진행해 주세요."
+    if category.startswith("LLM_") or "CONTRACT" in category:
+        return "다시 시도해 주세요. 반복되면 입력 조건이나 프롬프트 계약을 점검해야 합니다."
     if "AUTH" in category or "PERMISSION" in category:
         return "인증 또는 쿠키 설정을 확인한 뒤 다시 시도해 주세요."
     if "JSON" in category or "VALIDATION" in category:

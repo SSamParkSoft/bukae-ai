@@ -40,6 +40,10 @@
 - planning refresh API는 별도 signal이 아니라 `refresh_request` 타입의 planning message로 변환된다.
 - MVP에서 `submitIntake`는 heavy planning engine을 바로 실행하지 않는다.
   - `submitIntake` 이후 AI worker는 category별 fast pt.1 질문 생성을 수행한다.
+- planning retry용 `submitIntake` signal은 `normalizedPayload.__retryReason=planning_retry`와 `normalizedPayload.__retryAttemptId`를 포함한다.
+- AI worker는 PT1/planning result와 failure persistence payload에 `attemptId`를 전달한다.
+- Spring은 `attemptId`가 현재 planning active attempt와 다르면 stale callback으로 무시한다.
+- generation result/failure는 `generationRequestId`로 active request를 fencing한다.
   - `planning_workspace_entered` planning message는 pt.2 detail mode 진입 기록이다.
   - `slot_answer`는 pt.1 슬롯 저장 / 경량 병합 대상으로 보고, 답변마다 blueprint / critic / repair pipeline을 실행하지 않는다.
   - pt.2의 `free_text`, `revision_note`, `refresh_request`도 heavy planning을 즉시 실행하지 않는다.

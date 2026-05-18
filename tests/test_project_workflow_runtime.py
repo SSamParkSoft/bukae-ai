@@ -243,12 +243,133 @@ class ProjectWorkflowRuntimeTest(unittest.TestCase):
             "handle_planning_step",
             AsyncMock(side_effect=RuntimeError("activity timed out while waiting for worker")),
         ):
-            with self.assertRaises(RuntimeError):
-                asyncio.run(self.workflow._apply_event(queued_event))
+            asyncio.run(self.workflow._apply_event(queued_event))
 
         self.assertEqual(self.workflow._state.last_failed_signal_name, project_workflow.SIGNAL_SUBMIT_INTAKE)
         self.assertEqual(self.workflow._state.last_failed_operation_name, "handle_intake_submission")
         self.assertEqual(self.workflow._state.last_failure_category, "timeout")
+        self.assertTrue(self.workflow._state.last_failure_retryable)
+
+    def test_retryable_planning_failure_persistence_includes_workflow_attempt_id(self):
+        self.workflow._state.current_step = "INTAKE_FORM"
+        attempt_id = "attempt-pt1-1"
+        queued_event = project_workflow.QueuedWorkflowEvent(
+            project_workflow.SIGNAL_SUBMIT_INTAKE,
+            {
+                "projectId": "project-1",
+                "intakeSubmissionId": "intake-1",
+                "category": "PRODUCT_PROMOTION",
+                "normalizedPayload": {
+                    "attemptId": attempt_id,
+                    "category": "PRODUCT_PROMOTION",
+                },
+            },
+        )
+
+        async def persistence_side_effect(activity_name, payload):
+            if activity_name == project_workflow.ACTIVITY_RECORD_PROJECT_FAILURE:
+                return {"ok": True}
+            raise AssertionError(f"unexpected persistence activity: {activity_name}")
+
+        self.workflow._execute_persistence_activity = AsyncMock(side_effect=persistence_side_effect)
+
+        with patch.object(
+            project_workflow,
+            "handle_planning_step",
+            AsyncMock(side_effect=RuntimeError("Gemini model timed out while generating PT1 questions")),
+        ):
+            asyncio.run(self.workflow._apply_event(queued_event))
+
+        failure_payload = self.workflow._execute_persistence_activity.await_args.args[1]
+        self.assertEqual(failure_payload["attemptId"], attempt_id)
+        self.assertEqual(failure_payload["payload"]["attemptId"], attempt_id)
+        self.assertEqual(self.workflow._state.last_failure_category, "llm_timeout")
+
+    def test_submit_intake_persists_planning_result_with_workflow_attempt_id(self):
+        self.workflow._state.current_step = "INTAKE_FORM"
+        attempt_id = "attempt-pt1-1"
+        queued_event = project_workflow.QueuedWorkflowEvent(
+            project_workflow.SIGNAL_SUBMIT_INTAKE,
+            {
+                "projectId": "project-1",
+                "intakeSubmissionId": "intake-1",
+                "category": "PRODUCT_PROMOTION",
+                "normalizedPayload": {
+                    "attemptId": attempt_id,
+                    "category": "PRODUCT_PROMOTION",
+                },
+            },
+        )
+        planning_result = {
+            "planningSessionId": "session-1",
+            "planningMode": "pt1",
+            "readyForApproval": False,
+            "evaluationTrace": {"stage": "planning_pt1"},
+        }
+
+        async def persistence_side_effect(activity_name, payload):
+            if activity_name == project_workflow.ACTIVITY_FETCH_PLANNING_CONTEXT:
+                return {"projectId": "project-1"}
+            if activity_name == project_workflow.ACTIVITY_PERSIST_PLANNING_RESULT:
+                return {"ok": True}
+            raise AssertionError(f"unexpected persistence activity: {activity_name}")
+
+        self.workflow._execute_persistence_activity = AsyncMock(side_effect=persistence_side_effect)
+        self.workflow._execute_ai_activity = AsyncMock(return_value=planning_result)
+
+        asyncio.run(self.workflow._apply_event(queued_event))
+
+        persist_payload = self.workflow._execute_persistence_activity.await_args_list[1].args[1]
+        ai_context = self.workflow._execute_ai_activity.await_args.args[2]
+        self.assertEqual(persist_payload["attemptId"], attempt_id)
+        self.assertEqual(persist_payload["payload"]["attemptId"], attempt_id)
+        self.assertEqual(ai_context["workflowSignalPayload"]["normalizedPayload"]["attemptId"], attempt_id)
+
+    def test_apply_event_reraises_non_retryable_failure_after_persistence(self):
+        self.workflow._state.current_step = "INTAKE_FORM"
+        queued_event = project_workflow.QueuedWorkflowEvent(
+            project_workflow.SIGNAL_SUBMIT_INTAKE,
+            {
+                "projectId": "project-1",
+                "intakeSubmissionId": "intake-1",
+                "category": "PRODUCT_PROMOTION",
+                "normalizedPayload": {},
+            },
+        )
+
+        with patch.object(
+            project_workflow,
+            "handle_planning_step",
+            AsyncMock(side_effect=ValueError("benchmark source url is required")),
+        ):
+            with self.assertRaises(ValueError):
+                asyncio.run(self.workflow._apply_event(queued_event))
+
+        self.assertEqual(self.workflow._state.last_failure_category, "validation")
+        self.assertFalse(self.workflow._state.last_failure_retryable)
+
+    def test_apply_event_reraises_retryable_failure_when_failure_persistence_fails(self):
+        self.workflow._state.current_step = "INTAKE_FORM"
+        self.workflow._execute_persistence_activity = AsyncMock(side_effect=RuntimeError("failure persistence down"))
+        queued_event = project_workflow.QueuedWorkflowEvent(
+            project_workflow.SIGNAL_SUBMIT_INTAKE,
+            {
+                "projectId": "project-1",
+                "intakeSubmissionId": "intake-1",
+                "category": "PRODUCT_PROMOTION",
+                "normalizedPayload": {},
+            },
+        )
+
+        with patch.object(
+            project_workflow,
+            "handle_planning_step",
+            AsyncMock(side_effect=RuntimeError("activity timed out while waiting for worker")),
+        ):
+            with self.assertRaises(RuntimeError) as context:
+                asyncio.run(self.workflow._apply_event(queued_event))
+
+        self.assertEqual(str(context.exception), "activity timed out while waiting for worker")
         self.assertTrue(self.workflow._state.last_failure_retryable)
 
 

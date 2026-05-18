@@ -99,6 +99,10 @@
 - MVP에서 `submitIntake`는 heavy planning engine을 바로 실행하지 않는다.
 - `submitIntake` 이후 AI worker는 category별 fast pt.1 질문 생성 결과를 `planningStatus=WAITING_FOR_USER`로 저장한다.
 - fast pt.1 질문 생성은 LLM 1회를 목표로 하며, 전체 benchmark raw payload 대신 compact context만 사용한다.
+- PT1 retry는 일반 duplicate intake submit이 아니라 backend가 발급한 retry marker를 가진 `submitIntake`로 표현한다.
+- retry marker는 `normalizedPayload.__retryReason=planning_retry`와 `normalizedPayload.__retryAttemptId`다.
+- workflow는 `PLANNING` 단계에서도 이 retry marker가 있는 `submitIntake`만 허용한다.
+- planning result/failure persistence payload는 `attemptId`를 포함해 backend stale callback fencing에 사용한다.
 
 ### `submitPlanningMessage`
 

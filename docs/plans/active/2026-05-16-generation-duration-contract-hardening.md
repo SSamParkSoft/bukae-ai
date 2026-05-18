@@ -437,7 +437,7 @@ File:
 Add classification:
 
 ```text
-GenerationGuideLLMError -> generation_guide_failed
+GenerationGuideLLMError -> generation_guide_contract_failed
 retryable -> true if duration-contract style failure, false only for impossible validation/input contract issues
 summary -> "촬영가이드 생성 중 시간 배분이 맞지 않았습니다. 다시 시도해 주세요."
 ```
@@ -449,7 +449,7 @@ Reasoning:
 
 Acceptance criteria:
 
-- `GenerationGuideLLMError("LLM scene durations exceed max..." or "duration_check...")` classifies as `generation_guide_failed`.
+- `GenerationGuideLLMError("LLM scene durations exceed max..." or "duration_check...")` classifies as `generation_guide_contract_failed`.
 - Summary is user-safe and does not expose internal stack details.
 
 ### P6. Test Fixture Rewrite For Realistic Pacing

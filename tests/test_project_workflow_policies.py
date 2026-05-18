@@ -16,6 +16,33 @@ class ProjectWorkflowPoliciesTest(unittest.TestCase):
     def test_submit_intake_is_allowed_only_in_intake_form(self):
         self.assertFalse(is_signal_allowed("CATEGORY_SELECTION", SIGNAL_SUBMIT_INTAKE))
         self.assertTrue(is_signal_allowed("INTAKE_FORM", SIGNAL_SUBMIT_INTAKE))
+        self.assertFalse(is_signal_allowed("PLANNING", SIGNAL_SUBMIT_INTAKE))
+
+    def test_submit_intake_retry_is_allowed_in_planning_only_with_retry_marker(self):
+        payload = {
+            "normalizedPayload": {
+                "__retryReason": "planning_retry",
+                "__retryAttemptId": "attempt-1",
+            }
+        }
+
+        self.assertTrue(is_signal_allowed("PLANNING", SIGNAL_SUBMIT_INTAKE, payload))
+
+    def test_submit_intake_retry_accepts_attempt_id_alias(self):
+        payload = {
+            "normalizedPayload": {
+                "__retryReason": "planning_retry",
+                "attemptId": "attempt-1",
+            }
+        }
+
+        self.assertTrue(is_signal_allowed("PLANNING", SIGNAL_SUBMIT_INTAKE, payload))
+
+    def test_submit_intake_retry_rejection_reason_mentions_retry_marker(self):
+        reason = build_signal_rejection_reason("PLANNING", SIGNAL_SUBMIT_INTAKE, {"normalizedPayload": {}})
+
+        self.assertIn("__retryReason", reason)
+        self.assertIn("attemptId", reason)
 
     def test_approve_brief_is_allowed_only_in_brief_review(self):
         self.assertTrue(is_signal_allowed("BRIEF_REVIEW", SIGNAL_APPROVE_BRIEF))

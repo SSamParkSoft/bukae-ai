@@ -1,5 +1,8 @@
 import unittest
+from json import JSONDecodeError
 
+from src.platform.benchmark.engines.gemini_direct_engine import GeminiDirectAnalysisResponseError
+from src.platform.benchmark.normalizers.gemini_frontend_analysis import GeminiFrontendAnalysisNormalizationError
 from src.platform.benchmark.source_materializer import (
     BenchmarkSourceAuthenticationError,
     BenchmarkSourceDurationExceededError,
@@ -70,13 +73,13 @@ class FailureClassificationTest(unittest.TestCase):
         self.assertEqual(result["failureCategory"], "benchmark_source_rate_limited")
         self.assertTrue(result["retryable"])
 
-    def test_classifies_fast_pt1_question_generation_error_as_non_retryable_pt1_failure(self):
+    def test_classifies_fast_pt1_question_generation_error_as_retryable_pt1_failure(self):
         result = classify_project_failure(
             FastPt1QuestionGenerationError("PT1 question generation omitted target slots after retry: cta_goal")
         )
 
         self.assertEqual(result["failureCategory"], "planning_pt1_failed")
-        self.assertFalse(result["retryable"])
+        self.assertTrue(result["retryable"])
         self.assertEqual(result["summary"], "PT1 질문 생성 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.")
 
     def test_classifies_generation_guide_contract_error_as_retryable_generation_failure(self):
@@ -84,9 +87,53 @@ class FailureClassificationTest(unittest.TestCase):
             GenerationGuideLLMError("LLM duration_check scene_duration_sum_sec mismatch: value=30 actual=21")
         )
 
-        self.assertEqual(result["failureCategory"], "generation_guide_failed")
+        self.assertEqual(result["failureCategory"], "generation_guide_contract_failed")
         self.assertTrue(result["retryable"])
         self.assertEqual(result["summary"], "촬영가이드 생성 중 시간 배분이 맞지 않았습니다. 다시 시도해 주세요.")
+
+    def test_classifies_missing_prompt_registration_as_non_retryable_contract_failure(self):
+        result = classify_project_failure(
+            KeyError("No prompt registered for category_variant=information purpose=pt1_missing_slot_repair")
+        )
+
+        self.assertEqual(result["failureCategory"], "llm_contract_failed")
+        self.assertFalse(result["retryable"])
+
+    def test_classifies_gemini_timeout_as_retryable_llm_timeout(self):
+        result = classify_project_failure(RuntimeError("Gemini generateContent timed out while waiting for model"))
+
+        self.assertEqual(result["failureCategory"], "llm_timeout")
+        self.assertTrue(result["retryable"])
+
+    def test_classifies_gemini_rate_limit_as_retryable_llm_rate_limit(self):
+        result = classify_project_failure(RuntimeError("Gemini model quota exceeded: too many requests"))
+
+        self.assertEqual(result["failureCategory"], "llm_rate_limited")
+        self.assertTrue(result["retryable"])
+
+    def test_classifies_structured_output_failure_as_retryable_llm_failure(self):
+        result = classify_project_failure(RuntimeError("structured output schema validation failed after repair_prompt"))
+
+        self.assertEqual(result["failureCategory"], "llm_structured_output_failed")
+        self.assertTrue(result["retryable"])
+
+    def test_classifies_real_json_decode_error_as_retryable_llm_structured_failure(self):
+        result = classify_project_failure(JSONDecodeError("Expecting value", "", 0))
+
+        self.assertEqual(result["failureCategory"], "llm_structured_output_failed")
+        self.assertTrue(result["retryable"])
+
+    def test_classifies_gemini_direct_response_error_as_retryable_llm_structured_failure(self):
+        result = classify_project_failure(GeminiDirectAnalysisResponseError("Gemini direct benchmark analysis returned invalid JSON"))
+
+        self.assertEqual(result["failureCategory"], "llm_structured_output_failed")
+        self.assertTrue(result["retryable"])
+
+    def test_classifies_gemini_frontend_normalization_error_as_retryable_llm_structured_failure(self):
+        result = classify_project_failure(GeminiFrontendAnalysisNormalizationError("structure.ctaStrategy is required"))
+
+        self.assertEqual(result["failureCategory"], "llm_structured_output_failed")
+        self.assertTrue(result["retryable"])
 
     def test_classifies_chained_activity_error_by_root_duration_error(self):
         root = BenchmarkSourceDurationExceededError(duration_sec=91.0, max_duration_sec=90.0)

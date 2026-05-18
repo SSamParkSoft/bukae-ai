@@ -45,6 +45,19 @@ class ProjectPersistencePayloadsTest(unittest.TestCase):
         self.assertEqual(payload["evaluationTrace"]["planningMode"], "initial")
         self.assertEqual(payload["persistenceTrace"]["stage"], "planning")
 
+    def test_build_planning_result_persistence_payload_carries_attempt_id(self):
+        payload = build_planning_result_persistence_payload(
+            "project-1",
+            {
+                "planningSessionId": "planning-1",
+                "planningStatus": "WAITING_FOR_USER",
+            },
+            attempt_id="attempt-1",
+        )
+
+        self.assertEqual(payload["attemptId"], "attempt-1")
+        self.assertEqual(payload["payload"]["attemptId"], "attempt-1")
+
     def test_build_generation_result_persistence_payload_carries_request_id_and_trace(self):
         payload = build_generation_result_persistence_payload(
             "project-1",
@@ -101,6 +114,40 @@ class ProjectPersistencePayloadsTest(unittest.TestCase):
             failure_payload["suggestedAction"],
             "Instagram/TikTok 접근 쿠키 또는 전용 수집 계정 세션을 갱신한 뒤 다시 시도해 주세요.",
         )
+
+    def test_build_project_failure_payload_maps_pt1_intake_activity_to_planning_source(self):
+        payload = build_project_failure_persistence_payload(
+            project_id="project-1",
+            signal_name="submitIntake",
+            operation_name="handle_intake_submission",
+            current_step="PLANNING",
+            failure={
+                "failureCategory": "planning_pt1_failed",
+                "summary": "PT1 질문 생성 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.",
+                "retryable": True,
+            },
+        )
+
+        failure_payload = payload["payload"]
+        self.assertEqual(failure_payload["source"], "planning")
+        self.assertTrue(failure_payload["retryable"])
+
+    def test_build_project_failure_payload_carries_attempt_id(self):
+        payload = build_project_failure_persistence_payload(
+            project_id="project-1",
+            signal_name="submitIntake",
+            operation_name="handle_intake_submission",
+            current_step="PLANNING",
+            attempt_id="attempt-1",
+            failure={
+                "failureCategory": "planning_pt1_failed",
+                "summary": "PT1 질문 생성 중 오류가 발생했습니다.",
+                "retryable": True,
+            },
+        )
+
+        self.assertEqual(payload["attemptId"], "attempt-1")
+        self.assertEqual(payload["payload"]["attemptId"], "attempt-1")
 
 
 if __name__ == "__main__":

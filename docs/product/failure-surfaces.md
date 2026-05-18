@@ -23,6 +23,19 @@
 - retryable failure는 같은 단계에서 다시 시도할 수 있어야 한다.
 - non-retryable failure는 이유와 필요한 조치가 명확해야 한다.
 - 로그, persistence payload, frontend banner가 같은 source/category를 사용해야 한다.
+- PT1 질문 생성은 intake 제출 직후 실행되더라도 실패 source를 `planning`으로 기록한다.
+- retryable LLM failure는 workflow를 즉시 fail-close하지 않고 다음 retry signal을 받을 수 있어야 한다.
+
+## Retry 계약
+
+- planning retry는 backend의 `POST /api/v1/projects/{projectId}/planning/retry`가 최신 intake context를 재사용한다.
+- generation retry는 backend의 `POST /api/v1/projects/{projectId}/generations`가 새 generation request를 만든다.
+- AI worker는 retryable failure를 저품질 fallback 성공으로 바꾸지 않는다.
+- planning retry signal은 Spring이 발급한 `normalizedPayload.__retryAttemptId`를 포함한다.
+- AI worker는 planning result/failure persistence payload에 `attemptId`를 그대로 전달한다.
+- Spring은 `attemptId`가 현재 planning active attempt와 다르면 stale callback으로 무시한다.
+- generation은 `generationRequestId`가 attempt fence이며, Spring이 현재 active request가 아닌 완료/실패 callback을 무시한다.
+- prompt/schema 계약 오류는 `llm_contract_failed` 또는 stage별 contract category로 분류해 운영자가 원인을 추적할 수 있게 한다.
 
 ## benchmark source 제한
 

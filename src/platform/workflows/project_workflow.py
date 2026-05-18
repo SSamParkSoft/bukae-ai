@@ -302,8 +302,12 @@ class ProjectWorkflow:
             },
         )
 
-        if not is_signal_allowed(self._state.current_step, queued_event.signal_name):
-            rejection_reason = build_signal_rejection_reason(self._state.current_step, queued_event.signal_name)
+        if not is_signal_allowed(self._state.current_step, queued_event.signal_name, queued_event.payload):
+            rejection_reason = build_signal_rejection_reason(
+                self._state.current_step,
+                queued_event.signal_name,
+                queued_event.payload,
+            )
             workflow.logger.warning(
                 (
                     "Rejecting out-of-order project workflow signal: "
@@ -352,6 +356,7 @@ class ProjectWorkflow:
                     pre_status="PLANNING_READY",
                     activity_name="handle_intake_submission",
                     activity_fn=handle_intake_submission,
+                    signal_payload=queued_event.payload,
                 )
             elif queued_event.signal_name == SIGNAL_SUBMIT_PLANNING_MESSAGE:
                 failed_operation_name = "handle_planning_message"
@@ -382,6 +387,7 @@ class ProjectWorkflow:
                     pre_status="PLANNING_IN_PROGRESS",
                     activity_name="handle_brief_revision_request",
                     activity_fn=handle_brief_revision_request,
+                    signal_payload=queued_event.payload,
                 )
             elif queued_event.signal_name == SIGNAL_REQUEST_GENERATION:
                 failed_operation_name = "handle_generation_request"
@@ -416,6 +422,7 @@ class ProjectWorkflow:
                 operation_name=failed_operation_name,
                 failure=failure,
             )
+            failure_persisted = False
             try:
                 await self._execute_persistence_activity(
                     ACTIVITY_RECORD_PROJECT_FAILURE,
@@ -426,9 +433,11 @@ class ProjectWorkflow:
                         failure=failure,
                         current_step=self._state.current_step,
                         planning_session_id=queued_event.payload.get("planningSessionId"),
+                        attempt_id=self._planning_attempt_id(queued_event.payload),
                         generation_request_id=queued_event.payload.get("generationRequestId"),
                     ),
                 )
+                failure_persisted = True
             except Exception:
                 workflow.logger.warning(
                     (
@@ -463,6 +472,25 @@ class ProjectWorkflow:
                     "failure_summary": failure["summary"],
                 },
             )
+            if failure_persisted and failure["retryable"]:
+                workflow.logger.info(
+                    (
+                        "Project workflow retryable failure recorded; keeping workflow alive: "
+                        f"signal={queued_event.signal_name} operation={failed_operation_name} "
+                        f"status={self._state.status} current_step={self._state.current_step} "
+                        f"failure_category={failure['failureCategory']}"
+                    ),
+                    extra={
+                        "project_id": self._state.project_id,
+                        "workflow_id": workflow.info().workflow_id,
+                        "run_id": workflow.info().run_id,
+                        "signal_name": queued_event.signal_name,
+                        "operation_name": failed_operation_name,
+                        "failure_category": failure["failureCategory"],
+                        "retryable": failure["retryable"],
+                    },
+                )
+                return
             raise
 
         signature = self._planning_slot_answer_signature(queued_event.signal_name, queued_event.payload)
@@ -549,10 +577,35 @@ class ProjectWorkflow:
             ),
             persist_planning_result=lambda planning_result: self._execute_persistence_activity(
                 ACTIVITY_PERSIST_PLANNING_RESULT,
-                build_planning_result_persistence_payload(project_id, planning_result),
+                build_planning_result_persistence_payload(
+                    project_id,
+                    planning_result,
+                    attempt_id=self._planning_attempt_id(signal_payload),
+                ),
             ),
             apply_planning_state=apply_planning_state_transition,
         )
+
+    def _planning_attempt_id(self, payload: dict[str, Any] | None) -> str | None:
+        if not isinstance(payload, dict):
+            return None
+        for key in ("attemptId", "planningAttemptId"):
+            value = payload.get(key)
+            if value not in (None, ""):
+                return str(value)
+        normalized_payload = payload.get("normalizedPayload") or payload.get("normalized_payload")
+        if isinstance(normalized_payload, dict):
+            for key in ("attemptId", "planningAttemptId", "__retryAttemptId"):
+                value = normalized_payload.get(key)
+                if value not in (None, ""):
+                    return str(value)
+        nested_payload = payload.get("payload")
+        if isinstance(nested_payload, dict):
+            for key in ("attemptId", "planningAttemptId", "__retryAttemptId"):
+                value = nested_payload.get(key)
+                if value not in (None, ""):
+                    return str(value)
+        return None
 
     def _reset_failure_context(self) -> None:
         self._state.last_failed_signal_name = None
