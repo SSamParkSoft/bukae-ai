@@ -30,6 +30,7 @@ from src.platform.benchmark.thumbnail_assets import (
     attach_thumbnail_asset_to_analysis_raw_payload,
     create_benchmark_thumbnail_asset,
 )
+from src.platform.observability.ai_events import emit_gemini_observability_event_sync
 from src.utils.runtime_logger import logger
 from src.utils.concurrency import thread_concurrency_limit
 from src.utils.settings import settings
@@ -296,7 +297,52 @@ class GeminiDirectBenchmarkAnalysisEngine:
             stage_index=8,
             percent=90,
         )
-        return self._parse_response_payload(response), {
+        try:
+            parsed_payload = self._parse_response_payload(response)
+        except Exception as exc:
+            emit_gemini_observability_event_sync(
+                event_name="llm:json_parse_failed",
+                model_name=model_name,
+                model_route="benchmark",
+                prompt_name="gemini_direct_benchmark_analysis",
+                usage_metadata=getattr(response, "usage_metadata", None),
+                latency_ms=int((time.perf_counter() - generation_started_at) * 1000),
+                finish_reason=_finish_reason(response),
+                validation_status="failed",
+                failure_category=type(exc).__name__,
+                failure_reason=str(exc),
+                payload_summary={
+                    "mode": "gemini_direct_benchmark",
+                    "project_id": context.project_id,
+                    "benchmark_submission_id": context.benchmark_submission_id,
+                    "source_platform": context.platform_type,
+                    "response_char_count": len(str(getattr(response, "text", "") or "")),
+                    "max_output_tokens": max_output_tokens,
+                    **thinking_trace,
+                },
+            )
+            raise
+        emit_gemini_observability_event_sync(
+            event_name="llm:call_complete",
+            model_name=model_name,
+            model_route="benchmark",
+            prompt_name="gemini_direct_benchmark_analysis",
+            usage_metadata=getattr(response, "usage_metadata", None),
+            latency_ms=int((time.perf_counter() - generation_started_at) * 1000),
+            finish_reason=_finish_reason(response),
+            validation_status="passed",
+            payload_summary={
+                "mode": "gemini_direct_benchmark",
+                "project_id": context.project_id,
+                "benchmark_submission_id": context.benchmark_submission_id,
+                "source_platform": context.platform_type,
+                "response_char_count": len(str(getattr(response, "text", "") or "")),
+                "root_keys": list(parsed_payload.keys())[:8],
+                "max_output_tokens": max_output_tokens,
+                **thinking_trace,
+            },
+        )
+        return parsed_payload, {
             "mode": prepared_source.mode if prepared_source is not None else "unknown",
             "model": model_name,
             "source_platform": context.platform_type,

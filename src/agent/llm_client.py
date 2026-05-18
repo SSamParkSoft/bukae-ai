@@ -18,6 +18,7 @@ from google.genai import types
 
 from src.agent.gemini_costing import format_gemini_cost_summary
 from src.agent.model_armor import protect_prompt
+from src.platform.observability.ai_events import emit_gemini_observability_event
 from src.utils.concurrency import async_concurrency_limit
 from src.utils.settings import settings
 from src.utils.runtime_logger import logger
@@ -502,13 +503,34 @@ class GeminiClient:
             response_text = self._response_text(response)
             finish_reason = self._extract_finish_reason(response) or "unknown"
             parsed = self._parse_json_response_text(response_text)
+            elapsed_ms = int((time.perf_counter() - started_at) * 1000)
             self._log_slow_call(model_name=resolved_model_name, prompt_name=prompt_name, started_at=started_at)
             logger.info(
                 f"[GeminiClient] {resolved_model_name} 추론 완료 "
-                f"prompt={prompt_name or 'unknown'} elapsed_ms={int((time.perf_counter() - started_at) * 1000)} "
+                f"prompt={prompt_name or 'unknown'} elapsed_ms={elapsed_ms} "
                 f"response_length={len(response_text)} finish_reason={finish_reason} "
                 f"root_keys={','.join(list(parsed.keys())[:8]) or 'none'} "
                 f"{self._usage_summary(response, model_name=resolved_model_name)}"
+            )
+            await emit_gemini_observability_event(
+                event_name="llm:call_complete",
+                model_name=resolved_model_name,
+                model_route=route or "default",
+                prompt_name=prompt_name,
+                usage_metadata=getattr(response, "usage_metadata", None),
+                latency_ms=elapsed_ms,
+                finish_reason=finish_reason,
+                validation_status="passed",
+                payload_summary={
+                    "mode": "structured_json",
+                    "response_length": len(response_text),
+                    "root_keys": list(parsed.keys())[:8],
+                    "schema_keys": self._schema_summary(schema),
+                    "prompt_length": len(prompt),
+                    "system_instruction_length": len(system_instruction),
+                    "max_output_tokens": max_output_tokens,
+                    "timeout_seconds": timeout_seconds,
+                },
             )
             return parsed
         except json.JSONDecodeError as je:
@@ -547,13 +569,35 @@ class GeminiClient:
                 retry_text = self._response_text(retry_response)
                 retry_finish_reason = self._extract_finish_reason(retry_response) or "unknown"
                 parsed = self._parse_json_response_text(retry_text)
+                elapsed_ms = int((time.perf_counter() - started_at) * 1000)
                 self._log_slow_call(model_name=resolved_model_name, prompt_name=prompt_name, started_at=started_at)
                 logger.info(
                     f"[GeminiClient] {resolved_model_name} 저온 재시도 성공 "
-                    f"prompt={prompt_name or 'unknown'} elapsed_ms={int((time.perf_counter() - started_at) * 1000)} "
+                    f"prompt={prompt_name or 'unknown'} elapsed_ms={elapsed_ms} "
                     f"response_length={len(retry_text)} finish_reason={retry_finish_reason} "
                     f"root_keys={','.join(list(parsed.keys())[:8]) or 'none'} "
                     f"{self._usage_summary(retry_response, model_name=resolved_model_name)}"
+                )
+                await emit_gemini_observability_event(
+                    event_name="llm:json_retry_success",
+                    model_name=resolved_model_name,
+                    model_route=route or "default",
+                    prompt_name=prompt_name,
+                    usage_metadata=getattr(retry_response, "usage_metadata", None),
+                    latency_ms=elapsed_ms,
+                    finish_reason=retry_finish_reason,
+                    validation_status="repaired",
+                    payload_summary={
+                        "mode": "structured_json",
+                        "response_length": len(retry_text),
+                        "first_response_length": len(response_text),
+                        "root_keys": list(parsed.keys())[:8],
+                        "schema_keys": self._schema_summary(schema),
+                        "prompt_length": len(prompt),
+                        "system_instruction_length": len(system_instruction),
+                        "max_output_tokens": max_output_tokens,
+                        "timeout_seconds": timeout_seconds,
+                    },
                 )
                 return parsed
             except json.JSONDecodeError as retry_error:
@@ -577,12 +621,52 @@ class GeminiClient:
                     f"retry_preview={self._preview_text(retry_text or response_text)} "
                     f"retry_near_error={retry_diagnostics['near_error']}"
                 )
+                await emit_gemini_observability_event(
+                    event_name="llm:json_parse_failed",
+                    model_name=resolved_model_name,
+                    model_route=route or "default",
+                    prompt_name=prompt_name,
+                    usage_metadata=getattr(retry_response, "usage_metadata", None),
+                    latency_ms=int((time.perf_counter() - started_at) * 1000),
+                    finish_reason=retry_finish_reason,
+                    validation_status="failed",
+                    failure_category=type(retry_error).__name__,
+                    failure_reason=str(retry_error),
+                    payload_summary={
+                        "mode": "structured_json",
+                        "first_response_length": len(response_text),
+                        "retry_response_length": len(retry_text),
+                        "schema_keys": self._schema_summary(schema),
+                        "prompt_length": len(prompt),
+                        "system_instruction_length": len(system_instruction),
+                        "max_output_tokens": max_output_tokens,
+                        "timeout_seconds": timeout_seconds,
+                    },
+                )
                 raise retry_error
         except Exception as e:
             logger.error(
                 f"[GeminiClient] API 통신 또는 알 수 없는 예외: prompt={prompt_name or 'unknown'} "
                 f"model={resolved_model_name} elapsed_ms={int((time.perf_counter() - started_at) * 1000)} "
                 f"type={type(e).__name__} detail={str(e)}"
+            )
+            await emit_gemini_observability_event(
+                event_name="llm:call_failed",
+                model_name=resolved_model_name,
+                model_route=route or "default",
+                prompt_name=prompt_name,
+                latency_ms=int((time.perf_counter() - started_at) * 1000),
+                validation_status="failed",
+                failure_category=type(e).__name__,
+                failure_reason=str(e),
+                payload_summary={
+                    "mode": "structured_json",
+                    "schema_keys": self._schema_summary(schema),
+                    "prompt_length": len(prompt),
+                    "system_instruction_length": len(system_instruction),
+                    "max_output_tokens": max_output_tokens,
+                    "timeout_seconds": timeout_seconds,
+                },
             )
             raise e
 
@@ -636,13 +720,34 @@ class GeminiClient:
             response_text = self._response_text(response)
             finish_reason = self._extract_finish_reason(response) or "unknown"
             parsed = self._parse_json_response_text(response_text)
+            elapsed_ms = int((time.perf_counter() - started_at) * 1000)
             self._log_slow_call(model_name=resolved_model_name, prompt_name=resolved_prompt_name, started_at=started_at)
             logger.info(
                 f"[GeminiClient] {resolved_model_name} 추론 완료 "
-                f"prompt={resolved_prompt_name} elapsed_ms={int((time.perf_counter() - started_at) * 1000)} "
+                f"prompt={resolved_prompt_name} elapsed_ms={elapsed_ms} "
                 f"response_length={len(response_text)} finish_reason={finish_reason} "
                 f"root_keys={','.join(list(parsed.keys())[:8]) or 'none'} "
                 f"{self._usage_summary(response, model_name=resolved_model_name)}"
+            )
+            await emit_gemini_observability_event(
+                event_name="llm:call_complete",
+                model_name=resolved_model_name,
+                model_route=route or "default",
+                prompt_name=resolved_prompt_name,
+                usage_metadata=getattr(response, "usage_metadata", None),
+                latency_ms=elapsed_ms,
+                finish_reason=finish_reason,
+                validation_status="passed",
+                payload_summary={
+                    "mode": "grounded_structured_json",
+                    "grounding": "google_search",
+                    "response_length": len(response_text),
+                    "root_keys": list(parsed.keys())[:8],
+                    "schema_keys": self._schema_summary(schema),
+                    "prompt_length": len(prompt),
+                    "system_instruction_length": len(system_instruction),
+                    "timeout_seconds": timeout_seconds,
+                },
             )
             return parsed
         except json.JSONDecodeError as je:
@@ -656,12 +761,51 @@ class GeminiClient:
                 f"finish_reason={finish_reason} "
                 f"preview={self._preview_text(response_text)}"
             )
+            await emit_gemini_observability_event(
+                event_name="llm:json_parse_failed",
+                model_name=resolved_model_name,
+                model_route=route or "default",
+                prompt_name=resolved_prompt_name,
+                usage_metadata=getattr(response, "usage_metadata", None),
+                latency_ms=int((time.perf_counter() - started_at) * 1000),
+                finish_reason=finish_reason,
+                validation_status="failed",
+                failure_category=type(je).__name__,
+                failure_reason=str(je),
+                payload_summary={
+                    "mode": "grounded_structured_json",
+                    "grounding": "google_search",
+                    "response_length": len(response_text),
+                    "schema_keys": self._schema_summary(schema),
+                    "prompt_length": len(prompt),
+                    "system_instruction_length": len(system_instruction),
+                    "timeout_seconds": timeout_seconds,
+                },
+            )
             raise je
         except Exception as e:
             logger.error(
                 f"[GeminiClient] Grounded Structured API 오류: prompt={resolved_prompt_name} "
                 f"model={resolved_model_name} elapsed_ms={int((time.perf_counter() - started_at) * 1000)} "
                 f"type={type(e).__name__} detail={str(e)}"
+            )
+            await emit_gemini_observability_event(
+                event_name="llm:call_failed",
+                model_name=resolved_model_name,
+                model_route=route or "default",
+                prompt_name=resolved_prompt_name,
+                latency_ms=int((time.perf_counter() - started_at) * 1000),
+                validation_status="failed",
+                failure_category=type(e).__name__,
+                failure_reason=str(e),
+                payload_summary={
+                    "mode": "grounded_structured_json",
+                    "grounding": "google_search",
+                    "schema_keys": self._schema_summary(schema),
+                    "prompt_length": len(prompt),
+                    "system_instruction_length": len(system_instruction),
+                    "timeout_seconds": timeout_seconds,
+                },
             )
             raise e
 

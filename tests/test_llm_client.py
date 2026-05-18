@@ -132,6 +132,80 @@ class GeminiClientTest(unittest.TestCase):
         self.assertTrue(completion_logs)
         self.assertTrue(any("finish_reason=STOP" in message for message in completion_logs))
 
+    def test_generate_json_structured_async_emits_sanitized_observability_event(self):
+        client = GeminiClient(model_name="gemini-test")
+        response = SimpleNamespace(
+            text="{\"answer\": \"ok\"}",
+            candidates=[SimpleNamespace(finish_reason=SimpleNamespace(name="STOP"))],
+            usage_metadata=SimpleNamespace(
+                prompt_token_count=10,
+                candidates_token_count=5,
+                cached_content_token_count=2,
+                total_token_count=15,
+            ),
+        )
+        generate_mock = AsyncMock(return_value=response)
+
+        with patch.object(client, "_generate_content_async", generate_mock), \
+             patch("src.agent.llm_client.emit_gemini_observability_event", new_callable=AsyncMock) as emit_mock:
+            result = self._run(
+                client.generate_json_structured_async(
+                    system_instruction="system",
+                    prompt="prompt",
+                    schema={
+                        "type": "object",
+                        "properties": {"answer": {"type": "string"}},
+                        "required": ["answer"],
+                    },
+                    prompt_name="observed_prompt",
+                    route="fast",
+                )
+            )
+
+        self.assertEqual(result, {"answer": "ok"})
+        emit_mock.assert_awaited_once()
+        emit_kwargs = emit_mock.await_args.kwargs
+        self.assertEqual(emit_kwargs["event_name"], "llm:call_complete")
+        self.assertEqual(emit_kwargs["model_route"], "fast")
+        self.assertEqual(emit_kwargs["prompt_name"], "observed_prompt")
+        self.assertEqual(emit_kwargs["finish_reason"], "STOP")
+        self.assertEqual(emit_kwargs["validation_status"], "passed")
+        self.assertEqual(emit_kwargs["payload_summary"]["root_keys"], ["answer"])
+        self.assertNotIn("prompt_text", emit_kwargs["payload_summary"])
+
+    def test_generate_grounded_json_structured_async_emits_observability_event(self):
+        client = GeminiClient(model_name="gemini-test")
+        response = SimpleNamespace(
+            text="{\"answer\": \"ok\"}",
+            candidates=[SimpleNamespace(finish_reason=SimpleNamespace(name="STOP"))],
+        )
+        generate_mock = AsyncMock(return_value=response)
+
+        with patch.object(client, "_generate_content_async", generate_mock), \
+             patch("src.agent.llm_client.emit_gemini_observability_event", new_callable=AsyncMock) as emit_mock:
+            result = self._run(
+                client.generate_grounded_json_structured_async(
+                    system_instruction="system",
+                    prompt="prompt",
+                    schema={
+                        "type": "object",
+                        "properties": {"answer": {"type": "string"}},
+                        "required": ["answer"],
+                    },
+                    prompt_name="grounded_prompt",
+                    route="fast",
+                )
+            )
+
+        self.assertEqual(result, {"answer": "ok"})
+        emit_mock.assert_awaited_once()
+        emit_kwargs = emit_mock.await_args.kwargs
+        self.assertEqual(emit_kwargs["event_name"], "llm:call_complete")
+        self.assertEqual(emit_kwargs["model_route"], "fast")
+        self.assertEqual(emit_kwargs["prompt_name"], "grounded_prompt")
+        self.assertEqual(emit_kwargs["payload_summary"]["mode"], "grounded_structured_json")
+        self.assertEqual(emit_kwargs["payload_summary"]["grounding"], "google_search")
+
     def test_generate_json_structured_async_logs_finish_reason_on_retry_path(self):
         client = GeminiClient(model_name="gemini-test")
         responses = [

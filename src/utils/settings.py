@@ -103,6 +103,8 @@ class Settings(BaseSettings):
     metrics_host: str = "127.0.0.1"
     metrics_port: int = 9808
     metrics_heartbeat_interval_seconds: float = 15.0
+    ai_observability_sink_enabled: bool = True
+    ai_observability_sink_timeout_seconds: float = 2.0
 
     class Config:
         env_file = ".env"
