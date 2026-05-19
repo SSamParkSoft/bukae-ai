@@ -882,10 +882,27 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         ]
 
         self.assertEqual(missing_bounds, [])
-        self.assertEqual(slot_item_schema["reason"]["maxLength"], 120)
-        self.assertEqual(planning_schema["reason"]["maxLength"], 120)
-        self.assertEqual(next_question_schema["reference_insight"]["maxLength"], 120)
+        self.assertEqual(slot_item_schema["reason"]["maxLength"], 240)
+        self.assertEqual(planning_schema["reason"]["maxLength"], 240)
+        self.assertEqual(next_question_schema["reference_insight"]["maxLength"], 240)
         self.assertEqual(option_schema["description"]["maxLength"], 80)
+
+    def test_product_promotion_readiness_allows_operational_reason_length(self):
+        valid = fake_readiness_result(core_score=1)
+        valid["planning_readiness"]["reason"] = "가" * 180
+        valid["slot_readiness"]["core_subject"]["reason"] = "나" * 180
+        valid["slot_readiness"]["core_subject"]["follow_up_goal"] = "다" * 180
+        valid["planning_readiness"]["next_question"]["reference_insight"] = "라" * 180
+
+        async_mock = AsyncMock(return_value=valid)
+        with patch("src.platform.planning.slot_readiness.is_planning_llm_available", return_value=True), patch(
+            "src.platform.planning.slot_readiness.llm_client.generate_json_structured_async",
+            async_mock,
+        ):
+            readiness = asyncio.run(evaluate_product_promotion_readiness({"core_subject": "로봇청소기"}))
+
+        self.assertEqual(readiness["planning_readiness"]["reason"], "가" * 180)
+        self.assertEqual(readiness["slot_readiness"]["core_subject"]["reason"], "나" * 180)
 
     def test_product_promotion_readiness_retries_invalid_llm_response(self):
         invalid = {"slot_readiness": {}, "planning_readiness": {"level": "blocked", "overall_score": 0}}

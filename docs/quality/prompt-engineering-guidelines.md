@@ -122,6 +122,8 @@ Source: https://cloud.google.com/vertex-ai/generative-ai/docs/learn/prompts/prom
 - 프롬프트 변경은 테스트 fixture 또는 실제 실패 로그를 기준으로 한다.
 - PT2 질문 품질은 "반복 질문 여부", "사용자에게 기획을 떠넘기지 않는지", "한 슬롯 한 사실만 묻는지"로 평가한다.
 - 프롬프트만 수정하지 말고 selector, readiness evaluator, surface contract와 함께 검증한다.
+- Slot readiness의 `reason`, `follow_up_goal`, `reference_insight`, `reference_application`, `reason_why_asked`
+  계열 설명 필드는 운영 안정성을 위해 240자까지 허용한다. UI 선택지 설명(`option.description`)은 짧게 스캔되어야 하므로 80자 제한을 유지한다.
 
 ## Bukae 프롬프트 작성 원칙
 

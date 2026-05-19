@@ -57,6 +57,10 @@ prompt_template: >
   - next_question.options는 3~5개이며 각 option은 label, value, description을 포함한다.
   - options 안에 직접 입력 선택지는 넣지 않는다. 직접 입력은 allow_custom=true로만 표현한다.
   - proceed이면 next_question은 생략한다. 빈 object를 출력하지 않는다.
+  - CONTRACT_ERROR의 path가 "exceeds" 또는 길이 제한 오류라면 해당 필드는 반드시 더 짧게 다시 작성한다.
+  - planning_readiness.reason, slot_readiness.*.reason, follow_up_goal, reference_insight,
+    reference_application, reason_why_asked는 각각 240자 이내로 작성한다.
+  - option.description은 80자 이내로 작성한다.
   - 사용자에게 서술형 답변을 강요하지 말고, 레퍼런스와 사용자 입력에 기반한 선택지를 제공한다.
   - Python이 의미를 보정하지 않으므로 의미 판단을 생략하지 않는다.
   </REPAIR_RULES>

@@ -51,7 +51,7 @@ _WEAK_ALLOWED_SLOTS = {
 }
 
 _ALLOWED_NEXT_ACTIONS = {"proceed", "ask_one", "blocked"}
-_REASON_MAX_CHARS = 120
+_REASON_MAX_CHARS = 240
 _QUESTION_MAX_CHARS = 260
 _OPTION_VALUE_MAX_CHARS = 180
 _OPTION_DESCRIPTION_MAX_CHARS = 80
@@ -75,7 +75,7 @@ _READINESS_OUTPUT_CONTRACT = """
 - next_question.options는 3~5개이며 각 option은 label, value, description을 포함한다.
 - options 안에 "직접 입력" 선택지는 넣지 않는다. 직접 입력은 allow_custom=true로만 표현한다.
 - proceed이면 next_question은 생략한다. 빈 object를 출력하지 않는다.
-- 각 reason, reference_insight, reference_application, reason_why_asked는 120자 이내로 쓴다.
+- 각 reason, reference_insight, reference_application, reason_why_asked는 240자 이내로 쓴다.
 - option.description은 80자 이내로 쓴다.
 - 설명을 반복하지 말고 JSON 외 문장, markdown, 코드블록을 절대 출력하지 않는다.
 
@@ -530,7 +530,7 @@ def _readiness_schema() -> dict[str, Any]:
             "value_preview": {"type": "string"},
             "reason": {
                 "type": "string",
-                "description": "Concise Korean reason, 120 chars or less.",
+                "description": "Concise Korean reason, 240 chars or less.",
                 "maxLength": _REASON_MAX_CHARS,
             },
             "needs_follow_up": {"type": "boolean"},
@@ -691,6 +691,12 @@ def _repair_contract_summary() -> dict[str, Any]:
             "options_min": 3,
             "options_max": 5,
             "question_required_phrases": ["이 레퍼런스의 성공 구조는", "이걸"],
+        },
+        "text_length_limits": {
+            "reason": _REASON_MAX_CHARS,
+            "reference_insight": _REASON_MAX_CHARS,
+            "reference_application": _REASON_MAX_CHARS,
+            "reason_why_asked": _REASON_MAX_CHARS,
         },
         "python_role": "contract validation only; the LLM must decide all semantic scores, blockers, and option text.",
     }
