@@ -262,6 +262,21 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
         with self.assertRaisesRegex(GeminiFrontendAnalysisNormalizationError, "PRESENT requires"):
             normalize_gemini_frontend_analysis(payload, source_url="https://www.youtube.com/shorts/demo")
 
+    def test_normalizes_common_scene_transcript_availability_alias(self):
+        payload = _sample_payload()
+        payload["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"][
+            "transcript_availability"
+        ] = "AVAILABLE"
+
+        normalized = normalize_gemini_frontend_analysis(payload, source_url="https://www.youtube.com/shorts/demo")
+
+        self.assertEqual(
+            normalized["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"][
+                "transcript_availability"
+            ],
+            "PRESENT",
+        )
+
     def test_rejects_missing_director_comment(self):
         payload = _sample_payload()
         payload["directorComment"] = ""

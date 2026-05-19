@@ -12,6 +12,16 @@ class GeminiFrontendAnalysisNormalizationError(ValueError):
 
 _TRANSCRIPT_AVAILABILITY_VALUES = {"PRESENT", "NO_SPEECH_OR_TEXT", "UNCLEAR"}
 _TRANSCRIPT_CONFIDENCE_VALUES = {"OBSERVED", "PARTIAL", "UNAVAILABLE"}
+_TRANSCRIPT_AVAILABILITY_ALIASES = {
+    "AVAILABLE": "PRESENT",
+    "OBSERVED": "PRESENT",
+    "DETECTED": "PRESENT",
+    "NO_SPEECH": "NO_SPEECH_OR_TEXT",
+    "NO_TEXT": "NO_SPEECH_OR_TEXT",
+    "NONE": "NO_SPEECH_OR_TEXT",
+    "UNAVAILABLE": "UNCLEAR",
+    "AMBIGUOUS": "UNCLEAR",
+}
 
 
 def normalize_gemini_frontend_analysis(
@@ -330,6 +340,8 @@ def _normalize_scene_transcript(value: Any) -> dict[str, Any]:
 
 def _normalize_scene_transcript_enum(value: Any, allowed: set[str], key: str) -> str:
     normalized = _string(value).upper().replace("-", "_").replace(" ", "_")
+    if key == "scene_transcript.transcript_availability":
+        normalized = _TRANSCRIPT_AVAILABILITY_ALIASES.get(normalized, normalized)
     if normalized not in allowed:
         raise GeminiFrontendAnalysisNormalizationError(f"unsupported {key}: {value}")
     return normalized

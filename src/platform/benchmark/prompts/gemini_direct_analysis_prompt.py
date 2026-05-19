@@ -344,8 +344,14 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA: dict[str, Any] = {
                                             "spoken_transcript": {"type": "string"},
                                             "on_screen_text": {"type": "array", "items": {"type": "string"}},
                                             "display_script": {"type": "string"},
-                                            "transcript_availability": {"type": "string"},
-                                            "confidence": {"type": "string"},
+                                            "transcript_availability": {
+                                                "type": "string",
+                                                "enum": ["PRESENT", "NO_SPEECH_OR_TEXT", "UNCLEAR"],
+                                            },
+                                            "confidence": {
+                                                "type": "string",
+                                                "enum": ["OBSERVED", "PARTIAL", "UNAVAILABLE"],
+                                            },
                                             "notes": {"type": "string"},
                                         },
                                         "required": [
