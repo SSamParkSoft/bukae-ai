@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from src.utils.json_safety import make_json_safe
 from src.utils.settings import settings
 
 
@@ -66,6 +67,13 @@ def _format_value(value: Any) -> str:
     return text
 
 
+def _record_timestamp(record: logging.LogRecord) -> str:
+    return datetime.fromtimestamp(
+        record.created,
+        tz=ZoneInfo("Asia/Seoul"),
+    ).isoformat(timespec="milliseconds")
+
+
 def _record_extra(record: logging.LogRecord) -> dict[str, Any]:
     return {
         key: value
@@ -103,9 +111,36 @@ class BukaeConsoleFormatter(logging.Formatter):
         return colored
 
 
+class BukaeJsonFormatter(logging.Formatter):
+    """Structured JSON formatter for searchable production logs."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        payload: dict[str, Any] = {
+            "timestamp": _record_timestamp(record),
+            "logger": record.name,
+            "level": record.levelname,
+            "message": record.getMessage(),
+        }
+        for key, value in _record_extra(record).items():
+            if key not in payload:
+                payload[key] = make_json_safe(value)
+        if record.exc_info:
+            payload["exception"] = self.formatException(record.exc_info)
+        if record.stack_info:
+            payload["stack_info"] = self.formatStack(record.stack_info)
+        return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+
+
+def _build_runtime_formatter() -> logging.Formatter:
+    log_format = getattr(settings, "log_format", "console").strip().lower()
+    if log_format == "json":
+        return BukaeJsonFormatter()
+    return BukaeConsoleFormatter()
+
+
 def configure_runtime_logging() -> None:
     level = getattr(logging, settings.log_level.upper(), logging.INFO)
-    formatter = BukaeConsoleFormatter()
+    formatter = _build_runtime_formatter()
     root_logger = logging.getLogger()
 
     if not root_logger.handlers:
@@ -124,4 +159,4 @@ def configure_runtime_logging() -> None:
     logging.getLogger("temporalio").setLevel(level)
 
 
-__all__ = ["BukaeConsoleFormatter", "LOG_FORMAT", "configure_runtime_logging"]
+__all__ = ["BukaeConsoleFormatter", "BukaeJsonFormatter", "LOG_FORMAT", "configure_runtime_logging"]

@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     # System
     log_level: str = "INFO"
     log_color: str = "auto"
+    log_format: str = "console"
     temp_dir: str = "temp"
     prompt_bundle_version: str = "2026.03.enterprise.v1"
     model_route_version: str = "2026.03.enterprise.v1"
