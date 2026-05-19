@@ -68,6 +68,8 @@ top-level benchmark result는 기존 backend contract를 유지한다.
 `analysisRawPayload`의 주요 키:
 
 - `normalized_analysis_tabs`
+- `source_asset`
+- `benchmark_assets`
 - `analysis_evidence_summary`
 - `benchmark_breakdown`
 - `scene_pacing_metrics`
@@ -80,6 +82,19 @@ top-level benchmark result는 기존 backend contract를 유지한다.
 `normalized_analysis_tabs`를 기준으로 렌더링하고, planning/generation은
 `analysis_evidence_summary`, `benchmark_breakdown`, `scene_pacing_metrics`,
 `generation_validation_context`만 참조한다.
+
+source materializer가 로컬 원본 파일을 만든 경로에서는 engine이 temp cleanup 전에 원본 영상을
+Supabase project prefix에 업로드한다. 이 경우 아래 asset 필드가 함께 채워진다.
+
+- `normalized_analysis_tabs.source.video.status`
+- `normalized_analysis_tabs.source.video.public_url`
+- `normalized_analysis_tabs.source.video.storage_key`
+- `normalized_analysis_tabs.source.video.content_type`
+- `source_asset`
+- `benchmark_assets.source_video`
+
+YouTube direct URL 경로는 로컬 원본 파일이 없으므로 `source_asset`과
+`benchmark_assets.source_video`가 비어 있거나 없을 수 있다.
 
 아래 중복/레거시 키는 direct runtime raw payload에서 제거한다.
 

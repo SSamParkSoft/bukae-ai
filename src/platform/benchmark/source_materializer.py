@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 
 from src.utils.concurrency import thread_concurrency_limit
 from src.utils.settings import settings
+from src.utils.supabase_storage import is_supabase_storage_configured
 
 
 BENCHMARK_SOURCE_TOO_LONG_MESSAGE = "영상이 너무 깁니다. 1분 30초 이하 영상만 분석할 수 있습니다."
@@ -80,7 +81,7 @@ def _prepare_benchmark_source_unlimited(
     if not normalized_url:
         raise BenchmarkSourceMaterializationError("benchmark source_url is empty")
 
-    if not requires_local_video_upload(source_url=normalized_url, platform_type=platform_type):
+    if not _should_materialize_local_source(source_url=normalized_url, platform_type=platform_type):
         metadata = _probe_direct_video_metadata(normalized_url)
         duration_sec = _duration_from_metadata(metadata)
         _validate_video_duration(duration_sec)
@@ -91,6 +92,10 @@ def _prepare_benchmark_source_unlimited(
             duration_sec=duration_sec,
             thumbnail_url=_thumbnail_url_from_metadata(metadata),
         )
+
+    if not requires_local_video_upload(source_url=normalized_url, platform_type=platform_type):
+        metadata = _probe_direct_video_metadata(normalized_url)
+        _validate_video_duration(_duration_from_metadata(metadata))
 
     work_dir = _source_work_dir(project_id=project_id, benchmark_submission_id=benchmark_submission_id)
     if work_dir.exists():
@@ -136,6 +141,19 @@ def requires_local_video_upload(*, source_url: str, platform_type: str) -> bool:
         or "instagram.com" in host
         or "tiktok.com" in host
     )
+
+
+def _should_materialize_local_source(*, source_url: str, platform_type: str) -> bool:
+    if requires_local_video_upload(source_url=source_url, platform_type=platform_type):
+        return True
+    if not bool(settings.benchmark_source_video_asset_enabled):
+        return False
+    if not is_supabase_storage_configured():
+        return False
+    parsed = urlparse(str(source_url or "").strip())
+    if parsed.scheme.lower() not in {"http", "https"}:
+        return False
+    return True
 
 
 def build_gallery_dl_command(*, source_url: str, platform_type: str, output_dir: Path) -> list[str]:

@@ -1,3 +1,4 @@
+import asyncio
 import tempfile
 import unittest
 from pathlib import Path
@@ -21,6 +22,7 @@ from src.platform.benchmark.source_materializer import (
     prepare_benchmark_source,
     requires_local_video_upload,
 )
+from src.platform.benchmark.source_video_assets import BenchmarkSourceVideoAsset
 
 
 class BenchmarkSourceMaterializerTest(unittest.TestCase):
@@ -300,6 +302,10 @@ class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
                      return_value=None,
                  ), \
                  patch(
+                     "src.platform.benchmark.engines.gemini_direct_engine.create_benchmark_source_video_asset",
+                     return_value=None,
+                 ), \
+                 patch(
                      "src.platform.benchmark.engines.gemini_direct_engine.settings.benchmark_analysis_max_output_tokens",
                      16000,
                  ), \
@@ -330,6 +336,150 @@ class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
         self.assertEqual(token_probe["max_output_tokens"], 16000)
         self.assertEqual(token_probe["thinking_budget"], 1024)
         self.assertEqual(raw_payload["analysisVersion"], "gemini_direct_frontend_analysis.v1")
+
+    def test_source_video_asset_upload_runs_before_prepared_source_cleanup(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            cleanup_dir = Path(tmp_dir) / "benchmark_sources" / "project" / "submission"
+            cleanup_dir.mkdir(parents=True, exist_ok=True)
+            local_path = cleanup_dir / "source.mp4"
+            local_path.write_bytes(b"video")
+
+            fake_client = Mock()
+            fake_client.files.upload.return_value = SimpleNamespace(
+                name="files/uploaded",
+                uri="gemini://uploaded",
+                mime_type="video/mp4",
+                state=SimpleNamespace(name="ACTIVE"),
+            )
+            fake_client.models.count_tokens.return_value = SimpleNamespace(total_tokens=123)
+            fake_client.models.generate_content.return_value = SimpleNamespace(
+                text='{"analysisVersion":"gemini_direct_frontend_analysis.v1"}',
+                usage_metadata=SimpleNamespace(
+                    prompt_token_count=10,
+                    candidates_token_count=5,
+                    thoughts_token_count=None,
+                    total_token_count=15,
+                ),
+            )
+
+            engine = GeminiDirectBenchmarkAnalysisEngine()
+            prepared_source = PreparedBenchmarkSource(
+                mode="downloaded-video",
+                file_uri=str(local_path),
+                mime_type="video/mp4",
+                local_path=local_path,
+                cleanup_dir=cleanup_dir,
+            )
+            call_order: list[str] = []
+
+            def fake_create_source_video_asset(**kwargs):
+                self.assertTrue(local_path.exists())
+                call_order.append("source_video_asset")
+                return BenchmarkSourceVideoAsset(
+                    public_url="https://signed.example/source_video.mp4",
+                    storage_key="users/user-1/projects/project-1/benchmark/submissions/submission-1/source_video.mp4",
+                    bucket="bukae-project-artifacts",
+                    content_type="video/mp4",
+                    status="ready",
+                )
+
+            def fake_cleanup(source):
+                self.assertEqual(source, prepared_source)
+                call_order.append("cleanup")
+
+            with patch.object(engine, "_create_client", return_value=fake_client), \
+                 patch("src.platform.benchmark.engines.gemini_direct_engine.settings.gemini_api_key", "test-key"), \
+                 patch(
+                     "src.platform.benchmark.engines.gemini_direct_engine.prepare_benchmark_source",
+                     return_value=prepared_source,
+                 ), \
+                 patch(
+                     "src.platform.benchmark.engines.gemini_direct_engine.create_benchmark_source_video_asset",
+                     side_effect=fake_create_source_video_asset,
+                 ), \
+                 patch(
+                     "src.platform.benchmark.engines.gemini_direct_engine.create_benchmark_thumbnail_asset",
+                     return_value=None,
+                 ), \
+                 patch(
+                     "src.platform.benchmark.engines.gemini_direct_engine.settings.benchmark_analysis_max_output_tokens",
+                     16000,
+                 ), \
+                 patch(
+                     "src.platform.benchmark.engines.gemini_direct_engine.settings.benchmark_analysis_thinking_budget",
+                     1024,
+                 ), \
+                 patch(
+                     "src.platform.benchmark.engines.gemini_direct_engine.cleanup_prepared_benchmark_source",
+                     side_effect=fake_cleanup,
+                 ):
+                _, token_probe = engine._analyze_sync(
+                    context=BenchmarkAnalysisEngineContext(
+                        project_id="project",
+                        benchmark_submission_id="submission",
+                        source_url="https://www.instagram.com/reel/demo/",
+                        user_id="user-1",
+                        platform_type="INSTAGRAM",
+                    ),
+                    model_name="gemini-test",
+                )
+
+        self.assertEqual(call_order, ["source_video_asset", "cleanup"])
+        self.assertEqual(
+            token_probe["source_video_asset"].storage_key,
+            "users/user-1/projects/project-1/benchmark/submissions/submission-1/source_video.mp4",
+        )
+
+    def test_analyze_filters_internal_asset_handles_from_public_token_probe(self):
+        engine = GeminiDirectBenchmarkAnalysisEngine()
+        source_video_asset = BenchmarkSourceVideoAsset(
+            public_url="https://signed.example/source_video.mp4",
+            storage_key="users/user-1/projects/project-1/benchmark/submissions/submission-1/source_video.mp4",
+            bucket="bukae-project-artifacts",
+            content_type="video/mp4",
+            status="ready",
+        )
+
+        with patch.object(
+            engine,
+            "_analyze_sync_with_limiter",
+            return_value=(
+                {"analysisVersion": "temporal.benchmark.v3"},
+                {
+                    "mode": "downloaded-video",
+                    "input_token_count": 123,
+                    "thumbnail_asset": object(),
+                    "source_video_asset": source_video_asset,
+                },
+            ),
+        ), patch(
+            "src.platform.benchmark.engines.gemini_direct_engine.normalize_gemini_frontend_analysis",
+            return_value={"analysisVersion": "temporal.benchmark.v3"},
+        ), patch(
+            "src.platform.benchmark.engines.gemini_direct_engine.build_gemini_direct_analysis_raw_payload",
+            return_value={},
+        ) as build_raw_payload, patch(
+            "src.platform.benchmark.engines.gemini_direct_engine.attach_source_video_asset_to_analysis_raw_payload",
+            side_effect=lambda payload, asset: payload,
+        ), patch(
+            "src.platform.benchmark.engines.gemini_direct_engine.attach_thumbnail_asset_to_analysis_raw_payload",
+            side_effect=lambda payload, asset: payload,
+        ):
+            result = asyncio.run(
+                engine.analyze(
+                    BenchmarkAnalysisEngineContext(
+                        project_id="project",
+                        benchmark_submission_id="submission",
+                        source_url="https://www.instagram.com/reel/demo/",
+                    )
+                )
+            )
+
+        self.assertEqual(
+            build_raw_payload.call_args.kwargs["token_probe"],
+            {"mode": "downloaded-video", "input_token_count": 123},
+        )
+        self.assertEqual(result.analysis_version, "temporal.benchmark.v3")
 
     def test_parse_response_payload_prefers_sdk_parsed_dict(self):
         response = SimpleNamespace(

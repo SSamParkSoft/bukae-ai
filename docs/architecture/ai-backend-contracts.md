@@ -45,6 +45,10 @@
 - Spring은 `attemptId`가 현재 planning active attempt와 다르면 stale callback으로 무시한다.
 - generation result/failure는 `generationRequestId`로 active request를 fencing한다.
 - benchmark analysis contract version은 `temporal.benchmark.v3`다.
+  - AI worker는 Supabase Storage가 설정된 경우 benchmark 원본 영상을 프로젝트 prefix에 업로드하고 storage key를 payload에 남긴다.
+  - source video의 장기 식별자는 `analysisRawPayload.normalized_analysis_tabs.source.video.storage_key`, `analysisRawPayload.source_asset.storage_key`, `analysisRawPayload.benchmark_assets.source_video.storage_key`다.
+  - backend는 `/benchmark-analysis` 조회 시 project prefix를 검증한 storage key만 사용해 `normalized_analysis_tabs.source.video.public_url`을 fresh signed URL로 채운다.
+  - `public_url`은 응답용 signed URL이며 DB에 장기 신뢰값으로 저장하지 않는다.
   - AI worker는 `analysisRawPayload.normalized_analysis_tabs.structure.scenes[].scene_transcript`를 함께 저장한다.
   - `scene_transcript`는 실제 관찰된 음성/자막/화면 문구만 담고, 분석 요약이나 추정 멘트를 대본처럼 채우지 않는다.
   - Spring은 `GET /api/v1/projects/{projectId}/benchmark-analysis/scene-transcripts`에서 최신 완료 분석의 장면별 대본을 typed DTO로 노출한다.

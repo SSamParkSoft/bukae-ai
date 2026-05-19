@@ -22,6 +22,8 @@
 
 - `submitBenchmark`
   - URL 입력과 멀티모달 benchmark 분석 시작
+  - Supabase Storage가 설정된 경우 AI worker는 원본 영상 asset storage key를 benchmark analysis payload에 포함한다.
+  - backend는 조회 시 해당 storage key를 fresh signed URL로 변환해 `normalized_analysis_tabs.source.video.public_url`에 노출한다.
   - 분석 완료 후 workflow는 `INTAKE_FORM` 단계로 이동
 - `submitIntake`
   - payload 주요 필드

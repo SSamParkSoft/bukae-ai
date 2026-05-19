@@ -26,6 +26,10 @@ from src.platform.benchmark.source_materializer import (
     cleanup_prepared_benchmark_source,
     prepare_benchmark_source,
 )
+from src.platform.benchmark.source_video_assets import (
+    attach_source_video_asset_to_analysis_raw_payload,
+    create_benchmark_source_video_asset,
+)
 from src.platform.benchmark.thumbnail_assets import (
     attach_thumbnail_asset_to_analysis_raw_payload,
     create_benchmark_thumbnail_asset,
@@ -57,11 +61,19 @@ class GeminiDirectBenchmarkAnalysisEngine:
             raw_payload,
             source_url=context.source_url,
         )
-        public_token_probe = {key: value for key, value in token_probe.items() if key != "thumbnail_asset"}
+        public_token_probe = {
+            key: value
+            for key, value in token_probe.items()
+            if key not in {"thumbnail_asset", "source_video_asset"}
+        }
         analysis_raw_payload = build_gemini_direct_analysis_raw_payload(
             normalized_payload,
             source_url=context.source_url,
             token_probe=public_token_probe,
+        )
+        analysis_raw_payload = attach_source_video_asset_to_analysis_raw_payload(
+            analysis_raw_payload,
+            token_probe.get("source_video_asset"),
         )
         analysis_raw_payload = attach_thumbnail_asset_to_analysis_raw_payload(
             analysis_raw_payload,
@@ -114,6 +126,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
         client = self._create_client()
         prepared_source: PreparedBenchmarkSource | None = None
         thumbnail_asset = None
+        source_video_asset = None
         uploaded_file_name = ""
         stage_timings: list[dict[str, Any]] = []
         try:
@@ -129,6 +142,12 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 source_url=context.source_url,
                 platform_type=context.platform_type,
                 project_id=context.project_id,
+                benchmark_submission_id=context.benchmark_submission_id,
+            )
+            source_video_asset = create_benchmark_source_video_asset(
+                prepared_source=prepared_source,
+                project_id=context.project_id,
+                user_id=context.user_id,
                 benchmark_submission_id=context.benchmark_submission_id,
             )
             thumbnail_asset = create_benchmark_thumbnail_asset(
@@ -354,6 +373,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
             **thinking_trace,
             "stage_timings": stage_timings,
             "thumbnail_asset": thumbnail_asset,
+            "source_video_asset": source_video_asset,
             **_usage_payload(response),
         }
 
