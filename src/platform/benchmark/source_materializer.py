@@ -15,6 +15,7 @@ from src.utils.supabase_storage import is_supabase_storage_configured
 
 
 BENCHMARK_SOURCE_TOO_LONG_MESSAGE = "영상이 너무 깁니다. 1분 30초 이하 영상만 분석할 수 있습니다."
+_COOKIE_FILE_UNSET = object()
 
 
 class BenchmarkSourceMaterializationError(RuntimeError):
@@ -156,7 +157,13 @@ def _should_materialize_local_source(*, source_url: str, platform_type: str) -> 
     return True
 
 
-def build_gallery_dl_command(*, source_url: str, platform_type: str, output_dir: Path) -> list[str]:
+def build_gallery_dl_command(
+    *,
+    source_url: str,
+    platform_type: str,
+    output_dir: Path,
+    cookies_file: str | object = _COOKIE_FILE_UNSET,
+) -> list[str]:
     command = [
         "gallery-dl",
         "--dest",
@@ -164,14 +171,24 @@ def build_gallery_dl_command(*, source_url: str, platform_type: str, output_dir:
         "--filename",
         "source.{extension}",
     ]
-    cookies_file = _cookies_file_for_platform(platform_type=platform_type, source_url=source_url)
-    if cookies_file:
-        command.extend(["--cookies", cookies_file])
+    resolved_cookies_file = (
+        _cookies_file_for_platform(platform_type=platform_type, source_url=source_url)
+        if cookies_file is _COOKIE_FILE_UNSET
+        else str(cookies_file or "").strip()
+    )
+    if resolved_cookies_file:
+        command.extend(["--cookies", resolved_cookies_file])
     command.append(source_url)
     return command
 
 
-def build_yt_dlp_download_command(*, source_url: str, platform_type: str, output_dir: Path) -> list[str]:
+def build_yt_dlp_download_command(
+    *,
+    source_url: str,
+    platform_type: str,
+    output_dir: Path,
+    cookies_file: str | object = _COOKIE_FILE_UNSET,
+) -> list[str]:
     command = [
         "yt-dlp",
         "--no-playlist",
@@ -180,56 +197,68 @@ def build_yt_dlp_download_command(*, source_url: str, platform_type: str, output
         "--output",
         "source.%(ext)s",
     ]
-    cookies_file = _cookies_file_for_platform(platform_type=platform_type, source_url=source_url)
-    if cookies_file:
-        command.extend(["--cookies", cookies_file])
+    resolved_cookies_file = (
+        _cookies_file_for_platform(platform_type=platform_type, source_url=source_url)
+        if cookies_file is _COOKIE_FILE_UNSET
+        else str(cookies_file or "").strip()
+    )
+    if resolved_cookies_file:
+        command.extend(["--cookies", resolved_cookies_file])
     command.append(source_url)
     return command
 
 
 def _download_local_video_source(*, source_url: str, platform_type: str, output_dir: Path) -> None:
-    _validate_cookie_file_for_platform(platform_type=platform_type, source_url=source_url)
     errors: list[BenchmarkSourceDownloaderError] = []
-    for provider in _configured_local_download_providers():
-        command = _download_command_for_provider(
-            provider=provider,
-            source_url=source_url,
-            platform_type=platform_type,
-            output_dir=output_dir,
-        )
-        try:
-            subprocess.run(
-                command,
-                check=True,
-                capture_output=True,
-                text=True,
-                timeout=180,
+    for cookies_file in _cookie_file_attempts_for_platform(platform_type=platform_type, source_url=source_url):
+        if cookies_file:
+            _validate_cookie_file_for_platform(
+                platform_type=platform_type,
+                source_url=source_url,
+                cookies_file=cookies_file,
             )
-            if _find_downloaded_video(output_dir) is not None:
-                return
-            errors.append(
-                BenchmarkSourceDownloaderError(
-                    f"{provider} completed but no video file was produced",
-                    provider=provider,
+
+        for provider in _configured_local_download_providers():
+            command = _download_command_for_provider(
+                provider=provider,
+                source_url=source_url,
+                platform_type=platform_type,
+                output_dir=output_dir,
+                cookies_file=cookies_file,
+            )
+            try:
+                subprocess.run(
+                    command,
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    timeout=180,
                 )
-            )
-        except FileNotFoundError:
-            errors.append(
-                BenchmarkSourceDownloaderError(
-                    f"{provider} is required to analyze Instagram/TikTok benchmark URLs",
-                    provider=provider,
+                if _find_downloaded_video(output_dir) is not None:
+                    return
+                errors.append(
+                    BenchmarkSourceDownloaderError(
+                        f"{provider} completed but no video file was produced",
+                        provider=provider,
+                    )
                 )
-            )
-        except subprocess.TimeoutExpired:
-            errors.append(
-                BenchmarkSourceDownloaderError(
-                    f"{provider} timed out while downloading benchmark source: {source_url}",
-                    provider=provider,
+            except FileNotFoundError:
+                errors.append(
+                    BenchmarkSourceDownloaderError(
+                        f"{provider} is required to analyze Instagram/TikTok benchmark URLs",
+                        provider=provider,
+                    )
                 )
-            )
-        except subprocess.CalledProcessError as exc:
-            stderr = " ".join(str(exc.stderr or "").split())
-            errors.append(_classify_provider_failure(provider=provider, stderr=stderr, returncode=exc.returncode))
+            except subprocess.TimeoutExpired:
+                errors.append(
+                    BenchmarkSourceDownloaderError(
+                        f"{provider} timed out while downloading benchmark source: {source_url}",
+                        provider=provider,
+                    )
+                )
+            except subprocess.CalledProcessError as exc:
+                stderr = " ".join(str(exc.stderr or "").split())
+                errors.append(_classify_provider_failure(provider=provider, stderr=stderr, returncode=exc.returncode))
 
     if not errors:
         raise BenchmarkSourceDownloaderError("no local benchmark source downloader providers are configured")
@@ -249,12 +278,23 @@ def _download_command_for_provider(
     source_url: str,
     platform_type: str,
     output_dir: Path,
+    cookies_file: str | object = _COOKIE_FILE_UNSET,
 ) -> list[str]:
     normalized = provider.strip().lower()
     if normalized == "gallery-dl":
-        return build_gallery_dl_command(source_url=source_url, platform_type=platform_type, output_dir=output_dir)
+        return build_gallery_dl_command(
+            source_url=source_url,
+            platform_type=platform_type,
+            output_dir=output_dir,
+            cookies_file=cookies_file,
+        )
     if normalized == "yt-dlp":
-        return build_yt_dlp_download_command(source_url=source_url, platform_type=platform_type, output_dir=output_dir)
+        return build_yt_dlp_download_command(
+            source_url=source_url,
+            platform_type=platform_type,
+            output_dir=output_dir,
+            cookies_file=cookies_file,
+        )
     raise BenchmarkSourceDownloaderError(f"unsupported benchmark source downloader provider: {provider}")
 
 
@@ -318,6 +358,15 @@ def _cookies_file_for_platform(*, platform_type: str, source_url: str) -> str:
     return ""
 
 
+def _cookie_file_attempts_for_platform(*, platform_type: str, source_url: str) -> list[str]:
+    cookies_file = _cookies_file_for_platform(platform_type=platform_type, source_url=source_url)
+    platform = str(platform_type or "").strip().upper()
+    host = urlparse(str(source_url or "").strip()).netloc.lower()
+    if platform == "TIKTOK" or "tiktok.com" in host:
+        return ["", cookies_file] if cookies_file else [""]
+    return [cookies_file]
+
+
 def _cookie_max_age_hours_for_platform(*, platform_type: str, source_url: str) -> float:
     platform = str(platform_type or "").strip().upper()
     host = urlparse(str(source_url or "").strip()).netloc.lower()
@@ -328,8 +377,17 @@ def _cookie_max_age_hours_for_platform(*, platform_type: str, source_url: str) -
     return 0.0
 
 
-def _validate_cookie_file_for_platform(*, platform_type: str, source_url: str) -> None:
-    cookies_file = _cookies_file_for_platform(platform_type=platform_type, source_url=source_url)
+def _validate_cookie_file_for_platform(
+    *,
+    platform_type: str,
+    source_url: str,
+    cookies_file: str | None = None,
+) -> None:
+    cookies_file = (
+        _cookies_file_for_platform(platform_type=platform_type, source_url=source_url)
+        if cookies_file is None
+        else str(cookies_file or "").strip()
+    )
     if not cookies_file:
         return
     path = Path(cookies_file).expanduser()

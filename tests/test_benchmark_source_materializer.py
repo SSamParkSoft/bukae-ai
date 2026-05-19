@@ -61,6 +61,21 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
         self.assertIn("--cookies", command)
         self.assertIn("/tmp/instagram-cookies.txt", command)
 
+    def test_build_gallery_dl_command_accepts_explicit_no_cookie_override(self):
+        with patch(
+            "src.platform.benchmark.source_materializer.settings.tiktok_cookies_file",
+            "/tmp/tiktok-cookies.txt",
+        ):
+            command = build_gallery_dl_command(
+                source_url="https://www.tiktok.com/@demo/video/1",
+                platform_type="TIKTOK",
+                output_dir=Path("/tmp/out"),
+                cookies_file="",
+            )
+
+        self.assertNotIn("--cookies", command)
+        self.assertNotIn("/tmp/tiktok-cookies.txt", command)
+
     def test_build_yt_dlp_download_command_includes_platform_cookie_file(self):
         with patch(
             "src.platform.benchmark.source_materializer.settings.instagram_cookies_file",
@@ -75,6 +90,21 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
         self.assertEqual(command[:5], ["yt-dlp", "--no-playlist", "--paths", "/tmp/out", "--output"])
         self.assertIn("--cookies", command)
         self.assertIn("/tmp/instagram-cookies.txt", command)
+
+    def test_build_yt_dlp_download_command_accepts_explicit_no_cookie_override(self):
+        with patch(
+            "src.platform.benchmark.source_materializer.settings.tiktok_cookies_file",
+            "/tmp/tiktok-cookies.txt",
+        ):
+            command = build_yt_dlp_download_command(
+                source_url="https://www.tiktok.com/@demo/video/1",
+                platform_type="TIKTOK",
+                output_dir=Path("/tmp/out"),
+                cookies_file="",
+            )
+
+        self.assertNotIn("--cookies", command)
+        self.assertNotIn("/tmp/tiktok-cookies.txt", command)
 
     def test_prepare_instagram_source_downloads_video_file(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -133,6 +163,152 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
         self.assertEqual(commands[:3], ["gallery-dl", "yt-dlp", "ffprobe"])
         self.assertEqual(prepared.mode, "downloaded-video")
         self.assertEqual(prepared.duration_sec, 12.0)
+
+    def test_prepare_tiktok_source_tries_without_cookies_before_cookie_retry(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work_dir = Path(tmp_dir) / "benchmark_sources" / "project" / "submission"
+            cookie_file = Path(tmp_dir) / "tiktok_cookies.txt"
+            cookie_file.write_text("# Netscape HTTP Cookie File\n.tiktok.com\tTRUE\t/\tTRUE\t1\tsid_tt\tabc\n")
+            commands: list[list[str]] = []
+
+            def fake_run(*args, **kwargs):
+                command = args[0]
+                commands.append(command)
+                if command[0] == "gallery-dl" and "--cookies" not in command:
+                    raise subprocess.CalledProcessError(
+                        4,
+                        command,
+                        stderr="[tiktok][error] authentication required",
+                    )
+                if command[0] == "gallery-dl":
+                    output_file = work_dir / "source.mp4"
+                    output_file.parent.mkdir(parents=True, exist_ok=True)
+                    output_file.write_bytes(b"video")
+                    return SimpleNamespace(returncode=0, stdout="")
+                if command[0] == "ffprobe":
+                    return SimpleNamespace(returncode=0, stdout='{"format":{"duration":"8.5"}}')
+                raise AssertionError(command)
+
+            with patch("src.platform.benchmark.source_materializer.settings.temp_dir", tmp_dir), \
+                 patch("src.platform.benchmark.source_materializer.settings.benchmark_local_download_providers", "gallery-dl"), \
+                 patch("src.platform.benchmark.source_materializer.settings.tiktok_cookies_file", str(cookie_file)), \
+                 patch("src.platform.benchmark.source_materializer.subprocess.run", side_effect=fake_run):
+                prepared = prepare_benchmark_source(
+                    source_url="https://www.tiktok.com/@demo/video/1",
+                    platform_type="TIKTOK",
+                    project_id="project",
+                    benchmark_submission_id="submission",
+                )
+
+        self.assertEqual([command[0] for command in commands], ["gallery-dl", "gallery-dl", "ffprobe"])
+        self.assertNotIn("--cookies", commands[0])
+        self.assertIn("--cookies", commands[1])
+        self.assertIn(str(cookie_file), commands[1])
+        self.assertEqual(prepared.mode, "downloaded-video")
+        self.assertEqual(prepared.duration_sec, 8.5)
+
+    def test_prepare_tiktok_source_exhausts_no_cookie_providers_before_cookie_retry(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work_dir = Path(tmp_dir) / "benchmark_sources" / "project" / "submission"
+            cookie_file = Path(tmp_dir) / "tiktok_cookies.txt"
+            cookie_file.write_text("# Netscape HTTP Cookie File\n.tiktok.com\tTRUE\t/\tTRUE\t1\tsid_tt\tabc\n")
+            commands: list[list[str]] = []
+
+            def fake_run(*args, **kwargs):
+                command = args[0]
+                commands.append(command)
+                if command[0] in {"gallery-dl", "yt-dlp"} and "--cookies" not in command:
+                    raise subprocess.CalledProcessError(
+                        4,
+                        command,
+                        stderr="[tiktok][error] authentication required",
+                    )
+                if command[0] == "gallery-dl":
+                    output_file = work_dir / "source.mp4"
+                    output_file.parent.mkdir(parents=True, exist_ok=True)
+                    output_file.write_bytes(b"video")
+                    return SimpleNamespace(returncode=0, stdout="")
+                if command[0] == "ffprobe":
+                    return SimpleNamespace(returncode=0, stdout='{"format":{"duration":"8.5"}}')
+                raise AssertionError(command)
+
+            with patch("src.platform.benchmark.source_materializer.settings.temp_dir", tmp_dir), \
+                 patch("src.platform.benchmark.source_materializer.settings.benchmark_local_download_providers", "gallery-dl,yt-dlp"), \
+                 patch("src.platform.benchmark.source_materializer.settings.tiktok_cookies_file", str(cookie_file)), \
+                 patch("src.platform.benchmark.source_materializer.subprocess.run", side_effect=fake_run):
+                prepared = prepare_benchmark_source(
+                    source_url="https://www.tiktok.com/@demo/video/1",
+                    platform_type="TIKTOK",
+                    project_id="project",
+                    benchmark_submission_id="submission",
+                )
+
+        self.assertEqual([command[0] for command in commands], ["gallery-dl", "yt-dlp", "gallery-dl", "ffprobe"])
+        self.assertNotIn("--cookies", commands[0])
+        self.assertNotIn("--cookies", commands[1])
+        self.assertIn("--cookies", commands[2])
+        self.assertEqual(prepared.mode, "downloaded-video")
+
+    def test_prepare_tiktok_source_accepts_no_cookie_success_even_when_cookie_path_is_missing(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work_dir = Path(tmp_dir) / "benchmark_sources" / "project" / "submission"
+            commands: list[list[str]] = []
+
+            def fake_run(*args, **kwargs):
+                command = args[0]
+                commands.append(command)
+                if command[0] == "gallery-dl":
+                    output_file = work_dir / "source.mp4"
+                    output_file.parent.mkdir(parents=True, exist_ok=True)
+                    output_file.write_bytes(b"video")
+                    return SimpleNamespace(returncode=0, stdout="")
+                if command[0] == "ffprobe":
+                    return SimpleNamespace(returncode=0, stdout='{"format":{"duration":"8.5"}}')
+                raise AssertionError(command)
+
+            with patch("src.platform.benchmark.source_materializer.settings.temp_dir", tmp_dir), \
+                 patch("src.platform.benchmark.source_materializer.settings.benchmark_local_download_providers", "gallery-dl"), \
+                 patch("src.platform.benchmark.source_materializer.settings.tiktok_cookies_file", str(Path(tmp_dir) / "missing.txt")), \
+                 patch("src.platform.benchmark.source_materializer.subprocess.run", side_effect=fake_run):
+                prepared = prepare_benchmark_source(
+                    source_url="https://www.tiktok.com/@demo/video/1",
+                    platform_type="TIKTOK",
+                    project_id="project",
+                    benchmark_submission_id="submission",
+                )
+
+        self.assertEqual([command[0] for command in commands], ["gallery-dl", "ffprobe"])
+        self.assertNotIn("--cookies", commands[0])
+        self.assertEqual(prepared.mode, "downloaded-video")
+        self.assertEqual(prepared.duration_sec, 8.5)
+
+    def test_prepare_tiktok_source_reports_missing_cookie_file_only_after_no_cookie_failure(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            commands: list[list[str]] = []
+
+            def fake_run(*args, **kwargs):
+                command = args[0]
+                commands.append(command)
+                raise subprocess.CalledProcessError(
+                    4,
+                    command,
+                    stderr="[tiktok][error] authentication required",
+                )
+
+            with patch("src.platform.benchmark.source_materializer.settings.temp_dir", tmp_dir), \
+                 patch("src.platform.benchmark.source_materializer.settings.benchmark_local_download_providers", "gallery-dl"), \
+                 patch("src.platform.benchmark.source_materializer.settings.tiktok_cookies_file", str(Path(tmp_dir) / "missing.txt")), \
+                 patch("src.platform.benchmark.source_materializer.subprocess.run", side_effect=fake_run):
+                with self.assertRaisesRegex(BenchmarkSourceAuthenticationError, "platform cookies file does not exist"):
+                    prepare_benchmark_source(
+                        source_url="https://www.tiktok.com/@demo/video/1",
+                        platform_type="TIKTOK",
+                        project_id="project",
+                        benchmark_submission_id="submission",
+                    )
+
+        self.assertEqual([command[0] for command in commands], ["gallery-dl"])
+        self.assertNotIn("--cookies", commands[0])
 
     def test_prepare_instagram_source_raises_auth_error_for_login_redirect(self):
         def fake_run(*args, **kwargs):

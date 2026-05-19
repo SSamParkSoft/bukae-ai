@@ -214,9 +214,9 @@ def _normalize_structure(tabs: dict[str, Any]) -> None:
     structure["editingDirections"] = _normalize_editing_directions(structure.get("editingDirections"))
     structure["viralPointCards"] = _normalize_viral_point_cards(structure.get("viralPointCards"))
     structure["scenes"] = [_normalize_scene(scene) for scene in list(structure.get("scenes") or [])]
-    if len(structure["scenes"]) < 3:
+    if len(structure["scenes"]) < 2:
         raise GeminiFrontendAnalysisNormalizationError(
-            "normalized_analysis_tabs.structure.scenes requires at least 3 items"
+            "normalized_analysis_tabs.structure.scenes requires at least 2 items"
         )
     tabs["structure"] = structure
 

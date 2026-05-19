@@ -20,7 +20,10 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT = """
 - 관찰하지 못한 항목은 빈 문자열, 빈 배열, null 중 스키마에 맞는 값으로 둡니다.
 - 규칙 기반 fallback 문장이나 그럴듯한 추측을 만들지 않습니다.
 - 관찰 근거 없이 짧은 일반론으로 채우지 않습니다.
-- story scene은 3~6개 의미 단위로 압축합니다.
+- story scene은 2~6개 의미 단위로 압축합니다.
+- 10초 이하의 짧고 단순한 영상은 hook, proof_or_demo처럼 실제로 구분되는 의미 단위가 2개뿐일 수 있습니다.
+- 최소 개수를 채우기 위해 관찰하지 않은 problem_setup, cta, resolution을 만들지 않습니다.
+- scenes 배열은 반드시 최소 2개 이상 작성합니다. 첫 의미 단위와 이후 의미 단위를 시간 기준으로 나누되, 관찰 가능한 행동/자막/화면 변화만 근거로 씁니다.
 - scene_role은 hook, problem_setup, proof_or_demo, payoff, cta, resolution 중 하나를 사용합니다.
 - scene_role 선택은 카테고리명이 아니라 장면의 실제 역할로 판단합니다.
 - problem_setup은 실제 불편, 갈등, 오해, 결핍, 위험, 기존 방식의 한계가 명확히 제시된 장면에만 사용합니다.
@@ -323,6 +326,7 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA: dict[str, Any] = {
                         "ctaStrategy": {"type": "string"},
                         "scenes": {
                             "type": "array",
+                            "minItems": 2,
                             "items": {
                                 "type": "object",
                                 "properties": {

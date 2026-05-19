@@ -5,9 +5,21 @@ from src.platform.benchmark.normalizers.gemini_frontend_analysis import (
     build_gemini_direct_analysis_raw_payload,
     normalize_gemini_frontend_analysis,
 )
+from src.platform.benchmark.prompts.gemini_direct_analysis_prompt import (
+    GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT,
+    GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA,
+)
 
 
 class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
+    def test_gemini_direct_prompt_and_schema_require_at_least_two_scenes(self):
+        scenes_schema = GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA["properties"]["normalized_analysis_tabs"][
+            "properties"
+        ]["structure"]["properties"]["scenes"]
+
+        self.assertEqual(scenes_schema["minItems"], 2)
+        self.assertIn("scenes 배열은 반드시 최소 2개 이상", GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT)
+
     def test_normalizes_gemini_payload_to_existing_frontend_contract_values(self):
         payload = normalize_gemini_frontend_analysis(
             _sample_payload(),
@@ -176,6 +188,36 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
             normalized["normalized_analysis_tabs"]["structure"]["scenes"][1]["why_it_works"],
             "실제 손동작이 보여 따라 하기 장벽을 낮춥니다.",
         )
+
+    def test_allows_two_scene_structure_for_short_simple_sources(self):
+        payload = _sample_payload()
+        payload["normalized_analysis_tabs"]["structure"]["scenes"] = payload["normalized_analysis_tabs"]["structure"][
+            "scenes"
+        ][:2]
+
+        normalized = normalize_gemini_frontend_analysis(
+            payload,
+            source_url="https://www.tiktok.com/@demo/video/1",
+        )
+        raw = build_gemini_direct_analysis_raw_payload(
+            normalized,
+            source_url="https://www.tiktok.com/@demo/video/1",
+        )
+
+        self.assertEqual(len(normalized["normalized_analysis_tabs"]["structure"]["scenes"]), 2)
+        self.assertEqual(raw["benchmark_scene_transcripts"]["scene_count"], 2)
+
+    def test_rejects_single_scene_structure(self):
+        payload = _sample_payload()
+        payload["normalized_analysis_tabs"]["structure"]["scenes"] = payload["normalized_analysis_tabs"]["structure"][
+            "scenes"
+        ][:1]
+
+        with self.assertRaisesRegex(GeminiFrontendAnalysisNormalizationError, "requires at least 2 items"):
+            normalize_gemini_frontend_analysis(
+                payload,
+                source_url="https://www.tiktok.com/@demo/video/1",
+            )
 
     def test_allows_overview_as_concise_summary_without_visible_evidence(self):
         payload = _sample_payload()
