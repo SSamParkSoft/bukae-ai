@@ -115,6 +115,13 @@ cd /home/bukae/bukae-ai
 BUKAE_LOG_COLOR=always ./scripts/manage_temporal_worker.sh tail
 ```
 
+Pretty tail JSON worker logs without changing the stored log format:
+
+```bash
+cd /home/bukae/bukae-ai
+./scripts/tail_worker_pretty.sh
+```
+
 ## Tail both logs together
 
 ```bash
