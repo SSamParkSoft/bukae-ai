@@ -74,7 +74,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
             f"model={model_name} elapsed_ms={elapsed_ms} input_tokens={token_probe.get('input_token_count')}"
         )
         return BenchmarkAnalysisEngineResult(
-            analysis_version=str(normalized_payload.get("analysisVersion") or "temporal.benchmark.v2"),
+            analysis_version=str(normalized_payload.get("analysisVersion") or "temporal.benchmark.v3"),
             video_type_guess=str(normalized_payload.get("videoTypeGuess") or ""),
             hook_summary=str(normalized_payload.get("hookSummary") or ""),
             edit_pace=str(normalized_payload.get("editPace") or ""),

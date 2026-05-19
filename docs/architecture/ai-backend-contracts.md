@@ -44,7 +44,7 @@
 - AI worker는 PT1/planning result와 failure persistence payload에 `attemptId`를 전달한다.
 - Spring은 `attemptId`가 현재 planning active attempt와 다르면 stale callback으로 무시한다.
 - generation result/failure는 `generationRequestId`로 active request를 fencing한다.
-- benchmark analysis contract version은 `temporal.benchmark.v2`다.
+- benchmark analysis contract version은 `temporal.benchmark.v3`다.
   - AI worker는 `analysisRawPayload.normalized_analysis_tabs.structure.scenes[].scene_transcript`를 함께 저장한다.
   - `scene_transcript`는 실제 관찰된 음성/자막/화면 문구만 담고, 분석 요약이나 추정 멘트를 대본처럼 채우지 않는다.
   - Spring은 `GET /api/v1/projects/{projectId}/benchmark-analysis/scene-transcripts`에서 최신 완료 분석의 장면별 대본을 typed DTO로 노출한다.

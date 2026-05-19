@@ -6,7 +6,7 @@
 
 - reference analysis payload
   - 훅, 스토리 구조, CTA, 자막 밀도, 컷 리듬, 얼굴 노출, 제품 노출 방식, fallback 상태를 담는다.
-  - benchmark contract version은 `temporal.benchmark.v2`다.
+  - benchmark contract version은 `temporal.benchmark.v3`다.
   - `normalized_analysis_tabs.structure.scenes[].scene_transcript`는 장면별 실제 음성/자막/화면 문구를 담는다.
   - backend는 이를 `GET /api/v1/projects/{projectId}/benchmark-analysis/scene-transcripts`에서 typed camelCase DTO로 노출한다.
   - 기존 `/benchmark-analysis` response의 public `analysisRawPayload`에는 transcript 전체를 싣지 않는다.

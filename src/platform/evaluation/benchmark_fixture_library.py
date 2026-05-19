@@ -470,7 +470,7 @@ def build_fixture_benchmark_analysis(context: dict[str, Any]) -> dict[str, Any]:
         },
     }
     return {
-        "analysisVersion": "temporal.benchmark.v2",
+        "analysisVersion": "temporal.benchmark.v3",
         "videoTypeGuess": str(benchmark_profile.get("video_type") or benchmark_profile.get("content_category") or ""),
         "hookSummary": str(benchmark_profile.get("hook_summary") or ""),
         "editPace": str(benchmark_profile.get("edit_pace") or ""),

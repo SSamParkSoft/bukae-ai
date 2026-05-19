@@ -9,7 +9,7 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT = """
 중요 규칙:
 - 모든 문장은 한국어로 작성합니다.
 - JSON key 이름과 지정 enum 값만 영어를 허용합니다.
-- analysisVersion은 반드시 "temporal.benchmark.v2"로 작성합니다.
+- analysisVersion은 반드시 "temporal.benchmark.v3"로 작성합니다.
 - 사용자에게 표시될 값은 짧은 분류값이라도 한국어로 작성합니다.
 - 문체는 BUKAE 분석 리포트 톤으로 씁니다. 원칙은 "짧고 명확하지만 가볍지 않게, 전문적이지만 어렵게 숨지 않게"입니다.
 - 사용자가 다음 행동을 바로 이해할 수 있게 씁니다. 분석문은 멋있는 표현보다 관찰 근거와 적용 방법을 우선합니다.

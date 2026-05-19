@@ -15,7 +15,7 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
         )
 
         tabs = payload["normalized_analysis_tabs"]
-        self.assertEqual(payload["analysisVersion"], "temporal.benchmark.v2")
+        self.assertEqual(payload["analysisVersion"], "temporal.benchmark.v3")
         self.assertEqual(tabs["version"], "benchmark_analysis_tabs.v1")
         self.assertEqual(tabs["source"]["metadata"]["source_url"], "https://www.youtube.com/shorts/ayRk_P7BMnM")
         self.assertEqual(tabs["source"]["metadata"]["platform_type"], "YOUTUBE")

@@ -38,7 +38,7 @@ def normalize_gemini_frontend_analysis(
     payload = deepcopy(raw_payload or {})
     tabs = _required_dict(payload, "normalized_analysis_tabs")
     tabs["version"] = "benchmark_analysis_tabs.v1"
-    payload["analysisVersion"] = "temporal.benchmark.v2"
+    payload["analysisVersion"] = "temporal.benchmark.v3"
 
     _normalize_source(tabs, source_url=source_url)
     _normalize_hook(tabs)
