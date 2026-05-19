@@ -352,6 +352,49 @@ def is_fixture_benchmark_request(context: dict[str, Any]) -> bool:
     return platform_type == "FIXTURE" or normalized_source_url.startswith("fixture://")
 
 
+def _ensure_fixture_scene_transcripts(skeleton_data: dict[str, Any]) -> dict[str, Any]:
+    benchmark_breakdown = dict(skeleton_data.get("benchmark_breakdown") or {})
+    scenes = list(benchmark_breakdown.get("scenes") or [])
+    transcript_scenes: list[dict[str, Any]] = []
+
+    for scene in scenes:
+        if not isinstance(scene, dict):
+            continue
+        spoken = str(scene.get("narration_summary") or "").strip()
+        subtitle = str(scene.get("subtitle_summary") or "").strip()
+        on_screen_text = [subtitle] if subtitle else []
+        availability = "PRESENT" if spoken or on_screen_text else "NO_SPEECH_OR_TEXT"
+        display_parts = [part for part in [spoken, *on_screen_text] if part]
+        transcript = {
+            "spoken_transcript": spoken,
+            "on_screen_text": on_screen_text,
+            "display_script": " / ".join(display_parts),
+            "transcript_availability": availability,
+            "confidence": "OBSERVED" if availability == "PRESENT" else "UNAVAILABLE",
+            "notes": "fixture synthetic transcript",
+        }
+        scene["scene_transcript"] = transcript
+        transcript_scenes.append(
+            {
+                "scene_number": scene.get("scene_number"),
+                "scene_role": scene.get("scene_role"),
+                "time_range": scene.get("time_range"),
+                "visual_summary": scene.get("visual_summary"),
+                **transcript,
+            }
+        )
+
+    benchmark_breakdown["scenes"] = scenes
+    skeleton_data["benchmark_breakdown"] = benchmark_breakdown
+    return {
+        "version": "benchmark_scene_transcripts.v1",
+        "language": "ko",
+        "source": "fixture_benchmark_analysis",
+        "scene_count": len(transcript_scenes),
+        "scenes": transcript_scenes,
+    }
+
+
 def build_fixture_benchmark_analysis(context: dict[str, Any]) -> dict[str, Any]:
     fixture_id = _resolve_fixture_id(context)
     fixture = deepcopy(_FIXTURE_LIBRARY[fixture_id])
@@ -368,6 +411,7 @@ def build_fixture_benchmark_analysis(context: dict[str, Any]) -> dict[str, Any]:
     benchmark_dna = dict(fixture.get("benchmark_dna") or {})
     risk_report = dict(fixture.get("risk_report") or {})
     analysis_evidence_summary = _summarize_fixture_analysis_evidence(skeleton_data)
+    benchmark_scene_transcripts = _ensure_fixture_scene_transcripts(skeleton_data)
     generation_validation_context = dict(fixture.get("generation_validation_context") or {})
     if not generation_validation_context:
         generation_validation_context = build_generation_validation_context(
@@ -384,6 +428,7 @@ def build_fixture_benchmark_analysis(context: dict[str, Any]) -> dict[str, Any]:
         "platform_type": fixture.get("platform_type", "FIXTURE"),
         "content_classification": dict(fixture.get("content_classification") or {}),
         "analysis_evidence_summary": analysis_evidence_summary,
+        "benchmark_scene_transcripts": benchmark_scene_transcripts,
         "benchmark_breakdown": dict(skeleton_data.get("benchmark_breakdown") or {}),
         "generation_validation_context": generation_validation_context,
         "skeleton_data": skeleton_data,
@@ -425,7 +470,7 @@ def build_fixture_benchmark_analysis(context: dict[str, Any]) -> dict[str, Any]:
         },
     }
     return {
-        "analysisVersion": "fixture_benchmark_analysis.v1",
+        "analysisVersion": "temporal.benchmark.v2",
         "videoTypeGuess": str(benchmark_profile.get("video_type") or benchmark_profile.get("content_category") or ""),
         "hookSummary": str(benchmark_profile.get("hook_summary") or ""),
         "editPace": str(benchmark_profile.get("edit_pace") or ""),

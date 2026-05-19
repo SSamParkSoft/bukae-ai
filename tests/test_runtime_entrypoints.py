@@ -71,6 +71,11 @@ class RuntimeEntrypointsTest(unittest.TestCase):
         self.assertEqual(result["analysisRawPayload"]["fixture_metadata"]["fixture_id"], "product-hook-proof-fastcut")
         self.assertEqual(result["analysisRawPayload"]["generation_validation_context"]["total_cuts"], 4)
         self.assertEqual(result["analysisRawPayload"]["benchmark_breakdown"]["scenes"][0]["scene_role"], "hook")
+        self.assertEqual(result["analysisRawPayload"]["benchmark_scene_transcripts"]["scene_count"], 4)
+        self.assertEqual(
+            result["analysisRawPayload"]["benchmark_scene_transcripts"]["scenes"][0]["spoken_transcript"],
+            "무거워서 자꾸 미루게 되죠?",
+        )
         self.assertEqual(result["evaluationTrace"]["stage"], "benchmark")
         self.assertEqual(result["evaluationTrace"]["benchmarkSourceKind"], "fixture")
         self.assertEqual(result["evaluationTrace"]["evaluationPolicyVersion"], "2026.04.eval-policy.v1")

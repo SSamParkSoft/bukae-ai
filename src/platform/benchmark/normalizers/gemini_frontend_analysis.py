@@ -10,6 +10,10 @@ class GeminiFrontendAnalysisNormalizationError(ValueError):
     """Raised when Gemini analysis cannot be safely converted to the public DTO."""
 
 
+_TRANSCRIPT_AVAILABILITY_VALUES = {"PRESENT", "NO_SPEECH_OR_TEXT", "UNCLEAR"}
+_TRANSCRIPT_CONFIDENCE_VALUES = {"OBSERVED", "PARTIAL", "UNAVAILABLE"}
+
+
 def normalize_gemini_frontend_analysis(
     raw_payload: dict[str, Any],
     *,
@@ -24,7 +28,7 @@ def normalize_gemini_frontend_analysis(
     payload = deepcopy(raw_payload or {})
     tabs = _required_dict(payload, "normalized_analysis_tabs")
     tabs["version"] = "benchmark_analysis_tabs.v1"
-    payload["analysisVersion"] = _string(payload.get("analysisVersion")) or "gemini_direct_frontend_analysis.v1"
+    payload["analysisVersion"] = "temporal.benchmark.v2"
 
     _normalize_source(tabs, source_url=source_url)
     _normalize_hook(tabs)
@@ -66,6 +70,7 @@ def build_gemini_direct_analysis_raw_payload(
         "platform_type": platform_type,
         "normalized_analysis_tabs": tabs,
         "scene_pacing_metrics": scene_pacing_metrics,
+        "benchmark_scene_transcripts": _build_benchmark_scene_transcripts(scenes),
         "analysis_evidence_summary": analysis_evidence_summary,
         "benchmark_breakdown": {
             "overview": {
@@ -272,6 +277,7 @@ def _normalize_scene(scene: Any) -> dict[str, Any]:
         result["time_range"] = _format_time_range(result["start_time_sec"], result["end_time_sec"])
     for key in ("scene_point", "why_it_works", "transfer_note", "visual_summary", "narration_excerpt", "editing_takeaway"):
         result[key] = _string(result.get(key))
+    result["scene_transcript"] = _normalize_scene_transcript(result.get("scene_transcript"))
     if result["scene_number"] <= 0:
         raise GeminiFrontendAnalysisNormalizationError("scene_number must be positive")
     for key in ("scene_point", "why_it_works"):
@@ -284,6 +290,71 @@ def _normalize_scene(scene: Any) -> dict[str, Any]:
         "structure.scenes.transfer_note",
     )
     return result
+
+
+def _normalize_scene_transcript(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise GeminiFrontendAnalysisNormalizationError("structure.scenes.scene_transcript is required")
+    result = {
+        "spoken_transcript": _string(value.get("spoken_transcript")),
+        "on_screen_text": _string_list(value.get("on_screen_text")),
+        "display_script": _string(value.get("display_script")),
+        "transcript_availability": _normalize_scene_transcript_enum(
+            value.get("transcript_availability"),
+            _TRANSCRIPT_AVAILABILITY_VALUES,
+            "scene_transcript.transcript_availability",
+        ),
+        "confidence": _normalize_scene_transcript_enum(
+            value.get("confidence"),
+            _TRANSCRIPT_CONFIDENCE_VALUES,
+            "scene_transcript.confidence",
+        ),
+        "notes": _string(value.get("notes")),
+    }
+    if not result["display_script"]:
+        result["display_script"] = _join_sentence_parts(
+            [result["spoken_transcript"], *result["on_screen_text"]]
+        )
+    if result["transcript_availability"] == "PRESENT" and not (
+        result["spoken_transcript"] or result["on_screen_text"]
+    ):
+        raise GeminiFrontendAnalysisNormalizationError(
+            "scene_transcript marked PRESENT requires spoken_transcript or on_screen_text"
+        )
+    if result["transcript_availability"] != "PRESENT" and not (
+        result["spoken_transcript"] or result["on_screen_text"]
+    ):
+        result["display_script"] = ""
+    return result
+
+
+def _normalize_scene_transcript_enum(value: Any, allowed: set[str], key: str) -> str:
+    normalized = _string(value).upper().replace("-", "_").replace(" ", "_")
+    if normalized not in allowed:
+        raise GeminiFrontendAnalysisNormalizationError(f"unsupported {key}: {value}")
+    return normalized
+
+
+def _build_benchmark_scene_transcripts(scenes: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "version": "benchmark_scene_transcripts.v1",
+        "language": "ko",
+        "source": "gemini_direct_video_analysis",
+        "scene_count": len(scenes),
+        "scenes": [
+            {
+                "scene_number": scene.get("scene_number"),
+                "scene_role": scene.get("scene_role"),
+                "time_range": scene.get("time_range"),
+                "start_time_sec": scene.get("start_time_sec"),
+                "end_time_sec": scene.get("end_time_sec"),
+                "duration_sec": scene.get("duration_sec"),
+                "visual_summary": _string(scene.get("visual_summary")),
+                **dict(scene.get("scene_transcript") or {}),
+            }
+            for scene in scenes
+        ],
+    }
 
 
 def _normalize_detail_object(value: Any) -> dict[str, Any]:
@@ -469,6 +540,10 @@ def _visible_analysis_texts(tabs: dict[str, Any]) -> list[str]:
                 "editing_takeaway",
             ):
                 texts.append(_string(scene.get(key)))
+            transcript = dict(scene.get("scene_transcript") or {})
+            texts.append(_string(transcript.get("spoken_transcript")))
+            texts.extend(_string_list(transcript.get("on_screen_text")))
+            texts.append(_string(transcript.get("display_script")))
     return [text for text in texts if text]
 
 

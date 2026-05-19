@@ -15,6 +15,7 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
         )
 
         tabs = payload["normalized_analysis_tabs"]
+        self.assertEqual(payload["analysisVersion"], "temporal.benchmark.v2")
         self.assertEqual(tabs["version"], "benchmark_analysis_tabs.v1")
         self.assertEqual(tabs["source"]["metadata"]["source_url"], "https://www.youtube.com/shorts/ayRk_P7BMnM")
         self.assertEqual(tabs["source"]["metadata"]["platform_type"], "YOUTUBE")
@@ -26,6 +27,10 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
         self.assertFalse(any("평균 컷 길이" in item for item in tabs["hook"]["evidence"]))
         self.assertEqual(tabs["structure"]["editingDirections"][0]["key"], "visual_focus")
         self.assertEqual(tabs["structure"]["scenes"][0]["scene_role"], "hook")
+        self.assertEqual(
+            tabs["structure"]["scenes"][0]["scene_transcript"]["spoken_transcript"],
+            "와, 진짜 한번만 이렇게 먹어보세요",
+        )
         self.assertEqual(len(tabs["structure"]["viralPointCards"]), 4)
 
     def test_builds_analysis_raw_payload_with_runtime_compatibility_keys(self):
@@ -45,6 +50,7 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
         self.assertIn("analysis_evidence_summary", raw)
         self.assertIn("skeleton_data", raw)
         self.assertIn("generation_validation_context", raw)
+        self.assertIn("benchmark_scene_transcripts", raw)
         self.assertNotIn("source_metadata", raw)
         self.assertNotIn("content_classification", raw)
         self.assertNotIn("benchmark_profile", raw)
@@ -55,6 +61,11 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
         self.assertNotIn("analysis_evidence_summary", raw["skeleton_data"])
         self.assertNotIn("scene_pacing_metrics", raw["skeleton_data"])
         self.assertEqual(raw["generation_validation_context"]["total_cuts"], 3)
+        self.assertEqual(raw["benchmark_scene_transcripts"]["scene_count"], 3)
+        self.assertEqual(
+            raw["benchmark_scene_transcripts"]["scenes"][0]["spoken_transcript"],
+            "와, 진짜 한번만 이렇게 먹어보세요",
+        )
         self.assertEqual(raw["scene_pacing_metrics"]["avg_cut_duration_sec"], 4.333)
         self.assertEqual(raw["scene_pacing_metrics"]["cut_density_per_10_sec"], 2.308)
         self.assertEqual(
@@ -228,6 +239,27 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
         payload["normalized_analysis_tabs"]["structure"]["ctaStrategy"] = ""
 
         with self.assertRaisesRegex(GeminiFrontendAnalysisNormalizationError, "structure.ctaStrategy is required"):
+            normalize_gemini_frontend_analysis(payload, source_url="https://www.youtube.com/shorts/demo")
+
+    def test_rejects_missing_scene_transcript(self):
+        payload = _sample_payload()
+        payload["normalized_analysis_tabs"]["structure"]["scenes"][0].pop("scene_transcript")
+
+        with self.assertRaisesRegex(GeminiFrontendAnalysisNormalizationError, "scene_transcript is required"):
+            normalize_gemini_frontend_analysis(payload, source_url="https://www.youtube.com/shorts/demo")
+
+    def test_rejects_present_scene_transcript_without_observed_text(self):
+        payload = _sample_payload()
+        payload["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"] = {
+            "spoken_transcript": "",
+            "on_screen_text": [],
+            "display_script": "",
+            "transcript_availability": "PRESENT",
+            "confidence": "OBSERVED",
+            "notes": "",
+        }
+
+        with self.assertRaisesRegex(GeminiFrontendAnalysisNormalizationError, "PRESENT requires"):
             normalize_gemini_frontend_analysis(payload, source_url="https://www.youtube.com/shorts/demo")
 
     def test_rejects_missing_director_comment(self):
@@ -437,6 +469,14 @@ def _sample_payload():
                         "visual_summary": "라면을 들어 올리는 장면",
                         "narration_excerpt": "와, 진짜 한번만 이렇게 먹어보세요",
                         "editing_takeaway": "빠른 컷 전환",
+                        "scene_transcript": {
+                            "spoken_transcript": "와, 진짜 한번만 이렇게 먹어보세요",
+                            "on_screen_text": ["진짜 한번만"],
+                            "display_script": "와, 진짜 한번만 이렇게 먹어보세요 / 진짜 한번만",
+                            "transcript_availability": "PRESENT",
+                            "confidence": "OBSERVED",
+                            "notes": "",
+                        },
                     },
                     {
                         "scene_number": 2,
@@ -451,6 +491,14 @@ def _sample_payload():
                         "visual_summary": "재료를 넣고 섞는 장면",
                         "narration_excerpt": "면 삶는 동안 소스를 섞으세요",
                         "editing_takeaway": "행동 단위 컷 전환",
+                        "scene_transcript": {
+                            "spoken_transcript": "면 삶는 동안 소스를 섞으세요",
+                            "on_screen_text": ["소스 섞기", "면 넣기"],
+                            "display_script": "면 삶는 동안 소스를 섞으세요 / 소스 섞기 / 면 넣기",
+                            "transcript_availability": "PRESENT",
+                            "confidence": "OBSERVED",
+                            "notes": "",
+                        },
                     },
                     {
                         "scene_number": 3,
@@ -465,6 +513,14 @@ def _sample_payload():
                         "visual_summary": "완성 라면 시식 장면",
                         "narration_excerpt": "저 앞으로 이렇게 먹으려고요",
                         "editing_takeaway": "결과 컷으로 마무리",
+                        "scene_transcript": {
+                            "spoken_transcript": "저 앞으로 이렇게 먹으려고요",
+                            "on_screen_text": [],
+                            "display_script": "저 앞으로 이렇게 먹으려고요",
+                            "transcript_availability": "PRESENT",
+                            "confidence": "OBSERVED",
+                            "notes": "",
+                        },
                     },
                 ],
             },

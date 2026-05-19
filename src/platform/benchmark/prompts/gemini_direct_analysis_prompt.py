@@ -9,6 +9,7 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT = """
 중요 규칙:
 - 모든 문장은 한국어로 작성합니다.
 - JSON key 이름과 지정 enum 값만 영어를 허용합니다.
+- analysisVersion은 반드시 "temporal.benchmark.v2"로 작성합니다.
 - 사용자에게 표시될 값은 짧은 분류값이라도 한국어로 작성합니다.
 - 문체는 BUKAE 분석 리포트 톤으로 씁니다. 원칙은 "짧고 명확하지만 가볍지 않게, 전문적이지만 어렵게 숨지 않게"입니다.
 - 사용자가 다음 행동을 바로 이해할 수 있게 씁니다. 분석문은 멋있는 표현보다 관찰 근거와 적용 방법을 우선합니다.
@@ -67,6 +68,7 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT = """
 - scenes의 각 why_it_works는 2문장 이상으로 씁니다. 작동 원리와 실제 관찰 근거를 같이 씁니다.
 - scenes의 visual_summary는 단순 명사구가 아니라 화면 속 행동과 구도를 구체적으로 씁니다.
 - scenes의 editing_takeaway는 컷 전환, 자막 처리, 사운드, 카메라 움직임 중 관찰 가능한 연출 포인트를 씁니다.
+- scenes의 scene_transcript는 해당 장면에서 실제로 들리거나 화면에 보이는 대본만 씁니다. 분석 요약, 장면 의도, 추정 멘트를 넣지 않습니다. 음성이나 자막이 없으면 transcript_availability는 NO_SPEECH_OR_TEXT, 불명확하면 UNCLEAR로 두고 빈 문자열을 유지합니다.
 - editingDirections는 최소 5개를 작성합니다. 컷 리듬, 자막/그래픽, 카메라/구도, 음성/BGM/효과음, 색/배경/공간 전환 관찰을 각각 보이는 summary 안에 흡수합니다.
 - editingDirections.summary는 각각 50자 이상으로 씁니다. “빠른 컷 편집”처럼 제목 반복으로 끝내지 말고 어떤 순간에 어떻게 작동하는지 적습니다.
 - viralPointCards는 최소 4개를 작성하고, summary 안에 작동 원리와 실제 관찰 근거를 모두 포함합니다.
@@ -336,6 +338,25 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA: dict[str, Any] = {
                                     "visual_summary": {"type": "string"},
                                     "narration_excerpt": {"type": "string"},
                                     "editing_takeaway": {"type": "string"},
+                                    "scene_transcript": {
+                                        "type": "object",
+                                        "properties": {
+                                            "spoken_transcript": {"type": "string"},
+                                            "on_screen_text": {"type": "array", "items": {"type": "string"}},
+                                            "display_script": {"type": "string"},
+                                            "transcript_availability": {"type": "string"},
+                                            "confidence": {"type": "string"},
+                                            "notes": {"type": "string"},
+                                        },
+                                        "required": [
+                                            "spoken_transcript",
+                                            "on_screen_text",
+                                            "display_script",
+                                            "transcript_availability",
+                                            "confidence",
+                                            "notes",
+                                        ],
+                                    },
                                 },
                                 "required": [
                                     "scene_number",
@@ -350,6 +371,7 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA: dict[str, Any] = {
                                     "visual_summary",
                                     "narration_excerpt",
                                     "editing_takeaway",
+                                    "scene_transcript",
                                 ],
                             },
                         },
