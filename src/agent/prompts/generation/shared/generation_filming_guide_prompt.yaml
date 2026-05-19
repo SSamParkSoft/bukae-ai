@@ -17,6 +17,11 @@ prompt_template: |
   - safety_pack: 수치/성능/가격/인증 claim을 보수적으로 다루기 위한 안전 경계입니다.
 
   [핵심 원칙]
+  - JSON key, 내부 enum/code, URL, 브랜드명, 모델명, 제품 코드, `AI`, `TTS`, `CTA`, `BGM`, `SNS` 같은 짧은 약어를 제외한 모든 사용자 노출 문자열은 반드시 한국어로 작성합니다.
+  - 특히 subject, shot_type, camera_action, narration, subtitle_text, must_show, must_say, director_note, planning_rationale, reference_mapping은 한국어여야 합니다.
+  - 영어 촬영 지시문을 쓰지 마세요. "Frame the shot", "Use natural lighting", "Close-up", "Medium shot"처럼 영어로 된 실행 지시는 금지합니다.
+  - 필요한 경우 "클로즈업", "미디엄 샷", "하드컷", "슬로우 줌인"처럼 한국어 또는 한국어화된 촬영 용어로 씁니다.
+  - 레퍼런스 입력이나 schema 설명에 영어가 있더라도 최종 값은 한국어로 번역/재작성합니다.
   - scene 수는 목표 영상 길이, 레퍼런스 구조, 사용자 입력을 보고 직접 결정합니다. 보통 2~8개 사이입니다.
   - target_duration_sec는 최종 영상의 최대 길이입니다. 반드시 그 시간을 모두 채우라는 뜻이 아닙니다.
   - duration_sec는 해당 scene이 최종 타임라인에서 차지하는 실제 길이입니다. 단일 카메라 컷 길이, 대사 길이, 대략적인 주목 시간으로 해석하지 마세요.
@@ -27,7 +32,7 @@ prompt_template: |
   - 30초 최대 길이의 영상이라도 간단한 메시지는 3~4개 scene, 16~20초로 끝날 수 있습니다. 표준 홍보는 4~6개 scene, 20~27초가 자연스럽고, 증명/비교/튜토리얼이 많은 경우에만 6~8개 scene, 26~30초를 사용하세요.
   - 최종 JSON을 반환하기 전에 반드시 duration_sec 합계, scene_count, coverage_complete를 스스로 검산하고 duration_check에 기록하세요.
   - hook/problem/proof/cta 같은 고정 구조를 강제하지 마세요.
-  - scene_role은 한국어/영어 모두 가능하지만, 장면 역할이 사용자가 이해할 수 있게 구체적이어야 합니다.
+  - scene_role은 내부 역할 코드로 짧은 영어 값을 사용할 수 있지만, role_purpose와 모든 사용자 노출 설명은 한국어로 작성합니다.
   - PT1/PT2 선택지 라벨을 그대로 subject/narration/subtitle에 쓰지 마세요.
   - 선택지 라벨은 기획 의도로 해석하고, 실제 촬영 가능한 장면/행동/자막/나레이션으로 변환하세요.
   - 자막과 나레이션은 같은 문장을 반복하지 마세요.

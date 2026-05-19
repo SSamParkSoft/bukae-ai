@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from src.agent.llm_client import llm_client
@@ -10,6 +11,62 @@ from src.utils.settings import settings
 
 _PROMPT_NAME = "generation_filming_guide_prompt"
 _REPAIR_PROMPT_NAME = "generation_filming_guide_duration_repair_prompt"
+
+_URL_PATTERN = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)
+_CODELIKE_TOKEN_PATTERN = re.compile(r"\b[A-Za-z]*\d[A-Za-z0-9._/+:-]*\b")
+_UPPER_ABBREVIATION_PATTERN = re.compile(r"\b[A-Z][A-Z0-9+-]*(?:-[A-Z0-9]+)*\b")
+_MIXED_CASE_BRAND_PATTERN = re.compile(
+    r"\b(?:iPhone|iPad|iOS|YouTube|Instagram|TikTok|Google|Gemini|Supabase|Temporal|Docker|PostgreSQL|API|JSON)\b"
+)
+_CAMERA_LOAN_TOKEN_PATTERN = re.compile(r"\b[A-Z]-[a-z]+\b")
+
+_USER_FACING_TOP_LEVEL_STRING_PATHS = (
+    ("hook_strategy",),
+    ("viral_point",),
+    ("benchmark_rationale",),
+    ("camera_guide", "primary_angle"),
+    ("camera_guide", "movement"),
+    ("camera_guide", "face_instruction"),
+    ("layout_guide", "subtitle_zone"),
+    ("layout_guide", "text_density"),
+    ("differentiation", "inspired_from_reference"),
+    ("differentiation", "unique_to_creator"),
+    ("differentiation", "target_audience"),
+    ("differentiation", "core_message"),
+    ("differentiation", "cta"),
+    ("delivery_strategy", "visual_motif"),
+    ("delivery_strategy", "transition_motif"),
+)
+_USER_FACING_TOP_LEVEL_LIST_PATHS = (
+    ("delivery_strategy", "retention_devices"),
+    ("delivery_strategy", "performance_notes"),
+    ("delivery_strategy", "subtitle_keywords"),
+    ("delivery_strategy", "proof_bridge_lines"),
+    ("delivery_strategy", "cta_close_variants"),
+    ("delivery_strategy", "tone_anchors"),
+    ("delivery_strategy", "execution_guardrails"),
+)
+_USER_FACING_SCENE_STRING_FIELDS = (
+    "role_purpose",
+    "shot_type",
+    "camera_action",
+    "subject",
+    "narration",
+    "subtitle_text",
+    "proof_insertion",
+    "emotion_target",
+    "retention_trigger",
+    "proof_requirement",
+    "scene_emphasis",
+    "planning_rationale",
+    "reference_mapping",
+    "director_note",
+)
+_USER_FACING_SCENE_LIST_FIELDS = (
+    "must_show",
+    "must_say",
+    "forbidden_moves",
+)
 
 
 class GenerationGuideLLMError(RuntimeError):
@@ -115,13 +172,23 @@ def _build_generation_context_dump(
     return sanitize_for_llm(
         {
             "target_duration_sec": seed_guide.get("meta", {}).get("target_duration_sec"),
-            "frontend_contract_note": "Return the same DTO fields used by the seed guide. Do not copy seed scene text if it is generic.",
+            "frontend_contract_note": (
+                "seed guide와 같은 DTO 필드를 반환하되, generic seed 문장은 복제하지 않습니다. "
+                "모든 사용자 노출 문자열은 한국어로 작성합니다."
+            ),
+            "language_contract": (
+                "JSON key와 내부 enum/code를 제외한 모든 사용자 노출 문자열은 한국어로 작성합니다. "
+                "브랜드명, URL, 모델명, 제품 코드, AI/TTS/CTA/BGM/SNS 같은 짧은 약어만 원문 유지할 수 있습니다."
+            ),
             "visible_field_contract": {
-                "planning_rationale": "Shown as 기획 및 산출 근거. Write at least 3 sentences covering reference evidence, user input evidence, and scene purpose.",
-                "reference_mapping": "Explain the exact reference-to-user-content transfer rule.",
-                "director_note": "Shown as AI 디렉팅. Write executable filming instructions with framing, subject placement, actor action, product exposure, cut length, subtitle position, transition, and sound when relevant.",
-                "narration": "Natural spoken line.",
-                "subtitle_text": "Short on-screen copy; do not duplicate narration.",
+                "subject": "화면/피사체 칸에 노출됩니다. 촬영자가 바로 찍을 수 있는 한국어 장면 설명으로 작성합니다.",
+                "shot_type": "화면/피사체 칸에 함께 노출됩니다. 클로즈업, 미디엄 샷, 하드컷처럼 한국어화된 촬영 용어로 작성합니다.",
+                "camera_action": "카메라 움직임을 한국어로 작성합니다.",
+                "planning_rationale": "기획 및 산출 근거입니다. 레퍼런스 근거, 사용자 입력, scene 목적을 한국어 3문장 이상으로 설명합니다.",
+                "reference_mapping": "레퍼런스 전이 규칙입니다. 무엇을 무엇으로 바꿨는지 한국어로 설명합니다.",
+                "director_note": "AI 디렉팅으로 노출됩니다. 구도, 배치, 표정/손동작, 컷 길이, 자막 위치, 전환, 효과음을 한국어 지시문으로 작성합니다.",
+                "narration": "입으로 말할 수 있는 자연스러운 한국어 문장입니다.",
+                "subtitle_text": "화면에 올릴 짧은 한국어 자막입니다. narration과 같은 문장을 반복하지 않습니다.",
             },
             "user_input_coverage_requirements": _build_user_input_coverage_requirements(
                 project_brief=project_brief,
@@ -188,13 +255,23 @@ def _build_generation_context_dump_v2(
         {
             "prompt_budget_version": "2026.05.generation-context-v2",
             "target_duration_sec": seed_guide.get("meta", {}).get("target_duration_sec"),
-            "frontend_contract_note": "Return the same DTO fields used by the seed guide. Do not copy seed scene text if it is generic.",
+            "frontend_contract_note": (
+                "seed guide와 같은 DTO 필드를 반환하되, generic seed 문장은 복제하지 않습니다. "
+                "모든 사용자 노출 문자열은 한국어로 작성합니다."
+            ),
+            "language_contract": (
+                "JSON key와 내부 enum/code를 제외한 모든 사용자 노출 문자열은 한국어로 작성합니다. "
+                "브랜드명, URL, 모델명, 제품 코드, AI/TTS/CTA/BGM/SNS 같은 짧은 약어만 원문 유지할 수 있습니다."
+            ),
             "visible_field_contract": {
-                "planning_rationale": "Shown as 기획 및 산출 근거. Write at least 3 sentences covering reference evidence, user input evidence, and scene purpose.",
-                "reference_mapping": "Explain the exact reference-to-user-content transfer rule.",
-                "director_note": "Shown as AI 디렉팅. Write executable filming instructions with framing, subject placement, actor action, product exposure, cut length, subtitle position, transition, and sound when relevant.",
-                "narration": "Natural spoken line.",
-                "subtitle_text": "Short on-screen copy; do not duplicate narration.",
+                "subject": "화면/피사체 칸에 노출됩니다. 촬영자가 바로 찍을 수 있는 한국어 장면 설명으로 작성합니다.",
+                "shot_type": "화면/피사체 칸에 함께 노출됩니다. 클로즈업, 미디엄 샷, 하드컷처럼 한국어화된 촬영 용어로 작성합니다.",
+                "camera_action": "카메라 움직임을 한국어로 작성합니다.",
+                "planning_rationale": "기획 및 산출 근거입니다. 레퍼런스 근거, 사용자 입력, scene 목적을 한국어 3문장 이상으로 설명합니다.",
+                "reference_mapping": "레퍼런스 전이 규칙입니다. 무엇을 무엇으로 바꿨는지 한국어로 설명합니다.",
+                "director_note": "AI 디렉팅으로 노출됩니다. 구도, 배치, 표정/손동작, 컷 길이, 자막 위치, 전환, 효과음을 한국어 지시문으로 작성합니다.",
+                "narration": "입으로 말할 수 있는 자연스러운 한국어 문장입니다.",
+                "subtitle_text": "화면에 올릴 짧은 한국어 자막입니다. narration과 같은 문장을 반복하지 않습니다.",
             },
             "user_answer_pack": _build_user_answer_pack(
                 project_brief=project_brief,
@@ -736,6 +813,7 @@ def _normalize_llm_guide(
     guide["production_specs"] = production_specs
     guide["duration_check"] = duration_check
     guide["scenes"] = normalized_scenes
+    _validate_guide_language_contract(guide)
     return guide
 
 
@@ -798,6 +876,7 @@ def _normalize_scenes(raw_scenes: list[Any], *, max_duration_sec: int) -> list[d
         subject = normalized_scene["subject"]
         if subject in seen_subjects:
             raise GenerationGuideLLMError(f"LLM scene subject duplicated: {subject}")
+        _validate_scene_language_contract(normalized_scene, index=index)
         seen_subjects.add(subject)
         normalized.append(normalized_scene)
         cursor = round(cursor + duration, 2)
@@ -843,6 +922,69 @@ def _normalize_duration_check(
         "coverage_complete": True,
         "reasoning": _string_value(value.get("reasoning"), ""),
     }
+
+
+def _validate_guide_language_contract(guide: dict[str, Any]) -> None:
+    for path in _USER_FACING_TOP_LEVEL_STRING_PATHS:
+        _assert_korean_user_facing_text(_value_at_path(guide, path), ".".join(path))
+    for path in _USER_FACING_TOP_LEVEL_LIST_PATHS:
+        value = _value_at_path(guide, path)
+        for index, item in enumerate(_string_list(value)):
+            _assert_korean_user_facing_text(item, f"{'.'.join(path)}[{index}]")
+
+
+def _validate_scene_language_contract(scene: dict[str, Any], *, index: int) -> None:
+    for field in _USER_FACING_SCENE_STRING_FIELDS:
+        _assert_korean_user_facing_text(scene.get(field), f"scenes[{index}].{field}")
+    for field in _USER_FACING_SCENE_LIST_FIELDS:
+        for item_index, item in enumerate(_string_list(scene.get(field))):
+            _assert_korean_user_facing_text(item, f"scenes[{index}].{field}[{item_index}]")
+
+
+def _assert_korean_user_facing_text(value: Any, field_path: str) -> None:
+    text = _string_value(value, "")
+    if not text or not _is_probably_english_user_facing_text(text):
+        return
+    sample = _redact_language_error_sample(text)
+    raise GenerationGuideLLMError(
+        f"LLM user-facing text must be Korean: field={field_path} sample={sample}"
+    )
+
+
+def _is_probably_english_user_facing_text(text: str) -> bool:
+    cleaned = _strip_allowed_non_korean_tokens(text)
+    if len(cleaned.strip()) < 16:
+        return False
+    hangul_count = len(re.findall(r"[가-힣]", cleaned))
+    latin_count = len(re.findall(r"[A-Za-z]", cleaned))
+    if latin_count >= 12 and hangul_count == 0:
+        return True
+    return latin_count >= 24 and latin_count > hangul_count * 1.5
+
+
+def _strip_allowed_non_korean_tokens(text: str) -> str:
+    cleaned = _URL_PATTERN.sub(" ", text)
+    cleaned = _MIXED_CASE_BRAND_PATTERN.sub(" ", cleaned)
+    cleaned = _CODELIKE_TOKEN_PATTERN.sub(" ", cleaned)
+    cleaned = _UPPER_ABBREVIATION_PATTERN.sub(" ", cleaned)
+    cleaned = _CAMERA_LOAN_TOKEN_PATTERN.sub(" ", cleaned)
+    return cleaned
+
+
+def _redact_language_error_sample(text: str) -> str:
+    sample = re.sub(r"\s+", " ", text).strip()
+    if len(sample) > 120:
+        return sample[:117] + "..."
+    return sample
+
+
+def _value_at_path(value: dict[str, Any], path: tuple[str, ...]) -> Any:
+    current: Any = value
+    for key in path:
+        if not isinstance(current, dict):
+            return None
+        current = current.get(key)
+    return current
 
 
 def _response_schema() -> dict[str, Any]:

@@ -9,6 +9,10 @@ prompt_template: |
   실패 원인을 고쳐 전체 JSON을 다시 작성하세요. 패치가 아니라 완전한 최종 JSON 객체를 반환해야 합니다.
 
   [수정 원칙]
+  - JSON key, 내부 enum/code, URL, 브랜드명, 모델명, 제품 코드, `AI`, `TTS`, `CTA`, `BGM`, `SNS` 같은 짧은 약어를 제외한 모든 사용자 노출 문자열은 반드시 한국어로 작성합니다.
+  - validation_error가 언어 문제라면 영어 user-facing 값을 한국어로 다시 작성하세요.
+  - 특히 subject, shot_type, camera_action, director_note, planning_rationale, reference_mapping은 영어 문장으로 남기지 마세요.
+  - 기존 의미, scene 순서, duration_sec, 촬영 의도는 유지하되 한국어 촬영 현장 지시문으로 바꾸세요.
   - max_duration_sec는 최종 영상의 최대 길이입니다. scenes[].duration_sec 합계는 이 값 이하이어야 합니다.
   - duration_sec는 단일 컷 길이나 대사 길이가 아니라 해당 scene의 최종 타임라인 길이입니다.
   - 핵심 메시지, 사용자 입력, 레퍼런스 전이, 증명/근거, CTA 또는 다음 행동이 모두 담겨야 합니다.

@@ -10,6 +10,7 @@ from src.platform.generation.generation_llm_guide import (
     _response_schema,
     build_llm_filming_guide,
 )
+from src.platform.generation.generation_artifacts import build_script_markdown
 from src.platform.runtime_entrypoints import build_generation_result_async
 from src.utils.settings import settings
 
@@ -381,6 +382,47 @@ class GenerationLLMGuideTest(unittest.TestCase):
                 max_duration_sec=30,
             )
 
+    def test_normalize_llm_guide_rejects_english_subject(self):
+        response = _llm_response()
+        response["scenes"][0]["subject"] = "Disheveled creator looking at a failed morning planner and snack wrappers"
+
+        with self.assertRaisesRegex(GenerationGuideLLMError, r"scenes\[1\]\.subject"):
+            _normalize_llm_guide(
+                response=response,
+                seed_guide={"meta": {"target_duration_sec": 30}, "production_specs": {}, "scenes": []},
+                max_duration_sec=30,
+            )
+
+    def test_normalize_llm_guide_rejects_english_director_note(self):
+        response = _llm_response()
+        response["scenes"][0]["director_note"] = (
+            "Frame the shot tightly on the creator's face and use natural indoor lighting."
+        )
+
+        with self.assertRaisesRegex(GenerationGuideLLMError, r"scenes\[1\]\.director_note"):
+            _normalize_llm_guide(
+                response=response,
+                seed_guide={"meta": {"target_duration_sec": 30}, "production_specs": {}, "scenes": []},
+                max_duration_sec=30,
+            )
+
+    def test_normalize_llm_guide_allows_korean_with_technical_tokens(self):
+        response = _llm_response()
+        response["scenes"][0]["subject"] = "iPhone 화면과 USB-C 케이블을 제품 옆에 놓는 클로즈업"
+        response["scenes"][0]["director_note"] = (
+            "AI TTS는 낮은 톤으로 두고 BGM은 1초 뒤부터 낮게 깔아 주세요. "
+            "참고 URL은 https://example.com 입니다."
+        )
+
+        guide = _normalize_llm_guide(
+            response=response,
+            seed_guide={"meta": {"target_duration_sec": 30}, "production_specs": {}, "scenes": []},
+            max_duration_sec=30,
+        )
+
+        self.assertIn("USB-C", guide["scenes"][0]["subject"])
+        self.assertIn("AI TTS", guide["scenes"][0]["director_note"])
+
     def test_response_schema_requires_duration_check(self):
         schema = _response_schema()
 
@@ -435,6 +477,62 @@ class GenerationLLMGuideTest(unittest.TestCase):
 
         asyncio.run(run_test())
 
+    def test_build_llm_filming_guide_repairs_english_user_facing_fields(self):
+        async def run_test():
+            invalid_response = _llm_response()
+            invalid_response["scenes"][0]["subject"] = (
+                "Disheveled creator looking at a failed morning planner and snack wrappers"
+            )
+            invalid_response["scenes"][0]["director_note"] = (
+                "Frame the shot tightly on the creator's face and use natural indoor lighting."
+            )
+            repaired_response = _llm_response()
+
+            with patch(
+                "src.platform.generation.generation_llm_guide.llm_client.generate_json_structured_async",
+                new=AsyncMock(side_effect=[invalid_response, repaired_response]),
+            ) as generate_json:
+                guide = await build_llm_filming_guide(
+                    context={
+                        "category": "PRODUCT_PROMOTION",
+                        "projectBrief": {
+                            "hook_direction": "완성 비주얼 선공개",
+                            "core_message": "누구나 5분 만에 파는 맛을 낸다",
+                            "cta_direction": "저장하고 오늘 저녁에 따라 하기",
+                        },
+                        "productFactSheet": {
+                            "product_name": "3분완성 마라샹궈",
+                            "target_duration_sec": 30,
+                            "cta_goal": "저장하고 오늘 저녁에 따라 하기",
+                        },
+                    },
+                    validation_context={
+                        "total_cuts": 5,
+                        "cps": 5.0,
+                        "silence_ratio": 0.0,
+                        "face_appears_in_video": False,
+                        "video_type": "상품홍보",
+                    },
+                    strategy_context={
+                        "video_type": "상품홍보",
+                        "filled_slots": {
+                            "hook_point": "완성 비주얼 선공개",
+                            "proof_source": "직접 먹어보고 감탄하는 리얼 반응",
+                            "cta_goal": "저장하고 오늘 저녁에 따라 하기",
+                        },
+                    },
+                    benchmark_breakdown={"scenes": []},
+                )
+
+            self.assertEqual(generate_json.await_count, 2)
+            repair_prompt = generate_json.await_args_list[1].kwargs["prompt"]
+            self.assertIn("user-facing text must be Korean", repair_prompt)
+            self.assertIn("마라샹궈", guide["scenes"][0]["subject"])
+
+        import asyncio
+
+        asyncio.run(run_test())
+
     def test_build_llm_filming_guide_repairs_invalid_duration_contract_with_llm(self):
         async def run_test():
             invalid_response = _llm_response()
@@ -481,6 +579,19 @@ class GenerationLLMGuideTest(unittest.TestCase):
         import asyncio
 
         asyncio.run(run_test())
+
+    def test_generation_script_markdown_has_no_obvious_english_director_instruction(self):
+        guide = _normalize_llm_guide(
+            response=_llm_response(),
+            seed_guide={"meta": {"target_duration_sec": 30}, "production_specs": {}, "scenes": []},
+            max_duration_sec=30,
+        )
+
+        script_markdown = build_script_markdown(guide)
+
+        self.assertNotIn("Frame the shot", script_markdown)
+        self.assertNotIn("Use natural lighting", script_markdown)
+        self.assertIn("첫 컷은 음식 질감", script_markdown)
 
     def test_async_generation_runtime_uses_llm_guide_when_enabled(self):
         async def run_test():
