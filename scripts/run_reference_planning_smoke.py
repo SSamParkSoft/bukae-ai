@@ -307,9 +307,10 @@ async def _run(args: argparse.Namespace) -> None:
     _ensure_repo_on_path()
 
     from src.platform.benchmark.benchmark_runtime import build_benchmark_analysis_async
-    from src.platform.generation.generation_runtime import render_generation_result
+    from src.platform.generation.generation_runtime import render_generation_result, render_generation_result_async
     from src.platform.planning.pt1_question_engine import build_fast_pt1_question_result
     from src.platform.runtime_entrypoints import build_planning_detail_result_async, build_planning_result_async
+    from src.utils.settings import settings
 
     run_id = args.run_id or uuid.uuid4().hex[:12]
     out_dir = Path(args.out_dir).expanduser().resolve() / run_id
@@ -399,7 +400,15 @@ async def _run(args: argparse.Namespace) -> None:
         "variantCount": args.variant_count,
     }
     started_at = _stage("generation")
-    generation_result = render_generation_result(generation_context)
+    if args.llm_generation_guide:
+        previous_generation_llm_guide_enabled = settings.generation_llm_guide_enabled
+        settings.generation_llm_guide_enabled = True
+        try:
+            generation_result = await render_generation_result_async(generation_context)
+        finally:
+            settings.generation_llm_guide_enabled = previous_generation_llm_guide_enabled
+    else:
+        generation_result = render_generation_result(generation_context)
     _done("generation", started_at)
     _write_json(generation_path, generation_result)
     _print_generation_summary(generation_result)
@@ -439,6 +448,11 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--duration-sec", type=int, default=60)
     parser.add_argument("--generation-mode", default="single")
     parser.add_argument("--variant-count", type=int, default=1)
+    parser.add_argument(
+        "--llm-generation-guide",
+        action="store_true",
+        help="Use the async generation path with the Gemini LLM filming guide enabled.",
+    )
     return parser
 
 
