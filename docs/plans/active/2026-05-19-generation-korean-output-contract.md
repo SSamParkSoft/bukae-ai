@@ -1,10 +1,10 @@
 # Generation Korean Output Contract Hardening
 
-Status: active / implementation plan  
+Status: active / deployed, production generation smoke pending  
 Owner: AI / Temporal worker  
 Frontend scope: read-only. Do not edit `bukae_client`.  
 Created on: 2026-05-19
-Implementation state: local implementation completed, deployment pending
+Implementation state: implementation deployed to the GPU worker; production generation verification pending
 
 ## 1. Incident Summary
 
@@ -724,6 +724,4 @@ Local validation completed:
 
 Remaining before closing:
 
-- Commit and push `bukae-ai`.
-- Pull/restart GPU worker.
 - Observe one generation result or smoke run and verify `script_preview` has Korean `화면/피사체` and `감독 지시`.
