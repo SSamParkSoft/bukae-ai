@@ -20,6 +20,18 @@ def classify_project_failure(exc: BaseException) -> dict[str, Any]:
     ):
         category = "benchmark_source_too_long"
         retryable = False
+    elif _chain_contains_type(exc, "BenchmarkSourceUnsupportedUrlError") or _contains_any(
+        lowered,
+        (
+            "benchmark_source_invalid_url_type",
+            "benchmarksourceunsupportedurlerror",
+            "expected a single youtube video url",
+            "expected a single instagram post or reel url",
+            "expected a single tiktok video url",
+        ),
+    ):
+        category = "benchmark_source_invalid_url_type"
+        retryable = False
     elif _chain_contains_type(exc, "BenchmarkSourceAuthenticationError") or _contains_any(
         lowered,
         (
@@ -98,6 +110,15 @@ def classify_project_failure(exc: BaseException) -> dict[str, Any]:
         ),
     ):
         category = "planning_pt1_failed"
+        retryable = True
+    elif _chain_contains_type(exc, "PlanningPersistenceResultError") or _contains_any(
+        lowered,
+        (
+            "planning persistence response",
+            "planningpersistenceresulterror",
+        ),
+    ):
+        category = "planning_persistence_contract_failed"
         retryable = True
     elif _contains_any(lowered, ("timeout", "timed out", "deadline exceeded")):
         category = "llm_timeout" if _contains_any(lowered, ("gemini", "llm", "model", "generatecontent")) else "timeout"
@@ -202,6 +223,8 @@ def _chain_contains_any_type(exc: BaseException, expected_types: set[str]) -> bo
 def _build_summary(category: str, exception_type: str, message: str) -> str:
     if category == "benchmark_source_too_long":
         return "영상이 너무 깁니다. 1분 30초 이하 영상만 분석할 수 있습니다."
+    if category == "benchmark_source_invalid_url_type":
+        return "채널이나 프로필 URL이 아니라 분석할 개별 영상 URL을 입력해 주세요."
     if category == "benchmark_source_auth_required":
         return "Instagram/TikTok 영상 접근 세션이 유효하지 않아 원본 영상을 가져오지 못했습니다."
     if category == "benchmark_source_rate_limited":
@@ -210,6 +233,8 @@ def _build_summary(category: str, exception_type: str, message: str) -> str:
         return "레퍼런스 영상 원본을 가져오지 못했습니다. URL 공개 상태와 플랫폼 접근 상태를 확인해 주세요."
     if category == "planning_pt1_failed":
         return "PT1 질문 생성 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
+    if category == "planning_persistence_contract_failed":
+        return "기획 결과 저장 확인 중 오류가 발생했습니다. 다시 시도해 주세요."
     if category == "generation_guide_contract_failed":
         return "촬영가이드 생성 중 시간 배분이 맞지 않았습니다. 다시 시도해 주세요."
     if category == "llm_contract_failed":

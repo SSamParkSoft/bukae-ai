@@ -7,10 +7,12 @@ from src.platform.benchmark.source_materializer import (
     BenchmarkSourceAuthenticationError,
     BenchmarkSourceDurationExceededError,
     BenchmarkSourceRateLimitedError,
+    BenchmarkSourceUnsupportedUrlError,
 )
 from src.platform.planning.pt1_question_engine import FastPt1QuestionGenerationError
 from src.platform.generation.generation_llm_guide import GenerationGuideLLMError
 from src.platform.workflows.failure_classification import classify_project_failure
+from src.platform.workflows.workflow_steps import PlanningPersistenceResultError
 
 
 class FailureClassificationTest(unittest.TestCase):
@@ -65,6 +67,15 @@ class FailureClassificationTest(unittest.TestCase):
         self.assertFalse(result["retryable"])
         self.assertEqual(result["summary"], "Instagram/TikTok 영상 접근 세션이 유효하지 않아 원본 영상을 가져오지 못했습니다.")
 
+    def test_classifies_unsupported_benchmark_url_as_non_retryable_user_message(self):
+        result = classify_project_failure(
+            BenchmarkSourceUnsupportedUrlError("benchmark_source_invalid_url_type: expected a single YouTube video URL")
+        )
+
+        self.assertEqual(result["failureCategory"], "benchmark_source_invalid_url_type")
+        self.assertFalse(result["retryable"])
+        self.assertEqual(result["summary"], "채널이나 프로필 URL이 아니라 분석할 개별 영상 URL을 입력해 주세요.")
+
     def test_classifies_benchmark_source_rate_limit_as_retryable(self):
         result = classify_project_failure(
             BenchmarkSourceRateLimitedError("gallery-dl was rate limited while downloading benchmark source")
@@ -81,6 +92,14 @@ class FailureClassificationTest(unittest.TestCase):
         self.assertEqual(result["failureCategory"], "planning_pt1_failed")
         self.assertTrue(result["retryable"])
         self.assertEqual(result["summary"], "PT1 질문 생성 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.")
+
+    def test_classifies_planning_persistence_contract_error_as_retryable(self):
+        result = classify_project_failure(
+            PlanningPersistenceResultError("planning persistence response must include applied=true or ignored=true")
+        )
+
+        self.assertEqual(result["failureCategory"], "planning_persistence_contract_failed")
+        self.assertTrue(result["retryable"])
 
     def test_classifies_generation_guide_contract_error_as_retryable_generation_failure(self):
         result = classify_project_failure(

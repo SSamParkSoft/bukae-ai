@@ -1,9 +1,15 @@
 # Generation Scene Duration Contract Hardening
 
-Status: active / implementation plan  
+Status: active / implementation present locally, deployment verification pending  
 Owner: AI / Temporal worker  
 Frontend scope: read-only. Do not edit `bukae_client`.  
 Created on: 2026-05-16
+
+Current state note, 2026-05-20:
+
+- Prompt/context/schema/validator work is present in the local codebase.
+- `duration_contract`, `duration_check`, maximum-duration validation, and LLM repair coverage are present.
+- Keep this document active until GPU/production generation smoke proves that a real generation request no longer treats `target_duration_sec=30` as an exact-fill requirement.
 
 ## 1. Incident Summary
 

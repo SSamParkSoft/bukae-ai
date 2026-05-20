@@ -44,6 +44,10 @@ class BenchmarkSourceDurationExceededError(BenchmarkSourceMaterializationError):
         self.max_duration_sec = max_duration_sec
 
 
+class BenchmarkSourceUnsupportedUrlError(BenchmarkSourceMaterializationError):
+    pass
+
+
 @dataclass(frozen=True)
 class PreparedBenchmarkSource:
     mode: str
@@ -81,6 +85,7 @@ def _prepare_benchmark_source_unlimited(
     normalized_url = str(source_url or "").strip()
     if not normalized_url:
         raise BenchmarkSourceMaterializationError("benchmark source_url is empty")
+    _validate_single_content_url(normalized_url, platform_type=platform_type)
 
     if not _should_materialize_local_source(source_url=normalized_url, platform_type=platform_type):
         metadata = _probe_direct_video_metadata(normalized_url)
@@ -432,6 +437,76 @@ def _find_downloaded_video(work_dir: Path) -> Path | None:
 
 def _probe_direct_video_duration_sec(source_url: str) -> float:
     return _duration_from_metadata(_probe_direct_video_metadata(source_url))
+
+
+def _validate_single_content_url(source_url: str, *, platform_type: str) -> None:
+    platform = str(platform_type or "").strip().upper()
+    parsed = urlparse(source_url)
+    if platform == "FIXTURE":
+        return
+    if platform == "YOUTUBE" and not _has_youtube_video_id(parsed):
+        raise BenchmarkSourceUnsupportedUrlError("benchmark_source_invalid_url_type: expected a single YouTube video URL")
+    if platform == "INSTAGRAM" and not _has_instagram_content_id(parsed):
+        raise BenchmarkSourceUnsupportedUrlError("benchmark_source_invalid_url_type: expected a single Instagram post or reel URL")
+    if platform == "TIKTOK" and not _has_tiktok_content_id(parsed):
+        raise BenchmarkSourceUnsupportedUrlError("benchmark_source_invalid_url_type: expected a single TikTok video URL")
+
+
+def _has_youtube_video_id(parsed) -> bool:
+    host = (parsed.netloc or "").lower()
+    segments = _path_segments(parsed.path)
+    if not _host_matches(host, "youtube.com") and not _host_matches(host, "youtu.be"):
+        return False
+    if _host_matches(host, "youtu.be"):
+        return bool(segments and segments[0] and not segments[0].startswith("@"))
+    if not segments:
+        return False
+    first = segments[0].lower()
+    if first.startswith("@") or first in {"channel", "c", "user", "playlist", "results", "feed"}:
+        return False
+    if first == "watch":
+        return _query_param(parsed.query, "v") != ""
+    if first in {"shorts", "live", "embed", "v"}:
+        return len(segments) >= 2 and bool(segments[1]) and not segments[1].startswith("@")
+    return False
+
+
+def _has_instagram_content_id(parsed) -> bool:
+    host = (parsed.netloc or "").lower()
+    if not _host_matches(host, "instagram.com"):
+        return False
+    segments = _path_segments(parsed.path)
+    return len(segments) >= 2 and segments[0].lower() in {"reel", "p", "tv"} and bool(segments[1])
+
+
+def _has_tiktok_content_id(parsed) -> bool:
+    host = (parsed.netloc or "").lower()
+    if not _host_matches(host, "tiktok.com"):
+        return False
+    segments = _path_segments(parsed.path)
+    if not segments:
+        return False
+    if host in {"vm.tiktok.com", "vt.tiktok.com"}:
+        return bool(segments[0])
+    if len(segments) >= 3 and segments[0].startswith("@") and segments[1].lower() == "video":
+        return bool(segments[2])
+    return len(segments) >= 2 and segments[0].lower() == "t" and bool(segments[1])
+
+
+def _host_matches(host: str, domain: str) -> bool:
+    return host == domain or host.endswith(f".{domain}")
+
+
+def _path_segments(path: str) -> list[str]:
+    return [segment.strip() for segment in str(path or "").split("/") if segment.strip()]
+
+
+def _query_param(query: str, key: str) -> str:
+    for part in str(query or "").split("&"):
+        name, separator, value = part.partition("=")
+        if separator and name == key:
+            return value.strip()
+    return ""
 
 
 def _probe_direct_video_metadata(source_url: str) -> dict[str, object]:

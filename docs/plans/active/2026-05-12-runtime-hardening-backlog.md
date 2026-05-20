@@ -1,11 +1,24 @@
 # Category Runtime Hardening Active Backlog
 
-Status: active / consolidated backlog  
+Status: active / legacy consolidated backlog  
 Owner: AI / Temporal worker  
 Frontend scope: read-only. Do not edit `bukae_client` from this backlog.  
 Consolidated on: 2026-05-12
 
-This is the only active plan document. Older active plans were moved to `docs/plans/superseded/` and should be treated as implementation notes, not active source of truth.
+This is no longer the only active plan document. It remains active only for category-wide runtime
+smoke and PT1 structural cleanup items that are not covered by newer incident-specific plans.
+
+Newer source-of-truth documents:
+
+- Backend shared reliability and cross-repo failure handling:
+  `bukae-backend/docs/plans/active/2026-05-20-user-flow-reliability-remediation-plan.md`
+- Generation duration contract:
+  `docs/plans/active/2026-05-16-generation-duration-contract-hardening.md`
+- Generation Korean output contract:
+  `docs/plans/active/2026-05-19-generation-korean-output-contract.md`
+
+Older active plans that were moved to `docs/plans/superseded/` should still be treated as
+implementation notes, not active source of truth.
 
 ## 1. Current Decision
 
@@ -16,7 +29,9 @@ The previous active docs were too fragmented. They described related but overlap
 - PT1 readiness structural cleanup
 - benchmark progress persistence cleanup
 
-Only the category/PT1 runtime work is active now. Benchmark progress temporalization is still technically valid, but it is deferred tech debt rather than active rollout work.
+Only the category/PT1 runtime work in this document is active now. Benchmark progress
+temporalization is still technically valid, but it is deferred tech debt rather than active rollout
+work.
 
 ## 2. Priority Backlog
 

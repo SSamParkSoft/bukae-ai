@@ -4,6 +4,10 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 
+class PlanningPersistenceResultError(RuntimeError):
+    pass
+
+
 async def handle_submit_benchmark_step(
     *,
     state: Any,
@@ -34,7 +38,9 @@ async def handle_planning_step(
     state.current_step = "PLANNING"
     planning_context = await fetch_planning_context()
     planning_result = await run_planning(planning_context)
-    await persist_planning_result(planning_result)
+    persistence_result = await persist_planning_result(planning_result)
+    if not _planning_persistence_applied(state, persistence_result):
+        return
     apply_planning_state(state, planning_result)
 
 
@@ -72,3 +78,27 @@ def apply_planning_state_transition(state: Any, planning_result: dict[str, Any])
         return
     state.status = "PLANNING_IN_PROGRESS"
     state.current_step = "PLANNING"
+
+
+def _planning_persistence_applied(state: Any, persistence_result: Any) -> bool:
+    if persistence_result is None:
+        return True
+    if not isinstance(persistence_result, dict):
+        raise PlanningPersistenceResultError(
+            f"planning persistence response must be an object or null: {type(persistence_result).__name__}"
+        )
+
+    applied = persistence_result.get("applied")
+    ignored = persistence_result.get("ignored")
+    if applied is True and ignored is not True:
+        return True
+    if ignored is True or applied is False:
+        state.status = _string_value(persistence_result.get("projectStatus"), "PLANNING_IN_PROGRESS")
+        state.current_step = _string_value(persistence_result.get("currentStep"), "PLANNING")
+        return False
+    raise PlanningPersistenceResultError("planning persistence response must include applied=true or ignored=true")
+
+
+def _string_value(value: Any, fallback: str) -> str:
+    text = str(value or "").strip()
+    return text or fallback

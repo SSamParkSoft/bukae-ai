@@ -16,6 +16,7 @@ from src.platform.benchmark.source_materializer import (
     BENCHMARK_SOURCE_TOO_LONG_MESSAGE,
     BenchmarkSourceAuthenticationError,
     BenchmarkSourceDurationExceededError,
+    BenchmarkSourceUnsupportedUrlError,
     PreparedBenchmarkSource,
     build_gallery_dl_command,
     build_yt_dlp_download_command,
@@ -45,6 +46,30 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
                 platform_type="YOUTUBE",
             )
         )
+
+    def test_prepare_youtube_channel_url_fails_before_ytdlp_probe(self):
+        with patch("src.platform.benchmark.source_materializer.subprocess.run") as run:
+            with self.assertRaisesRegex(BenchmarkSourceUnsupportedUrlError, "benchmark_source_invalid_url_type"):
+                prepare_benchmark_source(
+                    source_url="https://www.youtube.com/@gugugaga-0oo0",
+                    platform_type="YOUTUBE",
+                    project_id="project",
+                    benchmark_submission_id="submission",
+                )
+
+        run.assert_not_called()
+
+    def test_prepare_youtube_lookalike_host_fails_before_ytdlp_probe(self):
+        with patch("src.platform.benchmark.source_materializer.subprocess.run") as run:
+            with self.assertRaisesRegex(BenchmarkSourceUnsupportedUrlError, "benchmark_source_invalid_url_type"):
+                prepare_benchmark_source(
+                    source_url="https://notyoutube.com/watch?v=abcd1234",
+                    platform_type="YOUTUBE",
+                    project_id="project",
+                    benchmark_submission_id="submission",
+                )
+
+        run.assert_not_called()
 
     def test_build_gallery_dl_command_includes_platform_cookie_file(self):
         with patch(

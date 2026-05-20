@@ -311,7 +311,7 @@ class ProjectWorkflowRuntimeTest(unittest.TestCase):
             if activity_name == project_workflow.ACTIVITY_FETCH_PLANNING_CONTEXT:
                 return {"projectId": "project-1"}
             if activity_name == project_workflow.ACTIVITY_PERSIST_PLANNING_RESULT:
-                return {"ok": True}
+                return {"applied": True, "ignored": False}
             raise AssertionError(f"unexpected persistence activity: {activity_name}")
 
         self.workflow._execute_persistence_activity = AsyncMock(side_effect=persistence_side_effect)
