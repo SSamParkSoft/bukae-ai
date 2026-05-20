@@ -260,7 +260,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--proof-source", default="완성 비주얼, 조리 과정, 실제 먹는 반응")
     parser.add_argument("--cta-goal", default="저장/공유 유도")
     parser.add_argument("--intake-summary", default="Gemini direct 분석 기반 상품홍보 PT1 질문 생성 smoke")
-    parser.add_argument("--duration-sec", type=int, default=30)
+    parser.add_argument("--duration-sec", type=int, default=60)
     return parser
 
 

@@ -436,7 +436,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--cta-goal", default="저장/공유 유도")
     parser.add_argument("--proof-source", default="완성 비주얼, 조리 과정, 실제 먹는 반응")
     parser.add_argument("--intake-summary", default="유튜브 레퍼런스 기반 상품홍보형 숏폼 기획 테스트")
-    parser.add_argument("--duration-sec", type=int, default=30)
+    parser.add_argument("--duration-sec", type=int, default=60)
     parser.add_argument("--generation-mode", default="single")
     parser.add_argument("--variant-count", type=int, default=1)
     return parser

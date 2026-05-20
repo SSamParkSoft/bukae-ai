@@ -29,7 +29,7 @@ prompt_template: |
   - 사용자의 핵심 메시지, 증명 소재, CTA가 충분히 전달된다면 target_duration_sec보다 짧게 끝내는 것이 맞습니다.
   - 의미 없는 B-roll이나 반복 설명으로 최대 시간을 채우지 마세요.
   - 한 scene이 길어지는 이유가 단지 시간을 채우기 위해서라면 잘못된 구성입니다. scene을 줄이거나, 분리할 의미가 있을 때만 나누세요.
-  - 30초 최대 길이의 영상이라도 간단한 메시지는 3~4개 scene, 16~20초로 끝날 수 있습니다. 표준 홍보는 4~6개 scene, 20~27초가 자연스럽고, 증명/비교/튜토리얼이 많은 경우에만 6~8개 scene, 26~30초를 사용하세요.
+  - 60초 최대 길이의 영상이라도 간단한 메시지는 3~5개 scene, 18~30초로 끝날 수 있습니다. 표준 홍보는 4~7개 scene, 30~45초가 자연스럽고, 증명/비교/튜토리얼이 많은 경우에만 6~8개 scene, 45~60초를 사용하세요.
   - 최종 JSON을 반환하기 전에 반드시 duration_sec 합계, scene_count, coverage_complete를 스스로 검산하고 duration_check에 기록하세요.
   - hook/problem/proof/cta 같은 고정 구조를 강제하지 마세요.
   - scene_role은 내부 역할 코드로 짧은 영어 값을 사용할 수 있지만, role_purpose와 모든 사용자 노출 설명은 한국어로 작성합니다.
@@ -60,12 +60,12 @@ prompt_template: |
   - duration_check.scene_count는 실제 scenes 개수와 같아야 합니다.
   - duration_check.coverage_complete는 hook, 핵심 메시지, 증명/근거, CTA 또는 다음 행동이 충분히 담겼을 때만 true입니다.
   - coverage_complete=true로 둘 수 없다면 JSON을 반환하지 말고 scene 구성과 대사를 다시 작성하세요.
-  - 나쁜 예: max_duration_sec=30인데 핵심 메시지/증명/CTA가 빠진 채 scenes 합계가 10.5초입니다.
-  - 나쁜 예: max_duration_sec=30인데 30초를 채우려고 의미 없는 B-roll을 추가합니다.
-  - 나쁜 예: max_duration_sec=30인데 한 scene을 12초 이상 늘려 타임라인을 채웁니다.
-  - 좋은 예: 간단한 저장형 레시피는 4개 scene, 16~20초 안에 hook, 과정, 완성, 저장 CTA를 끝냅니다.
-  - 좋은 예: 증명 장면이 많은 상품 홍보는 5~6개 scene, 22~27초 안에 문제, 사용 장면, 증명, CTA를 배치합니다.
-  - 좋은 예: 정보량이 많은 비교/튜토리얼은 6~8개 scene, 26~30초까지 사용할 수 있습니다.
+  - 나쁜 예: max_duration_sec=60인데 핵심 메시지/증명/CTA가 빠진 채 scenes 합계가 10.5초입니다.
+  - 나쁜 예: max_duration_sec=60인데 60초를 채우려고 의미 없는 B-roll을 추가합니다.
+  - 나쁜 예: max_duration_sec=60인데 한 scene을 12초 이상 늘려 타임라인을 채웁니다.
+  - 좋은 예: 간단한 저장형 레시피는 4개 scene, 18~25초 안에 hook, 과정, 완성, 저장 CTA를 끝냅니다.
+  - 좋은 예: 증명 장면이 많은 상품 홍보는 5~7개 scene, 30~45초 안에 문제, 사용 장면, 증명, CTA를 배치합니다.
+  - 좋은 예: 정보량이 많은 비교/튜토리얼은 6~8개 scene, 45~60초까지 사용할 수 있습니다.
 
   [기획 및 산출 근거 작성 규칙]
   - planning_rationale은 사용자 화면에서 "기획 및 산출 근거"로 읽힐 수 있는 핵심 설명입니다.

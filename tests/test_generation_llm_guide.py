@@ -318,7 +318,7 @@ class GenerationLLMGuideTest(unittest.TestCase):
         duration_contract = dump["generation_contract"]["duration_contract"]
         self.assertEqual(duration_contract["max_duration_sec"], 30)
         self.assertIn("simple", duration_contract["recommended_scene_count_by_density"])
-        self.assertLess(sum(duration_contract["valid_examples_for_30s_max"][0]), 30)
+        self.assertLess(sum(duration_contract["valid_examples"][0]), 30)
         self.assertLessEqual(len(dump["reference_video_pack"]["story_beats"]), 8)
         self.assertLessEqual(len(dump["reference_video_pack"]["evidence_beats"]), 6)
         self.assertLessEqual(len(dump["planning_pack"]["planning_blueprint"]["storyboard_rewrite_plan"]), 8)

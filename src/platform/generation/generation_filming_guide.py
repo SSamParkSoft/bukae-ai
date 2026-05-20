@@ -3,6 +3,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from src.platform.generation.generation_duration import DEFAULT_GENERATION_MAX_DURATION_SEC
+
 logger = logging.getLogger("BukaeWorker")
 
 
@@ -18,7 +20,10 @@ def build_filming_guide(
     benchmark_dna = dict(context.get("benchmarkDna") or {})
     fact_sheet = dict(context.get("productFactSheet") or {})
     product_name = _string_value(fact_sheet.get("product_name"), "상품")
-    target_duration_sec = _safe_int(fact_sheet.get("target_duration_sec"), default=30)
+    target_duration_sec = _safe_int(
+        fact_sheet.get("target_duration_sec"),
+        default=DEFAULT_GENERATION_MAX_DURATION_SEC,
+    )
     source_total_cuts = max(1, int(validation_context.get("total_cuts") or 6))
     total_cuts = 4 if _is_product_promotion_context(context=context, strategy_context=strategy_context) else source_total_cuts
     cps = max(0.1, float(validation_context.get("cps") or 4.5))

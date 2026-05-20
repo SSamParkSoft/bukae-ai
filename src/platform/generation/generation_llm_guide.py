@@ -6,6 +6,7 @@ from typing import Any
 
 from src.agent.llm_client import llm_client
 from src.agent.sanitized_context import sanitize_for_llm, sanitize_text
+from src.platform.generation.generation_duration import DEFAULT_GENERATION_MAX_DURATION_SEC
 from src.platform.generation.generation_filming_guide import build_filming_guide
 from src.utils.settings import settings
 
@@ -106,7 +107,9 @@ async def build_llm_filming_guide(
         temperature=0.28,
         prompt_name=_PROMPT_NAME,
     )
-    max_duration_sec = int(seed_guide.get("meta", {}).get("target_duration_sec") or 30)
+    max_duration_sec = int(
+        seed_guide.get("meta", {}).get("target_duration_sec") or DEFAULT_GENERATION_MAX_DURATION_SEC
+    )
     try:
         return _normalize_llm_guide(
             response=response,
@@ -290,7 +293,10 @@ def _build_generation_context_dump_v2(
                 "validation_context": _compact_validation_context(validation_context),
                 "scene_count_hint": len(list((seed_guide.get("scenes") or []))),
                 "duration_contract": _build_duration_contract(
-                    max_duration_sec=int(seed_guide.get("meta", {}).get("target_duration_sec") or 30)
+                    max_duration_sec=int(
+                        seed_guide.get("meta", {}).get("target_duration_sec")
+                        or DEFAULT_GENERATION_MAX_DURATION_SEC
+                    )
                 ),
                 "seed_guide_shape": {
                     "top_level_keys": list(seed_guide.keys()),
@@ -316,6 +322,7 @@ def _build_generation_context_dump_v2(
 
 
 def _build_duration_contract(*, max_duration_sec: int) -> dict[str, Any]:
+    valid_examples = _duration_examples_for_max_duration(max_duration_sec=max_duration_sec)
     return {
         "max_duration_sec": max_duration_sec,
         "total_duration_rule": (
@@ -327,22 +334,17 @@ def _build_duration_contract(*, max_duration_sec: int) -> dict[str, Any]:
             "choose 3 to 8 scenes from content density; do not hard-code scene count from max duration"
         ),
         "recommended_scene_count_by_density": {
-            "simple": {"min": 3, "max": 4},
-            "standard": {"min": 4, "max": 6},
+            "simple": {"min": 3, "max": 5},
+            "standard": {"min": 4, "max": 7},
             "dense": {"min": 6, "max": 8},
         },
         "scene_duration_bands": {
             "hook_or_opening": {"min": 2.0, "max": 4.0},
-            "context_or_problem": {"min": 3.0, "max": 5.0},
-            "demo_or_proof": {"min": 4.0, "max": 6.5},
+            "context_or_problem": {"min": 3.0, "max": 6.0},
+            "demo_or_proof": {"min": 4.0, "max": 8.0},
             "cta_or_closing": {"min": 2.0, "max": 4.0},
         },
-        "valid_examples_for_30s_max": [
-            [3.0, 4.0, 5.5, 3.5],
-            [3.0, 4.0, 5.0, 5.0, 4.0],
-            [3.0, 4.0, 4.5, 5.0, 5.0, 4.0],
-            [3.0, 4.0, 4.5, 4.5, 5.0, 5.0, 4.0],
-        ],
+        "valid_examples": valid_examples,
         "self_check_before_return": [
             "count scenes",
             "sum duration_sec",
@@ -352,6 +354,23 @@ def _build_duration_contract(*, max_duration_sec: int) -> dict[str, Any]:
             "split overlong scenes only when the split adds meaning",
         ],
     }
+
+
+def _duration_examples_for_max_duration(*, max_duration_sec: int) -> list[list[float]]:
+    if max_duration_sec >= 60:
+        return [
+            [3.0, 4.0, 5.5, 4.5],
+            [3.0, 5.0, 7.0, 7.0, 5.0],
+            [3.0, 5.0, 7.0, 8.0, 8.0, 6.0],
+            [3.0, 5.0, 7.0, 8.0, 8.0, 8.0, 6.0],
+            [3.0, 6.0, 8.0, 9.0, 10.0, 9.0, 8.0, 6.0],
+        ]
+    return [
+        [3.0, 4.0, 5.5, 3.5],
+        [3.0, 4.0, 5.0, 5.0, 4.0],
+        [3.0, 4.0, 4.5, 5.0, 5.0, 4.0],
+        [3.0, 4.0, 4.5, 4.5, 5.0, 5.0, 4.0],
+    ]
 
 
 def _merge_filled_slots(*slot_maps: dict[str, Any]) -> dict[str, Any]:

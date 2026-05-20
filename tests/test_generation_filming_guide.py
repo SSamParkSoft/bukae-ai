@@ -4,6 +4,22 @@ from src.platform.generation.generation_filming_guide import build_filming_guide
 
 
 class GenerationFilmingGuideTest(unittest.TestCase):
+    def test_build_filming_guide_defaults_to_sixty_second_max_duration(self):
+        guide = build_filming_guide(
+            context={
+                "projectBrief": {"core_message": "핵심 메시지", "storyboard_rewrite_plan": []},
+                "benchmarkProfile": {},
+                "benchmarkDna": {},
+                "productFactSheet": {"product_name": "테스트 상품"},
+            },
+            validation_context={"total_cuts": 4},
+            strategy_context={},
+            benchmark_breakdown={"scenes": []},
+        )
+
+        self.assertEqual(guide["meta"]["target_duration_sec"], 60)
+        self.assertAlmostEqual(sum(scene["duration_sec"] for scene in guide["scenes"]), 60)
+
     def test_build_filming_guide_preserves_blueprint_scene_shape(self):
         guide = build_filming_guide(
             context={
