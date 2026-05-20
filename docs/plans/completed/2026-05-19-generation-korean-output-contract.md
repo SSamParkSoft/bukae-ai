@@ -725,3 +725,15 @@ Local validation completed:
 Remaining before closing:
 
 - Observe one generation result or smoke run and verify `script_preview` has Korean `화면/피사체` and `감독 지시`.
+
+Completion note, 2026-05-20:
+
+- GPU worker was updated to commit `833db19`.
+- LLM generation smoke passed with run id `codex-full-20260520-60s-ayRk-llm`.
+- The generated `scriptContent` used Korean `화면/피사체`, `자막`, `나레이션`, and `감독 지시`.
+- The generated scene subjects included:
+  - `얼음이 띄워진 시원한 불닭볶음면 완성 비주얼`
+  - `불닭볶음면을 평범하게 조리하는 모습`
+  - `냉면육수를 붓고 계란을 올리는 조리 과정과 시식 장면`
+  - `완성된 요리를 들고 저장/공유를 유도하는 모습`
+- No obvious English filming instruction was present in the script preview.

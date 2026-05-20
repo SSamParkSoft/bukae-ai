@@ -16,6 +16,19 @@ Current state note, 2026-05-20:
 - Keep this document active until GPU/production generation smoke proves that a real generation
   request treats the current maximum duration as an upper bound, not an exact-fill requirement.
 
+Completion note, 2026-05-20:
+
+- GPU worker was updated to commit `833db19`.
+- LLM generation smoke passed with:
+  - run id: `codex-full-20260520-60s-ayRk-llm`
+  - URL: `https://www.youtube.com/shorts/ayRk_P7BMnM`
+  - `--duration-sec 60`
+  - `--llm-generation-guide`
+- Final guide used `duration_check.max_duration_sec=60.0`.
+- Final scene duration sum was `14.0`, proving the runtime treats the configured duration as a
+  maximum rather than an exact-fill target.
+- `coverage_complete=true` and the generated script rendered successfully.
+
 ## 1. Incident Summary
 
 Production generation failed during `handle_generation_request`.
