@@ -110,13 +110,13 @@ ssh bukae-gpu 'cd /home/bukae/bukae-ai && git log -1 --oneline'
 Run benchmark only:
 
 ```bash
-ssh bukae-gpu 'cd /home/bukae/bukae-ai && /home/bukae/miniconda3/envs/bukae-ai/bin/python scripts/run_reference_planning_smoke.py --run-id gpu-youtube-compact-v3 --phase benchmark'
+ssh bukae-gpu 'cd /home/bukae/bukae-ai && /home/bukae/miniconda3/envs/bukae-ai/bin/python scripts/run_reference_planning_smoke.py --run-id gpu-youtube-compact-v3 --phase benchmark --duration-sec 60'
 ```
 
 Run full pipeline reusing the benchmark output from the same `run-id`:
 
 ```bash
-ssh bukae-gpu 'cd /home/bukae/bukae-ai && /home/bukae/miniconda3/envs/bukae-ai/bin/python scripts/run_reference_planning_smoke.py --run-id gpu-youtube-compact-v3 --reuse-benchmark --phase full'
+ssh bukae-gpu 'cd /home/bukae/bukae-ai && /home/bukae/miniconda3/envs/bukae-ai/bin/python scripts/run_reference_planning_smoke.py --run-id gpu-youtube-compact-v3 --reuse-benchmark --phase full --duration-sec 60'
 ```
 
 Use a new `--run-id` when validating prompt or runtime changes that should not reuse previous output files.

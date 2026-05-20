@@ -477,6 +477,47 @@ class GenerationLLMGuideTest(unittest.TestCase):
 
         asyncio.run(run_test())
 
+    def test_build_llm_filming_guide_defaults_to_sixty_second_max_duration(self):
+        async def run_test():
+            response = _llm_response()
+            response["duration_check"]["max_duration_sec"] = 60
+
+            with patch(
+                "src.platform.generation.generation_llm_guide.llm_client.generate_json_structured_async",
+                new=AsyncMock(return_value=response),
+            ) as generate_json:
+                guide = await build_llm_filming_guide(
+                    context={
+                        "category": "PRODUCT_PROMOTION",
+                        "projectBrief": {
+                            "hook_direction": "완성 비주얼 선공개",
+                            "core_message": "누구나 5분 만에 파는 맛을 낸다",
+                            "cta_direction": "저장하고 오늘 저녁에 따라 하기",
+                        },
+                        "productFactSheet": {
+                            "product_name": "3분완성 마라샹궈",
+                            "cta_goal": "저장하고 오늘 저녁에 따라 하기",
+                        },
+                    },
+                    validation_context={
+                        "total_cuts": 5,
+                        "cps": 5.0,
+                        "silence_ratio": 0.0,
+                        "face_appears_in_video": False,
+                        "video_type": "상품홍보",
+                    },
+                    strategy_context={"video_type": "상품홍보"},
+                    benchmark_breakdown={"scenes": []},
+                )
+
+            prompt = generate_json.await_args.kwargs["prompt"]
+            self.assertIn('"max_duration_sec": 60', prompt)
+            self.assertEqual(guide["duration_check"]["max_duration_sec"], 60)
+
+        import asyncio
+
+        asyncio.run(run_test())
+
     def test_build_llm_filming_guide_repairs_english_user_facing_fields(self):
         async def run_test():
             invalid_response = _llm_response()
