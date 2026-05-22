@@ -24,6 +24,12 @@ def build_filming_guide(
         fact_sheet.get("target_duration_sec"),
         default=DEFAULT_GENERATION_MAX_DURATION_SEC,
     )
+    target_duration_min_sec = _safe_int(fact_sheet.get("target_duration_min_sec"), default=None)
+    target_duration_max_sec = _safe_int(fact_sheet.get("target_duration_max_sec"), default=target_duration_sec)
+    target_duration_range_label = _string_value(
+        fact_sheet.get("target_duration_range_label"),
+        f"{target_duration_sec}초 이내",
+    )
     source_total_cuts = max(1, int(validation_context.get("total_cuts") or 6))
     total_cuts = 4 if _is_product_promotion_context(context=context, strategy_context=strategy_context) else source_total_cuts
     cps = max(0.1, float(validation_context.get("cps") or 4.5))
@@ -237,6 +243,9 @@ def build_filming_guide(
     return {
         "meta": {
             "target_duration_sec": target_duration_sec,
+            "target_duration_min_sec": target_duration_min_sec,
+            "target_duration_max_sec": target_duration_max_sec,
+            "target_duration_range_label": target_duration_range_label,
             "aspect_ratio": "9:16",
             "narration_type": "직접녹음" if face_appears_in_video else "AI_TTS",
         },
@@ -247,7 +256,7 @@ def build_filming_guide(
         ),
         "benchmark_rationale": (
             f"레퍼런스 총 {source_total_cuts}컷의 리듬과 목표 CPS {cps:.2f}, 침묵 비율 {silence_ratio:.2f}를 참고하되 "
-            f"희망 길이 {target_duration_sec}초에 맞춰 {beat_count}개 씬으로 재구성합니다. "
+            f"희망 길이 {target_duration_range_label}에 맞춰 {beat_count}개 씬으로 재구성합니다. "
             f"{_string_value(benchmark_profile.get('edit_pace'), 'medium')} 템포를 재현합니다."
         ),
         "production_specs": {

@@ -110,11 +110,13 @@ async def build_llm_filming_guide(
     max_duration_sec = int(
         seed_guide.get("meta", {}).get("target_duration_sec") or DEFAULT_GENERATION_MAX_DURATION_SEC
     )
+    min_duration_sec = _duration_min_from_seed(seed_guide=seed_guide, max_duration_sec=max_duration_sec)
     try:
         return _normalize_llm_guide(
             response=response,
             seed_guide=seed_guide,
             max_duration_sec=max_duration_sec,
+            min_duration_sec=min_duration_sec,
         )
     except GenerationGuideLLMError as exc:
         repaired_response = await _repair_llm_guide_response(
@@ -122,11 +124,13 @@ async def build_llm_filming_guide(
             validation_error=str(exc),
             generation_context=generation_context,
             max_duration_sec=max_duration_sec,
+            min_duration_sec=min_duration_sec,
         )
         return _normalize_llm_guide(
             response=repaired_response,
             seed_guide=seed_guide,
             max_duration_sec=max_duration_sec,
+            min_duration_sec=min_duration_sec,
         )
 
 
@@ -136,12 +140,17 @@ async def _repair_llm_guide_response(
     validation_error: str,
     generation_context: dict[str, Any],
     max_duration_sec: int,
+    min_duration_sec: int | None,
 ) -> dict[str, Any]:
     prompt_data = llm_client.load_prompt(_REPAIR_PROMPT_NAME)
     repair_context = {
         "validation_error": validation_error,
         "max_duration_sec": max_duration_sec,
-        "duration_contract": _build_duration_contract(max_duration_sec=max_duration_sec),
+        "min_duration_sec": min_duration_sec,
+        "duration_contract": _build_duration_contract(
+            max_duration_sec=max_duration_sec,
+            min_duration_sec=min_duration_sec,
+        ),
         "required_scene_fields": _required_scene_fields(),
         "invalid_response": sanitize_for_llm(invalid_response, max_length=2400),
         "original_generation_context": generation_context,
@@ -296,7 +305,14 @@ def _build_generation_context_dump_v2(
                     max_duration_sec=int(
                         seed_guide.get("meta", {}).get("target_duration_sec")
                         or DEFAULT_GENERATION_MAX_DURATION_SEC
-                    )
+                    ),
+                    min_duration_sec=_duration_min_from_seed(
+                        seed_guide=seed_guide,
+                        max_duration_sec=int(
+                            seed_guide.get("meta", {}).get("target_duration_sec")
+                            or DEFAULT_GENERATION_MAX_DURATION_SEC
+                        ),
+                    ),
                 ),
                 "seed_guide_shape": {
                     "top_level_keys": list(seed_guide.keys()),
@@ -321,13 +337,24 @@ def _build_generation_context_dump_v2(
     )
 
 
-def _build_duration_contract(*, max_duration_sec: int) -> dict[str, Any]:
-    valid_examples = _duration_examples_for_max_duration(max_duration_sec=max_duration_sec)
+def _build_duration_contract(*, max_duration_sec: int, min_duration_sec: int | None = None) -> dict[str, Any]:
+    valid_examples = _duration_examples_for_max_duration(
+        max_duration_sec=max_duration_sec,
+        min_duration_sec=min_duration_sec,
+    )
+    total_duration_rule = (
+        "sum(scenes[].duration_sec) must be <= max_duration_sec and must cover all required content"
+        if min_duration_sec is None
+        else (
+            "sum(scenes[].duration_sec) must be between min_duration_sec and max_duration_sec "
+            "while covering all required content"
+        )
+    )
     return {
+        "min_duration_sec": min_duration_sec,
         "max_duration_sec": max_duration_sec,
-        "total_duration_rule": (
-            "sum(scenes[].duration_sec) must be <= max_duration_sec and must cover all required content"
-        ),
+        "preferred_duration_range_sec": {"min": min_duration_sec, "max": max_duration_sec},
+        "total_duration_rule": total_duration_rule,
         "duration_semantics": "duration_sec is final timeline scene duration, not a single cut duration",
         "storyboard_count_is_not_required_scene_count": True,
         "scene_count_rule": (
@@ -348,6 +375,7 @@ def _build_duration_contract(*, max_duration_sec: int) -> dict[str, Any]:
         "self_check_before_return": [
             "count scenes",
             "sum duration_sec",
+            "confirm sum is within the preferred duration range when min_duration_sec is present",
             "confirm sum <= max_duration_sec",
             "confirm all required content is covered",
             "remove filler scenes",
@@ -356,21 +384,29 @@ def _build_duration_contract(*, max_duration_sec: int) -> dict[str, Any]:
     }
 
 
-def _duration_examples_for_max_duration(*, max_duration_sec: int) -> list[list[float]]:
+def _duration_examples_for_max_duration(
+    *,
+    max_duration_sec: int,
+    min_duration_sec: int | None = None,
+) -> list[list[float]]:
     if max_duration_sec >= 60:
-        return [
+        examples = [
             [3.0, 4.0, 5.5, 4.5],
             [3.0, 5.0, 7.0, 7.0, 5.0],
             [3.0, 5.0, 7.0, 8.0, 8.0, 6.0],
             [3.0, 5.0, 7.0, 8.0, 8.0, 8.0, 6.0],
             [3.0, 6.0, 8.0, 9.0, 10.0, 9.0, 8.0, 6.0],
         ]
-    return [
-        [3.0, 4.0, 5.5, 3.5],
-        [3.0, 4.0, 5.0, 5.0, 4.0],
-        [3.0, 4.0, 4.5, 5.0, 5.0, 4.0],
-        [3.0, 4.0, 4.5, 4.5, 5.0, 5.0, 4.0],
-    ]
+    else:
+        examples = [
+            [3.0, 4.0, 5.5, 3.5],
+            [3.0, 4.0, 5.0, 5.0, 4.0],
+            [3.0, 4.0, 4.5, 5.0, 5.0, 4.0],
+            [3.0, 4.0, 4.5, 4.5, 5.0, 5.0, 4.0],
+        ]
+    if min_duration_sec is None:
+        return examples
+    return [example for example in examples if sum(example) >= float(min_duration_sec)] or examples[-2:]
 
 
 def _merge_filled_slots(*slot_maps: dict[str, Any]) -> dict[str, Any]:
@@ -805,16 +841,24 @@ def _normalize_llm_guide(
     response: dict[str, Any],
     seed_guide: dict[str, Any],
     max_duration_sec: int,
+    min_duration_sec: int | None = None,
 ) -> dict[str, Any]:
+    if min_duration_sec is None:
+        min_duration_sec = _duration_min_from_seed(seed_guide=seed_guide, max_duration_sec=max_duration_sec)
     scenes = list(response.get("scenes") or [])
     if not 2 <= len(scenes) <= 8:
         raise GenerationGuideLLMError("LLM generation guide must contain 2 to 8 scenes")
 
-    normalized_scenes = _normalize_scenes(scenes, max_duration_sec=max_duration_sec)
+    normalized_scenes = _normalize_scenes(
+        scenes,
+        max_duration_sec=max_duration_sec,
+        min_duration_sec=min_duration_sec,
+    )
     duration_check = _normalize_duration_check(
         response.get("duration_check"),
         normalized_scenes=normalized_scenes,
         max_duration_sec=max_duration_sec,
+        min_duration_sec=min_duration_sec,
     )
     guide = dict(seed_guide)
     guide["hook_strategy"] = _string_value(response.get("hook_strategy"), guide.get("hook_strategy"))
@@ -836,12 +880,21 @@ def _normalize_llm_guide(
     return guide
 
 
-def _normalize_scenes(raw_scenes: list[Any], *, max_duration_sec: int) -> list[dict[str, Any]]:
+def _normalize_scenes(
+    raw_scenes: list[Any],
+    *,
+    max_duration_sec: int,
+    min_duration_sec: int | None = None,
+) -> list[dict[str, Any]]:
     durations = [_positive_float(dict(scene or {}).get("duration_sec")) for scene in raw_scenes]
     duration_sum = round(sum(durations), 2)
     if duration_sum > float(max_duration_sec) + 0.1:
         raise GenerationGuideLLMError(
             f"LLM scene durations exceed max duration: sum={duration_sum} max={max_duration_sec}"
+        )
+    if min_duration_sec is not None and duration_sum < float(min_duration_sec) - 0.1:
+        raise GenerationGuideLLMError(
+            f"LLM scene durations are below requested range: sum={duration_sum} min={min_duration_sec}"
         )
 
     normalized: list[dict[str, Any]] = []
@@ -907,6 +960,7 @@ def _normalize_duration_check(
     *,
     normalized_scenes: list[dict[str, Any]],
     max_duration_sec: int,
+    min_duration_sec: int | None = None,
 ) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise GenerationGuideLLMError("LLM response must include duration_check")
@@ -927,6 +981,10 @@ def _normalize_duration_check(
         raise GenerationGuideLLMError(
             f"LLM duration_check exceeds max duration: value={declared_sum} max={max_duration_sec}"
         )
+    if min_duration_sec is not None and declared_sum < float(min_duration_sec) - 0.1:
+        raise GenerationGuideLLMError(
+            f"LLM duration_check is below requested range: value={declared_sum} min={min_duration_sec}"
+        )
     if declared_count != len(normalized_scenes):
         raise GenerationGuideLLMError(
             f"LLM duration_check scene_count mismatch: value={declared_count} actual={len(normalized_scenes)}"
@@ -935,6 +993,7 @@ def _normalize_duration_check(
         raise GenerationGuideLLMError("LLM duration_check coverage_complete must be true")
 
     return {
+        "min_duration_sec": min_duration_sec,
         "max_duration_sec": declared_max,
         "scene_duration_sum_sec": declared_sum,
         "scene_count": declared_count,
@@ -1049,6 +1108,7 @@ def _response_schema() -> dict[str, Any]:
     duration_check_schema = {
         "type": "object",
         "properties": {
+            "min_duration_sec": {"type": "number"},
             "max_duration_sec": {"type": "number"},
             "scene_duration_sum_sec": {"type": "number"},
             "scene_count": {"type": "integer"},
@@ -1225,6 +1285,18 @@ def _json_dump(value: Any) -> str:
 
 def _format_time_range(start: float, end: float) -> str:
     return f"{start:.1f}s - {end:.1f}s"
+
+
+def _duration_min_from_seed(*, seed_guide: dict[str, Any], max_duration_sec: int) -> int | None:
+    meta = dict(seed_guide.get("meta") or {})
+    raw_min = meta.get("target_duration_min_sec")
+    try:
+        min_duration_sec = int(raw_min)
+    except (TypeError, ValueError):
+        return None
+    if min_duration_sec <= 0 or min_duration_sec >= max_duration_sec:
+        return None
+    return min_duration_sec
 
 
 def _positive_float(value: Any) -> float:

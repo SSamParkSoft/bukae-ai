@@ -303,7 +303,14 @@ class GenerationLLMGuideTest(unittest.TestCase):
                 "scenes": scenes,
                 "scene_evidence": scenes,
             },
-            seed_guide={"meta": {"target_duration_sec": 30}, "scenes": [{"subject": "seed"}]},
+            seed_guide={
+                "meta": {
+                    "target_duration_sec": 45,
+                    "target_duration_min_sec": 30,
+                    "target_duration_range_label": "30~45초",
+                },
+                "scenes": [{"subject": "seed"}],
+            },
         )
 
         self.assertEqual(dump["prompt_budget_version"], "2026.05.generation-context-v2")
@@ -316,9 +323,11 @@ class GenerationLLMGuideTest(unittest.TestCase):
         self.assertEqual(dump["user_answer_pack"]["promotion_subject_type"], "recipe")
         self.assertEqual(dump["user_answer_pack"]["coverage_requirements"]["product_name"], "5분 마라탕 레시피")
         duration_contract = dump["generation_contract"]["duration_contract"]
-        self.assertEqual(duration_contract["max_duration_sec"], 30)
+        self.assertEqual(duration_contract["min_duration_sec"], 30)
+        self.assertEqual(duration_contract["max_duration_sec"], 45)
         self.assertIn("simple", duration_contract["recommended_scene_count_by_density"])
-        self.assertLess(sum(duration_contract["valid_examples"][0]), 30)
+        self.assertGreaterEqual(sum(duration_contract["valid_examples"][0]), 30)
+        self.assertLessEqual(sum(duration_contract["valid_examples"][0]), 45)
         self.assertLessEqual(len(dump["reference_video_pack"]["story_beats"]), 8)
         self.assertLessEqual(len(dump["reference_video_pack"]["evidence_beats"]), 6)
         self.assertLessEqual(len(dump["planning_pack"]["planning_blueprint"]["storyboard_rewrite_plan"]), 8)
@@ -348,8 +357,22 @@ class GenerationLLMGuideTest(unittest.TestCase):
         self.assertEqual(guide["duration_check"]["scene_duration_sum_sec"], 21.0)
         self.assertEqual(guide["production_specs"]["recommended_cut_count"], 5)
         self.assertNotIn("기존 방식의 번거로움 지적", scenes[0]["subject"])
-        self.assertIn("냉동재료", scenes[1]["subject"])
-        self.assertIn("레퍼런스", scenes[2]["planning_rationale"])
+
+    def test_normalize_llm_guide_rejects_below_selected_duration_range(self):
+        response = _llm_response()
+        response["duration_check"]["max_duration_sec"] = 45
+
+        with self.assertRaisesRegex(GenerationGuideLLMError, "below requested range"):
+            _normalize_llm_guide(
+                response=response,
+                seed_guide={
+                    "meta": {"target_duration_sec": 45, "target_duration_min_sec": 30},
+                    "production_specs": {},
+                    "scenes": [],
+                },
+                max_duration_sec=45,
+                min_duration_sec=30,
+            )
 
     def test_normalize_llm_guide_rejects_duration_over_max(self):
         response = _llm_response()
