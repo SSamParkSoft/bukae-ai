@@ -86,6 +86,167 @@ class ArtifactValidationTest(unittest.TestCase):
             ),
         )
 
+    def test_validate_generated_outputs_enforces_structure_transfer_mapping_order(self):
+        filming_guide = {
+            "meta": {"target_duration_sec": 30},
+            "production_specs": {
+                "target_cps": 5.0,
+                "target_silence_ratio": 0.2,
+                "recommended_cut_count": 3,
+            },
+            "camera_guide": {"face_instruction": "제품 중심"},
+            "differentiation": {"cta": "지금 확인하기", "core_message": "핵심 메시지"},
+            "scenes": [
+                {
+                    "scene_number": 1,
+                    "scene_role": "hook",
+                    "duration_sec": 8,
+                    "subject": "첫 장면",
+                    "camera_action": "고정",
+                    "director_note": "결과 먼저",
+                    "role_purpose": "후킹",
+                    "planning_rationale": "레퍼런스 첫 장면 기능 유지",
+                    "reference_mapping": "reference scene 1을 제품 결과 장면으로 변환",
+                    "narration": "바로 달라집니다.",
+                },
+                {
+                    "scene_number": 2,
+                    "scene_role": "silent_gap",
+                    "duration_sec": 4,
+                    "subject": "무음 전환",
+                    "camera_action": "하드컷",
+                    "director_note": "말 없이 제품만 보여준다",
+                    "role_purpose": "호흡 유지",
+                    "planning_rationale": "레퍼런스 무음 구간 유지",
+                    "reference_mapping": "reference silent gap 1->2 preserved",
+                    "narration": "",
+                },
+                {
+                    "scene_number": 3,
+                    "scene_role": "cta",
+                    "duration_sec": 8,
+                    "subject": "마지막 CTA",
+                    "camera_action": "자막",
+                    "director_note": "행동 유도",
+                    "role_purpose": "전환",
+                    "planning_rationale": "레퍼런스 두 번째 장면 기능 유지",
+                    "reference_mapping": "reference scene 2를 CTA로 변환",
+                    "narration": "지금 확인해 보세요.",
+                },
+            ],
+        }
+
+        validate_generated_outputs(
+            filming_guide,
+            "| 타임라인 |\n| :--- |\n| 1 |\n| 2 |\n| 3 |",
+            build_generation_validation_context(
+                total_cuts=3,
+                cps=5.0,
+                silence_ratio=0.2,
+                face_appears_in_video=False,
+                video_type="상품홍보",
+                reference_transfer={
+                    "reference_usage_mode": "structure_transfer",
+                    "reference_scene_count": 2,
+                    "reference_timeline": [{"scene_number": 1}, {"scene_number": 2}],
+                    "silent_gap_beats": [
+                        {
+                            "beat_id": "silent_gap_after_scene_1",
+                            "from_scene_number": 1,
+                            "to_scene_number": 2,
+                        }
+                    ],
+                    "silent_gap_strategy": "무음 유지",
+                },
+            ),
+        )
+
+        filming_guide["scenes"][1]["narration"] = "여기서 잠깐 보세요."
+        with self.assertRaisesRegex(ArtifactValidationError, "silent gap scenes must keep narration empty"):
+            validate_generated_outputs(
+                filming_guide,
+                "| 타임라인 |\n| :--- |\n| 1 |\n| 2 |\n| 3 |",
+                build_generation_validation_context(
+                    total_cuts=3,
+                    cps=5.0,
+                    silence_ratio=0.2,
+                    face_appears_in_video=False,
+                    video_type="상품홍보",
+                    reference_transfer={
+                        "reference_usage_mode": "structure_transfer",
+                        "reference_scene_count": 2,
+                        "reference_timeline": [{"scene_number": 1}, {"scene_number": 2}],
+                        "silent_gap_beats": [
+                            {
+                                "beat_id": "silent_gap_after_scene_1",
+                                "from_scene_number": 1,
+                                "to_scene_number": 2,
+                            }
+                        ],
+                        "silent_gap_strategy": "무음 유지",
+                    },
+                ),
+            )
+
+    def test_validate_generated_outputs_rejects_missing_structure_transfer_scene(self):
+        with self.assertRaisesRegex(ArtifactValidationError, "exactly match reference scenes plus silent gaps"):
+            validate_generated_outputs(
+                {
+                    "meta": {"target_duration_sec": 30},
+                    "production_specs": {
+                        "target_cps": 5.0,
+                        "target_silence_ratio": 0.2,
+                        "recommended_cut_count": 2,
+                    },
+                    "camera_guide": {"face_instruction": "제품 중심"},
+                    "differentiation": {"cta": "지금 확인하기", "core_message": "핵심 메시지"},
+                    "scenes": [
+                        {
+                            "scene_number": 1,
+                            "scene_role": "hook",
+                            "duration_sec": 10,
+                            "subject": "첫 장면",
+                            "camera_action": "고정",
+                            "director_note": "후킹",
+                            "role_purpose": "후킹",
+                            "planning_rationale": "레퍼런스 첫 장면",
+                            "reference_mapping": "reference scene 1",
+                        },
+                        {
+                            "scene_number": 2,
+                            "scene_role": "cta",
+                            "duration_sec": 10,
+                            "subject": "마지막",
+                            "camera_action": "자막",
+                            "director_note": "CTA",
+                            "role_purpose": "전환",
+                            "planning_rationale": "레퍼런스 두 번째 장면",
+                            "reference_mapping": "reference scene 2",
+                        },
+                    ],
+                },
+                "| 타임라인 |\n| :--- |\n| 1 |\n| 2 |",
+                build_generation_validation_context(
+                    total_cuts=2,
+                    cps=5.0,
+                    silence_ratio=0.2,
+                    face_appears_in_video=False,
+                    video_type="상품홍보",
+                    reference_transfer={
+                        "reference_usage_mode": "structure_transfer",
+                        "reference_scene_count": 2,
+                        "reference_timeline": [{"scene_number": 1}, {"scene_number": 2}],
+                        "silent_gap_beats": [
+                            {
+                                "beat_id": "silent_gap_after_scene_1",
+                                "from_scene_number": 1,
+                                "to_scene_number": 2,
+                            }
+                        ],
+                    },
+                ),
+            )
+
     def test_validate_generated_outputs_accepts_product_promo_four_scene_contract_against_many_benchmark_cuts(self):
         validate_generated_outputs(
             {

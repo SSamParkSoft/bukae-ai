@@ -173,6 +173,47 @@ class PlanningLlmEngineTest(unittest.TestCase):
         self.assertIn("저장/공유 유도", storyboard[3]["subtitle_intent"])
         self.assertEqual(result["clarifying_question_overrides"], [])
 
+    def test_fast_product_promotion_structure_transfer_accepts_two_reference_events(self):
+        state = {
+            "category": "PRODUCT_PROMOTION",
+            "planning_mode": "finalize",
+            "canonical_slot_state": {
+                "missing_slots": [],
+                "filled_slots": {
+                    "core_subject": "식칼",
+                    "hook_point": "무뎌진 칼날",
+                    "story_direction": "결과 먼저 보여주기",
+                    "core_message": "체감되는 절삭력",
+                    "target_reaction": "구매 욕구",
+                    "cta_goal": "런칭 특가 구매",
+                    "proof_source": "과일 썰기",
+                },
+            },
+            "product_facts": {
+                "product_name": "에리카 장미식칼",
+                "proof_points": ["과일 썰기"],
+            },
+            "reference_transfer": {
+                "reference_usage_mode": "structure_transfer",
+                "reference_timeline": [
+                    {"scene_number": 1, "role": "hook", "scene_function": "결과 선공개"},
+                    {"scene_number": 2, "role": "cta", "scene_function": "행동 유도"},
+                ],
+                "silent_gap_beats": [],
+                "has_meaningful_silent_gaps": False,
+            },
+        }
+
+        with patch("src.platform.planning.planning_llm_engine.is_planning_llm_available", return_value=True):
+            result = asyncio.run(maybe_run_llm_planning_pipeline(state))
+
+        artifacts = result["planning_llm_artifacts"]
+        storyboard = artifacts["storyboard_rewrite_plan"]
+        self.assertEqual([beat["beat_id"] for beat in storyboard], ["reference_scene_1", "reference_scene_2"])
+        self.assertEqual(len(artifacts["filming_guide_blueprint"]["must_capture_shots"]), 2)
+        self.assertEqual(artifacts["script_blueprint"]["hook_line_candidates"], [storyboard[0]["spoken_intent"]])
+        self.assertEqual(result["creative_brief_review"]["hook_line"], storyboard[0]["spoken_intent"])
+
     def test_fast_product_promotion_finalize_sanitizes_contextual_slot_values_for_summary(self):
         state = {
             "category": "PRODUCT_PROMOTION",

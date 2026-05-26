@@ -95,6 +95,8 @@ class GenerationContextTest(unittest.TestCase):
 
     def test_build_filled_slots_and_claim_safety_report(self):
         context = {
+            "referenceUsageMode": "structure_transfer",
+            "referenceFocusPoint": "무음 전환",
             "productFactSheet": {
                 "product_name": "테스트 상품",
                 "target_customer": "1인가구",
@@ -127,10 +129,60 @@ class GenerationContextTest(unittest.TestCase):
         self.assertEqual(slots["target_audience"], "20대 자취생")
         self.assertEqual(slots["face_plan"], "face_off")
         self.assertEqual(slots["upload_platforms"], "YOUTUBE, TIKTOK")
+        self.assertEqual(slots["reference_usage_mode"], "structure_transfer")
+        self.assertEqual(slots["reference_focus_point"], "무음 전환")
         self.assertNotIn("shoot_planned", slots)
         self.assertEqual(safety["risk_level"], "medium")
         self.assertEqual(safety["risky_claims"], ["평생 사용 가능"])
         self.assertEqual(safety["safe_usage_instruction"], "과장 표현 금지")
+
+    def test_build_filled_slots_keeps_silent_gap_strategy_only_for_structure_transfer_gaps(self):
+        no_gap_slots = build_filled_slots_from_context(
+            {
+                "referenceUsageMode": "structure_transfer",
+                "projectBrief": {"silent_gap_strategy": "무음 유지"},
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [
+                            {"sceneNumber": 1, "startSec": 0, "endSec": 2},
+                            {"sceneNumber": 2, "startSec": 2.5, "endSec": 4},
+                        ]
+                    }
+                },
+            }
+        )
+        inspiration_slots = build_filled_slots_from_context(
+            {
+                "referenceUsageMode": "inspiration_only",
+                "projectBrief": {"silent_gap_strategy": "무음 유지"},
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [
+                            {"sceneNumber": 1, "startSec": 0, "endSec": 2},
+                            {"sceneNumber": 2, "startSec": 4, "endSec": 6},
+                        ]
+                    }
+                },
+            }
+        )
+        gap_slots = build_filled_slots_from_context(
+            {
+                "referenceUsageMode": "structure_transfer",
+                "projectBrief": {"silent_gap_strategy": "무음 유지"},
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [
+                            {"sceneNumber": 1, "startSec": 0, "endSec": 2},
+                            {"sceneNumber": 2, "startSec": 4, "endSec": 6},
+                        ]
+                    }
+                },
+            }
+        )
+
+        self.assertNotIn("silent_gap_strategy", no_gap_slots)
+        self.assertNotIn("silent_gap_strategy", inspiration_slots)
+        self.assertEqual(gap_slots["silent_gap_strategy"], "무음 유지")
 
     def test_build_generation_revision_hints_maps_slots_to_scene_and_script_targets(self):
         revision_hints = build_generation_revision_hints(

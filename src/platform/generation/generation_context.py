@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from src.domain.category_profiles import video_type_label_from_category
+from src.platform.reference_transfer import compact_reference_transfer_context, normalize_reference_transfer_request
 from src.utils.artifact_validation import build_generation_validation_context
 
 
@@ -13,6 +14,7 @@ def build_generation_creative_brief_payload(
 ) -> dict[str, Any]:
     source_prefill = _source_prefill_subject_card(canonical_slot_state or {})
     slot_prefill = _source_prefill_slots(canonical_slot_state or {})
+    reference_transfer = dict((canonical_slot_state or {}).get("reference_transfer") or {})
     return {
         "promotion_subject_type": _string_value(source_prefill.get("promotion_subject_type"), ""),
         "promotion_subject_reason": _string_value(source_prefill.get("promotion_subject_reason"), ""),
@@ -36,6 +38,8 @@ def build_generation_creative_brief_payload(
         "target_duration_sec": fact_sheet.get("target_duration_sec"),
         "upload_platforms": _normalize_string_list(fact_sheet.get("upload_platforms")),
         "shoot_environment": _string_value(fact_sheet.get("shoot_environment"), ""),
+        "reference_usage_mode": _string_value(reference_transfer.get("reference_usage_mode"), ""),
+        "reference_focus_point": _string_value(reference_transfer.get("reference_focus_point"), ""),
     }
 
 
@@ -96,6 +100,7 @@ def to_generation_product_facts_with_slots(
 ) -> dict[str, Any]:
     source_prefill = _source_prefill_subject_card(canonical_slot_state or {})
     slot_prefill = _source_prefill_slots(canonical_slot_state or {})
+    reference_transfer = dict((canonical_slot_state or {}).get("reference_transfer") or {})
     return {
         "promotion_subject_type": _string_value(source_prefill.get("promotion_subject_type"), ""),
         "promotion_subject_reason": _string_value(source_prefill.get("promotion_subject_reason"), ""),
@@ -117,6 +122,8 @@ def to_generation_product_facts_with_slots(
         "target_duration_sec": fact_sheet.get("target_duration_sec"),
         "upload_platforms": _normalize_string_list(fact_sheet.get("upload_platforms")),
         "shoot_environment": _string_value(fact_sheet.get("shoot_environment"), ""),
+        "reference_usage_mode": _string_value(reference_transfer.get("reference_usage_mode"), ""),
+        "reference_focus_point": _string_value(reference_transfer.get("reference_focus_point"), ""),
     }
 
 
@@ -146,6 +153,12 @@ def build_filled_slots_from_context(context: dict[str, Any]) -> dict[str, Any]:
     canonical_slot_state = dict(context.get("canonicalSlotState") or {})
     source_prefill = _source_prefill_subject_card(canonical_slot_state)
     slot_prefill = _source_prefill_slots(canonical_slot_state)
+    reference_transfer = normalize_reference_transfer_request(context)
+    silent_gap_strategy = _structure_transfer_silent_gap_strategy(
+        reference_transfer,
+        project_brief.get("silent_gap_strategy"),
+        slot_prefill.get("silent_gap_strategy"),
+    )
     slots = {
         "promotion_subject_type": _string_value(source_prefill.get("promotion_subject_type"), ""),
         "promotion_subject_reason": _string_value(source_prefill.get("promotion_subject_reason"), ""),
@@ -166,6 +179,10 @@ def build_filled_slots_from_context(context: dict[str, Any]) -> dict[str, Any]:
         "target_duration_sec": fact_sheet.get("target_duration_sec"),
         "upload_platforms": ", ".join(_normalize_string_list(fact_sheet.get("upload_platforms"))),
         "shoot_environment": _string_value(fact_sheet.get("shoot_environment"), ""),
+        "reference_usage_mode": reference_transfer["reference_usage_mode"],
+        "reference_focus_point": reference_transfer["reference_focus_point"],
+        "silent_gap_strategy": silent_gap_strategy,
+        "reference_transfer": compact_reference_transfer_context(reference_transfer),
     }
     return {key: value for key, value in slots.items() if value not in (None, "", [])}
 
@@ -178,6 +195,7 @@ def derive_generation_validation_context(context: dict[str, Any]) -> dict[str, A
     cps = 5.0 if _string_value(benchmark_profile.get("narration_mode"), "voiceover") == "voiceover" else 3.5
     silence_ratio = 0.12 if _string_value(benchmark_profile.get("narration_mode"), "voiceover") == "voiceover" else 0.25
     face_appears_in_video = _string_value(benchmark_dna.get("face_presence_model"), "") == "face-led"
+    reference_transfer = compact_reference_transfer_context(normalize_reference_transfer_request(context))
     return build_generation_validation_context(
         total_cuts=total_cuts,
         cps=cps,
@@ -185,6 +203,7 @@ def derive_generation_validation_context(context: dict[str, Any]) -> dict[str, A
         face_appears_in_video=face_appears_in_video,
         video_type=video_type_label_from_context(context, {}),
         face_exposure_plan=_string_value(fact_sheet.get("face_exposure_plan"), ""),
+        reference_transfer=reference_transfer,
     )
 
 
@@ -208,6 +227,7 @@ def normalize_generation_validation_context(
         face_appears_in_video=face_appears_in_video,
         video_type=_string_value(raw.get("video_type"), derived.get("video_type") or "미분류"),
         face_exposure_plan=_string_value(raw.get("face_exposure_plan"), derived.get("face_exposure_plan") or ""),
+        reference_transfer=dict(raw.get("reference_transfer") or derived.get("reference_transfer") or {}),
     )
 
 
@@ -227,6 +247,18 @@ def _normalize_string_list(value: Any) -> list[str]:
     if not isinstance(value, list):
         return []
     return _dedupe([str(item).strip() for item in value if item is not None and str(item).strip()])
+
+
+def _structure_transfer_silent_gap_strategy(reference_transfer: dict[str, Any], *values: Any) -> str:
+    if reference_transfer.get("reference_usage_mode") != "structure_transfer":
+        return ""
+    if not reference_transfer.get("has_meaningful_silent_gaps"):
+        return ""
+    for value in values:
+        text = _string_value(value, "")
+        if text:
+            return text
+    return ""
 
 
 def _first_list_item(values: Any) -> str:

@@ -18,8 +18,9 @@ def build_generation_validation_context(
     face_appears_in_video: bool,
     video_type: str | None = None,
     face_exposure_plan: str | None = None,
+    reference_transfer: dict | None = None,
 ) -> dict:
-    return {
+    payload = {
         "total_cuts": total_cuts,
         "cps": cps,
         "silence_ratio": silence_ratio,
@@ -27,6 +28,9 @@ def build_generation_validation_context(
         "video_type": video_type or "미분류",
         "face_exposure_plan": face_exposure_plan or "",
     }
+    if reference_transfer:
+        payload["reference_transfer"] = reference_transfer
+    return payload
 
 
 def build_generation_strategy_context(
@@ -48,6 +52,7 @@ def build_generation_strategy_context(
     session_memory: dict | None = None,
     long_term_memory: dict | None = None,
     person_identity_hint: dict | None = None,
+    reference_transfer: dict | None = None,
 ) -> dict:
     benchmark_profile = benchmark_profile or {}
     analysis_evidence_summary = analysis_evidence_summary or {}
@@ -65,6 +70,7 @@ def build_generation_strategy_context(
     session_memory = session_memory or {}
     long_term_memory = long_term_memory or {}
     person_identity_hint = person_identity_hint or {}
+    reference_transfer = reference_transfer or {}
     benchmark_scene_focus = _compact_benchmark_scene_focus(benchmark_breakdown)
 
     tone_rules = {
@@ -114,6 +120,7 @@ def build_generation_strategy_context(
         "claim_safety_report": claim_safety_report,
         "shot_strategy": shot_strategy,
         "revision_hints": revision_hints,
+        "reference_transfer": reference_transfer,
     }
 
 
@@ -253,6 +260,11 @@ def validate_generated_outputs(filming_guide: dict, script_markdown: str, valida
         if product_promo_video:
             _validate_product_promo_scene_contract(scenes)
 
+        _validate_structure_transfer_scene_contract(
+            scenes,
+            dict(validation_context.get("reference_transfer") or {}),
+        )
+
         if video_type in {"정보전달", "튜토리얼", "후기리뷰", "자기서사", "인터뷰토크"} and len(core_message) < 3:
             raise ArtifactValidationError(f"{video_type} requires a concrete core_message")
 
@@ -273,6 +285,80 @@ def _validate_product_promo_scene_contract(scenes: list[dict]) -> None:
             raise ArtifactValidationError(
             "product promo scenes must include role_purpose, planning_rationale, and reference_mapping"
             )
+
+
+def _validate_structure_transfer_scene_contract(scenes: list[dict], reference_transfer: dict) -> None:
+    if reference_transfer.get("reference_usage_mode") != "structure_transfer":
+        return
+
+    expected_beats = _expected_structure_transfer_beats(reference_transfer)
+    if not expected_beats:
+        return
+    if len(scenes) != len(expected_beats):
+        raise ArtifactValidationError(
+            "structure_transfer scenes must exactly match reference scenes plus silent gaps"
+        )
+
+    silent_gap_strategy = str(reference_transfer.get("silent_gap_strategy") or "").strip()
+    voiceover_allowed = _silent_gap_strategy_allows_voiceover(silent_gap_strategy)
+    for index, (scene, expected) in enumerate(zip(scenes, expected_beats), start=1):
+        reference_mapping = str(scene.get("reference_mapping", "")).lower()
+        if expected["type"] == "reference_scene":
+            scene_number = expected["scene_number"]
+            if f"reference scene {scene_number}" not in reference_mapping and f"scene {scene_number}" not in reference_mapping:
+                raise ArtifactValidationError(
+                    f"structure_transfer scene {index} must map to reference scene {scene_number}"
+                )
+            continue
+
+        gap = expected["gap"]
+        beat_id = str(gap.get("beat_id") or "").lower()
+        from_scene = str(gap.get("from_scene_number") or "").strip()
+        to_scene = str(gap.get("to_scene_number") or "").strip()
+        maps_gap = "silent gap" in reference_mapping or (beat_id and beat_id in reference_mapping)
+        maps_span = not from_scene or not to_scene or (from_scene in reference_mapping and to_scene in reference_mapping)
+        if not maps_gap or not maps_span:
+            raise ArtifactValidationError(f"structure_transfer scene {index} must map to the ordered silent gap beat")
+        narration = str(scene.get("narration", "")).strip()
+        if narration and not voiceover_allowed:
+            raise ArtifactValidationError("structure_transfer silent gap scenes must keep narration empty")
+
+
+def _expected_structure_transfer_beats(reference_transfer: dict) -> list[dict]:
+    timeline = [scene for scene in list(reference_transfer.get("reference_timeline") or []) if isinstance(scene, dict)]
+    gaps = [gap for gap in list(reference_transfer.get("silent_gap_beats") or []) if isinstance(gap, dict)]
+    if not timeline:
+        scene_count = _positive_int(reference_transfer.get("reference_scene_count"))
+        timeline = [{"scene_number": index} for index in range(1, scene_count + 1)]
+
+    gaps_by_scene: dict[int, list[dict]] = {}
+    for gap in gaps:
+        scene_number = _positive_int(gap.get("from_scene_number"))
+        if scene_number is not None:
+            gaps_by_scene.setdefault(scene_number, []).append(gap)
+
+    expected: list[dict] = []
+    for index, scene in enumerate(timeline, start=1):
+        scene_number = _positive_int(scene.get("scene_number")) or index
+        expected.append({"type": "reference_scene", "scene_number": scene_number})
+        for gap in gaps_by_scene.get(scene_number, []):
+            expected.append({"type": "silent_gap", "gap": gap})
+    return expected
+
+
+def _positive_int(value) -> int | None:
+    try:
+        numeric = int(value)
+    except (TypeError, ValueError):
+        return None
+    return numeric if numeric > 0 else None
+
+
+def _silent_gap_strategy_allows_voiceover(strategy: str) -> bool:
+    normalized = str(strategy or "").strip().lower()
+    if not normalized:
+        return False
+    return any(token in normalized for token in ("voiceover", "narration", "내레이션", "나레이션", "멘트", "말", "음성"))
 
 
 def _is_product_promo_video_type(video_type: str) -> bool:

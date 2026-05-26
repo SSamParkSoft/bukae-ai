@@ -147,6 +147,85 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         self.assertNotIn("core_message", state["filled_slots"])
         self.assertIn("core_message", state["missing_slots"])
 
+    def test_structure_transfer_with_silent_gap_adds_pt1_strategy_question(self):
+        context = {
+            "category": "PRODUCT_PROMOTION",
+            "referenceUsageMode": "structure_transfer",
+            "productFactSheet": {
+                "product_name": "제로소다",
+                "core_problem": "단 음료는 마시고 싶지만 당이 걱정됨",
+                "core_benefits": ["무설탕 탄산음료"],
+                "target_customer": "단 음료를 좋아하는 사람",
+                "cta_goal": "구매 링크 확인",
+                "proof_points": ["얼음컵에 따르는 장면"],
+                "target_duration_sec": 30,
+            },
+            "analysisRawPayload": {
+                "benchmark_scene_transcripts": {
+                    "scenes": [
+                        {"sceneNumber": 1, "startSec": 0, "endSec": 2, "role": "hook"},
+                        {"sceneNumber": 2, "startSec": 3.7, "endSec": 6, "role": "proof"},
+                    ]
+                }
+            },
+            "messages": [
+                {
+                    "message_type": "slot_answer",
+                    "payload": {
+                        "answer_source": "planning_pt1",
+                        "slot_key": "core_subject",
+                        "selected_option_value": "제로소다를 마시는 상황",
+                    },
+                },
+                {
+                    "message_type": "slot_answer",
+                    "payload": {
+                        "answer_source": "planning_pt1",
+                        "slot_key": "story_direction",
+                        "selected_option_value": "레퍼런스의 들킨 듯한 정적을 제품 상황으로 바꾼다",
+                    },
+                },
+                {
+                    "message_type": "slot_answer",
+                    "payload": {
+                        "answer_source": "planning_pt1",
+                        "slot_key": "core_message",
+                        "selected_option_value": "단맛은 유지하고 당 걱정은 줄인다는 메시지",
+                    },
+                },
+                {
+                    "message_type": "slot_answer",
+                    "payload": {
+                        "answer_source": "planning_pt1",
+                        "slot_key": "target_reaction",
+                        "selected_option_value": "먹어보고 싶다는 반응",
+                    },
+                },
+                {
+                    "message_type": "slot_answer",
+                    "payload": {
+                        "answer_source": "planning_pt1",
+                        "slot_key": "production_constraints",
+                        "selected_option_value": "30초 안에 실내에서 촬영",
+                    },
+                },
+            ],
+        }
+
+        with patch(
+            "src.platform.planning.pt1_question_engine.classify_direct_text_fields_once",
+            new=AsyncMock(return_value={"source": "none", "fields": []}),
+        ), patch(
+            "src.platform.planning.pt1_question_engine.evaluate_product_promotion_readiness",
+            new=AsyncMock(return_value=fake_readiness_result(core_score=5, can_generate_filming_guide=True)),
+        ):
+            result = asyncio.run(build_fast_pt1_question_result(context, allow_llm=False))
+
+        questions = result["clarifyingQuestions"]
+        self.assertIn("silent_gap_strategy", [question["slotKey"] for question in questions])
+        self.assertEqual(result["canonicalSlotState"]["reference_usage_mode"], "structure_transfer")
+        self.assertTrue(result["canonicalSlotState"]["reference_transfer"]["has_meaningful_silent_gaps"])
+
     def test_slot_state_prioritizes_product_promotion_missing_slots(self):
         state = build_product_promotion_slot_state(
             {

@@ -14,6 +14,7 @@ prompt_template: |
   - reference_video_pack: 레퍼런스 영상에서 관찰된 썸네일, 훅, 구조, 대표 story_beats, evidence_beats입니다. 전체 컷 원문이 아니라 대표 근거이므로 각 beat의 작동 원리를 사용하세요.
   - planning_pack: 앞 단계에서 정리된 기획 방향과 storyboard/script/filming blueprint입니다.
   - generation_contract: 목표 길이, 검증 맥락, 출력 DTO shape입니다.
+  - generation_contract.reference_transfer_contract.mode가 `structure_transfer`이면 레퍼런스 타임라인 보존 계약입니다.
   - safety_pack: 수치/성능/가격/인증 claim을 보수적으로 다루기 위한 안전 경계입니다.
 
   [핵심 원칙]
@@ -34,6 +35,9 @@ prompt_template: |
   - 60초 최대 길이의 영상이라도 간단한 메시지는 3~5개 scene, 18~30초로 끝날 수 있습니다. 표준 홍보는 4~7개 scene, 30~45초가 자연스럽고, 증명/비교/튜토리얼이 많은 경우에만 6~8개 scene, 45~60초를 사용하세요.
   - 최종 JSON을 반환하기 전에 반드시 duration_sec 합계, scene_count, coverage_complete를 스스로 검산하고 duration_check에 기록하세요.
   - hook/problem/proof/cta 같은 고정 구조를 강제하지 마세요.
+  - 단, reference_transfer_contract.mode가 `structure_transfer`이면 required_total_scene_count를 지키고 reference_timeline scene과 silent_gap beat를 순서대로 모두 반영하세요.
+  - structure_transfer에서는 generic hook/problem/proof/CTA 4단 구성으로 압축하지 말고, 각 scene의 reference_mapping에 원본 reference scene 번호 또는 silent gap 출처를 명시하세요.
+  - silent_gap beat는 silent_gap_strategy가 짧은 멘트를 요구하지 않는 한 narration을 비우고, 화면/자막/효과음/전환으로 의미를 전달하세요.
   - scene_role은 내부 역할 코드로 짧은 영어 값을 사용할 수 있지만, role_purpose와 모든 사용자 노출 설명은 한국어로 작성합니다.
   - PT1/PT2 선택지 라벨을 그대로 subject/narration/subtitle에 쓰지 마세요.
   - 선택지 라벨은 기획 의도로 해석하고, 실제 촬영 가능한 장면/행동/자막/나레이션으로 변환하세요.

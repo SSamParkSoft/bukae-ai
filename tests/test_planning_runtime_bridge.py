@@ -45,6 +45,52 @@ class PlanningRuntimeBridgeTest(unittest.TestCase):
         self.assertEqual(state["filled_slots"]["core_subject"], "테스트 상품")
         self.assertIn("story_direction", state["canonical_slot_state"]["missing_slots"])
 
+    def test_structure_transfer_adds_silent_gap_strategy_open_decision(self):
+        context = {
+            "projectId": "project-gap",
+            "planningSessionId": "planning-gap",
+            "category": "PRODUCT_PROMOTION",
+            "reference_usage_mode": "structure_transfer",
+            "productFactSheet": {
+                "product_name": "테스트 상품",
+                "target_customer": "20대 자취생",
+                "one_line_intro": "가볍게 꺼내 쓰는 경험",
+                "core_problem": "청소기가 무거워 자주 못 꺼냄",
+                "core_benefits": ["초경량 설계"],
+                "proof_points": ["초경량 설계"],
+                "cta_goal": "상세페이지 클릭",
+                "face_exposure_plan": "face_off",
+                "target_duration_sec": 30,
+                "upload_platforms": ["YOUTUBE"],
+                "shoot_environment": "거실",
+            },
+            "latestBrief": {
+                "project_brief": {
+                    "story_direction": "문제 후 해결",
+                    "core_message": "가볍게 꺼내 바로 쓰는 경험",
+                    "target_reaction": "신뢰",
+                    "cta_direction": "상세페이지 클릭",
+                    "hook_direction": "무거워 못 꺼내는 순간",
+                }
+            },
+            "analysisRawPayload": {
+                "benchmark_scene_transcripts": {
+                    "scenes": [
+                        {"sceneNumber": 1, "startSec": 0, "endSec": 2, "role": "hook"},
+                        {"sceneNumber": 2, "startSec": 3.6, "endSec": 5, "role": "proof"},
+                    ]
+                }
+            },
+            "messages": [],
+        }
+
+        state = build_planning_bridge_state(context, planning_mode="draft", force_ready=False)
+
+        self.assertEqual(state["canonical_slot_state"]["reference_usage_mode"], "structure_transfer")
+        self.assertIn("silent_gap_strategy", state["canonical_slot_state"]["priority_slots"])
+        self.assertIn("silent_gap_strategy", [item["slot"] for item in state["open_decisions"]])
+        self.assertEqual(state["planning_llm_context"]["token_budget_report"]["reference_transfer_silent_gap_count"], 1)
+
     def test_build_bridge_state_prioritizes_hook_first_for_self_narrative(self):
         context = {
             "projectId": "project-3",

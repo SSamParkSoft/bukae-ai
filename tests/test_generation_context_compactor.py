@@ -30,6 +30,11 @@ class GenerationContextCompactorTest(unittest.TestCase):
                 ]
             },
             "claim_safety_report": {"risk_level": "low"},
+            "reference_transfer": {
+                "reference_usage_mode": "structure_transfer",
+                "reference_scene_count": 2,
+                "silent_gap_beats": [{"beat_id": "silent_gap_after_scene_1"}],
+            },
         }
         validation_context = {
             "total_cuts": 8,
@@ -38,6 +43,10 @@ class GenerationContextCompactorTest(unittest.TestCase):
             "face_appears_in_video": True,
             "face_exposure_plan": "얼굴 포함 직접 출연",
             "video_type": "상품홍보",
+            "reference_transfer": {
+                "reference_usage_mode": "structure_transfer",
+                "reference_scene_count": 2,
+            },
         }
         filming_guide = {
             "production_specs": {"recommended_cut_count": 8},
@@ -62,9 +71,73 @@ class GenerationContextCompactorTest(unittest.TestCase):
         self.assertFalse(pack["benchmark_contract"]["face_restricted"])
         self.assertEqual(pack["user_intent_pack"]["target_audience"], "보관 공간이 좁은 1인 가구")
         self.assertEqual(pack["grounded_fact_pack"]["status"], "available")
+        self.assertEqual(pack["user_intent_pack"]["reference_usage_mode"], "structure_transfer")
+        self.assertEqual(
+            pack["benchmark_contract"]["reference_transfer"]["reference_usage_mode"],
+            "structure_transfer",
+        )
+        self.assertEqual(
+            pack["benchmark_story_pattern"]["reference_transfer"]["reference_scene_count"],
+            2,
+        )
         self.assertEqual(pack["planning_contract"]["storyboard_rewrite_plan"][0]["beat_id"], "beat_01_hook")
         self.assertGreater(pack["meta"]["final_pack_chars"], 0)
         self.assertLess(pack["meta"]["final_pack_chars"], 20000)
+
+    def test_build_generation_context_pack_strips_silent_gap_strategy_without_structure_transfer_gaps(self):
+        base_strategy_context = {
+            "filled_slots": {"silent_gap_strategy": "무음 유지"},
+            "reference_transfer": {
+                "reference_usage_mode": "structure_transfer",
+                "reference_scene_count": 2,
+                "silent_gap_beats": [],
+                "has_meaningful_silent_gaps": False,
+            },
+        }
+        validation_context = {"video_type": "상품홍보"}
+        filming_guide = {
+            "production_specs": {},
+            "planning_blueprint": {},
+            "scenes": [{"scene_number": 1, "subject": "제품"}],
+        }
+
+        no_gap_pack = build_generation_context_pack(
+            generation_strategy_context=base_strategy_context,
+            validation_context=validation_context,
+            filming_guide=filming_guide,
+            script_markdown="| 타임라인 |",
+        )
+        gap_pack = build_generation_context_pack(
+            generation_strategy_context={
+                **base_strategy_context,
+                "reference_transfer": {
+                    "reference_usage_mode": "structure_transfer",
+                    "reference_scene_count": 2,
+                    "silent_gap_beats": [{"beat_id": "silent_gap_after_scene_1"}],
+                    "has_meaningful_silent_gaps": True,
+                },
+            },
+            validation_context=validation_context,
+            filming_guide=filming_guide,
+            script_markdown="| 타임라인 |",
+        )
+        inspiration_pack = build_generation_context_pack(
+            generation_strategy_context={
+                **base_strategy_context,
+                "reference_transfer": {
+                    "reference_usage_mode": "inspiration_only",
+                    "silent_gap_beats": [{"beat_id": "silent_gap_after_scene_1"}],
+                    "has_meaningful_silent_gaps": True,
+                },
+            },
+            validation_context=validation_context,
+            filming_guide=filming_guide,
+            script_markdown="| 타임라인 |",
+        )
+
+        self.assertNotIn("silent_gap_strategy", no_gap_pack["user_intent_pack"])
+        self.assertNotIn("silent_gap_strategy", inspiration_pack["user_intent_pack"])
+        self.assertEqual(gap_pack["user_intent_pack"]["silent_gap_strategy"], "무음 유지")
 
     def test_compact_generation_filming_guide_keeps_scene_validation_fields(self):
         guide = {

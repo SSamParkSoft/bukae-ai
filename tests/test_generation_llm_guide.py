@@ -6,6 +6,7 @@ from src.platform.generation.generation_llm_guide import (
     GenerationGuideLLMError,
     _build_generation_context_dump,
     _build_generation_context_dump_v2,
+    _build_reference_transfer_contract,
     _normalize_llm_guide,
     _response_schema,
     build_llm_filming_guide,
@@ -236,6 +237,39 @@ class GenerationLLMGuideTest(unittest.TestCase):
         self.assertEqual(coverage["proof_source"], "단면의 촉촉함을 보여주는 클로즈업")
         self.assertIn("planning_rationale", dump["visible_field_contract"])
         self.assertIn("reference_transfer_requirements", dump)
+
+    def test_reference_transfer_contract_includes_exact_ordered_mapping_sequence(self):
+        contract = _build_reference_transfer_contract(
+            {
+                "reference_usage_mode": "structure_transfer",
+                "reference_timeline": [{"scene_number": 1}, {"scene_number": 2}],
+                "silent_gap_beats": [
+                    {
+                        "beat_id": "silent_gap_after_scene_1",
+                        "from_scene_number": 1,
+                        "to_scene_number": 2,
+                    }
+                ],
+            },
+            {"silent_gap_strategy": "무음 유지"},
+        )
+
+        self.assertEqual(contract["required_total_scene_count"], 3)
+        self.assertEqual(
+            contract["required_ordered_mapping_sequence"],
+            [
+                {"type": "reference_scene", "scene_number": 1},
+                {
+                    "type": "silent_gap",
+                    "beat_id": "silent_gap_after_scene_1",
+                    "from_scene_number": 1,
+                    "to_scene_number": 2,
+                    "narration_rule": "empty_unless_silent_gap_strategy_requests_voiceover",
+                },
+                {"type": "reference_scene", "scene_number": 2},
+            ],
+        )
+        self.assertEqual(contract["silent_gap_strategy"], "무음 유지")
 
     def test_generation_context_dump_v2_removes_duplicates_and_preserves_user_inputs(self):
         scenes = [

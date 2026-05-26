@@ -31,7 +31,11 @@ def build_filming_guide(
         f"{target_duration_sec}초 이내",
     )
     source_total_cuts = max(1, int(validation_context.get("total_cuts") or 6))
-    total_cuts = 4 if _is_product_promotion_context(context=context, strategy_context=strategy_context) else source_total_cuts
+    total_cuts = (
+        4
+        if _is_product_promotion_context(context=context, strategy_context=strategy_context)
+        else source_total_cuts
+    )
     cps = max(0.1, float(validation_context.get("cps") or 4.5))
     silence_ratio = min(0.95, max(0.0, float(validation_context.get("silence_ratio") or 0.15)))
     face_appears_in_video = bool(validation_context.get("face_appears_in_video"))
@@ -50,6 +54,8 @@ def build_filming_guide(
         project_brief.get("cta_direction") or "상세페이지 클릭 유도",
     )
     storyboard_plan = list(project_brief.get("storyboard_rewrite_plan") or [])
+    reference_transfer = dict(strategy_context.get("reference_transfer") or {})
+    structure_transfer_events = _build_structure_transfer_events(reference_transfer)
     filming_guide_blueprint = dict(project_brief.get("filming_guide_blueprint") or {})
     script_blueprint = dict(project_brief.get("script_blueprint") or {})
     message_ladder = dict(script_blueprint.get("message_ladder") or {})
@@ -71,7 +77,16 @@ def build_filming_guide(
     )
 
     scenes = []
-    if storyboard_plan:
+    if structure_transfer_events:
+        logger.info(
+            "[GenerationGuide] structure transfer scene count selected: reference_scenes=%s "
+            "silent_gap_beats=%s total_events=%s target_duration_sec=%s",
+            len(list(reference_transfer.get("reference_timeline") or [])),
+            len(list(reference_transfer.get("silent_gap_beats") or [])),
+            len(structure_transfer_events),
+            target_duration_sec,
+        )
+    elif storyboard_plan:
         script_outline = list(script_blueprint.get("beat_script_outline") or [])
         logger.info(
             "[GenerationGuide] storyboard scene count selected: benchmark_total_cuts=%s "
@@ -81,9 +96,85 @@ def build_filming_guide(
             len(script_outline),
             target_duration_sec,
         )
-    beat_count = len(storyboard_plan) if storyboard_plan else total_cuts
+    beat_count = (
+        len(structure_transfer_events)
+        if structure_transfer_events
+        else len(storyboard_plan)
+        if storyboard_plan
+        else total_cuts
+    )
     durations = _build_scene_durations(max(1, beat_count), target_duration_sec)
-    if storyboard_plan:
+    if structure_transfer_events:
+        for index, duration_sec in enumerate(durations, start=1):
+            event = structure_transfer_events[index - 1] if index - 1 < len(structure_transfer_events) else {}
+            role = _string_value(event.get("role"), _scene_role(index=index, total=beat_count))
+            is_gap = role == "silent_gap"
+            reference_scene = dict(event.get("reference_scene") or {})
+            narration = (
+                ""
+                if is_gap and _silent_gap_prefers_no_voice(strategy_context)
+                else _structure_transfer_narration(
+                    role=role,
+                    product_name=product_name,
+                    core_message=core_message,
+                    cta_direction=cta_direction,
+                    fact_sheet=fact_sheet,
+                    reference_event=event,
+                )
+            )
+            scenes.append(
+                {
+                    "scene_number": index,
+                    "beat_id": _string_value(event.get("beat_id"), f"reference_scene_{index}"),
+                    "scene_role": role,
+                    "role_purpose": _scene_role_purpose(role),
+                    "time_range": _format_time_range(sum(durations[: index - 1]), sum(durations[:index])),
+                    "duration_sec": duration_sec,
+                    "shot_type": "무음 전환 컷" if is_gap else _scene_shot_type(role, benchmark_dna),
+                    "camera_action": "고정샷으로 호흡 유지" if is_gap else _scene_camera_action(role, benchmark_dna),
+                    "subject": _structure_transfer_subject(
+                        role=role,
+                        product_name=product_name,
+                        core_message=core_message,
+                        reference_event=event,
+                        fact_sheet=fact_sheet,
+                    ),
+                    "narration": narration,
+                    "subtitle_text": _structure_transfer_subtitle(
+                        role=role,
+                        product_name=product_name,
+                        core_message=core_message,
+                        fact_sheet=fact_sheet,
+                        reference_event=event,
+                    ),
+                    "transition": "silent_hold" if is_gap else "hard_cut" if role != "cta" else "hold",
+                    "reference_dimensions": ["silent_gap"] if is_gap else [role if role != "problem" else "story"],
+                    "proof_insertion": _first_list_item(fact_sheet.get("proof_points")) if role == "proof" else "",
+                    "must_show": _structure_transfer_must_show(
+                        role=role,
+                        product_name=product_name,
+                        reference_event=event,
+                        fact_sheet=fact_sheet,
+                    ),
+                    "must_say": [] if is_gap and not narration else _normalize_string_list([narration]),
+                    "emotion_target": "호흡과 기대감" if is_gap else _default_scene_emotion(role),
+                    "retention_trigger": "무음 전환 호흡" if is_gap else _default_scene_retention(role),
+                    "proof_requirement": _first_list_item(fact_sheet.get("proof_points")) if role == "proof" else "",
+                    "forbidden_moves": _structure_transfer_forbidden_moves(is_gap=is_gap),
+                    "line_budget_chars": _default_scene_line_budget(role, field_name="narration"),
+                    "subtitle_budget_chars": _default_scene_line_budget(role, field_name="subtitle"),
+                    "scene_emphasis": _scene_emphasis_for_role(role, scene_emphasis, retention_devices),
+                    "planning_rationale": _structure_transfer_rationale(event, product_name=product_name),
+                    "reference_mapping": _structure_transfer_reference_mapping(event),
+                    "director_note": _structure_transfer_director_note(
+                        role=role,
+                        reference_scene=reference_scene,
+                        strategy_context=strategy_context,
+                        cps=cps,
+                    ),
+                }
+            )
+    elif storyboard_plan:
         for index, duration_sec in enumerate(durations, start=1):
             beat = storyboard_plan[index - 1] if index - 1 < len(storyboard_plan) else {}
             beat_id = _string_value(beat.get("beat_id"), f"beat_{index}")
@@ -211,7 +302,17 @@ def build_filming_guide(
                     ),
                 }
             )
-    if _is_product_promotion_context(context=context, strategy_context=strategy_context):
+    if structure_transfer_events:
+        _polish_structure_transfer_scene_contract(
+            scenes=scenes,
+            product_name=product_name,
+            core_message=core_message,
+            cta_direction=cta_direction,
+            fact_sheet=fact_sheet,
+            strategy_context=strategy_context,
+            benchmark_profile=benchmark_profile,
+        )
+    elif _is_product_promotion_context(context=context, strategy_context=strategy_context):
         _ensure_product_promo_scene_role_coverage(scenes)
         _polish_product_promo_scene_contract(
             scenes=scenes,
@@ -349,6 +450,231 @@ def _scene_role(*, index: int, total: int) -> str:
     return "proof"
 
 
+def _build_structure_transfer_events(reference_transfer: dict[str, Any]) -> list[dict[str, Any]]:
+    if str(reference_transfer.get("reference_usage_mode") or "").strip() != "structure_transfer":
+        return []
+    timeline = [scene for scene in list(reference_transfer.get("reference_timeline") or []) if isinstance(scene, dict)]
+    if not timeline:
+        return []
+    gaps = [gap for gap in list(reference_transfer.get("silent_gap_beats") or []) if isinstance(gap, dict)]
+    gaps_by_scene: dict[int, list[dict[str, Any]]] = {}
+    for gap in gaps:
+        scene_number = _safe_int(gap.get("from_scene_number"), default=None)
+        if scene_number is None:
+            continue
+        gaps_by_scene.setdefault(scene_number, []).append(gap)
+    events: list[dict[str, Any]] = []
+    for index, scene in enumerate(timeline, start=1):
+        scene_number = _safe_int(scene.get("scene_number"), default=index) or index
+        role = _normalize_scene_role(scene.get("role")) or _scene_role(index=index, total=len(timeline))
+        events.append(
+            {
+                "type": "reference_scene",
+                "beat_id": f"reference_scene_{scene_number}",
+                "role": role,
+                "reference_scene": scene,
+            }
+        )
+        for gap in gaps_by_scene.get(scene_number, []):
+            events.append(
+                {
+                    "type": "silent_gap",
+                    "beat_id": str(gap.get("beat_id") or f"silent_gap_after_scene_{scene_number}"),
+                    "role": "silent_gap",
+                    "silent_gap": gap,
+                }
+            )
+    return events[:16]
+
+
+def _silent_gap_prefers_no_voice(strategy_context: dict[str, Any]) -> bool:
+    filled_slots = dict(strategy_context.get("filled_slots") or {})
+    strategy = _string_value(filled_slots.get("silent_gap_strategy"), "")
+    return "멘트" not in strategy and "나레이션" not in strategy and "voiceover" not in strategy.lower()
+
+
+def _structure_transfer_subject(
+    *,
+    role: str,
+    product_name: str,
+    core_message: str,
+    reference_event: dict[str, Any],
+    fact_sheet: dict[str, Any],
+) -> str:
+    if role == "silent_gap":
+        return f"{product_name} 화면만 남기는 무음 전환 호흡"
+    reference_scene = dict(reference_event.get("reference_scene") or {})
+    visual = _string_value(reference_scene.get("visual_summary"), "")
+    scene_function = _string_value(reference_scene.get("scene_function"), "")
+    base = visual or scene_function or _product_promo_scene_subject(
+        role=role,
+        product_name=product_name,
+        core_message=core_message,
+        cta_direction=_string_value(fact_sheet.get("cta_goal"), "CTA"),
+        fact_sheet=fact_sheet,
+        strategy_context={},
+    )
+    return f"{product_name} 맥락으로 변환한 {base}"
+
+
+def _structure_transfer_narration(
+    *,
+    role: str,
+    product_name: str,
+    core_message: str,
+    cta_direction: str,
+    fact_sheet: dict[str, Any],
+    reference_event: dict[str, Any],
+) -> str:
+    if role == "silent_gap":
+        return ""
+    reference_scene = dict(reference_event.get("reference_scene") or {})
+    spoken = _string_value(reference_scene.get("spoken_transcript"), "")
+    if role == "cta":
+        return f"마지막은 {cta_direction}로 이어가세요."
+    if spoken:
+        return _budget_scene_text(
+            f"{product_name}에서는 {core_message or spoken}",
+            _default_scene_line_budget(role, field_name="narration"),
+        )
+    return _build_scene_narration(
+        role=role,
+        index=1,
+        total=4,
+        product_name=product_name,
+        core_message=core_message,
+        cta_direction=cta_direction,
+        fact_sheet=fact_sheet,
+        silent=False,
+    )
+
+
+def _structure_transfer_subtitle(
+    *,
+    role: str,
+    product_name: str,
+    core_message: str,
+    fact_sheet: dict[str, Any],
+    reference_event: dict[str, Any],
+) -> str:
+    if role == "silent_gap":
+        return ""
+    reference_scene = dict(reference_event.get("reference_scene") or {})
+    text = _string_value(reference_scene.get("on_screen_text") or reference_scene.get("display_script"), "")
+    if text:
+        return _budget_scene_text(text, _default_scene_line_budget(role, field_name="subtitle"))
+    return _build_scene_subtitle(
+        role=role,
+        product_name=product_name,
+        core_message=core_message,
+        fact_sheet=fact_sheet,
+        silent=False,
+    )
+
+
+def _structure_transfer_must_show(
+    *,
+    role: str,
+    product_name: str,
+    reference_event: dict[str, Any],
+    fact_sheet: dict[str, Any],
+) -> list[str]:
+    if role == "silent_gap":
+        return [f"{product_name} 화면 호흡", "나레이션 없는 전환"]
+    reference_scene = dict(reference_event.get("reference_scene") or {})
+    return _normalize_string_list(
+        [
+            product_name,
+            reference_scene.get("scene_function"),
+            reference_scene.get("visual_summary"),
+            *_build_default_scene_must_show(role, product_name, fact_sheet),
+        ]
+    )[:4]
+
+
+def _structure_transfer_forbidden_moves(*, is_gap: bool) -> list[str]:
+    if is_gap:
+        return ["무음 구간에 긴 나레이션 추가 금지", "앞뒤 reference scene 병합 금지"]
+    return ["레퍼런스 문구 복제 금지", "앞뒤 reference scene 병합 금지"]
+
+
+def _structure_transfer_rationale(event: dict[str, Any], *, product_name: str) -> str:
+    if event.get("type") == "silent_gap":
+        gap = dict(event.get("silent_gap") or {})
+        return (
+            f"레퍼런스의 {gap.get('from')}~{gap.get('to')} 무음 전환을 {product_name} 영상에서도 "
+            "호흡 beat로 보존합니다."
+        )
+    scene = dict(event.get("reference_scene") or {})
+    return (
+        f"레퍼런스 scene {scene.get('scene_number')}의 '{scene.get('scene_function') or scene.get('role')}' 기능을 "
+        f"{product_name} 맥락으로 전이합니다."
+    )
+
+
+def _structure_transfer_reference_mapping(event: dict[str, Any]) -> str:
+    if event.get("type") == "silent_gap":
+        gap = dict(event.get("silent_gap") or {})
+        return f"reference silent gap {gap.get('from_scene_number')}->{gap.get('to_scene_number')} preserved"
+    scene = dict(event.get("reference_scene") or {})
+    return (
+        f"reference scene {scene.get('scene_number')} "
+        f"({scene.get('time_range')}, {scene.get('scene_function') or scene.get('role')}) mapped to user subject"
+    )
+
+
+def _structure_transfer_director_note(
+    *,
+    role: str,
+    reference_scene: dict[str, Any],
+    strategy_context: dict[str, Any],
+    cps: float,
+) -> str:
+    if role == "silent_gap":
+        strategy = _string_value(dict(strategy_context.get("filled_slots") or {}).get("silent_gap_strategy"), "")
+        return f"나레이션을 비우고 화면 전환, 손동작, 효과음만으로 호흡을 만듭니다. 전략: {strategy or '무음 유지'}"
+    visual = _string_value(reference_scene.get("visual_summary"), "")
+    function = _string_value(reference_scene.get("scene_function"), "")
+    return f"레퍼런스의 '{function or visual}' 기능을 유지하되 상품/촬영 소재는 새로 찍습니다. 목표 CPS {cps:.1f}."
+
+
+def _polish_structure_transfer_scene_contract(
+    *,
+    scenes: list[dict[str, Any]],
+    product_name: str,
+    core_message: str,
+    cta_direction: str,
+    fact_sheet: dict[str, Any],
+    strategy_context: dict[str, Any],
+    benchmark_profile: dict[str, Any],
+) -> None:
+    for index, scene in enumerate(scenes):
+        role = _string_value(scene.get("scene_role"), "")
+        if role == "silent_gap":
+            scene["role_purpose"] = _scene_role_purpose(role)
+            if _silent_gap_prefers_no_voice(strategy_context):
+                scene["narration"] = ""
+                scene["must_say"] = []
+            continue
+        if index == 0:
+            scene["scene_role"] = "hook"
+        elif index == len(scenes) - 1:
+            scene["scene_role"] = "cta"
+        role = _string_value(scene.get("scene_role"), "")
+        scene.setdefault("role_purpose", _scene_role_purpose(role))
+        scene.setdefault("planning_rationale", _scene_planning_rationale(role=role, strategy_context=strategy_context))
+        scene.setdefault("reference_mapping", _scene_reference_mapping(role=role, benchmark_profile=benchmark_profile))
+        if not _string_value(scene.get("subject"), ""):
+            scene["subject"] = _product_promo_scene_subject(
+                role=role,
+                product_name=product_name,
+                core_message=core_message,
+                cta_direction=cta_direction,
+                fact_sheet=fact_sheet,
+                strategy_context=strategy_context,
+            )
+
+
 _SCENE_ROLE_ALIASES = {
     "hook": "hook",
     "opening": "hook",
@@ -369,6 +695,7 @@ _SCENE_ROLE_ALIASES = {
     "closing": "cta",
     "close": "cta",
     "conversion": "cta",
+    "silent_gap": "silent_gap",
 }
 
 
@@ -648,7 +975,12 @@ def _product_promo_scene_must_say(
     if role == "problem":
         return [_budget_scene_text(story_direction, _default_scene_line_budget(role, field_name="narration"))]
     if role == "proof":
-        return [_budget_scene_text(proof_source or core_message, _default_scene_line_budget(role, field_name="subtitle"))]
+        return [
+            _budget_scene_text(
+                proof_source or core_message,
+                _default_scene_line_budget(role, field_name="subtitle"),
+            )
+        ]
     if role == "cta":
         return [_budget_scene_text(cta_direction, _default_scene_line_budget(role, field_name="subtitle"))]
     return [_budget_scene_text(core_message or product_name, 18)]
@@ -670,6 +1002,8 @@ def _budget_scene_text(value: Any, budget: int) -> str:
 
 def _scene_role_purpose(role: str) -> str:
     role = str(role or "").strip()
+    if role == "silent_gap":
+        return "레퍼런스의 말 없는 전환 호흡과 시선 유지"
     if role == "hook":
         return "초반 이탈 방지와 가장 강한 포인트 제시"
     if role in {"problem", "context", "context_problem"}:

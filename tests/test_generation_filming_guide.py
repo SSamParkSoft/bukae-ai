@@ -223,6 +223,86 @@ class GenerationFilmingGuideTest(unittest.TestCase):
         self.assertEqual(guide["scenes"][0]["subject"], "1번 장면")
         self.assertEqual(guide["scenes"][-1]["subject"], "3번 장면")
 
+    def test_structure_transfer_preserves_reference_scenes_and_silent_gaps(self):
+        reference_transfer = {
+            "reference_usage_mode": "structure_transfer",
+            "reference_focus_point": "장면 순서",
+            "reference_scene_count": 3,
+            "reference_timeline": [
+                {
+                    "scene_number": 1,
+                    "role": "hook",
+                    "time_range": "0.0s-2.0s",
+                    "visual_summary": "완성 결과를 먼저 보여줌",
+                    "scene_function": "결과 선공개",
+                },
+                {
+                    "scene_number": 2,
+                    "role": "proof",
+                    "time_range": "3.7s-5.0s",
+                    "visual_summary": "근거 장면",
+                    "scene_function": "근거 제시",
+                },
+                {
+                    "scene_number": 3,
+                    "role": "cta",
+                    "time_range": "5.0s-7.0s",
+                    "visual_summary": "저장 CTA",
+                    "scene_function": "행동 유도",
+                },
+            ],
+            "silent_gap_beats": [
+                {
+                    "beat_id": "silent_gap_after_scene_1",
+                    "from_scene_number": 1,
+                    "to_scene_number": 2,
+                    "from": "2.0s",
+                    "to": "3.7s",
+                    "duration_sec": 1.7,
+                    "generation_rule": {"type": "silent_gap", "strict": True},
+                }
+            ],
+        }
+
+        guide = build_filming_guide(
+            context={
+                "category": "PRODUCT_PROMOTION",
+                "projectBrief": {
+                    "hook_direction": "결과 먼저 보여주기",
+                    "core_message": "가볍게 바로 쓰는 경험",
+                    "cta_direction": "상세페이지 클릭",
+                },
+                "benchmarkProfile": {"profile_summary": "구조 전이"},
+                "benchmarkDna": {},
+                "productFactSheet": {
+                    "product_name": "테스트 상품",
+                    "target_duration_sec": 20,
+                    "core_problem": "무거워서 자주 못 씀",
+                    "proof_points": ["초경량 설계"],
+                    "cta_goal": "상세페이지 클릭",
+                },
+            },
+            validation_context={"total_cuts": 3, "cps": 4.0, "silence_ratio": 0.1, "face_appears_in_video": False},
+            strategy_context={
+                "reference_transfer": reference_transfer,
+                "filled_slots": {
+                    "silent_gap_strategy": "레퍼런스처럼 말 없는 전환 호흡을 유지",
+                    "core_message": "가볍게 바로 쓰는 경험",
+                    "proof_source": "초경량 설계",
+                    "cta_goal": "상세페이지 클릭",
+                },
+                "product_facts": {"product_name": "테스트 상품"},
+            },
+            benchmark_breakdown={"scenes": []},
+        )
+
+        self.assertEqual(len(guide["scenes"]), 4)
+        self.assertEqual(guide["production_specs"]["recommended_cut_count"], 4)
+        self.assertEqual(guide["scenes"][1]["scene_role"], "silent_gap")
+        self.assertEqual(guide["scenes"][1]["narration"], "")
+        self.assertIn("silent gap", guide["scenes"][1]["reference_mapping"])
+        self.assertIn("reference scene 3", guide["scenes"][-1]["reference_mapping"])
+
     def test_product_promotion_four_scene_contract_only_rewrites_empty_or_duplicate_subjects(self):
         repeated_visual = "핵심 재료(불닭, 계란, 냉면육수)를 빠르게 클로즈업"
         guide = build_filming_guide(
