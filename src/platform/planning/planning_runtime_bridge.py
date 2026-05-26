@@ -18,6 +18,11 @@ from src.platform.planning.pt1_question_profiles import (
     PRODUCT_PROMOTION_REFERENCE_AXES,
     PRODUCT_PROMOTION_REQUIRED_SLOTS,
 )
+from src.platform.reference_transfer import (
+    REFERENCE_USAGE_STRUCTURE_TRANSFER,
+    compact_reference_transfer_context,
+    normalize_reference_transfer_request,
+)
 
 
 def build_planning_bridge_state(
@@ -34,6 +39,8 @@ def build_planning_bridge_state(
     latest_brief = dict(context.get("latestBrief") or {})
     messages = list(context.get("messages") or [])
     analysis_raw_payload = dict(context.get("analysisRawPayload") or {})
+    reference_transfer = normalize_reference_transfer_request(context)
+    reference_transfer_compact = compact_reference_transfer_context(reference_transfer)
     deep_dive_analysis = dict(analysis_raw_payload.get("deep_dive_analysis") or {})
     latest_generation_feedback = dict(context.get("latestGenerationFeedback") or {})
     slot_answers = _extract_structured_slot_answers(messages)
@@ -100,6 +107,10 @@ def build_planning_bridge_state(
         **dict(canonical_slot_state.get("filled_slots") or {}),
         **runtime_filled_slots,
     }
+    filled_slots["reference_usage_mode"] = reference_transfer["reference_usage_mode"]
+    filled_slots["reference_transfer"] = reference_transfer_compact
+    if reference_transfer["reference_focus_point"]:
+        filled_slots["reference_focus_point"] = reference_transfer["reference_focus_point"]
     filled_slots = {key: value for key, value in filled_slots.items() if value not in (None, "")}
     if pt2_context_evidence:
         filled_slots["pt2_context_evidence"] = pt2_context_evidence
@@ -149,6 +160,9 @@ def build_planning_bridge_state(
         "revision_target_canonical_slots": _normalize_string_list(revision_focus.get("targeted_canonical_slots")),
         "requested_values": dict(revision_focus.get("requested_values") or {}),
         "revision_summary": _string_value(revision_focus.get("summary"), ""),
+        "reference_usage_mode": reference_transfer["reference_usage_mode"],
+        "reference_focus_point": reference_transfer["reference_focus_point"],
+        "reference_transfer": reference_transfer_compact,
     }
     if pt2_context_evidence:
         canonical_slot_state["pt2_context_evidence"] = pt2_context_evidence
@@ -176,6 +190,7 @@ def build_planning_bridge_state(
         deep_dive_analysis=deep_dive_analysis,
         latest_generation_feedback=latest_generation_feedback,
         revision_focus=revision_focus,
+        reference_transfer=reference_transfer_compact,
     )
     return {
         "project_id": _string_value(context.get("projectId"), "project"),
@@ -202,6 +217,7 @@ def build_planning_bridge_state(
         "claim_safety_report": to_claim_safety_report(risk_report),
         "latest_generation_feedback": latest_generation_feedback,
         "revision_focus": revision_focus,
+        "reference_transfer": reference_transfer_compact,
         "planning_llm_context": planning_llm_context,
         "skeleton_data": {
             "benchmark_profile": dict(planning_llm_context.get("benchmark_summary") or {}),
@@ -618,6 +634,8 @@ def _apply_structured_slot_answers(
             fact_sheet["product_url"] = normalized
         elif slot == "shoot_environment":
             fact_sheet["shoot_environment"] = normalized
+        elif slot == "silent_gap_strategy":
+            project_brief["silent_gap_strategy"] = normalized
         else:
             project_brief.setdefault(slot, normalized)
 
@@ -640,6 +658,7 @@ def build_planning_llm_context_summary(
     deep_dive_analysis: dict[str, Any],
     latest_generation_feedback: dict[str, Any],
     revision_focus: dict[str, Any],
+    reference_transfer: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     benchmark_breakdown = dict(analysis_raw_payload.get("benchmark_breakdown") or {})
     analysis_evidence_summary = dict(analysis_raw_payload.get("analysis_evidence_summary") or {})
@@ -652,15 +671,21 @@ def build_planning_llm_context_summary(
     generation_feedback_summary = summarize_generation_feedback_for_planning(latest_generation_feedback)
     revision_focus_summary = summarize_revision_focus_for_planning(revision_focus)
     analysis_evidence_compact = summarize_analysis_evidence_for_planning(analysis_evidence_summary)
+    reference_transfer = dict(reference_transfer or {})
+    reference_scene_count = int(reference_transfer.get("reference_scene_count") or 0)
+    silent_gap_count = len(list(reference_transfer.get("silent_gap_beats") or []))
     return {
         "benchmark_summary": benchmark_summary,
         "benchmark_scene_summary": benchmark_summary.get("scene_summary", {}),
+        "reference_transfer": reference_transfer,
         "analysis_evidence_summary": analysis_evidence_compact,
         "deep_dive_summary": deep_dive_summary,
         "generation_feedback_summary": generation_feedback_summary,
         "revision_focus_summary": revision_focus_summary,
         "token_budget_report": {
             "benchmark_scene_count": int(benchmark_summary.get("scene_summary", {}).get("scene_count", 0) or 0),
+            "reference_transfer_scene_count": reference_scene_count,
+            "reference_transfer_silent_gap_count": silent_gap_count,
             "deep_dive_takeaway_count": len(list(deep_dive_summary.get("applied_takeaways") or [])),
             "feedback_target_count": len(list(revision_focus_summary.get("carryover_targets") or [])),
         },
@@ -788,6 +813,7 @@ def _build_open_decisions(missing_slots: list[str], *, reopened_slots: list[str]
         "product_problem": "상품이 해결하는 핵심 불편이 있어야 공감형 훅을 설계할 수 있습니다.",
         "product_proof": "숫자, 기능, 후기 같은 근거가 있어야 데모와 proof 컷이 살아납니다.",
         "style_preference": "레퍼런스에서 무엇을 살리고 무엇을 바꿀지 정해야 기획 톤이 안정됩니다.",
+        "silent_gap_strategy": "레퍼런스의 무음 구간을 그대로 살릴지, 자막/효과음으로 바꿀지 정해야 구조 전이가 정확해집니다.",
     }
     return [
         {
@@ -1297,6 +1323,13 @@ def _merge_conditional_missing_slots(missing_slots: list[str], filled_slots: dic
         and not _has_slot_value(filled_slots.get("production_constraints"))
     ):
         merged.append("shoot_environment")
+    reference_transfer = dict(filled_slots.get("reference_transfer") or {})
+    if (
+        filled_slots.get("reference_usage_mode") == REFERENCE_USAGE_STRUCTURE_TRANSFER
+        and reference_transfer.get("has_meaningful_silent_gaps") is True
+        and not _has_slot_value(filled_slots.get("silent_gap_strategy"))
+    ):
+        merged.append("silent_gap_strategy")
     return _dedupe(merged)
 
 
@@ -1319,6 +1352,7 @@ def _order_slot_priority(slots: list[str], *, category: str) -> list[str]:
         "face_plan",
         "upload_platforms",
         "shoot_environment",
+        "silent_gap_strategy",
         "style_preference",
         "product_problem",
         "product_proof",

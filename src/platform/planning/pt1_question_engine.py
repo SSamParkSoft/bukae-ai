@@ -20,6 +20,11 @@ from src.platform.planning.pt1_question_profiles import (
     product_promotion_profile,
 )
 from src.platform.planning.slot_readiness import evaluate_product_promotion_readiness
+from src.platform.reference_transfer import (
+    REFERENCE_USAGE_STRUCTURE_TRANSFER,
+    compact_reference_transfer_context,
+    normalize_reference_transfer_request,
+)
 from src.utils.runtime_logger import logger
 from src.utils.settings import settings
 
@@ -52,6 +57,7 @@ async def build_fast_pt1_question_result(
     category_context = resolve_planning_category_context(context)
     user_intake = _build_user_intake(context)
     benchmark_compact = build_benchmark_compact_context(context)
+    reference_transfer = normalize_reference_transfer_request(context)
     text_classification = await classify_direct_text_fields_once(context, allow_llm=allow_text_classification)
     source_prefill = _extract_source_prefill(text_classification)
     slot_state = build_product_promotion_slot_state(
@@ -60,6 +66,10 @@ async def build_fast_pt1_question_result(
         text_classification=text_classification,
     )
     slot_state["source_prefill"] = source_prefill
+    slot_state["reference_transfer"] = compact_reference_transfer_context(reference_transfer)
+    slot_state["filled_slots"]["reference_usage_mode"] = reference_transfer["reference_usage_mode"]
+    if reference_transfer["reference_focus_point"]:
+        slot_state["filled_slots"]["reference_focus_point"] = reference_transfer["reference_focus_point"]
     slot_state["text_field_classification"] = _compact_text_classification_for_prompt(text_classification)
     readiness_report = await evaluate_product_promotion_readiness(
         slot_state["filled_slots"],
@@ -110,6 +120,11 @@ async def build_fast_pt1_question_result(
             allowed_slots=set(target_question_slots or PRODUCT_PROMOTION_PT1_COLLECTION_SLOTS),
         )
     questions = _hydrate_question_field_defaults(questions, text_classification)
+    questions = _append_silent_gap_strategy_question(
+        questions,
+        slot_state=slot_state,
+        reference_transfer=reference_transfer,
+    )
     ready_to_finalize = (
         next_action == "proceed"
         and guide_ready
@@ -151,6 +166,9 @@ async def build_fast_pt1_question_result(
         "slot_readiness": dict(readiness_report["slot_readiness"]),
         "planning_readiness": planning_readiness,
         "source_prefill": source_prefill,
+        "reference_usage_mode": reference_transfer["reference_usage_mode"],
+        "reference_focus_point": reference_transfer["reference_focus_point"],
+        "reference_transfer": compact_reference_transfer_context(reference_transfer),
     }
     return {
         "planningSessionId": context.get("planningSessionId"),
@@ -171,6 +189,7 @@ async def build_fast_pt1_question_result(
                 "slot_readiness": readiness_report["slot_readiness"],
                 "planning_readiness": readiness_report["planning_readiness"],
                 "benchmark_compact": benchmark_compact,
+                "reference_transfer": compact_reference_transfer_context(reference_transfer),
                 "text_field_classification": text_classification,
                 "source_prefill": source_prefill,
                 "question_source": "llm",
@@ -193,6 +212,7 @@ async def build_fast_pt1_question_result(
             "slot_readiness": readiness_report["slot_readiness"],
             "planning_readiness": planning_readiness,
             "benchmark_compact": benchmark_compact,
+            "reference_transfer": compact_reference_transfer_context(reference_transfer),
             "source_prefill": source_prefill,
             "ready_to_finalize": ready_to_finalize,
         },
@@ -409,6 +429,7 @@ def build_product_promotion_slot_state(
 ) -> dict[str, Any]:
     intake = user_intake or _build_user_intake(context)
     product_facts = dict(context.get("productFactSheet") or {})
+    reference_transfer = normalize_reference_transfer_request(context)
     messages = list(context.get("messages") or [])
     slot_answers = _extract_pt1_slot_answers(messages)
     classification_slots = _extract_slots_from_text_classification(text_classification or {})
@@ -471,6 +492,7 @@ def build_product_promotion_slot_state(
             slot_answers.get("benchmark_transfer_intent"), slot_answers.get("story_direction")
         ),
         "production_constraints": _production_constraints_value(intake, product_facts, slot_answers),
+        "silent_gap_strategy": _first_text(slot_answers.get("silent_gap_strategy")),
     }
     filled_slots = {key: value for key, value in filled_slots.items() if _is_usable(value)}
     slot_status = {
@@ -497,6 +519,7 @@ def build_product_promotion_slot_state(
         "blocking_slots": blocking_slots,
         "slot_status": slot_status,
         "readiness_level": readiness_level,
+        "reference_transfer": compact_reference_transfer_context(reference_transfer),
     }
 
 
@@ -979,6 +1002,62 @@ def _hydrate_question_field_defaults(
         item["prefilledFields"] = defaults
         hydrated.append(item)
     return hydrated
+
+
+def _append_silent_gap_strategy_question(
+    questions: list[dict[str, Any]],
+    *,
+    slot_state: dict[str, Any],
+    reference_transfer: dict[str, Any],
+) -> list[dict[str, Any]]:
+    filled_slots = dict(slot_state.get("filled_slots") or {})
+    if filled_slots.get("reference_usage_mode") != REFERENCE_USAGE_STRUCTURE_TRANSFER:
+        return questions
+    if not list(reference_transfer.get("silent_gap_beats") or []):
+        return questions
+    if _first_text(filled_slots.get("silent_gap_strategy")):
+        return questions
+    if any(str(question.get("slotKey") or question.get("slot_key") or "") == "silent_gap_strategy" for question in questions):
+        return questions
+    gap_count = len(list(reference_transfer.get("silent_gap_beats") or []))
+    return [
+        *questions,
+        {
+            "questionId": "q_silent_gap_strategy",
+            "slotKey": "silent_gap_strategy",
+            "questionAxis": "story",
+            "title": "무음 구간 활용 방식",
+            "question": "레퍼런스의 말 없는 전환 구간을 새 영상에서는 어떻게 살릴까요?",
+            "referenceInsight": f"레퍼런스에서 1.5초 이상 비는 무음/전환 구간이 {gap_count}개 감지되었습니다.",
+            "referenceApplication": "구조 전이 모드에서는 이 구간을 대사로 채우지 않고 의도적인 전환 beat로 설계해야 합니다.",
+            "reasonWhyAsked": "무음 구간을 보존할지, 자막/효과음 중심으로 바꿀지에 따라 generation scene과 narration이 달라집니다.",
+            "responseType": "single_select_with_custom",
+            "fields": [],
+            "options": [
+                {
+                    "optionId": "preserve_silent_pause",
+                    "label": "무음 호흡 유지",
+                    "value": "레퍼런스처럼 말 없는 전환 호흡을 유지하고 화면/효과음으로 의미를 전달합니다.",
+                },
+                {
+                    "optionId": "subtitle_only_bridge",
+                    "label": "자막 전환",
+                    "value": "나레이션은 넣지 않고 짧은 자막으로만 전환 의미를 보강합니다.",
+                },
+                {
+                    "optionId": "voiceover_bridge",
+                    "label": "짧은 멘트 추가",
+                    "value": "무음 대신 한 문장 이하의 짧은 나레이션으로 전환을 설명합니다.",
+                },
+            ],
+            "allowCustom": True,
+            "customPlaceholder": "예: 첫 무음은 화면만, 두 번째 무음은 효과음으로 처리",
+            "submitLabel": "입력 반영",
+            "required": True,
+            "priority": len(questions) + 1,
+            "source": "deterministic_reference_transfer",
+        },
+    ]
 
 
 def _product_field_defaults_from_classification(text_classification: dict[str, Any]) -> dict[str, str]:

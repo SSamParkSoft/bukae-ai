@@ -147,6 +147,43 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
         self.assertNotIn("core_message", state["filled_slots"])
         self.assertIn("core_message", state["missing_slots"])
 
+    def test_structure_transfer_with_silent_gap_adds_pt1_strategy_question(self):
+        context = {
+            "category": "PRODUCT_PROMOTION",
+            "referenceUsageMode": "structure_transfer",
+            "productFactSheet": {
+                "product_name": "제로소다",
+                "core_problem": "단 음료는 마시고 싶지만 당이 걱정됨",
+                "core_benefits": ["무설탕 탄산음료"],
+                "target_customer": "단 음료를 좋아하는 사람",
+                "cta_goal": "구매 링크 확인",
+                "proof_points": ["얼음컵에 따르는 장면"],
+                "target_duration_sec": 30,
+            },
+            "analysisRawPayload": {
+                "benchmark_scene_transcripts": {
+                    "scenes": [
+                        {"sceneNumber": 1, "startSec": 0, "endSec": 2, "role": "hook"},
+                        {"sceneNumber": 2, "startSec": 3.7, "endSec": 6, "role": "proof"},
+                    ]
+                }
+            },
+        }
+
+        with patch(
+            "src.platform.planning.pt1_question_engine.classify_direct_text_fields_once",
+            new=AsyncMock(return_value={"source": "none", "fields": []}),
+        ), patch(
+            "src.platform.planning.pt1_question_engine.evaluate_product_promotion_readiness",
+            new=AsyncMock(return_value=fake_readiness_result(core_score=5, can_generate_filming_guide=True)),
+        ):
+            result = asyncio.run(build_fast_pt1_question_result(context, allow_llm=False))
+
+        questions = result["clarifyingQuestions"]
+        self.assertEqual(questions[0]["slotKey"], "silent_gap_strategy")
+        self.assertEqual(result["canonicalSlotState"]["reference_usage_mode"], "structure_transfer")
+        self.assertTrue(result["canonicalSlotState"]["reference_transfer"]["has_meaningful_silent_gaps"])
+
     def test_slot_state_prioritizes_product_promotion_missing_slots(self):
         state = build_product_promotion_slot_state(
             {
