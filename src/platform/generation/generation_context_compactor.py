@@ -118,6 +118,7 @@ def _build_grounded_fact_pack(strategy_context: dict[str, Any]) -> dict[str, Any
 
 
 def _build_user_intent_pack(strategy_context: dict[str, Any]) -> dict[str, Any]:
+    reference_transfer = dict(strategy_context.get("reference_transfer") or {})
     return {
         "video_type": _text(strategy_context.get("video_type"), 80),
         "tone_rule": _text(strategy_context.get("tone_rule"), 220),
@@ -129,6 +130,9 @@ def _build_user_intent_pack(strategy_context: dict[str, Any]) -> dict[str, Any]:
         "product_fact_focus": _shrink(strategy_context.get("product_fact_focus"), max_string=220, max_list_items=4, max_dict_items=12),
         "filled_slot_keys": list(strategy_context.get("filled_slot_keys") or [])[:12],
         "revision_hints": _shrink(strategy_context.get("revision_hints"), max_string=220, max_list_items=5, max_dict_items=10),
+        "reference_usage_mode": _text(reference_transfer.get("reference_usage_mode"), 80),
+        "reference_focus_point": _text(reference_transfer.get("reference_focus_point"), 180),
+        "silent_gap_strategy": _text(dict(strategy_context.get("filled_slots") or {}).get("silent_gap_strategy"), 220),
     }
 
 
@@ -148,6 +152,12 @@ def _build_benchmark_contract(validation_context: dict[str, Any], filming_guide:
         "face_exposure_plan": validation_context.get("face_exposure_plan"),
         "face_restricted": face_restricted,
         "video_type": validation_context.get("video_type"),
+        "reference_transfer": _shrink(
+            validation_context.get("reference_transfer"),
+            max_string=220,
+            max_list_items=16,
+            max_dict_items=8,
+        ),
         "current_recommended_cut_count": production_specs.get("recommended_cut_count"),
         "must_preserve": [
             "recommended_cut_count is the selected scene count and may differ from benchmark total_cuts",
@@ -161,6 +171,7 @@ def _build_benchmark_contract(validation_context: dict[str, Any], filming_guide:
 def _build_benchmark_story_pattern(strategy_context: dict[str, Any]) -> dict[str, Any]:
     breakdown = dict(strategy_context.get("benchmark_breakdown") or {})
     focus = dict(strategy_context.get("benchmark_scene_focus") or {})
+    reference_transfer = dict(strategy_context.get("reference_transfer") or {})
     scenes = list(breakdown.get("scenes") or focus.get("scenes") or [])
     return {
         "profile_summary": _text(strategy_context.get("profile_summary"), 320),
@@ -168,6 +179,7 @@ def _build_benchmark_story_pattern(strategy_context: dict[str, Any]) -> dict[str
         "benchmark_cluster": _text(strategy_context.get("benchmark_cluster"), 120),
         "focus_points": _string_list(strategy_context.get("focus_points"), max_items=6, max_string=160),
         "scene_count": len(scenes),
+        "reference_transfer": _shrink(reference_transfer, max_string=220, max_list_items=16, max_dict_items=8),
         "representative_scenes": [_compact_benchmark_scene(scene) for scene in scenes[:6] if isinstance(scene, dict)],
         "benchmark_dna": _shrink(strategy_context.get("benchmark_dna"), max_string=180, max_list_items=4, max_dict_items=10),
         "selection_policy": _shrink(strategy_context.get("selection_policy"), max_string=200, max_list_items=5, max_dict_items=10),

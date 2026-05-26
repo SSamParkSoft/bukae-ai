@@ -674,9 +674,12 @@ def build_planning_llm_context_summary(
     reference_transfer = dict(reference_transfer or {})
     reference_scene_count = int(reference_transfer.get("reference_scene_count") or 0)
     silent_gap_count = len(list(reference_transfer.get("silent_gap_beats") or []))
+    benchmark_scene_summary = dict(benchmark_summary.get("scene_summary", {}) or {})
+    if reference_transfer:
+        benchmark_scene_summary["reference_transfer"] = reference_transfer
     return {
         "benchmark_summary": benchmark_summary,
-        "benchmark_scene_summary": benchmark_summary.get("scene_summary", {}),
+        "benchmark_scene_summary": benchmark_scene_summary,
         "reference_transfer": reference_transfer,
         "analysis_evidence_summary": analysis_evidence_compact,
         "deep_dive_summary": deep_dive_summary,

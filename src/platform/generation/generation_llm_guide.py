@@ -262,6 +262,7 @@ def _build_generation_context_dump_v2(
         dict(strategy_context.get("filled_slots") or {}),
     )
     product_facts = dict(strategy_context.get("product_facts") or {})
+    reference_transfer = dict(strategy_context.get("reference_transfer") or {})
     planning_blueprint = _build_compact_planning_blueprint(project_brief)
     return sanitize_for_llm(
         {
@@ -301,6 +302,7 @@ def _build_generation_context_dump_v2(
             "generation_contract": {
                 "validation_context": _compact_validation_context(validation_context),
                 "scene_count_hint": len(list((seed_guide.get("scenes") or []))),
+                "reference_transfer_contract": _build_reference_transfer_contract(reference_transfer, filled_slots),
                 "duration_contract": _build_duration_contract(
                     max_duration_sec=int(
                         seed_guide.get("meta", {}).get("target_duration_sec")
@@ -325,11 +327,19 @@ def _build_generation_context_dump_v2(
                 "reference_dimension_cards": _compact_reference_dimension_cards(
                     strategy_context.get("reference_dimension_cards")
                 ),
-                "selection_policy": _shrink_value(strategy_context.get("selection_policy"), max_string=220, max_items=6),
+                "selection_policy": _shrink_value(
+                    strategy_context.get("selection_policy"),
+                    max_string=220,
+                    max_items=6,
+                ),
                 "winning_angle": _shrink_value(strategy_context.get("winning_angle"), max_string=220, max_items=6),
             },
             "safety_pack": {
-                "claim_safety_report": _shrink_value(strategy_context.get("claim_safety_report"), max_string=260, max_items=6),
+                "claim_safety_report": _shrink_value(
+                    strategy_context.get("claim_safety_report"),
+                    max_string=260,
+                    max_items=6,
+                ),
                 "risk_report": _shrink_value(context.get("riskReport"), max_string=220, max_items=6),
             },
         },
@@ -521,9 +531,50 @@ def _build_reference_video_pack(
             frontend_structure.get("viralPoints"),
             frontend_structure.get("ctaStrategy"),
         ),
-        "story_beats": [_compact_reference_scene(scene) for scene in _select_representative_items(scenes, max_items=8)],
-        "evidence_beats": [_compact_reference_evidence(item) for item in _select_representative_items(_as_list(evidence), max_items=6)],
+        "story_beats": [
+            _compact_reference_scene(scene)
+            for scene in _select_representative_items(scenes, max_items=8)
+        ],
+        "evidence_beats": [
+            _compact_reference_evidence(item)
+            for item in _select_representative_items(_as_list(evidence), max_items=6)
+        ],
         "benchmark_dna": _shrink_value(benchmark_dna, max_string=180, max_items=8),
+    }
+
+
+def _build_reference_transfer_contract(
+    reference_transfer: dict[str, Any],
+    filled_slots: dict[str, Any],
+) -> dict[str, Any]:
+    mode = _first_non_empty(reference_transfer.get("reference_usage_mode"), "inspiration_only")
+    timeline = list(reference_transfer.get("reference_timeline") or [])
+    gap_beats = list(reference_transfer.get("silent_gap_beats") or [])
+    if mode != "structure_transfer":
+        return {
+            "mode": mode,
+            "instruction": (
+                "Existing inspiration-only behavior: borrow useful mechanics without preserving exact scene structure."
+            ),
+        }
+    return {
+        "mode": mode,
+        "instruction": (
+            "Preserve the reference timeline order. Generate one scene per reference_timeline scene plus each "
+            "silent_gap beat; do not collapse into generic hook/problem/proof/CTA."
+        ),
+        "reference_scene_count": len(timeline),
+        "silent_gap_count": len(gap_beats),
+        "required_total_scene_count": len(timeline) + len(gap_beats),
+        "reference_focus_point": _text(reference_transfer.get("reference_focus_point"), 180),
+        "silent_gap_strategy": _text(filled_slots.get("silent_gap_strategy"), 260),
+        "reference_timeline": _shrink_value(timeline, max_string=220, max_items=16),
+        "silent_gap_beats": _shrink_value(gap_beats, max_string=220, max_items=8),
+        "strict_rules": [
+            "Each generated scene reference_mapping must name the source reference scene or silent gap.",
+            "Silent gap beats must keep narration empty unless silent_gap_strategy asks for voiceover.",
+            "Preserve scene order and do not merge adjacent reference scenes.",
+        ],
     }
 
 
@@ -538,13 +589,26 @@ def _build_compact_planning_blueprint(project_brief: dict[str, Any]) -> dict[str
         ],
         "script_blueprint": _pick_dict(
             script_blueprint,
-            ["hook_line_candidates", "beat_script_outline", "cta_variants", "execution_contract", "risk_watchouts"],
+            [
+                "hook_line_candidates",
+                "beat_script_outline",
+                "cta_variants",
+                "execution_contract",
+                "risk_watchouts",
+            ],
             max_string=240,
             max_items=8,
         ),
         "filming_guide_blueprint": _pick_dict(
             filming_blueprint,
-            ["must_capture_shots", "proof_focus", "editing_rules", "execution_contract", "execution_guardrails", "subtitle_system"],
+            [
+                "must_capture_shots",
+                "proof_focus",
+                "editing_rules",
+                "execution_contract",
+                "execution_guardrails",
+                "subtitle_system",
+            ],
             max_string=240,
             max_items=8,
         ),
@@ -582,6 +646,7 @@ def _compact_validation_context(validation_context: dict[str, Any]) -> dict[str,
             "face_exposure_plan",
             "video_type",
             "target_duration_sec",
+            "reference_transfer",
         ],
         max_string=180,
         max_items=8,
@@ -846,8 +911,8 @@ def _normalize_llm_guide(
     if min_duration_sec is None:
         min_duration_sec = _duration_min_from_seed(seed_guide=seed_guide, max_duration_sec=max_duration_sec)
     scenes = list(response.get("scenes") or [])
-    if not 2 <= len(scenes) <= 8:
-        raise GenerationGuideLLMError("LLM generation guide must contain 2 to 8 scenes")
+    if not 2 <= len(scenes) <= 16:
+        raise GenerationGuideLLMError("LLM generation guide must contain 2 to 16 scenes")
 
     normalized_scenes = _normalize_scenes(
         scenes,

@@ -18,8 +18,9 @@ def build_generation_validation_context(
     face_appears_in_video: bool,
     video_type: str | None = None,
     face_exposure_plan: str | None = None,
+    reference_transfer: dict | None = None,
 ) -> dict:
-    return {
+    payload = {
         "total_cuts": total_cuts,
         "cps": cps,
         "silence_ratio": silence_ratio,
@@ -27,6 +28,9 @@ def build_generation_validation_context(
         "video_type": video_type or "미분류",
         "face_exposure_plan": face_exposure_plan or "",
     }
+    if reference_transfer:
+        payload["reference_transfer"] = reference_transfer
+    return payload
 
 
 def build_generation_strategy_context(
@@ -48,6 +52,7 @@ def build_generation_strategy_context(
     session_memory: dict | None = None,
     long_term_memory: dict | None = None,
     person_identity_hint: dict | None = None,
+    reference_transfer: dict | None = None,
 ) -> dict:
     benchmark_profile = benchmark_profile or {}
     analysis_evidence_summary = analysis_evidence_summary or {}
@@ -65,6 +70,7 @@ def build_generation_strategy_context(
     session_memory = session_memory or {}
     long_term_memory = long_term_memory or {}
     person_identity_hint = person_identity_hint or {}
+    reference_transfer = reference_transfer or {}
     benchmark_scene_focus = _compact_benchmark_scene_focus(benchmark_breakdown)
 
     tone_rules = {
@@ -114,6 +120,7 @@ def build_generation_strategy_context(
         "claim_safety_report": claim_safety_report,
         "shot_strategy": shot_strategy,
         "revision_hints": revision_hints,
+        "reference_transfer": reference_transfer,
     }
 
 

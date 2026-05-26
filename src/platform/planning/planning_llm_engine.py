@@ -1458,6 +1458,7 @@ def _build_fast_product_promotion_finalize_updates(state: dict[str, Any]) -> dic
     benchmark_summary = dict(_first_non_empty_payload(llm_context.get("benchmark_summary"), {}))
     deep_dive_summary = dict(_first_non_empty_payload(llm_context.get("deep_dive_summary"), {}))
     benchmark_scene_summary = dict(_first_non_empty_payload(llm_context.get("benchmark_scene_summary"), {}))
+    reference_transfer = dict(state.get("reference_transfer") or llm_context.get("reference_transfer") or {})
 
     product_name = _first_product_name_text(
         product_facts.get("product_name"),
@@ -1611,7 +1612,18 @@ def _build_fast_product_promotion_finalize_updates(state: dict[str, Any]) -> dic
             "usage_rule": "Scene 4 CTA의 행동 문장으로 사용합니다.",
         },
     ]
-    storyboard = [
+    storyboard = _fast_structure_transfer_storyboard(
+        reference_transfer=reference_transfer,
+        product_name=product_name,
+        hook_point=hook_point,
+        story_direction=story_direction,
+        core_message=core_message,
+        proof_source=proof_source,
+        cta_goal=cta_goal,
+        reference_structure=reference_structure,
+        reference_cta=reference_cta,
+        silent_gap_strategy=_first_display_text(filled_slots.get("silent_gap_strategy")),
+    ) or [
         _fast_storyboard_beat(
             beat_id="scene_1_hook",
             role="hook",
@@ -1700,7 +1712,13 @@ def _build_fast_product_promotion_finalize_updates(state: dict[str, Any]) -> dic
             "Scene 1~4의 역할을 합치지 않습니다.",
             "자막과 오디오는 같은 문장을 그대로 반복하지 않습니다.",
             "CTA scene에는 조리/시연/proof 행동을 넣지 않습니다.",
+            *(
+                ["structure_transfer에서는 reference scene과 silent gap beat를 병합하지 않습니다."]
+                if reference_transfer.get("reference_usage_mode") == "structure_transfer"
+                else []
+            ),
         ],
+        "reference_transfer": reference_transfer,
     }
     script_blueprint = {
         "hook_line_candidates": [storyboard[0]["spoken_intent"]],
@@ -1716,6 +1734,7 @@ def _build_fast_product_promotion_finalize_updates(state: dict[str, Any]) -> dic
         "proof_bridge_lines": [f"{proof_source}를 화면으로 보여줘 '{core_message}'를 증명합니다."],
         "tone_anchors": [target_reaction, "레퍼런스 구조 기반", "사용자 답변 직접 반영"],
         "risk_watchouts": ["레퍼런스 문구 복제 금지", "씬별 역할 중복 금지"],
+        "reference_transfer": reference_transfer,
     }
     brief_review = {
         "confirmed_summary": "PT1/PT2 입력이 충분해 추가 질문 없이 최종 기획안 생성이 가능합니다.",
@@ -1724,7 +1743,11 @@ def _build_fast_product_promotion_finalize_updates(state: dict[str, Any]) -> dic
         "final_angle": str(winning_angle["title"]),
         "hook_line": storyboard[0]["spoken_intent"],
         "tone_direction": target_reaction,
-        "audience_frame": _first_text(filled_slots.get("target_audience"), creative_brief.get("target_audience"), "핵심 타겟"),
+        "audience_frame": _first_text(
+            filled_slots.get("target_audience"),
+            creative_brief.get("target_audience"),
+            "핵심 타겟",
+        ),
         "core_promise": core_message,
         "shot_focus": proof_source,
         "differentiation_note": "레퍼런스 구조만 차용하고 장면/문구는 사용자 상품 맥락으로 새로 작성합니다.",
@@ -1797,6 +1820,157 @@ def _state_filled_slots(state: dict[str, Any]) -> dict[str, Any]:
         **dict(canonical_slot_state.get("filled_slots") or {}),
         **dict(state.get("filled_slots") or {}),
     }
+
+
+def _fast_structure_transfer_storyboard(
+    *,
+    reference_transfer: dict[str, Any],
+    product_name: str,
+    hook_point: str,
+    story_direction: str,
+    core_message: str,
+    proof_source: str,
+    cta_goal: str,
+    reference_structure: str,
+    reference_cta: str,
+    silent_gap_strategy: str,
+) -> list[dict[str, Any]]:
+    if reference_transfer.get("reference_usage_mode") != "structure_transfer":
+        return []
+    timeline = [scene for scene in list(reference_transfer.get("reference_timeline") or []) if isinstance(scene, dict)]
+    if not timeline:
+        return []
+    gaps = [gap for gap in list(reference_transfer.get("silent_gap_beats") or []) if isinstance(gap, dict)]
+    gaps_by_scene: dict[int, list[dict[str, Any]]] = {}
+    for gap in gaps:
+        try:
+            scene_number = int(gap.get("from_scene_number") or 0)
+        except (TypeError, ValueError):
+            scene_number = 0
+        if scene_number > 0:
+            gaps_by_scene.setdefault(scene_number, []).append(gap)
+
+    beats: list[dict[str, Any]] = []
+    for index, scene in enumerate(timeline, start=1):
+        try:
+            scene_number = int(scene.get("scene_number") or index)
+        except (TypeError, ValueError):
+            scene_number = index
+        role = _fast_structure_role(scene=scene, index=index, total=len(timeline))
+        beats.append(
+            _fast_storyboard_beat(
+                beat_id=f"reference_scene_{scene_number}",
+                role=role,
+                visual=(
+                    f"{product_name} 맥락으로 바꾼 reference scene {scene_number}: "
+                    f"{_first_text(scene.get('visual_summary'), scene.get('scene_function'), core_message)}"
+                ),
+                spoken=_fast_structure_spoken(
+                    role=role,
+                    hook_point=hook_point,
+                    story_direction=story_direction,
+                    core_message=core_message,
+                    proof_source=proof_source,
+                    cta_goal=cta_goal,
+                ),
+                subtitle=_fast_structure_subtitle(
+                    role=role,
+                    hook_point=hook_point,
+                    core_message=core_message,
+                    proof_source=proof_source,
+                    cta_goal=cta_goal,
+                ),
+                goal=f"reference scene {scene_number}의 역할을 유지해 구조 전이를 수행합니다.",
+                rationale=(
+                    f"reference scene {scene_number}의 '{scene.get('scene_function') or scene.get('role')}' 기능을 "
+                    f"{product_name} 홍보 장면으로 바꿉니다."
+                ),
+                reference_mapping=(
+                    f"reference scene {scene_number} ({scene.get('time_range')}) -> "
+                    f"{product_name} {role} scene"
+                ),
+                must_show=[product_name, _first_text(scene.get("scene_function"), scene.get("visual_summary"))],
+                must_say=[core_message if role not in {"hook", "cta"} else hook_point if role == "hook" else cta_goal],
+                reference_dimensions=[role if role != "problem" else "story"],
+                proof_insertion=proof_source if role == "proof" else "",
+            )
+        )
+        for gap in gaps_by_scene.get(scene_number, []):
+            beats.append(
+                _fast_storyboard_beat(
+                    beat_id=str(gap.get("beat_id") or f"silent_gap_after_scene_{scene_number}"),
+                    role="silent_gap",
+                    visual=f"{product_name} 화면만 남기는 {gap.get('duration_sec')}초 무음 전환",
+                    spoken="",
+                    subtitle="",
+                    goal="레퍼런스의 말 없는 전환 호흡을 보존합니다.",
+                    rationale=(
+                        f"reference silent gap {gap.get('from')}~{gap.get('to')}를 "
+                        "새 영상에서도 장면 사이 호흡으로 유지합니다."
+                    ),
+                    reference_mapping=(
+                        f"reference silent gap {gap.get('from_scene_number')}->{gap.get('to_scene_number')} preserved"
+                    ),
+                    must_show=[product_name, "무음 전환 호흡"],
+                    must_say=[] if "멘트" not in silent_gap_strategy else [silent_gap_strategy],
+                    reference_dimensions=["silent_gap"],
+                )
+            )
+    if len(beats) > 16:
+        return beats[:16]
+    return beats
+
+
+def _fast_structure_role(*, scene: dict[str, Any], index: int, total: int) -> str:
+    raw = str(scene.get("role") or scene.get("scene_role") or "").strip().lower()
+    if index == 1:
+        return "hook"
+    if index == total:
+        return "cta"
+    if "proof" in raw or "evidence" in raw or "근거" in raw:
+        return "proof"
+    if "demo" in raw or "시연" in raw:
+        return "demo"
+    if "problem" in raw or "문제" in raw:
+        return "problem"
+    return "demo" if index <= max(2, total // 2) else "proof"
+
+
+def _fast_structure_spoken(
+    *,
+    role: str,
+    hook_point: str,
+    story_direction: str,
+    core_message: str,
+    proof_source: str,
+    cta_goal: str,
+) -> str:
+    if role == "hook":
+        return f"{hook_point}, 바로 보여드릴게요."
+    if role == "problem":
+        return f"흐름은 {story_direction}입니다."
+    if role == "proof":
+        return f"{proof_source}로 확인하세요."
+    if role == "cta":
+        return f"마지막은 {cta_goal}입니다."
+    return core_message
+
+
+def _fast_structure_subtitle(
+    *,
+    role: str,
+    hook_point: str,
+    core_message: str,
+    proof_source: str,
+    cta_goal: str,
+) -> str:
+    if role == "hook":
+        return hook_point
+    if role == "proof":
+        return proof_source
+    if role == "cta":
+        return cta_goal
+    return core_message
 
 
 def _fast_reference_card(

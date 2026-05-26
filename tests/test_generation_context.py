@@ -95,6 +95,8 @@ class GenerationContextTest(unittest.TestCase):
 
     def test_build_filled_slots_and_claim_safety_report(self):
         context = {
+            "referenceUsageMode": "structure_transfer",
+            "referenceFocusPoint": "무음 전환",
             "productFactSheet": {
                 "product_name": "테스트 상품",
                 "target_customer": "1인가구",
@@ -127,6 +129,8 @@ class GenerationContextTest(unittest.TestCase):
         self.assertEqual(slots["target_audience"], "20대 자취생")
         self.assertEqual(slots["face_plan"], "face_off")
         self.assertEqual(slots["upload_platforms"], "YOUTUBE, TIKTOK")
+        self.assertEqual(slots["reference_usage_mode"], "structure_transfer")
+        self.assertEqual(slots["reference_focus_point"], "무음 전환")
         self.assertNotIn("shoot_planned", slots)
         self.assertEqual(safety["risk_level"], "medium")
         self.assertEqual(safety["risky_claims"], ["평생 사용 가능"])

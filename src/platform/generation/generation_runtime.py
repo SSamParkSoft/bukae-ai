@@ -25,6 +25,7 @@ from src.platform.generation.generation_variants import (
     generation_variant_default_score,
 )
 from src.platform.planning.category_context import resolve_planning_category_context
+from src.platform.reference_transfer import compact_reference_transfer_context, normalize_reference_transfer_request
 from src.platform.runtime_surfaces import (
     build_generation_production_surface,
     build_generation_qa_surface,
@@ -243,6 +244,7 @@ def _build_generation_render_parts(context: dict[str, Any]) -> dict[str, Any]:
     risk_report = dict(context.get("riskReport") or {})
     product_fact_sheet = dict(context.get("productFactSheet") or {})
     canonical_slot_state = dict(context.get("canonicalSlotState") or {})
+    reference_transfer = compact_reference_transfer_context(normalize_reference_transfer_request(context))
 
     video_type = video_type_label_from_context(context, validation_context)
     filled_slots = build_filled_slots_from_context(context)
@@ -273,6 +275,7 @@ def _build_generation_render_parts(context: dict[str, Any]) -> dict[str, Any]:
         session_memory={},
         long_term_memory={},
         person_identity_hint={},
+        reference_transfer=reference_transfer,
     )
     strategy_context["selection_policy"] = dict(adaptation_rules.get("selection_policy") or {})
     strategy_context["reference_dimension_cards"] = list(adaptation_rules.get("reference_dimension_cards") or [])

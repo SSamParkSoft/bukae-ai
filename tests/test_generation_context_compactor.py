@@ -30,6 +30,11 @@ class GenerationContextCompactorTest(unittest.TestCase):
                 ]
             },
             "claim_safety_report": {"risk_level": "low"},
+            "reference_transfer": {
+                "reference_usage_mode": "structure_transfer",
+                "reference_scene_count": 2,
+                "silent_gap_beats": [{"beat_id": "silent_gap_after_scene_1"}],
+            },
         }
         validation_context = {
             "total_cuts": 8,
@@ -38,6 +43,10 @@ class GenerationContextCompactorTest(unittest.TestCase):
             "face_appears_in_video": True,
             "face_exposure_plan": "얼굴 포함 직접 출연",
             "video_type": "상품홍보",
+            "reference_transfer": {
+                "reference_usage_mode": "structure_transfer",
+                "reference_scene_count": 2,
+            },
         }
         filming_guide = {
             "production_specs": {"recommended_cut_count": 8},
@@ -62,6 +71,15 @@ class GenerationContextCompactorTest(unittest.TestCase):
         self.assertFalse(pack["benchmark_contract"]["face_restricted"])
         self.assertEqual(pack["user_intent_pack"]["target_audience"], "보관 공간이 좁은 1인 가구")
         self.assertEqual(pack["grounded_fact_pack"]["status"], "available")
+        self.assertEqual(pack["user_intent_pack"]["reference_usage_mode"], "structure_transfer")
+        self.assertEqual(
+            pack["benchmark_contract"]["reference_transfer"]["reference_usage_mode"],
+            "structure_transfer",
+        )
+        self.assertEqual(
+            pack["benchmark_story_pattern"]["reference_transfer"]["reference_scene_count"],
+            2,
+        )
         self.assertEqual(pack["planning_contract"]["storyboard_rewrite_plan"][0]["beat_id"], "beat_01_hook")
         self.assertGreater(pack["meta"]["final_pack_chars"], 0)
         self.assertLess(pack["meta"]["final_pack_chars"], 20000)
