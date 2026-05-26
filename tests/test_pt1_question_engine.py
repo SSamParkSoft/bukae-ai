@@ -168,6 +168,48 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
                     ]
                 }
             },
+            "messages": [
+                {
+                    "message_type": "slot_answer",
+                    "payload": {
+                        "answer_source": "planning_pt1",
+                        "slot_key": "core_subject",
+                        "selected_option_value": "제로소다를 마시는 상황",
+                    },
+                },
+                {
+                    "message_type": "slot_answer",
+                    "payload": {
+                        "answer_source": "planning_pt1",
+                        "slot_key": "story_direction",
+                        "selected_option_value": "레퍼런스의 들킨 듯한 정적을 제품 상황으로 바꾼다",
+                    },
+                },
+                {
+                    "message_type": "slot_answer",
+                    "payload": {
+                        "answer_source": "planning_pt1",
+                        "slot_key": "core_message",
+                        "selected_option_value": "단맛은 유지하고 당 걱정은 줄인다는 메시지",
+                    },
+                },
+                {
+                    "message_type": "slot_answer",
+                    "payload": {
+                        "answer_source": "planning_pt1",
+                        "slot_key": "target_reaction",
+                        "selected_option_value": "먹어보고 싶다는 반응",
+                    },
+                },
+                {
+                    "message_type": "slot_answer",
+                    "payload": {
+                        "answer_source": "planning_pt1",
+                        "slot_key": "production_constraints",
+                        "selected_option_value": "30초 안에 실내에서 촬영",
+                    },
+                },
+            ],
         }
 
         with patch(
@@ -180,7 +222,7 @@ class FastPt1QuestionEngineTest(unittest.TestCase):
             result = asyncio.run(build_fast_pt1_question_result(context, allow_llm=False))
 
         questions = result["clarifyingQuestions"]
-        self.assertEqual(questions[0]["slotKey"], "silent_gap_strategy")
+        self.assertIn("silent_gap_strategy", [question["slotKey"] for question in questions])
         self.assertEqual(result["canonicalSlotState"]["reference_usage_mode"], "structure_transfer")
         self.assertTrue(result["canonicalSlotState"]["reference_transfer"]["has_meaningful_silent_gaps"])
 

@@ -245,7 +245,8 @@ def video_type_label_from_context(context: dict[str, Any], validation_context: d
 
 def _normalize_string_list(value: Any) -> list[str]:
     if not isinstance(value, list):
-    return []
+        return []
+    return _dedupe([str(item).strip() for item in value if item is not None and str(item).strip()])
 
 
 def _structure_transfer_silent_gap_strategy(reference_transfer: dict[str, Any], *values: Any) -> str:
@@ -258,7 +259,6 @@ def _structure_transfer_silent_gap_strategy(reference_transfer: dict[str, Any], 
         if text:
             return text
     return ""
-    return _dedupe([str(item).strip() for item in value if item is not None and str(item).strip()])
 
 
 def _first_list_item(values: Any) -> str:

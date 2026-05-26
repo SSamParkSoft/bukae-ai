@@ -96,6 +96,7 @@ class ProjectWorkflowRuntimeTest(unittest.TestCase):
         project_workflow.workflow.info = Mock(
             return_value=SimpleNamespace(workflow_id="wf-1", run_id="run-1", task_queue="project-lifecycle")
         )
+        project_workflow.workflow.execute_activity = AsyncMock(return_value={})
 
     def test_activity_retry_policy_uses_configured_intervals_and_attempts(self):
         with patch.object(project_workflow.settings, "temporal_activity_retry_initial_interval_seconds", 3), \
