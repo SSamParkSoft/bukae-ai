@@ -115,6 +115,26 @@ class ProjectPersistencePayloadsTest(unittest.TestCase):
             "Instagram/TikTok 접근 쿠키 또는 전용 수집 계정 세션을 갱신한 뒤 다시 시도해 주세요.",
         )
 
+    def test_build_project_failure_payload_guides_apify_billing(self):
+        payload = build_project_failure_persistence_payload(
+            project_id="project-1",
+            signal_name="submitBenchmark",
+            operation_name="handle_benchmark_submission",
+            current_step="BENCHMARK_ANALYSIS",
+            failure={
+                "failureCategory": "benchmark_source_provider_billing_required",
+                "summary": "Instagram 영상 수집 제공자 결제 또는 사용 한도 설정이 필요합니다.",
+                "retryable": False,
+            },
+        )
+
+        failure_payload = payload["payload"]
+        self.assertEqual(failure_payload["failureCategory"], "benchmark_source_provider_billing_required")
+        self.assertEqual(
+            failure_payload["suggestedAction"],
+            "Instagram 수집 제공자 결제 또는 사용 한도 설정을 확인한 뒤 다시 시도해 주세요.",
+        )
+
     def test_build_project_failure_payload_maps_pt1_intake_activity_to_planning_source(self):
         payload = build_project_failure_persistence_payload(
             project_id="project-1",

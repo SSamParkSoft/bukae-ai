@@ -64,6 +64,7 @@ def build_gemini_direct_analysis_raw_payload(
     analysis_evidence_summary = _build_analysis_evidence_summary(normalized_payload, tabs)
     scenes = list((tabs.get("structure") or {}).get("scenes") or [])
     scene_pacing_metrics = _derive_scene_pacing_metrics(tabs)
+    benchmark_scene_transcripts = _normalized_benchmark_scene_transcripts(normalized_payload, scenes)
     structure = dict(tabs.get("structure") or {})
     structure["pacingMetrics"] = {
         "avgCutDurationSec": scene_pacing_metrics["avg_cut_duration_sec"],
@@ -80,7 +81,7 @@ def build_gemini_direct_analysis_raw_payload(
         "platform_type": platform_type,
         "normalized_analysis_tabs": tabs,
         "scene_pacing_metrics": scene_pacing_metrics,
-        "benchmark_scene_transcripts": _build_benchmark_scene_transcripts(scenes),
+        "benchmark_scene_transcripts": benchmark_scene_transcripts,
         "analysis_evidence_summary": analysis_evidence_summary,
         "benchmark_breakdown": {
             "overview": {
@@ -369,6 +370,22 @@ def _build_benchmark_scene_transcripts(scenes: list[dict[str, Any]]) -> dict[str
     }
 
 
+def _normalized_benchmark_scene_transcripts(
+    normalized_payload: dict[str, Any],
+    scenes: list[dict[str, Any]],
+) -> dict[str, Any]:
+    value = normalized_payload.get("benchmark_scene_transcripts")
+    if isinstance(value, dict) and _map_list(value.get("scenes")):
+        result = dict(value)
+        result["scene_count"] = int(_number(result.get("scene_count")) or len(_map_list(result.get("scenes"))))
+        if not _string(result.get("language")):
+            result["language"] = "ko"
+        if not _string(result.get("version")):
+            result["version"] = "benchmark_scene_transcripts.v2"
+        return result
+    return _build_benchmark_scene_transcripts(scenes)
+
+
 def _normalize_detail_object(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict):
         return {}
@@ -563,12 +580,29 @@ def _normalize_pacing(value: Any) -> str:
     text = _string(value).lower()
     mapping = {
         "fast": "fast",
+        "fast-paced": "fast",
+        "fast_paced": "fast",
+        "quick": "fast",
         "빠름": "fast",
+        "빠른": "fast",
+        "빠른 전개": "fast",
+        "빠른 템포": "fast",
+        "빠른 컷": "fast",
+        "빠른 컷 전환": "fast",
         "medium": "medium",
+        "mid": "medium",
+        "moderate": "medium",
         "중간": "medium",
         "보통": "medium",
+        "중간 템포": "medium",
+        "보통 템포": "medium",
         "slow": "slow",
+        "slow-paced": "slow",
+        "slow_paced": "slow",
         "느림": "slow",
+        "느린": "slow",
+        "느린 전개": "slow",
+        "느린 템포": "slow",
     }
     normalized = mapping.get(text)
     if not normalized:
@@ -698,6 +732,12 @@ def _string(value: Any) -> str:
 
 def _string_list(value: Any) -> list[str]:
     return [_string(item) for item in list(value or []) if _string(item)]
+
+
+def _map_list(value: Any) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, dict)]
 
 
 def _number(value: Any) -> float:

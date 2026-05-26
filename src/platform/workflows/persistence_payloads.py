@@ -144,6 +144,12 @@ def _suggested_action(failure: dict[str, Any]) -> str:
         return "1분 30초 이하의 레퍼런스 영상 URL로 다시 시도해 주세요."
     if category == "BENCHMARK_SOURCE_AUTH_REQUIRED":
         return "Instagram/TikTok 접근 쿠키 또는 전용 수집 계정 세션을 갱신한 뒤 다시 시도해 주세요."
+    if category == "BENCHMARK_SOURCE_PROVIDER_AUTH_FAILED":
+        return "Instagram 수집 제공자 API 토큰 설정을 확인한 뒤 다시 시도해 주세요."
+    if category == "BENCHMARK_SOURCE_PROVIDER_BILLING_REQUIRED":
+        return "Instagram 수집 제공자 결제 또는 사용 한도 설정을 확인한 뒤 다시 시도해 주세요."
+    if category == "BENCHMARK_SOURCE_PROVIDER_RESPONSE_INVALID":
+        return "Instagram URL 공개 상태와 수집 제공자 응답 상태를 확인한 뒤 다시 시도해 주세요."
     if category == "BENCHMARK_SOURCE_RATE_LIMITED":
         return "플랫폼 요청 제한이 풀린 뒤 다시 시도해 주세요."
     if category == "BENCHMARK_SOURCE_DOWNLOAD_FAILED":

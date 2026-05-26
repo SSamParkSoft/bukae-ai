@@ -55,18 +55,35 @@ class Settings(BaseSettings):
     benchmark_analysis_max_output_tokens: int = 16000
     benchmark_analysis_thinking_level: str = "low"
     benchmark_analysis_thinking_budget: int = 1024
+    benchmark_analysis_generate_max_attempts: int = 2
+    benchmark_analysis_generate_retry_delay_seconds: float = 30.0
+    benchmark_transcript_extraction_enabled: bool = True
+    benchmark_transcript_extraction_model_name: str = ""
+    benchmark_transcript_extraction_max_output_tokens: int = 12000
+    benchmark_transcript_extraction_timeout_seconds: float = 45.0
     benchmark_source_max_duration_seconds: float = 90.0
     benchmark_source_duration_probe_timeout_seconds: float = 30.0
     benchmark_thumbnail_extract_timeout_seconds: float = 30.0
     benchmark_source_video_asset_enabled: bool = True
     benchmark_local_download_providers: str = "gallery-dl,yt-dlp"
+    instagram_source_provider: str = "apify"
+    apify_token: str = ""
+    apify_instagram_actor_id: str = "apify/instagram-reel-scraper"
+    apify_instagram_max_total_charge_usd: float = 0.05
+    apify_instagram_timeout_seconds: float = 120.0
+    apify_instagram_download_timeout_seconds: float = 180.0
+    apify_instagram_include_transcript: bool = False
+    apify_instagram_include_downloaded_video: bool = False
     workflow_lock_ttl_seconds: int = 900
     instagram_cookies_file: str = ""
     instagram_cookies_max_age_hours: float = 0.0
     tiktok_cookies_file: str = ""
     tiktok_cookies_max_age_hours: float = 0.0
-    gemini_file_processing_timeout_seconds: float = 120.0
-    gemini_file_processing_poll_seconds: float = 2.0
+    source_auth_health_interval_seconds: float = 300.0
+    gemini_youtube_url_input_enabled: bool = True
+    gemini_signed_url_input_enabled: bool = True
+    gemini_inline_video_input_enabled: bool = True
+    gemini_inline_video_max_bytes: int = 100 * 1024 * 1024
     
     # Gemini API
     vertex_ai_enabled: bool = False

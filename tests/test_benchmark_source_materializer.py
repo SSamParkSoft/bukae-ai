@@ -10,12 +10,15 @@ from src.platform.benchmark.engines.gemini_direct_engine import (
     GeminiDirectAnalysisResponseError,
     GeminiDirectBenchmarkAnalysisEngine,
     _benchmark_analysis_thinking_config,
+    _transcript_failure_status,
 )
 from src.platform.benchmark.engines.base import BenchmarkAnalysisEngineContext
 from src.platform.benchmark.source_materializer import (
     BENCHMARK_SOURCE_TOO_LONG_MESSAGE,
     BenchmarkSourceAuthenticationError,
+    BenchmarkSourceDownloadTimeoutError,
     BenchmarkSourceDurationExceededError,
+    BenchmarkSourceProbeTimeoutError,
     BenchmarkSourceUnsupportedUrlError,
     PreparedBenchmarkSource,
     build_gallery_dl_command,
@@ -24,6 +27,32 @@ from src.platform.benchmark.source_materializer import (
     requires_local_video_upload,
 )
 from src.platform.benchmark.source_video_assets import BenchmarkSourceVideoAsset
+from src.platform.benchmark.apify_instagram_source import (
+    BenchmarkSourceProviderAuthenticationError,
+    BenchmarkSourceProviderBillingError,
+)
+
+
+class FakeResponse:
+    def __init__(self, status_code=200, payload=None, chunks=None, text=""):
+        self.status_code = status_code
+        self._payload = payload
+        self._chunks = chunks or []
+        self.text = text
+
+    def json(self):
+        if isinstance(self._payload, BaseException):
+            raise self._payload
+        return self._payload
+
+    def iter_content(self, chunk_size=1024):
+        yield from self._chunks
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, traceback):
+        return False
 
 
 class BenchmarkSourceMaterializerTest(unittest.TestCase):
@@ -143,6 +172,7 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
                 return SimpleNamespace(returncode=0)
 
             with patch("src.platform.benchmark.source_materializer.settings.temp_dir", tmp_dir), \
+                 patch("src.platform.benchmark.source_materializer.settings.instagram_source_provider", "local"), \
                  patch("src.platform.benchmark.source_materializer.subprocess.run", side_effect=fake_run):
                 prepared = prepare_benchmark_source(
                     source_url="https://www.instagram.com/reel/demo/",
@@ -176,6 +206,7 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
                 raise AssertionError(command)
 
             with patch("src.platform.benchmark.source_materializer.settings.temp_dir", tmp_dir), \
+                 patch("src.platform.benchmark.source_materializer.settings.instagram_source_provider", "local"), \
                  patch("src.platform.benchmark.source_materializer.settings.benchmark_local_download_providers", "gallery-dl,yt-dlp"), \
                  patch("src.platform.benchmark.source_materializer.subprocess.run", side_effect=fake_run):
                 prepared = prepare_benchmark_source(
@@ -274,6 +305,38 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
         self.assertIn("--cookies", commands[2])
         self.assertEqual(prepared.mode, "downloaded-video")
 
+    def test_prepare_tiktok_source_does_not_mask_cookie_retry_timeout_with_no_cookie_auth(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            cookie_file = Path(tmp_dir) / "tiktok_cookies.txt"
+            cookie_file.write_text("# Netscape HTTP Cookie File\n.tiktok.com\tTRUE\t/\tTRUE\t1\tsid_tt\tabc\n")
+            commands: list[list[str]] = []
+
+            def fake_run(*args, **kwargs):
+                command = args[0]
+                commands.append(command)
+                if "--cookies" not in command:
+                    raise subprocess.CalledProcessError(
+                        4,
+                        command,
+                        stderr="[tiktok][error] authentication required",
+                    )
+                raise subprocess.TimeoutExpired(command, timeout=180)
+
+            with patch("src.platform.benchmark.source_materializer.settings.temp_dir", tmp_dir), \
+                 patch("src.platform.benchmark.source_materializer.settings.benchmark_local_download_providers", "gallery-dl"), \
+                 patch("src.platform.benchmark.source_materializer.settings.tiktok_cookies_file", str(cookie_file)), \
+                 patch("src.platform.benchmark.source_materializer.subprocess.run", side_effect=fake_run):
+                with self.assertRaisesRegex(BenchmarkSourceDownloadTimeoutError, "timed out while downloading"):
+                    prepare_benchmark_source(
+                        source_url="https://www.tiktok.com/@demo/video/1",
+                        platform_type="TIKTOK",
+                        project_id="project",
+                        benchmark_submission_id="submission",
+                    )
+
+        self.assertNotIn("--cookies", commands[0])
+        self.assertIn("--cookies", commands[1])
+
     def test_prepare_tiktok_source_accepts_no_cookie_success_even_when_cookie_path_is_missing(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             work_dir = Path(tmp_dir) / "benchmark_sources" / "project" / "submission"
@@ -346,9 +409,28 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp_dir, \
              patch("src.platform.benchmark.source_materializer.settings.temp_dir", tmp_dir), \
+             patch("src.platform.benchmark.source_materializer.settings.instagram_source_provider", "local"), \
              patch("src.platform.benchmark.source_materializer.settings.benchmark_local_download_providers", "gallery-dl"), \
              patch("src.platform.benchmark.source_materializer.subprocess.run", side_effect=fake_run):
             with self.assertRaisesRegex(BenchmarkSourceAuthenticationError, "platform session is not valid"):
+                prepare_benchmark_source(
+                    source_url="https://www.instagram.com/reel/demo/",
+                    platform_type="INSTAGRAM",
+                    project_id="project",
+                    benchmark_submission_id="submission",
+                )
+
+    def test_prepare_instagram_source_raises_download_timeout_error(self):
+        def fake_run(*args, **kwargs):
+            command = args[0]
+            raise subprocess.TimeoutExpired(command, timeout=180)
+
+        with tempfile.TemporaryDirectory() as tmp_dir, \
+             patch("src.platform.benchmark.source_materializer.settings.temp_dir", tmp_dir), \
+             patch("src.platform.benchmark.source_materializer.settings.instagram_source_provider", "local"), \
+             patch("src.platform.benchmark.source_materializer.settings.benchmark_local_download_providers", "gallery-dl"), \
+             patch("src.platform.benchmark.source_materializer.subprocess.run", side_effect=fake_run):
+            with self.assertRaisesRegex(BenchmarkSourceDownloadTimeoutError, "timed out while downloading"):
                 prepare_benchmark_source(
                     source_url="https://www.instagram.com/reel/demo/",
                     platform_type="INSTAGRAM",
@@ -362,6 +444,7 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
             cookie_file.write_text("# Netscape HTTP Cookie File\n.instagram.com\tTRUE\t/\tTRUE\t1\tcsrftoken\tabc\n")
 
             with patch("src.platform.benchmark.source_materializer.settings.temp_dir", tmp_dir), \
+                 patch("src.platform.benchmark.source_materializer.settings.instagram_source_provider", "local"), \
                  patch("src.platform.benchmark.source_materializer.settings.instagram_cookies_file", str(cookie_file)):
                 with self.assertRaisesRegex(BenchmarkSourceAuthenticationError, "does not contain sessionid"):
                     prepare_benchmark_source(
@@ -380,6 +463,21 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
         with patch("src.platform.benchmark.source_materializer.subprocess.run", side_effect=fake_run), \
              patch("src.platform.benchmark.source_materializer.settings.benchmark_source_max_duration_seconds", 90):
             with self.assertRaisesRegex(BenchmarkSourceDurationExceededError, BENCHMARK_SOURCE_TOO_LONG_MESSAGE):
+                prepare_benchmark_source(
+                    source_url="https://www.youtube.com/shorts/demo",
+                    platform_type="YOUTUBE",
+                    project_id="project",
+                    benchmark_submission_id="submission",
+                )
+
+    def test_prepare_youtube_source_raises_probe_timeout_error(self):
+        def fake_run(*args, **kwargs):
+            command = args[0]
+            self.assertEqual(command[0], "yt-dlp")
+            raise subprocess.TimeoutExpired(command, timeout=30)
+
+        with patch("src.platform.benchmark.source_materializer.subprocess.run", side_effect=fake_run):
+            with self.assertRaisesRegex(BenchmarkSourceProbeTimeoutError, "timed out while verifying"):
                 prepare_benchmark_source(
                     source_url="https://www.youtube.com/shorts/demo",
                     platform_type="YOUTUBE",
@@ -420,6 +518,7 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
                 return SimpleNamespace(returncode=0, stdout="")
 
             with patch("src.platform.benchmark.source_materializer.settings.temp_dir", tmp_dir), \
+                 patch("src.platform.benchmark.source_materializer.settings.instagram_source_provider", "local"), \
                  patch("src.platform.benchmark.source_materializer.settings.benchmark_source_max_duration_seconds", 90), \
                  patch("src.platform.benchmark.source_materializer.subprocess.run", side_effect=fake_run):
                 with self.assertRaisesRegex(BenchmarkSourceDurationExceededError, BENCHMARK_SOURCE_TOO_LONG_MESSAGE):
@@ -431,6 +530,159 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
                     )
 
             self.assertFalse(work_dir.exists())
+
+    def test_prepare_instagram_source_uses_apify_video_url_without_cookie_file(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            commands: list[list[str]] = []
+
+            def fake_run(*args, **kwargs):
+                command = args[0]
+                commands.append(command)
+                if command[0] == "ffprobe":
+                    return SimpleNamespace(returncode=0, stdout='{"format":{"duration":"25.9"}}')
+                raise AssertionError(command)
+
+            with patch("src.platform.benchmark.source_materializer.settings.temp_dir", tmp_dir), \
+                 patch("src.platform.benchmark.source_materializer.settings.instagram_source_provider", "apify"), \
+                 patch("src.platform.benchmark.apify_instagram_source.settings.apify_token", "token"), \
+                 patch(
+                     "src.platform.benchmark.apify_instagram_source.requests.post",
+                     return_value=FakeResponse(
+                         payload=[
+                             {
+                                 "shortCode": "demo",
+                                 "ownerUsername": "owner",
+                                 "videoDuration": 25.9,
+                                 "videoUrl": "https://cdn.example/source.mp4",
+                             }
+                         ],
+                     ),
+                 ) as post_mock, \
+                 patch(
+                     "src.platform.benchmark.apify_instagram_source.requests.get",
+                     return_value=FakeResponse(chunks=[b"video"]),
+                 ) as get_mock, \
+                 patch("src.platform.benchmark.source_materializer.subprocess.run", side_effect=fake_run):
+                prepared = prepare_benchmark_source(
+                    source_url="https://www.instagram.com/reel/demo/",
+                    platform_type="INSTAGRAM",
+                    project_id="project",
+                    benchmark_submission_id="submission",
+                )
+
+        post_mock.assert_called_once()
+        get_mock.assert_called_once()
+        self.assertEqual(commands[0][0], "ffprobe")
+        self.assertEqual(prepared.mode, "downloaded-video")
+        self.assertEqual(prepared.duration_sec, 25.9)
+        self.assertTrue(prepared.local_path and prepared.local_path.name == "source.mp4")
+
+    def test_prepare_instagram_source_prefers_apify_downloaded_video_url(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            def fake_run(*args, **kwargs):
+                return SimpleNamespace(returncode=0, stdout='{"format":{"duration":"12.0"}}')
+
+            with patch("src.platform.benchmark.source_materializer.settings.temp_dir", tmp_dir), \
+                 patch("src.platform.benchmark.source_materializer.settings.instagram_source_provider", "apify"), \
+                 patch("src.platform.benchmark.apify_instagram_source.settings.apify_token", "token"), \
+                 patch(
+                     "src.platform.benchmark.apify_instagram_source.requests.post",
+                     return_value=FakeResponse(
+                         payload=[
+                             {
+                                 "downloadedVideo": "https://api.apify.com/video.mp4",
+                                 "videoUrl": "https://cdn.example/source.mp4",
+                             }
+                         ],
+                     ),
+                 ), \
+                 patch(
+                     "src.platform.benchmark.apify_instagram_source.requests.get",
+                     return_value=FakeResponse(chunks=[b"video"]),
+                 ) as get_mock, \
+                 patch("src.platform.benchmark.source_materializer.subprocess.run", side_effect=fake_run):
+                prepare_benchmark_source(
+                    source_url="https://www.instagram.com/reel/demo/",
+                    platform_type="INSTAGRAM",
+                    project_id="project",
+                    benchmark_submission_id="submission",
+                )
+
+        self.assertEqual(get_mock.call_args.args[0], "https://api.apify.com/video.mp4")
+
+    def test_prepare_instagram_source_reports_apify_billing_failure(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            with patch("src.platform.benchmark.source_materializer.settings.temp_dir", tmp_dir), \
+                 patch("src.platform.benchmark.source_materializer.settings.instagram_source_provider", "apify"), \
+                 patch("src.platform.benchmark.apify_instagram_source.settings.apify_token", "token"), \
+                 patch(
+                     "src.platform.benchmark.apify_instagram_source.requests.post",
+                     return_value=FakeResponse(
+                         status_code=402,
+                         payload={
+                             "error": {
+                                 "type": "x402-payment-required",
+                                 "message": "payment header missing",
+                             }
+                         },
+                     ),
+                 ):
+                with self.assertRaisesRegex(BenchmarkSourceProviderBillingError, "billing"):
+                    prepare_benchmark_source(
+                        source_url="https://www.instagram.com/reel/demo/",
+                        platform_type="INSTAGRAM",
+                        project_id="project",
+                        benchmark_submission_id="submission",
+                    )
+
+    def test_prepare_instagram_source_reports_missing_apify_token(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            with patch("src.platform.benchmark.source_materializer.settings.temp_dir", tmp_dir), \
+                 patch("src.platform.benchmark.source_materializer.settings.instagram_source_provider", "apify"), \
+                 patch("src.platform.benchmark.apify_instagram_source.settings.apify_token", ""):
+                with self.assertRaisesRegex(BenchmarkSourceProviderAuthenticationError, "token is not configured"):
+                    prepare_benchmark_source(
+                        source_url="https://www.instagram.com/reel/demo/",
+                        platform_type="INSTAGRAM",
+                        project_id="project",
+                        benchmark_submission_id="submission",
+                    )
+
+    def test_prepare_instagram_source_can_fallback_to_local_after_apify_failure(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work_dir = Path(tmp_dir) / "benchmark_sources" / "project" / "submission"
+            commands: list[list[str]] = []
+
+            def fake_run(*args, **kwargs):
+                command = args[0]
+                commands.append(command)
+                if command[0] == "gallery-dl":
+                    output_file = work_dir / "source.mp4"
+                    output_file.parent.mkdir(parents=True, exist_ok=True)
+                    output_file.write_bytes(b"video")
+                    return SimpleNamespace(returncode=0, stdout="")
+                if command[0] == "ffprobe":
+                    return SimpleNamespace(returncode=0, stdout='{"format":{"duration":"10.0"}}')
+                raise AssertionError(command)
+
+            with patch("src.platform.benchmark.source_materializer.settings.temp_dir", tmp_dir), \
+                 patch("src.platform.benchmark.source_materializer.settings.instagram_source_provider", "apify,local"), \
+                 patch("src.platform.benchmark.apify_instagram_source.settings.apify_token", "token"), \
+                 patch(
+                     "src.platform.benchmark.apify_instagram_source.requests.post",
+                     return_value=FakeResponse(payload=[]),
+                 ), \
+                 patch("src.platform.benchmark.source_materializer.settings.benchmark_local_download_providers", "gallery-dl"), \
+                 patch("src.platform.benchmark.source_materializer.subprocess.run", side_effect=fake_run):
+                prepared = prepare_benchmark_source(
+                    source_url="https://www.instagram.com/reel/demo/",
+                    platform_type="INSTAGRAM",
+                    project_id="project",
+                    benchmark_submission_id="submission",
+                )
+
+        self.assertEqual([command[0] for command in commands], ["gallery-dl", "ffprobe"])
+        self.assertEqual(prepared.mode, "downloaded-video")
 
 
 class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
@@ -459,19 +711,13 @@ class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
         self.assertEqual(trace["thinking_budget"], 1024)
         self.assertEqual(getattr(thinking_config, "thinking_budget", None), 1024)
 
-    def test_instagram_source_is_uploaded_to_gemini_file_api(self):
+    def test_instagram_source_uses_inline_input_without_gemini_file_api(self):
         with tempfile.NamedTemporaryFile(suffix=".mp4") as local_file:
             local_path = Path(local_file.name)
             local_file.write(b"video")
             local_file.flush()
 
             fake_client = Mock()
-            fake_client.files.upload.return_value = SimpleNamespace(
-                name="files/uploaded",
-                uri="gemini://uploaded",
-                mime_type="video/mp4",
-                state=SimpleNamespace(name="ACTIVE"),
-            )
             fake_client.models.count_tokens.return_value = SimpleNamespace(total_tokens=123)
             fake_client.models.generate_content.return_value = SimpleNamespace(
                 text='{"analysisVersion":"gemini_direct_frontend_analysis.v1"}',
@@ -514,6 +760,10 @@ class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
                      "src.platform.benchmark.engines.gemini_direct_engine.settings.benchmark_analysis_thinking_budget",
                      1024,
                  ), \
+                 patch(
+                     "src.platform.benchmark.engines.gemini_direct_engine.settings.benchmark_transcript_extraction_enabled",
+                     False,
+                 ), \
                  patch("src.platform.benchmark.engines.gemini_direct_engine.cleanup_prepared_benchmark_source"):
                 raw_payload, token_probe = engine._analyze_sync(
                     context=BenchmarkAnalysisEngineContext(
@@ -525,8 +775,7 @@ class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
                     model_name="gemini-test",
                 )
 
-        fake_client.files.upload.assert_called_once()
-        fake_client.files.delete.assert_called_once_with(name="files/uploaded")
+        fake_client.files.upload.assert_not_called()
         generate_config = fake_client.models.generate_content.call_args.kwargs["config"]
         thinking_config = getattr(generate_config, "thinking_config", None)
         self.assertEqual(getattr(generate_config, "max_output_tokens", None), 16000)
@@ -536,6 +785,7 @@ class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
         self.assertEqual(token_probe["input_token_count"], 123)
         self.assertEqual(token_probe["max_output_tokens"], 16000)
         self.assertEqual(token_probe["thinking_budget"], 1024)
+        self.assertEqual(token_probe["gemini_input_method"], "inline_data")
         self.assertEqual(raw_payload["analysisVersion"], "gemini_direct_frontend_analysis.v1")
 
     def test_source_video_asset_upload_runs_before_prepared_source_cleanup(self):
@@ -546,12 +796,6 @@ class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
             local_path.write_bytes(b"video")
 
             fake_client = Mock()
-            fake_client.files.upload.return_value = SimpleNamespace(
-                name="files/uploaded",
-                uri="gemini://uploaded",
-                mime_type="video/mp4",
-                state=SimpleNamespace(name="ACTIVE"),
-            )
             fake_client.models.count_tokens.return_value = SimpleNamespace(total_tokens=123)
             fake_client.models.generate_content.return_value = SimpleNamespace(
                 text='{"analysisVersion":"gemini_direct_frontend_analysis.v1"}',
@@ -611,6 +855,10 @@ class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
                      1024,
                  ), \
                  patch(
+                     "src.platform.benchmark.engines.gemini_direct_engine.settings.benchmark_transcript_extraction_enabled",
+                     False,
+                 ), \
+                 patch(
                      "src.platform.benchmark.engines.gemini_direct_engine.cleanup_prepared_benchmark_source",
                      side_effect=fake_cleanup,
                  ):
@@ -626,10 +874,184 @@ class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
                 )
 
         self.assertEqual(call_order, ["source_video_asset", "cleanup"])
+        fake_client.files.upload.assert_not_called()
+        self.assertEqual(token_probe["gemini_input_method"], "inline_data")
         self.assertEqual(
             token_probe["source_video_asset"].storage_key,
             "users/user-1/projects/project-1/benchmark/submissions/submission-1/source_video.mp4",
         )
+
+    def test_inline_count_tokens_retries_without_signed_url_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            cleanup_dir = Path(tmp_dir) / "benchmark_sources" / "project" / "submission"
+            cleanup_dir.mkdir(parents=True, exist_ok=True)
+            local_path = cleanup_dir / "source.mp4"
+            local_path.write_bytes(b"video")
+
+            fake_client = Mock()
+            fake_client.models.count_tokens.side_effect = [
+                RuntimeError("timeout while reading inline video input"),
+                SimpleNamespace(total_tokens=123),
+            ]
+            fake_client.models.generate_content.return_value = SimpleNamespace(
+                text='{"analysisVersion":"gemini_direct_frontend_analysis.v1"}',
+                usage_metadata=SimpleNamespace(
+                    prompt_token_count=10,
+                    candidates_token_count=5,
+                    thoughts_token_count=None,
+                    total_token_count=15,
+                ),
+            )
+            source_video_asset = BenchmarkSourceVideoAsset(
+                public_url="https://signed.example/source_video.mp4",
+                storage_key="users/user-1/projects/project-1/benchmark/submissions/submission-1/source_video.mp4",
+                bucket="bukae-project-artifacts",
+                content_type="video/mp4",
+                status="ready",
+            )
+
+            engine = GeminiDirectBenchmarkAnalysisEngine()
+            prepared_source = PreparedBenchmarkSource(
+                mode="downloaded-video",
+                file_uri=str(local_path),
+                mime_type="video/mp4",
+                local_path=local_path,
+                cleanup_dir=cleanup_dir,
+            )
+
+            with patch.object(engine, "_create_client", return_value=fake_client), \
+                 patch("src.platform.benchmark.engines.gemini_direct_engine.settings.gemini_api_key", "test-key"), \
+                 patch(
+                     "src.platform.benchmark.engines.gemini_direct_engine.prepare_benchmark_source",
+                     return_value=prepared_source,
+                 ), \
+                 patch(
+                     "src.platform.benchmark.engines.gemini_direct_engine.create_benchmark_source_video_asset",
+                     return_value=source_video_asset,
+                 ), \
+                 patch(
+                     "src.platform.benchmark.engines.gemini_direct_engine.create_benchmark_thumbnail_asset",
+                     return_value=None,
+                 ), \
+                 patch(
+                     "src.platform.benchmark.engines.gemini_direct_engine.settings.benchmark_transcript_extraction_enabled",
+                     False,
+                 ), \
+                 patch(
+                     "src.platform.benchmark.engines.gemini_direct_engine.settings.gemini_inline_video_max_bytes",
+                     1024,
+                 ), \
+                 patch(
+                     "src.platform.benchmark.engines.gemini_direct_engine.settings.benchmark_analysis_generate_max_attempts",
+                     2,
+                 ), \
+                 patch(
+                     "src.platform.benchmark.engines.gemini_direct_engine.settings.benchmark_analysis_generate_retry_delay_seconds",
+                     0,
+                 ), \
+                 patch("src.platform.benchmark.engines.gemini_direct_engine.cleanup_prepared_benchmark_source"):
+                _, token_probe = engine._analyze_sync(
+                    context=BenchmarkAnalysisEngineContext(
+                        project_id="project",
+                        benchmark_submission_id="submission",
+                        source_url="https://www.instagram.com/reel/demo/",
+                        user_id="user-1",
+                        platform_type="INSTAGRAM",
+                    ),
+                    model_name="gemini-test",
+                )
+
+        fake_client.files.upload.assert_not_called()
+        self.assertEqual(fake_client.models.count_tokens.call_count, 2)
+        self.assertEqual(token_probe["gemini_input_method"], "inline_data")
+        first_contents = fake_client.models.count_tokens.call_args_list[0].kwargs["contents"]
+        second_contents = fake_client.models.count_tokens.call_args_list[1].kwargs["contents"]
+        self.assertIsNotNone(first_contents.parts[0].inline_data)
+        self.assertIsNotNone(second_contents.parts[0].inline_data)
+
+    def test_inline_generate_content_retries_without_signed_url_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            cleanup_dir = Path(tmp_dir) / "benchmark_sources" / "project" / "submission"
+            cleanup_dir.mkdir(parents=True, exist_ok=True)
+            local_path = cleanup_dir / "source.mp4"
+            local_path.write_bytes(b"video")
+
+            fake_client = Mock()
+            fake_client.models.count_tokens.return_value = SimpleNamespace(total_tokens=123)
+            fake_client.models.generate_content.side_effect = [
+                RuntimeError("502 Bad Gateway while generating benchmark"),
+                SimpleNamespace(
+                    text='{"analysisVersion":"gemini_direct_frontend_analysis.v1"}',
+                    usage_metadata=SimpleNamespace(
+                        prompt_token_count=10,
+                        candidates_token_count=5,
+                        thoughts_token_count=None,
+                        total_token_count=15,
+                    ),
+                ),
+            ]
+            source_video_asset = BenchmarkSourceVideoAsset(
+                public_url="https://signed.example/source_video.mp4",
+                storage_key="users/user-1/projects/project-1/benchmark/submissions/submission-1/source_video.mp4",
+                bucket="bukae-project-artifacts",
+                content_type="video/mp4",
+                status="ready",
+            )
+
+            engine = GeminiDirectBenchmarkAnalysisEngine()
+            prepared_source = PreparedBenchmarkSource(
+                mode="downloaded-video",
+                file_uri=str(local_path),
+                mime_type="video/mp4",
+                local_path=local_path,
+                cleanup_dir=cleanup_dir,
+            )
+
+            with patch.object(engine, "_create_client", return_value=fake_client), \
+                 patch("src.platform.benchmark.engines.gemini_direct_engine.settings.gemini_api_key", "test-key"), \
+                 patch(
+                     "src.platform.benchmark.engines.gemini_direct_engine.prepare_benchmark_source",
+                     return_value=prepared_source,
+                 ), \
+                 patch(
+                     "src.platform.benchmark.engines.gemini_direct_engine.create_benchmark_source_video_asset",
+                     return_value=source_video_asset,
+                 ), \
+                 patch(
+                     "src.platform.benchmark.engines.gemini_direct_engine.create_benchmark_thumbnail_asset",
+                     return_value=None,
+                 ), \
+                 patch(
+                     "src.platform.benchmark.engines.gemini_direct_engine.settings.benchmark_transcript_extraction_enabled",
+                     False,
+                 ), \
+                 patch(
+                     "src.platform.benchmark.engines.gemini_direct_engine.settings.gemini_inline_video_max_bytes",
+                     1024,
+                 ), \
+                 patch(
+                     "src.platform.benchmark.engines.gemini_direct_engine.settings.benchmark_analysis_generate_max_attempts",
+                     2,
+                 ), \
+                 patch(
+                     "src.platform.benchmark.engines.gemini_direct_engine.settings.benchmark_analysis_generate_retry_delay_seconds",
+                     0,
+                 ), \
+                 patch("src.platform.benchmark.engines.gemini_direct_engine.cleanup_prepared_benchmark_source"):
+                _, token_probe = engine._analyze_sync(
+                    context=BenchmarkAnalysisEngineContext(
+                        project_id="project",
+                        benchmark_submission_id="submission",
+                        source_url="https://www.instagram.com/reel/demo/",
+                        user_id="user-1",
+                        platform_type="INSTAGRAM",
+                    ),
+                    model_name="gemini-test",
+                )
+
+        fake_client.files.upload.assert_not_called()
+        self.assertEqual(fake_client.models.generate_content.call_count, 2)
+        self.assertEqual(token_probe["gemini_input_method"], "inline_data")
 
     def test_analyze_filters_internal_asset_handles_from_public_token_probe(self):
         engine = GeminiDirectBenchmarkAnalysisEngine()
@@ -715,6 +1137,14 @@ class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
         self.assertIn("response_chars=", message)
         self.assertIn("usage=", message)
 
+    def test_transcript_failure_status_detects_max_tokens(self):
+        status = _transcript_failure_status(
+            GeminiDirectAnalysisResponseError(
+                "Gemini direct benchmark analysis was truncated before valid JSON: finish_reason=MAX_TOKENS"
+            )
+        )
+
+        self.assertEqual(status, "max_tokens")
 
 if __name__ == "__main__":
     unittest.main()

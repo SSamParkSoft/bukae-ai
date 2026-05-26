@@ -37,6 +37,14 @@ class BenchmarkSourceRateLimitedError(BenchmarkSourceDownloaderError):
     pass
 
 
+class BenchmarkSourceDownloadTimeoutError(BenchmarkSourceDownloaderError):
+    pass
+
+
+class BenchmarkSourceProbeTimeoutError(BenchmarkSourceMaterializationError):
+    pass
+
+
 class BenchmarkSourceDurationExceededError(BenchmarkSourceMaterializationError):
     def __init__(self, *, duration_sec: float, max_duration_sec: float) -> None:
         super().__init__(BENCHMARK_SOURCE_TOO_LONG_MESSAGE)
@@ -112,6 +120,8 @@ def _prepare_benchmark_source_unlimited(
         source_url=normalized_url,
         platform_type=platform_type,
         output_dir=work_dir,
+        project_id=project_id,
+        benchmark_submission_id=benchmark_submission_id,
     )
 
     local_path = _find_downloaded_video(work_dir)
@@ -213,9 +223,38 @@ def build_yt_dlp_download_command(
     return command
 
 
-def _download_local_video_source(*, source_url: str, platform_type: str, output_dir: Path) -> None:
+def _download_local_video_source(
+    *,
+    source_url: str,
+    platform_type: str,
+    output_dir: Path,
+    project_id: str = "",
+    benchmark_submission_id: str = "",
+) -> None:
+    if _is_instagram_source(source_url=source_url, platform_type=platform_type):
+        policy = _instagram_source_provider_policy()
+        if "apify" in policy:
+            try:
+                from src.platform.benchmark.apify_instagram_source import download_instagram_source_with_apify
+
+                download_instagram_source_with_apify(
+                    source_url=source_url,
+                    output_dir=output_dir,
+                    project_id=project_id,
+                    benchmark_submission_id=benchmark_submission_id,
+                )
+                if _find_downloaded_video(output_dir) is not None:
+                    return
+            except BenchmarkSourceDownloaderError:
+                if "local" not in policy:
+                    raise
+        if "local" not in policy:
+            raise BenchmarkSourceDownloaderError("no Instagram benchmark source provider produced a video file")
+
     errors: list[BenchmarkSourceDownloaderError] = []
-    for cookies_file in _cookie_file_attempts_for_platform(platform_type=platform_type, source_url=source_url):
+    cookie_attempts = _cookie_file_attempts_for_platform(platform_type=platform_type, source_url=source_url)
+    has_cookie_retry = "" in cookie_attempts and any(cookie_attempts)
+    for cookies_file in cookie_attempts:
         if cookies_file:
             _validate_cookie_file_for_platform(
                 platform_type=platform_type,
@@ -256,14 +295,17 @@ def _download_local_video_source(*, source_url: str, platform_type: str, output_
                 )
             except subprocess.TimeoutExpired:
                 errors.append(
-                    BenchmarkSourceDownloaderError(
+                    BenchmarkSourceDownloadTimeoutError(
                         f"{provider} timed out while downloading benchmark source: {source_url}",
                         provider=provider,
                     )
                 )
             except subprocess.CalledProcessError as exc:
                 stderr = " ".join(str(exc.stderr or "").split())
-                errors.append(_classify_provider_failure(provider=provider, stderr=stderr, returncode=exc.returncode))
+                error = _classify_provider_failure(provider=provider, stderr=stderr, returncode=exc.returncode)
+                if has_cookie_retry and not cookies_file and isinstance(error, BenchmarkSourceAuthenticationError):
+                    continue
+                errors.append(error)
 
     if not errors:
         raise BenchmarkSourceDownloaderError("no local benchmark source downloader providers are configured")
@@ -273,6 +315,9 @@ def _download_local_video_source(*, source_url: str, platform_type: str, output_
     rate_error = next((error for error in errors if isinstance(error, BenchmarkSourceRateLimitedError)), None)
     if rate_error is not None:
         raise rate_error
+    timeout_error = next((error for error in errors if isinstance(error, BenchmarkSourceDownloadTimeoutError)), None)
+    if timeout_error is not None:
+        raise timeout_error
     details = " | ".join(str(error) for error in errors)
     raise BenchmarkSourceDownloaderError(f"all benchmark source downloaders failed: {details}")
 
@@ -311,6 +356,22 @@ def _configured_local_download_providers() -> list[str]:
         if provider and provider not in providers:
             providers.append(provider)
     return providers
+
+
+def _instagram_source_provider_policy() -> list[str]:
+    raw = str(settings.instagram_source_provider or "apify")
+    providers: list[str] = []
+    for item in raw.split(","):
+        provider = item.strip().lower()
+        if provider and provider not in providers:
+            providers.append(provider)
+    return providers or ["apify"]
+
+
+def _is_instagram_source(*, source_url: str, platform_type: str) -> bool:
+    platform = str(platform_type or "").strip().upper()
+    host = urlparse(str(source_url or "").strip()).netloc.lower()
+    return platform == "INSTAGRAM" or "instagram.com" in host
 
 
 def _classify_provider_failure(*, provider: str, stderr: str, returncode: int) -> BenchmarkSourceDownloaderError:
@@ -528,7 +589,7 @@ def _probe_direct_video_metadata(source_url: str) -> dict[str, object]:
     except FileNotFoundError as exc:
         raise BenchmarkSourceMaterializationError("yt-dlp is required to verify benchmark video duration") from exc
     except subprocess.TimeoutExpired as exc:
-        raise BenchmarkSourceMaterializationError("yt-dlp timed out while verifying benchmark video duration") from exc
+        raise BenchmarkSourceProbeTimeoutError("yt-dlp timed out while verifying benchmark video duration") from exc
     except subprocess.CalledProcessError as exc:
         stderr = " ".join(str(exc.stderr or "").split())
         raise BenchmarkSourceMaterializationError(
@@ -593,7 +654,7 @@ def _probe_local_video_duration_sec(path: Path) -> float:
     except FileNotFoundError as exc:
         raise BenchmarkSourceMaterializationError("ffprobe is required to verify benchmark video duration") from exc
     except subprocess.TimeoutExpired as exc:
-        raise BenchmarkSourceMaterializationError("ffprobe timed out while verifying benchmark video duration") from exc
+        raise BenchmarkSourceProbeTimeoutError("ffprobe timed out while verifying benchmark video duration") from exc
     except subprocess.CalledProcessError as exc:
         stderr = " ".join(str(exc.stderr or "").split())
         raise BenchmarkSourceMaterializationError(

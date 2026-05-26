@@ -1,0 +1,298 @@
+import unittest
+
+from src.platform.benchmark.transcript_extraction import (
+    apply_transcript_payload_to_normalized_analysis,
+    normalize_benchmark_transcript_payload,
+)
+
+
+class BenchmarkTranscriptExtractionTest(unittest.TestCase):
+    def test_normalizes_transcript_segments_and_full_text(self):
+        payload = normalize_benchmark_transcript_payload(
+            {
+                "language": "ko",
+                "segments": [
+                    {
+                        "index": 2,
+                        "start_time_sec": 2.0,
+                        "end_time_sec": 4.0,
+                        "type": "speech",
+                        "text": "전자레인지에 1분 돌려주고",
+                        "confidence": "observed",
+                        "notes": "",
+                    },
+                    {
+                        "index": 1,
+                        "start_time_sec": 0.0,
+                        "end_time_sec": 2.0,
+                        "type": "speech",
+                        "text": "먼저 소스를 넣고",
+                        "confidence": "partial",
+                        "notes": "",
+                    },
+                    {
+                        "index": 3,
+                        "start_time_sec": 2.0,
+                        "end_time_sec": 4.0,
+                        "type": "on_screen_text",
+                        "text": "전자레인지 1분",
+                        "confidence": "observed",
+                        "notes": "",
+                    },
+                ],
+            }
+        )
+
+        self.assertEqual(payload["version"], "benchmark_transcript.v2")
+        self.assertEqual(
+            payload["full_spoken_transcript"],
+            "먼저 소스를 넣고 전자레인지에 1분 돌려주고",
+        )
+        self.assertEqual(payload["full_on_screen_text"], ["전자레인지 1분"])
+        self.assertEqual([segment["index"] for segment in payload["segments"]], [1, 2, 3])
+        self.assertEqual(payload["segments"][0]["confidence"], "PARTIAL")
+        self.assertFalse(payload["repetition_guard"]["collapsed"])
+
+    def test_collapses_repeated_phrase_inside_transcript_segment(self):
+        payload = normalize_benchmark_transcript_payload(
+            {
+                "full_spoken_transcript": "2분 뒤에 가고 2분 뒤에 가고 2분 뒤에 가고 2분 뒤에 가고",
+                "segments": [
+                    {
+                        "index": 1,
+                        "start_time_sec": 0.0,
+                        "end_time_sec": 4.0,
+                        "type": "SPEECH",
+                        "text": "2분 뒤에 가고 2분 뒤에 가고 2분 뒤에 가고 2분 뒤에 가고",
+                        "confidence": "OBSERVED",
+                        "notes": "",
+                    },
+                ],
+            }
+        )
+
+        self.assertEqual(
+            payload["segments"][0]["text"],
+            "2분 뒤에 가고 2분 뒤에 가고 [반복]",
+        )
+        self.assertEqual(payload["segments"][0]["confidence"], "PARTIAL")
+        self.assertIn("반복 발화로 축약", payload["segments"][0]["notes"])
+        self.assertEqual(payload["full_spoken_transcript"], payload["segments"][0]["text"])
+        self.assertTrue(payload["repetition_guard"]["collapsed"])
+
+    def test_merges_adjacent_duplicate_transcript_segments(self):
+        payload = normalize_benchmark_transcript_payload(
+            {
+                "segments": [
+                    {
+                        "index": 1,
+                        "start_time_sec": 0.0,
+                        "end_time_sec": 1.0,
+                        "type": "SPEECH",
+                        "text": "지금 바로 저장하세요",
+                        "confidence": "OBSERVED",
+                        "notes": "",
+                    },
+                    {
+                        "index": 2,
+                        "start_time_sec": 1.2,
+                        "end_time_sec": 2.1,
+                        "type": "SPEECH",
+                        "text": "지금 바로 저장하세요",
+                        "confidence": "OBSERVED",
+                        "notes": "",
+                    },
+                    {
+                        "index": 3,
+                        "start_time_sec": 3.0,
+                        "end_time_sec": 4.0,
+                        "type": "SPEECH",
+                        "text": "다음 장면으로 넘어갑니다",
+                        "confidence": "OBSERVED",
+                        "notes": "",
+                    },
+                ],
+            }
+        )
+
+        self.assertEqual(len(payload["segments"]), 2)
+        self.assertEqual(payload["segments"][0]["start_time_sec"], 0.0)
+        self.assertEqual(payload["segments"][0]["end_time_sec"], 2.1)
+        self.assertIn("반복 segment 병합", payload["segments"][0]["notes"])
+        self.assertEqual(
+            payload["full_spoken_transcript"],
+            "지금 바로 저장하세요 다음 장면으로 넘어갑니다",
+        )
+
+    def test_applies_transcript_segments_to_existing_analysis_scenes(self):
+        normalized = {
+            "analysisVersion": "temporal.benchmark.v3",
+            "normalized_analysis_tabs": {
+                "structure": {
+                    "scenes": [
+                        {
+                            "scene_number": 1,
+                            "start_time_sec": 0.0,
+                            "end_time_sec": 5.0,
+                            "narration_excerpt": "짧은 기존 발화",
+                            "scene_transcript": {
+                                "spoken_transcript": "짧은 기존 발화",
+                                "on_screen_text": ["기존 자막"],
+                                "display_script": "짧은 기존 발화",
+                                "transcript_availability": "PRESENT",
+                                "confidence": "OBSERVED",
+                                "notes": "",
+                            },
+                        },
+                        {
+                            "scene_number": 2,
+                            "start_time_sec": 5.0,
+                            "end_time_sec": 12.0,
+                            "scene_transcript": {
+                                "spoken_transcript": "",
+                                "on_screen_text": [],
+                                "display_script": "",
+                                "transcript_availability": "NO_SPEECH_OR_TEXT",
+                                "confidence": "UNAVAILABLE",
+                                "notes": "",
+                            },
+                        },
+                    ],
+                },
+            },
+        }
+        transcript = {
+            "segments": [
+                {
+                    "index": 1,
+                    "start_time_sec": 0.0,
+                    "end_time_sec": 2.0,
+                    "type": "SPEECH",
+                    "text": "불닭볶음면 가장 맛있게 먹는 두 가지 방법",
+                    "confidence": "OBSERVED",
+                    "notes": "",
+                },
+                {
+                    "index": 2,
+                    "start_time_sec": 2.0,
+                    "end_time_sec": 4.5,
+                    "type": "SPEECH",
+                    "text": "첫 번째는 소스를 먼저 넣는 거예요",
+                    "confidence": "OBSERVED",
+                    "notes": "",
+                },
+                {
+                    "index": 3,
+                    "start_time_sec": 6.0,
+                    "end_time_sec": 8.0,
+                    "type": "ON_SCREEN_TEXT",
+                    "text": "전자레인지 1분",
+                    "confidence": "OBSERVED",
+                    "notes": "",
+                },
+            ],
+        }
+
+        result = apply_transcript_payload_to_normalized_analysis(normalized, transcript)
+        scenes = result["normalized_analysis_tabs"]["structure"]["scenes"]
+
+        self.assertEqual(
+            scenes[0]["scene_transcript"]["spoken_transcript"],
+            "불닭볶음면 가장 맛있게 먹는 두 가지 방법 첫 번째는 소스를 먼저 넣는 거예요",
+        )
+        self.assertEqual(
+            scenes[0]["scene_transcript"]["display_script"],
+            scenes[0]["scene_transcript"]["spoken_transcript"],
+        )
+        self.assertEqual(scenes[0]["narration_excerpt"], scenes[0]["scene_transcript"]["spoken_transcript"])
+        self.assertEqual(scenes[1]["scene_transcript"]["spoken_transcript"], "")
+        self.assertEqual(scenes[1]["scene_transcript"]["on_screen_text"], ["전자레인지 1분"])
+        self.assertEqual(scenes[1]["scene_transcript"]["display_script"], "전자레인지 1분")
+        api_scenes = result["benchmark_scene_transcripts"]["scenes"]
+        self.assertEqual(result["benchmark_scene_transcripts"]["source"], "gemini_transcript_extraction")
+        self.assertEqual(len(api_scenes), 2)
+        self.assertEqual(api_scenes[0]["spoken_transcript"], scenes[0]["scene_transcript"]["spoken_transcript"])
+        self.assertEqual(api_scenes[1]["on_screen_text"], ["전자레인지 1분"])
+
+    def test_builds_api_transcript_scenes_from_transcript_segments_not_analysis_scene_count(self):
+        normalized = {
+            "analysisVersion": "temporal.benchmark.v3",
+            "normalized_analysis_tabs": {
+                "structure": {
+                    "scenes": [
+                        {
+                            "scene_number": 1,
+                            "scene_role": "hook",
+                            "start_time_sec": 0.0,
+                            "end_time_sec": 3.0,
+                            "visual_summary": "완성 컷 훅",
+                            "scene_transcript": {
+                                "spoken_transcript": "",
+                                "on_screen_text": [],
+                                "display_script": "",
+                                "transcript_availability": "NO_SPEECH_OR_TEXT",
+                                "confidence": "UNAVAILABLE",
+                                "notes": "",
+                            },
+                        },
+                        {
+                            "scene_number": 2,
+                            "scene_role": "proof_or_demo",
+                            "start_time_sec": 3.0,
+                            "end_time_sec": 38.0,
+                            "visual_summary": "레시피 시연 전체",
+                            "scene_transcript": {
+                                "spoken_transcript": "",
+                                "on_screen_text": [],
+                                "display_script": "",
+                                "transcript_availability": "NO_SPEECH_OR_TEXT",
+                                "confidence": "UNAVAILABLE",
+                                "notes": "",
+                            },
+                        },
+                    ],
+                },
+            },
+        }
+        transcript = {
+            "segments": [
+                {
+                    "index": index,
+                    "start_time_sec": start,
+                    "end_time_sec": end,
+                    "type": "SPEECH",
+                    "text": text,
+                    "confidence": "OBSERVED",
+                    "notes": "",
+                }
+                for index, (start, end, text) in enumerate(
+                    [
+                        (0.0, 3.0, "훅 발화"),
+                        (3.0, 7.0, "레시피 소개"),
+                        (7.0, 12.0, "물과 면을 넣어요"),
+                        (12.0, 17.0, "면수를 버려요"),
+                        (17.0, 22.0, "소스를 넣어요"),
+                        (22.0, 28.0, "치즈를 넣어요"),
+                        (28.0, 33.0, "김가루와 참기름"),
+                        (33.0, 38.0, "완성 CTA"),
+                    ],
+                    1,
+                )
+            ],
+        }
+
+        result = apply_transcript_payload_to_normalized_analysis(normalized, transcript)
+        api_scenes = result["benchmark_scene_transcripts"]["scenes"]
+
+        self.assertGreater(len(api_scenes), len(normalized["normalized_analysis_tabs"]["structure"]["scenes"]))
+        self.assertTrue(all(scene["duration_sec"] <= 8.0 for scene in api_scenes))
+        for previous, current in zip(api_scenes, api_scenes[1:]):
+            self.assertLessEqual(previous["end_time_sec"], current["start_time_sec"])
+        self.assertEqual(api_scenes[0]["scene_role"], "hook")
+        self.assertEqual(api_scenes[1]["scene_role"], "proof_or_demo")
+        self.assertEqual(api_scenes[1]["visual_summary"], "레시피 시연 전체")
+        self.assertIn("레시피 소개", api_scenes[1]["spoken_transcript"])
+
+
+if __name__ == "__main__":
+    unittest.main()

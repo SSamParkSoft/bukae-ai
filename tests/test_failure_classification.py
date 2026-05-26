@@ -1,13 +1,22 @@
 import unittest
 from json import JSONDecodeError
 
-from src.platform.benchmark.engines.gemini_direct_engine import GeminiDirectAnalysisResponseError
+from src.platform.benchmark.engines.gemini_direct_engine import (
+    GeminiDirectAnalysisResponseError,
+)
 from src.platform.benchmark.normalizers.gemini_frontend_analysis import GeminiFrontendAnalysisNormalizationError
 from src.platform.benchmark.source_materializer import (
     BenchmarkSourceAuthenticationError,
+    BenchmarkSourceDownloadTimeoutError,
     BenchmarkSourceDurationExceededError,
+    BenchmarkSourceProbeTimeoutError,
     BenchmarkSourceRateLimitedError,
     BenchmarkSourceUnsupportedUrlError,
+)
+from src.platform.benchmark.apify_instagram_source import (
+    BenchmarkSourceProviderAuthenticationError,
+    BenchmarkSourceProviderBillingError,
+    BenchmarkSourceProviderResponseError,
 )
 from src.platform.planning.pt1_question_engine import FastPt1QuestionGenerationError
 from src.platform.generation.generation_llm_guide import GenerationGuideLLMError
@@ -84,6 +93,46 @@ class FailureClassificationTest(unittest.TestCase):
         self.assertEqual(result["failureCategory"], "benchmark_source_rate_limited")
         self.assertTrue(result["retryable"])
 
+    def test_classifies_benchmark_source_download_timeout_as_retryable(self):
+        result = classify_project_failure(
+            BenchmarkSourceDownloadTimeoutError("gallery-dl timed out while downloading benchmark source")
+        )
+
+        self.assertEqual(result["failureCategory"], "benchmark_source_download_timeout")
+        self.assertTrue(result["retryable"])
+
+    def test_classifies_benchmark_source_probe_timeout_as_retryable(self):
+        result = classify_project_failure(
+            BenchmarkSourceProbeTimeoutError("yt-dlp timed out while verifying benchmark video duration")
+        )
+
+        self.assertEqual(result["failureCategory"], "benchmark_source_probe_timeout")
+        self.assertTrue(result["retryable"])
+
+    def test_classifies_benchmark_source_provider_billing_as_non_retryable(self):
+        result = classify_project_failure(
+            BenchmarkSourceProviderBillingError("Apify billing or payment authorization is required")
+        )
+
+        self.assertEqual(result["failureCategory"], "benchmark_source_provider_billing_required")
+        self.assertFalse(result["retryable"])
+
+    def test_classifies_benchmark_source_provider_auth_as_non_retryable(self):
+        result = classify_project_failure(
+            BenchmarkSourceProviderAuthenticationError("Apify token is not configured")
+        )
+
+        self.assertEqual(result["failureCategory"], "benchmark_source_provider_auth_failed")
+        self.assertFalse(result["retryable"])
+
+    def test_classifies_benchmark_source_provider_response_as_retryable(self):
+        result = classify_project_failure(
+            BenchmarkSourceProviderResponseError("Apify returned no Instagram benchmark source items")
+        )
+
+        self.assertEqual(result["failureCategory"], "benchmark_source_provider_response_invalid")
+        self.assertTrue(result["retryable"])
+
     def test_classifies_fast_pt1_question_generation_error_as_retryable_pt1_failure(self):
         result = classify_project_failure(
             FastPt1QuestionGenerationError("PT1 question generation omitted target slots after retry: cta_goal")
@@ -128,6 +177,39 @@ class FailureClassificationTest(unittest.TestCase):
         result = classify_project_failure(RuntimeError("Gemini model quota exceeded: too many requests"))
 
         self.assertEqual(result["failureCategory"], "llm_rate_limited")
+        self.assertTrue(result["retryable"])
+
+    def test_classifies_gemini_server_error_as_retryable_connectivity(self):
+        result = classify_project_failure(
+            RuntimeError("google.genai.errors.ServerError: 502 Bad Gateway while calling generateContent")
+        )
+
+        self.assertEqual(result["failureCategory"], "connectivity")
+        self.assertTrue(result["retryable"])
+
+    def test_classifies_gemini_url_fetch_error_as_retryable_video_input_failure(self):
+        result = classify_project_failure(
+            RuntimeError(
+                "google.genai.errors.ClientError: 400 INVALID_ARGUMENT. "
+                "Cannot fetch content from the provided URL while calling countTokens"
+            )
+        )
+
+        self.assertEqual(result["failureCategory"], "gemini_video_input_fetch_failed")
+        self.assertTrue(result["retryable"])
+
+    def test_classifies_temporal_application_error_type_from_benchmark_activity(self):
+        class FakeTemporalApplicationError(RuntimeError):
+            type = "gemini_video_input_fetch_failed"
+
+        activity_error = RuntimeError("Activity task failed")
+        activity_error.__cause__ = FakeTemporalApplicationError(
+            "AI 분석용 영상 URL을 가져오지 못했습니다. 다른 입력 방식으로 다시 시도해 주세요."
+        )
+
+        result = classify_project_failure(activity_error)
+
+        self.assertEqual(result["failureCategory"], "gemini_video_input_fetch_failed")
         self.assertTrue(result["retryable"])
 
     def test_classifies_structured_output_failure_as_retryable_llm_failure(self):

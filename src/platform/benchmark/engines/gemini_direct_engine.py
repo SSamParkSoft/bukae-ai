@@ -3,8 +3,12 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
+from dataclasses import dataclass
 from json import JSONDecodeError
+from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from google import genai
 from google.genai import types
@@ -21,10 +25,18 @@ from src.platform.benchmark.prompts.gemini_direct_analysis_prompt import (
     GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT,
     GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA,
 )
+from src.platform.benchmark.prompts.gemini_transcript_extraction_prompt import (
+    GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_PROMPT,
+    GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_RESPONSE_SCHEMA,
+)
 from src.platform.benchmark.source_materializer import (
     PreparedBenchmarkSource,
     cleanup_prepared_benchmark_source,
     prepare_benchmark_source,
+)
+from src.platform.benchmark.transcript_extraction import (
+    apply_transcript_payload_to_normalized_analysis,
+    normalize_benchmark_transcript_payload,
 )
 from src.platform.benchmark.source_video_assets import (
     attach_source_video_asset_to_analysis_raw_payload,
@@ -44,6 +56,14 @@ class GeminiDirectAnalysisResponseError(RuntimeError):
     """Raised when Gemini direct benchmark analysis returns unusable JSON."""
 
 
+@dataclass(frozen=True)
+class _GeminiVideoInputCandidate:
+    method: str
+    file_uri: str = ""
+    mime_type: str = ""
+    local_path: Path | None = None
+
+
 class GeminiDirectBenchmarkAnalysisEngine:
     async def analyze(self, context: BenchmarkAnalysisEngineContext) -> BenchmarkAnalysisEngineResult:
         started_at = time.perf_counter()
@@ -57,20 +77,28 @@ class GeminiDirectBenchmarkAnalysisEngine:
             context=context,
             model_name=model_name,
         )
+        transcript_payload = token_probe.get("benchmark_transcript")
         normalized_payload = normalize_gemini_frontend_analysis(
             raw_payload,
             source_url=context.source_url,
         )
+        if isinstance(transcript_payload, dict):
+            normalized_payload = apply_transcript_payload_to_normalized_analysis(
+                normalized_payload,
+                transcript_payload,
+            )
         public_token_probe = {
             key: value
             for key, value in token_probe.items()
-            if key not in {"thumbnail_asset", "source_video_asset"}
+            if key not in {"thumbnail_asset", "source_video_asset", "benchmark_transcript"}
         }
         analysis_raw_payload = build_gemini_direct_analysis_raw_payload(
             normalized_payload,
             source_url=context.source_url,
             token_probe=public_token_probe,
         )
+        if isinstance(transcript_payload, dict):
+            analysis_raw_payload["benchmark_transcript"] = transcript_payload
         analysis_raw_payload = attach_source_video_asset_to_analysis_raw_payload(
             analysis_raw_payload,
             token_probe.get("source_video_asset"),
@@ -127,7 +155,6 @@ class GeminiDirectBenchmarkAnalysisEngine:
         prepared_source: PreparedBenchmarkSource | None = None
         thumbnail_asset = None
         source_video_asset = None
-        uploaded_file_name = ""
         stage_timings: list[dict[str, Any]] = []
         try:
             source_started_at = time.perf_counter()
@@ -169,83 +196,6 @@ class GeminiDirectBenchmarkAnalysisEngine:
                     },
                 )
             )
-            file_uri = prepared_source.file_uri
-            mime_type = prepared_source.mime_type
-            if prepared_source.local_path is not None:
-                self._emit_progress(
-                    context,
-                    stage="gemini_file_upload",
-                    stage_label="Gemini 분석용 영상 파일을 업로드하고 있습니다.",
-                    stage_index=3,
-                    percent=30,
-                )
-                upload_started_at = time.perf_counter()
-                uploaded_file = client.files.upload(
-                    file=prepared_source.local_path,
-                    config=types.UploadFileConfig(
-                        mime_type=prepared_source.mime_type,
-                        display_name=f"benchmark-{context.benchmark_submission_id}",
-                    ),
-                )
-                stage_timings.append(
-                    _stage_timing(
-                        name="gemini_file_upload",
-                        display_name="Gemini file upload",
-                        started_at=upload_started_at,
-                        metadata={"mime_type": prepared_source.mime_type},
-                    )
-                )
-                self._emit_progress(
-                    context,
-                    stage="gemini_file_processing",
-                    stage_label="업로드된 영상을 Gemini가 처리하고 있습니다.",
-                    stage_index=4,
-                    percent=45,
-                )
-                processing_started_at = time.perf_counter()
-                uploaded_file = self._wait_for_uploaded_file(
-                    client=client,
-                    uploaded_file=uploaded_file,
-                )
-                stage_timings.append(
-                    _stage_timing(
-                        name="gemini_file_processing",
-                        display_name="Gemini file processing",
-                        started_at=processing_started_at,
-                    )
-                )
-                uploaded_file_name = str(getattr(uploaded_file, "name", "") or "")
-                file_uri = str(getattr(uploaded_file, "uri", "") or "")
-                mime_type = str(getattr(uploaded_file, "mime_type", "") or prepared_source.mime_type)
-                if not file_uri:
-                    raise RuntimeError("Gemini uploaded file did not return a file URI")
-
-            self._emit_progress(
-                context,
-                stage="gemini_token_count",
-                stage_label="영상 분석 입력 규모를 확인하고 있습니다.",
-                stage_index=5,
-                percent=55,
-            )
-            contents = types.Content(
-                parts=[
-                    types.Part(
-                        file_data=types.FileData(file_uri=file_uri, mime_type=mime_type),
-                        video_metadata=types.VideoMetadata(fps=1.0),
-                    ),
-                    types.Part(text=GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT),
-                ]
-            )
-            token_started_at = time.perf_counter()
-            token_result = client.models.count_tokens(model=model_name, contents=contents)
-            stage_timings.append(
-                _stage_timing(
-                    name="gemini_count_tokens",
-                    display_name="Gemini count tokens",
-                    started_at=token_started_at,
-                    metadata={"input_token_count": int(getattr(token_result, "total_tokens", 0) or 0)},
-                )
-            )
             max_output_tokens = _benchmark_analysis_max_output_tokens()
             thinking_config, thinking_trace = _benchmark_analysis_thinking_config(model_name)
             config = types.GenerateContentConfig(
@@ -255,24 +205,102 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 response_schema=GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA,
                 thinking_config=thinking_config,
             )
-            self._emit_progress(
-                context,
-                stage="gemini_generate_content",
-                stage_label="후킹, 전개, CTA, 연출 포인트를 분석하고 있습니다.",
-                stage_index=6,
-                percent=70,
+            input_candidates = _build_gemini_video_input_candidates(
+                context=context,
+                prepared_source=prepared_source,
+                source_video_asset=source_video_asset,
             )
+            response = None
+            token_result = None
             generation_started_at = time.perf_counter()
-            response = client.models.generate_content(
-                model=model_name,
-                contents=contents,
-                config=config,
-            )
+            transcript_payload: dict[str, Any] | None = None
+            transcript_trace: dict[str, Any] = {"enabled": bool(settings.benchmark_transcript_extraction_enabled)}
+            selected_input_method = ""
+
+            for input_index, video_input in enumerate(input_candidates):
+                is_last_input = input_index >= len(input_candidates) - 1
+                try:
+                    video_part = self._prepare_video_part_for_candidate(video_input=video_input)
+                    self._emit_progress(
+                        context,
+                        stage="gemini_token_count",
+                        stage_label="영상 분석 입력 규모를 확인하고 있습니다.",
+                        stage_index=5,
+                        percent=55,
+                    )
+                    contents = types.Content(
+                        parts=[
+                            video_part,
+                            types.Part(text=GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT),
+                        ]
+                    )
+                    token_started_at = time.perf_counter()
+                    token_result = self._count_tokens_with_retry(
+                        client=client,
+                        model_name=model_name,
+                        contents=contents,
+                        context=context,
+                        video_input=video_input,
+                    )
+                    stage_timings.append(
+                        _stage_timing(
+                            name="gemini_count_tokens",
+                            display_name="Gemini count tokens",
+                            started_at=token_started_at,
+                            metadata={
+                                "input_token_count": int(getattr(token_result, "total_tokens", 0) or 0),
+                                "input_method": video_input.method,
+                            },
+                        )
+                    )
+                    self._emit_progress(
+                        context,
+                        stage="gemini_generate_content",
+                        stage_label="후킹, 전개, CTA, 연출 포인트를 분석하고 있습니다.",
+                        stage_index=6,
+                        percent=70,
+                    )
+                    generation_started_at = time.perf_counter()
+                    response = self._generate_benchmark_response_with_retry(
+                        client=client,
+                        model_name=model_name,
+                        contents=contents,
+                        config=config,
+                        context=context,
+                        video_input=video_input,
+                    )
+                    if settings.benchmark_transcript_extraction_enabled:
+                        transcript_payload, transcript_trace = self._extract_transcript_with_timeout(
+                            model_name=model_name,
+                            video_part=video_part,
+                            context=context,
+                            video_input=video_input,
+                            generation_started_at=generation_started_at,
+                        )
+                    selected_input_method = video_input.method
+                    break
+                except Exception as exc:
+                    if is_last_input or not _is_retryable_gemini_video_input_error(exc):
+                        raise
+                    logger.warning(
+                        "[GeminiDirectBenchmarkAnalysisEngine] Gemini 영상 입력 경로 실패, 다음 후보로 전환 "
+                        f"project_id={context.project_id} "
+                        f"benchmark_submission_id={context.benchmark_submission_id} "
+                        f"input_method={video_input.method} "
+                        f"next_input_method={input_candidates[input_index + 1].method} "
+                        f"type={type(exc).__name__} detail={exc}"
+                    )
+                    continue
+
+            if response is None or token_result is None:
+                raise RuntimeError("Gemini benchmark analysis did not produce a response")
             logger.info(
                 "[GeminiDirectBenchmarkAnalysisEngine] Gemini 분석 응답 수신 "
                 f"project_id={context.project_id} benchmark_submission_id={context.benchmark_submission_id} "
                 f"model={model_name} response_chars={len(str(getattr(response, 'text', '') or ''))} "
-                f"finish_reason={_finish_reason(response)} usage={_json_log_payload(_usage_payload(response))}"
+                f"finish_reason={_finish_reason(response)} usage={_json_log_payload(_usage_payload(response))} "
+                f"transcript_status={transcript_trace.get('status', 'disabled')} "
+                f"input_method={selected_input_method}"
             )
             stage_timings.append(
                 _stage_timing(
@@ -283,29 +311,14 @@ class GeminiDirectBenchmarkAnalysisEngine:
                         "response_char_count": len(str(getattr(response, "text", "") or "")),
                         "finish_reason": _finish_reason(response),
                         "max_output_tokens": max_output_tokens,
+                        "input_method": selected_input_method,
+                        "transcript_extraction": transcript_trace,
                         **thinking_trace,
                         **_usage_payload(response),
                     },
                 )
             )
         finally:
-            if uploaded_file_name:
-                self._emit_progress(
-                    context,
-                    stage="gemini_file_cleanup",
-                    stage_label="Gemini 임시 업로드 파일을 정리하고 있습니다.",
-                    stage_index=7,
-                    percent=85,
-                )
-                cleanup_started_at = time.perf_counter()
-                self._delete_uploaded_file(client, uploaded_file_name)
-                stage_timings.append(
-                    _stage_timing(
-                        name="gemini_file_cleanup",
-                        display_name="Gemini file cleanup",
-                        started_at=cleanup_started_at,
-                    )
-                )
             if prepared_source is not None:
                 cleanup_prepared_benchmark_source(prepared_source)
             self._close_client(client)
@@ -367,6 +380,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
             "source_platform": context.platform_type,
             "input_token_count": int(getattr(token_result, "total_tokens", 0) or 0),
             "source_duration_sec": prepared_source.duration_sec if prepared_source is not None else None,
+            "gemini_input_method": selected_input_method,
             "response_char_count": len(str(getattr(response, "text", "") or "")),
             "finish_reason": _finish_reason(response),
             "max_output_tokens": max_output_tokens,
@@ -374,6 +388,8 @@ class GeminiDirectBenchmarkAnalysisEngine:
             "stage_timings": stage_timings,
             "thumbnail_asset": thumbnail_asset,
             "source_video_asset": source_video_asset,
+            "benchmark_transcript": transcript_payload,
+            "transcript_extraction": transcript_trace,
             **_usage_payload(response),
         }
 
@@ -399,26 +415,242 @@ class GeminiDirectBenchmarkAnalysisEngine:
             }
         )
 
-    def _wait_for_uploaded_file(self, *, client: Any, uploaded_file: Any) -> Any:
-        deadline = time.monotonic() + float(settings.gemini_file_processing_timeout_seconds)
-        current_file = uploaded_file
-        while True:
-            state = _file_state_name(current_file)
-            if state in {"ACTIVE", "SUCCEEDED", ""}:
-                return current_file
-            if state in {"FAILED", "ERROR"}:
-                raise RuntimeError(f"Gemini uploaded file processing failed: {state}")
-            if time.monotonic() >= deadline:
-                raise RuntimeError("Gemini uploaded file processing timed out")
-            time.sleep(max(0.2, float(settings.gemini_file_processing_poll_seconds)))
-            current_file = client.files.get(name=current_file.name)
+    def _prepare_video_part_for_candidate(
+        self,
+        *,
+        video_input: _GeminiVideoInputCandidate,
+    ) -> Any:
+        if video_input.method == "inline_data":
+            if video_input.local_path is None:
+                raise RuntimeError("Gemini inline input requires local_path")
+            return _inline_video_part(local_path=video_input.local_path, mime_type=video_input.mime_type)
+
+        if not video_input.file_uri:
+            raise RuntimeError(f"Gemini video input candidate has no file_uri: {video_input.method}")
+        return _file_data_video_part(file_uri=video_input.file_uri, mime_type=video_input.mime_type)
+
+    def _generate_benchmark_response_with_retry(
+        self,
+        *,
+        client: Any,
+        model_name: str,
+        contents: Any,
+        config: Any,
+        context: BenchmarkAnalysisEngineContext,
+        video_input: _GeminiVideoInputCandidate,
+    ) -> Any:
+        max_attempts = max(1, int(settings.benchmark_analysis_generate_max_attempts or 1))
+        retry_delay_seconds = max(0.0, float(settings.benchmark_analysis_generate_retry_delay_seconds or 0.0))
+        for attempt in range(1, max_attempts + 1):
+            try:
+                return client.models.generate_content(
+                    model=model_name,
+                    contents=contents,
+                    config=config,
+                )
+            except Exception as exc:
+                retryable = _is_retryable_gemini_video_input_error(exc)
+                if attempt >= max_attempts or not retryable:
+                    raise
+                logger.warning(
+                    "[GeminiDirectBenchmarkAnalysisEngine] Gemini benchmark generateContent 재시도 "
+                    f"project_id={context.project_id} "
+                    f"benchmark_submission_id={context.benchmark_submission_id} "
+                    f"input_method={video_input.method} attempt={attempt}/{max_attempts} "
+                    f"retry_delay_seconds={retry_delay_seconds} "
+                    f"type={type(exc).__name__} detail={exc}"
+                )
+                if retry_delay_seconds > 0:
+                    time.sleep(retry_delay_seconds)
+
+        raise RuntimeError("Gemini benchmark generateContent retry loop exited unexpectedly")
+
+    def _count_tokens_with_retry(
+        self,
+        *,
+        client: Any,
+        model_name: str,
+        contents: Any,
+        context: BenchmarkAnalysisEngineContext,
+        video_input: _GeminiVideoInputCandidate,
+    ) -> Any:
+        max_attempts = max(1, int(settings.benchmark_analysis_generate_max_attempts or 1))
+        retry_delay_seconds = max(0.0, float(settings.benchmark_analysis_generate_retry_delay_seconds or 0.0))
+        for attempt in range(1, max_attempts + 1):
+            try:
+                return client.models.count_tokens(model=model_name, contents=contents)
+            except Exception as exc:
+                retryable = _is_retryable_gemini_video_input_error(exc)
+                if attempt >= max_attempts or not retryable:
+                    raise
+                logger.warning(
+                    "[GeminiDirectBenchmarkAnalysisEngine] Gemini countTokens 재시도 "
+                    f"project_id={context.project_id} "
+                    f"benchmark_submission_id={context.benchmark_submission_id} "
+                    f"input_method={video_input.method} attempt={attempt}/{max_attempts} "
+                    f"retry_delay_seconds={retry_delay_seconds} "
+                    f"type={type(exc).__name__} detail={exc}"
+                )
+                if retry_delay_seconds > 0:
+                    time.sleep(retry_delay_seconds)
+
+        raise RuntimeError("Gemini countTokens retry loop exited unexpectedly")
+
+    def _extract_transcript_with_timeout(
+        self,
+        *,
+        model_name: str,
+        video_part: Any,
+        context: BenchmarkAnalysisEngineContext,
+        video_input: _GeminiVideoInputCandidate,
+        generation_started_at: float,
+    ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+        transcript_model_name = _benchmark_transcript_model_name(model_name)
+        transcript_started_at = time.perf_counter()
+        timeout_seconds = max(1.0, float(settings.benchmark_transcript_extraction_timeout_seconds or 45.0))
+        executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="gemini-transcript")
+        future = executor.submit(
+            self._generate_transcript_extraction_response,
+            model_name=transcript_model_name,
+            video_part=video_part,
+        )
+        try:
+            transcript_response = future.result(timeout=timeout_seconds)
+            transcript_payload = normalize_benchmark_transcript_payload(
+                self._parse_response_payload(transcript_response)
+            )
+            transcript_trace = {
+                "enabled": True,
+                "status": "success",
+                "model": transcript_model_name,
+                "response_char_count": len(str(getattr(transcript_response, "text", "") or "")),
+                "finish_reason": _finish_reason(transcript_response),
+                "latency_ms": int((time.perf_counter() - transcript_started_at) * 1000),
+                **_usage_payload(transcript_response),
+            }
+            emit_gemini_observability_event_sync(
+                event_name="llm:call_complete",
+                model_name=transcript_model_name,
+                model_route="benchmark",
+                prompt_name="gemini_benchmark_transcript_extraction",
+                usage_metadata=getattr(transcript_response, "usage_metadata", None),
+                latency_ms=int(transcript_trace["latency_ms"]),
+                finish_reason=_finish_reason(transcript_response),
+                validation_status="passed",
+                payload_summary={
+                    "mode": "gemini_benchmark_transcript_extraction",
+                    "project_id": context.project_id,
+                    "benchmark_submission_id": context.benchmark_submission_id,
+                    "source_platform": context.platform_type,
+                    "input_method": video_input.method,
+                    "segment_count": len(transcript_payload.get("segments") or []),
+                },
+            )
+            return transcript_payload, transcript_trace
+        except FutureTimeoutError as exc:
+            future.cancel()
+            return None, self._record_transcript_extraction_failure(
+                exc,
+                context=context,
+                model_name=transcript_model_name,
+                video_input=video_input,
+                started_at=transcript_started_at,
+                status="timeout",
+                timeout_seconds=timeout_seconds,
+            )
+        except Exception as exc:
+            return None, self._record_transcript_extraction_failure(
+                exc,
+                context=context,
+                model_name=transcript_model_name,
+                video_input=video_input,
+                started_at=transcript_started_at or generation_started_at,
+                status=_transcript_failure_status(exc),
+                timeout_seconds=timeout_seconds,
+            )
+        finally:
+            executor.shutdown(wait=False, cancel_futures=True)
 
     @staticmethod
-    def _delete_uploaded_file(client: Any, file_name: str) -> None:
+    def _record_transcript_extraction_failure(
+        exc: BaseException,
+        *,
+        context: BenchmarkAnalysisEngineContext,
+        model_name: str,
+        video_input: _GeminiVideoInputCandidate,
+        started_at: float,
+        status: str,
+        timeout_seconds: float,
+    ) -> dict[str, Any]:
+        transcript_trace = {
+            "enabled": True,
+            "status": status,
+            "model": model_name,
+            "failure_category": type(exc).__name__,
+            "failure_reason": str(exc),
+            "timeout_seconds": timeout_seconds,
+            "latency_ms": int((time.perf_counter() - started_at) * 1000),
+        }
+        if status == "max_tokens":
+            transcript_trace["finish_reason"] = "MAX_TOKENS"
+        logger.warning(
+            "[GeminiDirectBenchmarkAnalysisEngine] transcript extraction failed; "
+            "continuing with benchmark transcript "
+            f"project_id={context.project_id} "
+            f"benchmark_submission_id={context.benchmark_submission_id} "
+            f"status={status} type={type(exc).__name__} detail={exc}"
+        )
+        emit_gemini_observability_event_sync(
+            event_name="llm:json_parse_failed",
+            model_name=model_name,
+            model_route="benchmark",
+            prompt_name="gemini_benchmark_transcript_extraction",
+            usage_metadata=None,
+            latency_ms=int(transcript_trace["latency_ms"]),
+            finish_reason="",
+            validation_status="failed",
+            failure_category=type(exc).__name__,
+            failure_reason=str(exc),
+            payload_summary={
+                "mode": "gemini_benchmark_transcript_extraction",
+                "project_id": context.project_id,
+                "benchmark_submission_id": context.benchmark_submission_id,
+                "source_platform": context.platform_type,
+                "input_method": video_input.method,
+                "status": status,
+            },
+        )
+        return transcript_trace
+
+    def _generate_transcript_extraction_response(
+        self,
+        *,
+        model_name: str,
+        video_part: Any,
+    ) -> Any:
+        transcript_client = self._create_client()
         try:
-            client.files.delete(name=file_name)
-        except Exception as exc:
-            logger.warning(f"[GeminiDirectBenchmarkAnalysisEngine] uploaded file delete warning: {exc}")
+            thinking_config, _ = _benchmark_analysis_thinking_config(model_name)
+            contents = types.Content(
+                parts=[
+                    video_part,
+                    types.Part(text=GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_PROMPT),
+                ]
+            )
+            config = types.GenerateContentConfig(
+                temperature=0.0,
+                max_output_tokens=_benchmark_transcript_extraction_max_output_tokens(),
+                response_mime_type="application/json",
+                response_schema=GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_RESPONSE_SCHEMA,
+                thinking_config=thinking_config,
+            )
+            return transcript_client.models.generate_content(
+                model=model_name,
+                contents=contents,
+                config=config,
+            )
+        finally:
+            self._close_client(transcript_client)
 
     def _create_client(self):
         if settings.vertex_ai_enabled:
@@ -509,6 +741,27 @@ def _benchmark_analysis_max_output_tokens() -> int:
     return max(1024, int(settings.benchmark_analysis_max_output_tokens or 16000))
 
 
+def _benchmark_transcript_model_name(fallback_model_name: str) -> str:
+    return (
+        settings.benchmark_transcript_extraction_model_name
+        or fallback_model_name
+        or settings.benchmark_analysis_model_name
+        or settings.gemini_quality_model_name
+        or settings.gemini_model_name
+    )
+
+
+def _benchmark_transcript_extraction_max_output_tokens() -> int:
+    return max(1024, int(settings.benchmark_transcript_extraction_max_output_tokens or 12000))
+
+
+def _transcript_failure_status(exc: BaseException) -> str:
+    text = str(exc or "").lower()
+    if "max_tokens" in text or "finish_reason=max_tokens" in text:
+        return "max_tokens"
+    return "failed"
+
+
 def _benchmark_analysis_thinking_budget() -> int | None:
     value = int(settings.benchmark_analysis_thinking_budget or 0)
     if value <= 0:
@@ -576,6 +829,132 @@ def _json_log_payload(payload: dict[str, Any]) -> str:
     if not payload:
         return "{}"
     return json.dumps(payload, ensure_ascii=False, sort_keys=True)
+
+
+def _file_size_bytes(path: Path) -> int:
+    try:
+        return int(Path(path).stat().st_size)
+    except OSError:
+        return 0
+
+
+def _build_gemini_video_input_candidates(
+    *,
+    context: BenchmarkAnalysisEngineContext,
+    prepared_source: PreparedBenchmarkSource,
+    source_video_asset: Any,
+) -> list[_GeminiVideoInputCandidate]:
+    candidates: list[_GeminiVideoInputCandidate] = []
+    seen: set[tuple[str, str]] = set()
+
+    def add(candidate: _GeminiVideoInputCandidate) -> None:
+        key = (candidate.method, candidate.file_uri or str(candidate.local_path or ""))
+        if key in seen:
+            return
+        seen.add(key)
+        candidates.append(candidate)
+
+    if bool(settings.gemini_youtube_url_input_enabled) and _is_youtube_source(
+        source_url=context.source_url,
+        platform_type=context.platform_type,
+    ):
+        add(_GeminiVideoInputCandidate(method="youtube_url", file_uri=str(context.source_url or "").strip()))
+
+    if prepared_source.local_path is not None and bool(settings.gemini_inline_video_input_enabled):
+        max_inline_bytes = max(0, int(settings.gemini_inline_video_max_bytes or 0))
+        if max_inline_bytes > 0 and _file_size_bytes(prepared_source.local_path) <= max_inline_bytes:
+            add(
+                _GeminiVideoInputCandidate(
+                    method="inline_data",
+                    mime_type=prepared_source.mime_type,
+                    local_path=prepared_source.local_path,
+                )
+            )
+
+    public_url = str(getattr(source_video_asset, "public_url", "") or "").strip()
+    if bool(settings.gemini_signed_url_input_enabled) and public_url and prepared_source.local_path is None:
+        add(
+            _GeminiVideoInputCandidate(
+                method="supabase_signed_url",
+                file_uri=public_url,
+                mime_type=str(getattr(source_video_asset, "content_type", "") or prepared_source.mime_type),
+            )
+        )
+
+    if prepared_source.local_path is None and prepared_source.file_uri:
+        add(
+            _GeminiVideoInputCandidate(
+                method=prepared_source.mode or "direct_url",
+                file_uri=prepared_source.file_uri,
+                mime_type=prepared_source.mime_type,
+            )
+        )
+
+    if not candidates:
+        raise RuntimeError("No Gemini benchmark video input candidates are available")
+    return candidates
+
+
+def _file_data_video_part(*, file_uri: str, mime_type: str) -> Any:
+    file_uri = str(file_uri or "").strip()
+    mime_type = str(mime_type or "").strip()
+    file_data = (
+        types.FileData(file_uri=file_uri, mime_type=mime_type)
+        if mime_type
+        else types.FileData(file_uri=file_uri)
+    )
+    return types.Part(
+        file_data=file_data,
+        video_metadata=types.VideoMetadata(fps=1.0),
+    )
+
+
+def _inline_video_part(*, local_path: Path, mime_type: str) -> Any:
+    return types.Part(
+        inline_data=types.Blob(
+            data=Path(local_path).read_bytes(),
+            mime_type=str(mime_type or "video/mp4"),
+        ),
+        video_metadata=types.VideoMetadata(fps=1.0),
+    )
+
+
+def _is_youtube_source(*, source_url: str, platform_type: str) -> bool:
+    platform = str(platform_type or "").strip().upper()
+    host = urlparse(str(source_url or "").strip()).netloc.lower()
+    return platform == "YOUTUBE" or "youtube.com" in host or "youtu.be" in host
+
+
+def _is_retryable_gemini_video_input_error(exc: BaseException) -> bool:
+    status_code = int(getattr(exc, "status_code", 0) or getattr(exc, "code", 0) or 0)
+    text = str(exc or "").lower()
+    retryable_status = status_code in {408, 409, 425, 429, 500, 502, 503, 504}
+    retryable_text = any(
+        marker in text
+        for marker in (
+            "cannot fetch content",
+            "bad gateway",
+            "502",
+            "503",
+            "504",
+            "invalid or unsupported file uri",
+            "file uri",
+            "file not found",
+            "not found",
+            "permission denied",
+            "forbidden",
+            "service unavailable",
+            "temporarily unavailable",
+            "unavailable",
+            "deadline exceeded",
+            "timed out",
+            "timeout",
+            "connection reset",
+            "connection aborted",
+            "broken pipe",
+        )
+    )
+    return retryable_status or retryable_text
 
 
 def _stage_timing(

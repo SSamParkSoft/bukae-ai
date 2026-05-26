@@ -354,6 +354,18 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
         with self.assertRaisesRegex(GeminiFrontendAnalysisNormalizationError, "unsupported pacing value"):
             normalize_gemini_frontend_analysis(payload, source_url="https://www.youtube.com/shorts/demo")
 
+    def test_normalizes_known_korean_pacing_display_labels(self):
+        payload = _sample_payload()
+        payload["normalized_analysis_tabs"]["hook"]["coreCard"]["pacing"] = "빠른 전개"
+        payload["benchmarkProfile"]["edit_pace"] = "중간 템포"
+        payload["editPace"] = "느린 전개"
+
+        normalized = normalize_gemini_frontend_analysis(payload, source_url="https://www.youtube.com/shorts/demo")
+
+        self.assertEqual(normalized["normalized_analysis_tabs"]["hook"]["coreCard"]["pacing"], "fast")
+        self.assertEqual(normalized["benchmarkProfile"]["edit_pace"], "medium")
+        self.assertEqual(normalized["editPace"], "slow")
+
     def test_translates_known_english_display_labels_to_korean(self):
         payload = _sample_payload()
         payload["normalized_analysis_tabs"]["thumbnail"]["emotionTrigger"] = "Curiosity"

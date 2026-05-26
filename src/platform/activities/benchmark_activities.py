@@ -4,6 +4,7 @@ from time import perf_counter
 
 import requests
 from temporalio import activity
+from temporalio.exceptions import ApplicationError
 
 from src.platform.latency_observability import attach_benchmark_latency_trace
 from src.platform.benchmark.benchmark_runtime import build_benchmark_analysis_async
@@ -11,6 +12,7 @@ from src.utils.concurrency import async_concurrency_limit
 from src.utils.json_safety import make_json_safe
 from src.utils.metrics import track_temporal_activity
 from src.utils.settings import settings
+from src.platform.workflows.failure_classification import classify_project_failure
 
 
 def _payload_summary(payload: dict[str, Any]) -> dict[str, Any]:
@@ -141,7 +143,31 @@ async def handle_benchmark_submission(context: dict[str, Any]) -> dict[str, Any]
         settings.benchmark_activity_concurrency,
         logger=activity.logger,
     ):
-        result = await build_benchmark_analysis_async(context, progress_callback=_heartbeat_progress)
+        try:
+            result = await build_benchmark_analysis_async(context, progress_callback=_heartbeat_progress)
+        except Exception as exc:
+            failure = classify_project_failure(exc)
+            activity.logger.error(
+                (
+                    "benchmark AI activity 실패 분류: "
+                    f"project_id={summary.get('project_id')} "
+                    f"benchmark_submission_id={summary.get('benchmark_submission_id')} "
+                    f"failure_category={failure['failureCategory']} retryable={failure['retryable']} "
+                    f"type={type(exc).__name__} detail={exc}"
+                ),
+                extra={
+                    **summary,
+                    "failure_category": failure["failureCategory"],
+                    "retryable": failure["retryable"],
+                    "failure_summary": failure["summary"],
+                    "exception_type": type(exc).__name__,
+                },
+            )
+            raise ApplicationError(
+                failure["summary"],
+                type=failure["failureCategory"],
+                non_retryable=not failure["retryable"],
+            ) from exc
     result["benchmarkSubmissionId"] = context["benchmarkSubmissionId"]
     duration_ms = round((perf_counter() - started_at) * 1000, 2)
     analysis_raw_payload = _nested_map(result.get("analysisRawPayload"))

@@ -84,6 +84,42 @@ _ACTIVITY_DURATION = (
     if Histogram is not None
     else None
 )
+_SOURCE_AUTH_HEALTH = (
+    Gauge(
+        "bukae_benchmark_source_auth_health",
+        "Whether benchmark source auth cookies are locally healthy.",
+        ["platform"],
+    )
+    if Gauge is not None
+    else None
+)
+_SOURCE_AUTH_COOKIE_FILE_PRESENT = (
+    Gauge(
+        "bukae_benchmark_source_auth_cookie_file_present",
+        "Whether benchmark source auth cookie file exists.",
+        ["platform"],
+    )
+    if Gauge is not None
+    else None
+)
+_SOURCE_AUTH_REQUIRED_COOKIE_PRESENT = (
+    Gauge(
+        "bukae_benchmark_source_auth_required_cookie_present",
+        "Whether benchmark source auth cookie file contains the required session cookie name.",
+        ["platform"],
+    )
+    if Gauge is not None
+    else None
+)
+_SOURCE_AUTH_COOKIE_FILE_AGE_HOURS = (
+    Gauge(
+        "bukae_benchmark_source_auth_cookie_file_age_hours",
+        "Age in hours of the configured benchmark source auth cookie file.",
+        ["platform"],
+    )
+    if Gauge is not None
+    else None
+)
 
 
 def start_metrics_server_once() -> bool:
@@ -123,6 +159,29 @@ def set_temporal_client_up(is_up: bool) -> None:
 def mark_worker_heartbeat() -> None:
     if _enabled and _LAST_HEARTBEAT is not None:
         _LAST_HEARTBEAT.set(time())
+
+
+def record_source_auth_health(
+    *,
+    platform: str,
+    healthy: bool,
+    cookie_file_present: bool,
+    required_cookie_present: bool,
+    cookie_file_age_hours: float | None,
+) -> None:
+    if not _enabled:
+        return
+    label = str(platform or "UNKNOWN").upper()
+    if _SOURCE_AUTH_HEALTH is not None:
+        _SOURCE_AUTH_HEALTH.labels(platform=label).set(1 if healthy else 0)
+    if _SOURCE_AUTH_COOKIE_FILE_PRESENT is not None:
+        _SOURCE_AUTH_COOKIE_FILE_PRESENT.labels(platform=label).set(1 if cookie_file_present else 0)
+    if _SOURCE_AUTH_REQUIRED_COOKIE_PRESENT is not None:
+        _SOURCE_AUTH_REQUIRED_COOKIE_PRESENT.labels(platform=label).set(1 if required_cookie_present else 0)
+    if _SOURCE_AUTH_COOKIE_FILE_AGE_HOURS is not None:
+        _SOURCE_AUTH_COOKIE_FILE_AGE_HOURS.labels(platform=label).set(
+            float(cookie_file_age_hours) if cookie_file_age_hours is not None else -1.0
+        )
 
 
 async def worker_heartbeat_loop() -> None:

@@ -54,11 +54,85 @@ def classify_project_failure(exc: BaseException) -> dict[str, Any]:
     ):
         category = "llm_rate_limited"
         retryable = True
+    elif (
+        _chain_contains_type(exc, "ServerError")
+        or _contains_any(lowered, ("servererror", "bad gateway", "502", "503", "504"))
+    ) and _contains_any(
+        lowered,
+        ("gemini", "google.genai", "generatecontent", "counttokens", "bad gateway", "servererror"),
+    ):
+        category = "connectivity"
+        retryable = True
+    elif (
+        _chain_contains_type(exc, "ClientError")
+        or _contains_any(lowered, ("invalid_argument", "cannot fetch content from the provided url"))
+    ) and _contains_any(
+        lowered,
+        ("google.genai", "gemini", "counttokens", "generatecontent", "cannot fetch content from the provided url"),
+    ):
+        category = "gemini_video_input_fetch_failed"
+        retryable = True
+    elif _contains_any(lowered, ("gemini_video_input_fetch_failed",)):
+        category = "gemini_video_input_fetch_failed"
+        retryable = True
+    elif _contains_any(lowered, ("connectivity",)) and _contains_any(
+        lowered,
+        ("applicationerror", "activityerror", "activity task failed"),
+    ):
+        category = "connectivity"
+        retryable = True
     elif _chain_contains_type(exc, "BenchmarkSourceRateLimitedError") or _contains_any(
         lowered,
         ("benchmarksourceratelimitederror", "http error 429", "too many requests"),
     ):
         category = "benchmark_source_rate_limited"
+        retryable = True
+    elif _chain_contains_type(exc, "BenchmarkSourceDownloadTimeoutError") or _contains_any(
+        lowered,
+        ("benchmarksourcedownloadtimeouterror", "timed out while downloading benchmark source"),
+    ):
+        category = "benchmark_source_download_timeout"
+        retryable = True
+    elif _chain_contains_type(exc, "BenchmarkSourceProbeTimeoutError") or _contains_any(
+        lowered,
+        (
+            "benchmarksourceprobetimeouterror",
+            "timed out while verifying benchmark video duration",
+        ),
+    ):
+        category = "benchmark_source_probe_timeout"
+        retryable = True
+    elif _chain_contains_type(exc, "BenchmarkSourceProviderBillingError") or _contains_any(
+        lowered,
+        (
+            "benchmarksourceproviderbillingerror",
+            "apify billing",
+            "payment authorization is required",
+            "x402-payment-required",
+        ),
+    ):
+        category = "benchmark_source_provider_billing_required"
+        retryable = False
+    elif _chain_contains_type(exc, "BenchmarkSourceProviderAuthenticationError") or _contains_any(
+        lowered,
+        (
+            "benchmarksourceproviderauthenticationerror",
+            "apify token is not configured",
+            "apify authentication failed",
+        ),
+    ):
+        category = "benchmark_source_provider_auth_failed"
+        retryable = False
+    elif _chain_contains_type(exc, "BenchmarkSourceProviderResponseError") or _contains_any(
+        lowered,
+        (
+            "benchmarksourceproviderresponseerror",
+            "apify returned no instagram benchmark source items",
+            "did not include a downloadable video url",
+            "unexpected instagram benchmark source response shape",
+        ),
+    ):
+        category = "benchmark_source_provider_response_invalid"
         retryable = True
     elif _chain_contains_type(exc, "BenchmarkSourceDownloaderError") or _contains_any(
         lowered,
@@ -229,6 +303,18 @@ def _build_summary(category: str, exception_type: str, message: str) -> str:
         return "Instagram/TikTok 영상 접근 세션이 유효하지 않아 원본 영상을 가져오지 못했습니다."
     if category == "benchmark_source_rate_limited":
         return "플랫폼 요청 제한으로 레퍼런스 영상을 가져오지 못했습니다. 잠시 후 다시 시도해 주세요."
+    if category == "gemini_video_input_fetch_failed":
+        return "AI 분석용 영상 URL을 가져오지 못했습니다. 다른 입력 방식으로 다시 시도해 주세요."
+    if category == "benchmark_source_download_timeout":
+        return "레퍼런스 영상 원본 다운로드 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요."
+    if category == "benchmark_source_probe_timeout":
+        return "레퍼런스 영상 길이 확인 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요."
+    if category == "benchmark_source_provider_billing_required":
+        return "Instagram 영상 수집 제공자 결제 또는 사용 한도 설정이 필요합니다."
+    if category == "benchmark_source_provider_auth_failed":
+        return "Instagram 영상 수집 제공자 인증 설정이 필요합니다."
+    if category == "benchmark_source_provider_response_invalid":
+        return "Instagram 영상 수집 제공자 응답에서 원본 영상을 확인하지 못했습니다. 다시 시도해 주세요."
     if category == "benchmark_source_download_failed":
         return "레퍼런스 영상 원본을 가져오지 못했습니다. URL 공개 상태와 플랫폼 접근 상태를 확인해 주세요."
     if category == "planning_pt1_failed":

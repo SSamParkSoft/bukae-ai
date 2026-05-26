@@ -1,0 +1,94 @@
+from __future__ import annotations
+
+from typing import Any
+
+
+GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_PROMPT = """
+당신은 BUKAE의 숏폼 전사 추출 엔진입니다.
+이 작업의 목적은 마케팅 분석이 아니라 영상에 실제로 들리는 말과 화면에 보이는 텍스트를 최대한 빠짐없이 구조화하는 것입니다.
+
+중요 규칙:
+- JSON으로만 답하세요.
+- 모든 사용자 표시 텍스트는 한국어로 작성합니다.
+- 실제로 들리거나 화면에 보이는 내용만 씁니다.
+- 요약, 분석, 의도 추정, 장면 해설을 넣지 않습니다.
+- 들리는 발화는 SPEECH segment로 분리합니다.
+- 화면에 보이는 자막/문구는 ON_SCREEN_TEXT segment로 분리합니다.
+- 발화가 길면 의미 단위로 여러 segment로 나눕니다.
+- 가능한 한 원문 순서와 표현을 유지합니다.
+- 불명확한 발화는 들리는 만큼만 쓰고 confidence를 PARTIAL로 둡니다.
+- BGM, 효과음, 무음은 텍스트 segment로 만들지 않습니다.
+- 말이 없고 화면 텍스트만 있으면 full_spoken_transcript는 빈 문자열입니다.
+- 화면 텍스트가 여러 번 등장해도 의미가 다른 문구면 모두 포함합니다.
+- start_time_sec, end_time_sec는 가능한 한 영상 타임라인 기준 초 단위로 씁니다.
+- 시간을 확신하기 어렵더라도 순서를 유지하고 합리적인 근사값을 씁니다.
+- 전체 발화는 segments의 SPEECH text를 순서대로 이어 만든 참조용 필드입니다.
+- 전체 화면 텍스트는 full_on_screen_text에 등장 순서대로 넣습니다.
+- 같은 발화, 후렴, 구호, 짧은 문장이 반복되면 최대 2회까지만 쓰고 "[반복]"으로 축약합니다.
+- 의미 없는 중얼거림, 리듬성 반복, 효과음처럼 들리는 반복은 SPEECH segment로 계속 만들지 않습니다.
+- 반복 발화가 실제 콘텐츠이면 대표 문장과 "[반복]"을 남기고 notes에 "반복 발화로 축약"이라고 씁니다.
+- 불확실한 반복을 원문처럼 길게 복원하려고 하지 말고 confidence를 PARTIAL로 둡니다.
+- full_spoken_transcript는 segments에 없는 문장을 새로 추가하지 않습니다.
+
+출력 스키마:
+- version: "benchmark_transcript.v2"
+- language: "ko"
+- full_spoken_transcript: 영상 전체에서 들리는 발화/나레이션을 순서대로 이어 쓴 문자열
+- full_on_screen_text: 영상 전체 화면 텍스트 배열
+- segments: speech/text segment 배열
+
+segment 규칙:
+- type은 SPEECH 또는 ON_SCREEN_TEXT 중 하나입니다.
+- text는 실제 발화 또는 실제 화면 텍스트만 포함합니다.
+- text 안에서 같은 구문을 3회 이상 반복하지 않습니다.
+- confidence는 OBSERVED, PARTIAL, UNAVAILABLE 중 하나입니다.
+- notes는 판단 근거가 필요할 때만 짧게 씁니다. 없으면 빈 문자열입니다.
+""".strip()
+
+
+GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_RESPONSE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "version": {"type": "string"},
+        "language": {"type": "string"},
+        "full_spoken_transcript": {"type": "string"},
+        "full_on_screen_text": {"type": "array", "items": {"type": "string"}},
+        "segments": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "index": {"type": "number"},
+                    "start_time_sec": {"type": "number"},
+                    "end_time_sec": {"type": "number"},
+                    "type": {
+                        "type": "string",
+                        "enum": ["SPEECH", "ON_SCREEN_TEXT"],
+                    },
+                    "text": {"type": "string"},
+                    "confidence": {
+                        "type": "string",
+                        "enum": ["OBSERVED", "PARTIAL", "UNAVAILABLE"],
+                    },
+                    "notes": {"type": "string"},
+                },
+                "required": [
+                    "index",
+                    "start_time_sec",
+                    "end_time_sec",
+                    "type",
+                    "text",
+                    "confidence",
+                    "notes",
+                ],
+            },
+        },
+    },
+    "required": [
+        "version",
+        "language",
+        "full_spoken_transcript",
+        "full_on_screen_text",
+        "segments",
+    ],
+}

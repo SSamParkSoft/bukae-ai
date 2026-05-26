@@ -21,6 +21,10 @@ from src.platform.activities.planning_activities import (
     handle_planning_message,
 )
 from src.platform.benchmark.benchmark_runtime import prewarm_analysis_runtime
+from src.platform.benchmark.source_auth_health import (
+    emit_source_auth_health_logs,
+    source_auth_health_loop,
+)
 from src.platform.workflows.project_workflow import ProjectWorkflow
 from src.platform.workflows.failure_classification import classify_project_failure
 from src.utils.concurrency import positive_limit_or_none
@@ -68,11 +72,18 @@ async def run_temporal_worker() -> None:
     asyncio.get_running_loop().set_default_executor(default_executor)
     metrics_enabled = start_metrics_server_once()
     heartbeat_task: asyncio.Task[None] | None = None
+    source_auth_health_task: asyncio.Task[None] | None = None
     if metrics_enabled:
         set_worker_up(True)
         set_temporal_client_up(False)
         mark_worker_heartbeat()
         heartbeat_task = asyncio.create_task(worker_heartbeat_loop())
+    try:
+        emit_source_auth_health_logs(logger=logger)
+    except Exception as exc:
+        logger.warning("Temporal worker startup source auth health check failed; continuing startup: %s", exc)
+    if float(settings.source_auth_health_interval_seconds or 0.0) > 0:
+        source_auth_health_task = asyncio.create_task(source_auth_health_loop(logger=logger))
 
     try:
         client = await Client.connect(
@@ -134,6 +145,8 @@ async def run_temporal_worker() -> None:
         set_worker_up(False)
         if heartbeat_task is not None:
             heartbeat_task.cancel()
+        if source_auth_health_task is not None:
+            source_auth_health_task.cancel()
         default_executor.shutdown(wait=False, cancel_futures=True)
 
 
