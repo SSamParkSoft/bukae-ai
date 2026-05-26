@@ -1686,16 +1686,24 @@ def _build_fast_product_promotion_finalize_updates(state: dict[str, Any]) -> dic
         }
         for beat in storyboard
     ]
+    primary_visuals = [
+        str(beat.get("visual_intent", "")).strip()
+        for beat in storyboard
+        if isinstance(beat, dict) and str(beat.get("visual_intent", "")).strip()
+    ]
+    hook_line_candidates = [
+        str(beat.get("spoken_intent", "")).strip()
+        for beat in storyboard
+        if isinstance(beat, dict) and str(beat.get("spoken_intent", "")).strip()
+    ][:1]
+    if not hook_line_candidates:
+        hook_line_candidates = [f"{hook_point}, 바로 달라집니다."]
+
     filming_blueprint = {
         "camera_energy": "빠른 하드컷과 핵심 장면 클로즈업",
         "subtitle_system": "초반은 큰 문제/변화 자막, 중반은 재료/근거 키워드, 마지막은 CTA 한 줄",
         "face_exposure": _first_text(filled_slots.get("face_plan"), product_facts.get("face_exposure_plan"), "제품/손 위주"),
-        "must_capture_shots": [
-            storyboard[0]["visual_intent"],
-            storyboard[1]["visual_intent"],
-            storyboard[2]["visual_intent"],
-            storyboard[3]["visual_intent"],
-        ],
+        "must_capture_shots": primary_visuals[: max(1, min(4, len(primary_visuals)))],
         "editing_rules": [
             "Scene 1은 1.5초 안에 핵심 훅을 보여줍니다.",
             "Scene 2는 문제만 설명하고 proof 행동을 섞지 않습니다.",
@@ -1721,7 +1729,7 @@ def _build_fast_product_promotion_finalize_updates(state: dict[str, Any]) -> dic
         "reference_transfer": reference_transfer,
     }
     script_blueprint = {
-        "hook_line_candidates": [storyboard[0]["spoken_intent"]],
+        "hook_line_candidates": hook_line_candidates,
         "beat_script_outline": script_outline,
         "cta_variants": [cta_goal, f"{cta_goal}하고 나중에 따라 해보세요."],
         "message_ladder": {
@@ -1741,7 +1749,7 @@ def _build_fast_product_promotion_finalize_updates(state: dict[str, Any]) -> dic
         "proposed_summary": f"{product_name}을 {story_direction} 구조로 전개하고, {cta_goal}로 닫는 4씬 상품홍보 기획입니다.",
         "pending_summary": "",
         "final_angle": str(winning_angle["title"]),
-        "hook_line": storyboard[0]["spoken_intent"],
+        "hook_line": hook_line_candidates[0],
         "tone_direction": target_reaction,
         "audience_frame": _first_text(
             filled_slots.get("target_audience"),

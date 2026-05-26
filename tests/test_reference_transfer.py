@@ -65,3 +65,22 @@ class ReferenceTransferTest(unittest.TestCase):
         self.assertEqual(beats[0]["to_scene_number"], 2)
         self.assertEqual(beats[0]["duration_sec"], 1.6)
         self.assertTrue(beats[0]["generation_rule"]["strict"])
+
+    def test_build_reference_timeline_preserves_zero_start_sec_for_silent_gap_detection(self):
+        timeline = build_reference_timeline(
+            {
+                "benchmark_scene_transcripts": {
+                    "scenes": [
+                        {"sceneNumber": 1, "startSec": 0, "endSec": 2},
+                        {"sceneNumber": 2, "startSec": 3.6, "endSec": 5},
+                    ]
+                }
+            }
+        )
+
+        beats = build_silent_gap_beats(timeline)
+
+        self.assertEqual(timeline[0]["start_sec"], 0.0)
+        self.assertEqual(timeline[0]["end_sec"], 2.0)
+        self.assertEqual(len(beats), 1)
+        self.assertEqual(beats[0]["duration_sec"], 1.6)

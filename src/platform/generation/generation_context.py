@@ -154,6 +154,11 @@ def build_filled_slots_from_context(context: dict[str, Any]) -> dict[str, Any]:
     source_prefill = _source_prefill_subject_card(canonical_slot_state)
     slot_prefill = _source_prefill_slots(canonical_slot_state)
     reference_transfer = normalize_reference_transfer_request(context)
+    silent_gap_strategy = _structure_transfer_silent_gap_strategy(
+        reference_transfer,
+        project_brief.get("silent_gap_strategy"),
+        slot_prefill.get("silent_gap_strategy"),
+    )
     slots = {
         "promotion_subject_type": _string_value(source_prefill.get("promotion_subject_type"), ""),
         "promotion_subject_reason": _string_value(source_prefill.get("promotion_subject_reason"), ""),
@@ -176,10 +181,7 @@ def build_filled_slots_from_context(context: dict[str, Any]) -> dict[str, Any]:
         "shoot_environment": _string_value(fact_sheet.get("shoot_environment"), ""),
         "reference_usage_mode": reference_transfer["reference_usage_mode"],
         "reference_focus_point": reference_transfer["reference_focus_point"],
-        "silent_gap_strategy": _string_value(
-            project_brief.get("silent_gap_strategy"),
-            _string_value(slot_prefill.get("silent_gap_strategy"), ""),
-        ),
+        "silent_gap_strategy": silent_gap_strategy,
         "reference_transfer": compact_reference_transfer_context(reference_transfer),
     }
     return {key: value for key, value in slots.items() if value not in (None, "", [])}
@@ -243,7 +245,19 @@ def video_type_label_from_context(context: dict[str, Any], validation_context: d
 
 def _normalize_string_list(value: Any) -> list[str]:
     if not isinstance(value, list):
-        return []
+    return []
+
+
+def _structure_transfer_silent_gap_strategy(reference_transfer: dict[str, Any], *values: Any) -> str:
+    if reference_transfer.get("reference_usage_mode") != "structure_transfer":
+        return ""
+    if not reference_transfer.get("has_meaningful_silent_gaps"):
+        return ""
+    for value in values:
+        text = _string_value(value, "")
+        if text:
+            return text
+    return ""
     return _dedupe([str(item).strip() for item in value if item is not None and str(item).strip()])
 
 

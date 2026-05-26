@@ -136,6 +136,54 @@ class GenerationContextTest(unittest.TestCase):
         self.assertEqual(safety["risky_claims"], ["평생 사용 가능"])
         self.assertEqual(safety["safe_usage_instruction"], "과장 표현 금지")
 
+    def test_build_filled_slots_keeps_silent_gap_strategy_only_for_structure_transfer_gaps(self):
+        no_gap_slots = build_filled_slots_from_context(
+            {
+                "referenceUsageMode": "structure_transfer",
+                "projectBrief": {"silent_gap_strategy": "무음 유지"},
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [
+                            {"sceneNumber": 1, "startSec": 0, "endSec": 2},
+                            {"sceneNumber": 2, "startSec": 2.5, "endSec": 4},
+                        ]
+                    }
+                },
+            }
+        )
+        inspiration_slots = build_filled_slots_from_context(
+            {
+                "referenceUsageMode": "inspiration_only",
+                "projectBrief": {"silent_gap_strategy": "무음 유지"},
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [
+                            {"sceneNumber": 1, "startSec": 0, "endSec": 2},
+                            {"sceneNumber": 2, "startSec": 4, "endSec": 6},
+                        ]
+                    }
+                },
+            }
+        )
+        gap_slots = build_filled_slots_from_context(
+            {
+                "referenceUsageMode": "structure_transfer",
+                "projectBrief": {"silent_gap_strategy": "무음 유지"},
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [
+                            {"sceneNumber": 1, "startSec": 0, "endSec": 2},
+                            {"sceneNumber": 2, "startSec": 4, "endSec": 6},
+                        ]
+                    }
+                },
+            }
+        )
+
+        self.assertNotIn("silent_gap_strategy", no_gap_slots)
+        self.assertNotIn("silent_gap_strategy", inspiration_slots)
+        self.assertEqual(gap_slots["silent_gap_strategy"], "무음 유지")
+
     def test_build_generation_revision_hints_maps_slots_to_scene_and_script_targets(self):
         revision_hints = build_generation_revision_hints(
             project_brief={

@@ -173,19 +173,23 @@ def compact_reference_transfer_context(reference_transfer: dict[str, Any]) -> di
 
 def _scene_bounds(scene: dict[str, Any]) -> tuple[float, float]:
     start = _positive_float(
-        scene.get("start_sec")
-        or scene.get("startSec")
-        or scene.get("start")
-        or scene.get("start_time")
-        or scene.get("startTime"),
+        _first_non_empty_value(
+            scene.get("start_sec"),
+            scene.get("startSec"),
+            scene.get("start"),
+            scene.get("start_time"),
+            scene.get("startTime"),
+        ),
         default=None,
     )
     end = _positive_float(
-        scene.get("end_sec")
-        or scene.get("endSec")
-        or scene.get("end")
-        or scene.get("end_time")
-        or scene.get("endTime"),
+        _first_non_empty_value(
+            scene.get("end_sec"),
+            scene.get("endSec"),
+            scene.get("end"),
+            scene.get("end_time"),
+            scene.get("endTime"),
+        ),
         default=None,
     )
     if start is not None and end is not None:
@@ -195,6 +199,16 @@ def _scene_bounds(scene: dict[str, Any]) -> tuple[float, float]:
     if parsed:
         return parsed
     return 0.0, 0.0
+
+
+def _first_non_empty_value(*values: Any) -> Any:
+    for value in values:
+        if value is None:
+            continue
+        if isinstance(value, str) and not value.strip():
+            continue
+        return value
+    return None
 
 
 def _parse_time_range(value: str) -> tuple[float, float] | None:

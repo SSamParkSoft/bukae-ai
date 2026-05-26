@@ -557,6 +557,8 @@ def _build_reference_transfer_contract(
                 "Existing inspiration-only behavior: borrow useful mechanics without preserving exact scene structure."
             ),
         }
+    expected_sequence = _build_reference_transfer_sequence(timeline, gap_beats)
+    silent_gap_strategy = _text(filled_slots.get("silent_gap_strategy"), 260) if gap_beats else ""
     return {
         "mode": mode,
         "instruction": (
@@ -566,16 +568,52 @@ def _build_reference_transfer_contract(
         "reference_scene_count": len(timeline),
         "silent_gap_count": len(gap_beats),
         "required_total_scene_count": len(timeline) + len(gap_beats),
+        "required_ordered_mapping_sequence": expected_sequence,
         "reference_focus_point": _text(reference_transfer.get("reference_focus_point"), 180),
-        "silent_gap_strategy": _text(filled_slots.get("silent_gap_strategy"), 260),
+        **({"silent_gap_strategy": silent_gap_strategy} if silent_gap_strategy else {}),
         "reference_timeline": _shrink_value(timeline, max_string=220, max_items=16),
         "silent_gap_beats": _shrink_value(gap_beats, max_string=220, max_items=8),
         "strict_rules": [
             "Each generated scene reference_mapping must name the source reference scene or silent gap.",
+            "The generated scenes count and order must exactly match required_ordered_mapping_sequence.",
             "Silent gap beats must keep narration empty unless silent_gap_strategy asks for voiceover.",
             "Preserve scene order and do not merge adjacent reference scenes.",
         ],
     }
+
+
+def _build_reference_transfer_sequence(timeline: list[Any], gap_beats: list[Any]) -> list[dict[str, Any]]:
+    gaps_by_scene: dict[int, list[dict[str, Any]]] = {}
+    for gap in gap_beats:
+        if not isinstance(gap, dict):
+            continue
+        try:
+            scene_number = int(gap.get("from_scene_number") or 0)
+        except (TypeError, ValueError):
+            scene_number = 0
+        if scene_number > 0:
+            gaps_by_scene.setdefault(scene_number, []).append(gap)
+
+    sequence: list[dict[str, Any]] = []
+    for index, scene in enumerate(timeline, start=1):
+        if not isinstance(scene, dict):
+            continue
+        try:
+            scene_number = int(scene.get("scene_number") or index)
+        except (TypeError, ValueError):
+            scene_number = index
+        sequence.append({"type": "reference_scene", "scene_number": scene_number})
+        for gap in gaps_by_scene.get(scene_number, []):
+            sequence.append(
+                {
+                    "type": "silent_gap",
+                    "beat_id": gap.get("beat_id"),
+                    "from_scene_number": gap.get("from_scene_number"),
+                    "to_scene_number": gap.get("to_scene_number"),
+                    "narration_rule": "empty_unless_silent_gap_strategy_requests_voiceover",
+                }
+            )
+    return sequence
 
 
 def _build_compact_planning_blueprint(project_brief: dict[str, Any]) -> dict[str, Any]:

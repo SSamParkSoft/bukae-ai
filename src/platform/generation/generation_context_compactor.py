@@ -119,7 +119,7 @@ def _build_grounded_fact_pack(strategy_context: dict[str, Any]) -> dict[str, Any
 
 def _build_user_intent_pack(strategy_context: dict[str, Any]) -> dict[str, Any]:
     reference_transfer = dict(strategy_context.get("reference_transfer") or {})
-    return {
+    payload = {
         "video_type": _text(strategy_context.get("video_type"), 80),
         "tone_rule": _text(strategy_context.get("tone_rule"), 220),
         "copy_style_rule": _text(strategy_context.get("copy_style_rule"), 180),
@@ -132,8 +132,21 @@ def _build_user_intent_pack(strategy_context: dict[str, Any]) -> dict[str, Any]:
         "revision_hints": _shrink(strategy_context.get("revision_hints"), max_string=220, max_list_items=5, max_dict_items=10),
         "reference_usage_mode": _text(reference_transfer.get("reference_usage_mode"), 80),
         "reference_focus_point": _text(reference_transfer.get("reference_focus_point"), 180),
-        "silent_gap_strategy": _text(dict(strategy_context.get("filled_slots") or {}).get("silent_gap_strategy"), 220),
     }
+    if _should_keep_silent_gap_strategy(reference_transfer):
+        payload["silent_gap_strategy"] = _text(
+            dict(strategy_context.get("filled_slots") or {}).get("silent_gap_strategy"),
+            220,
+        )
+    return payload
+
+
+def _should_keep_silent_gap_strategy(reference_transfer: dict[str, Any]) -> bool:
+    if reference_transfer.get("reference_usage_mode") != "structure_transfer":
+        return False
+    if reference_transfer.get("has_meaningful_silent_gaps") is True:
+        return True
+    return bool(reference_transfer.get("silent_gap_beats"))
 
 
 def _build_benchmark_contract(validation_context: dict[str, Any], filming_guide: dict[str, Any]) -> dict[str, Any]:
