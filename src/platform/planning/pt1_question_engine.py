@@ -300,14 +300,34 @@ async def generate_pt1_questions_once(
                 f"{', '.join(missing_target_slots)}"
             )
     if not normalized:
-        raise FastPt1QuestionGenerationError(
-            f"PT1 question generation returned no usable questions for target slots: {', '.join(target_slots)}"
+        logger.warning(
+            "[FastPT1] LLM question generation returned no usable questions; "
+            "using deterministic fallback questions for target slots: %s",
+            ", ".join(target_slots),
+        )
+        normalized = _deterministic_pt1_fallback_questions(
+            target_slots,
+            user_intake=user_intake,
+            benchmark_compact=benchmark_compact,
+            category_context=category_context or resolve_planning_category_context({}),
+            start_priority=1,
         )
     generated_slots = {str(item.get("slotKey") or "").strip() for item in normalized}
     missing_target_slots = [slot for slot in target_slots if slot not in generated_slots]
     if missing_target_slots:
-        raise FastPt1QuestionGenerationError(
-            f"PT1 question generation omitted target slots after retry: {', '.join(missing_target_slots)}"
+        logger.warning(
+            "[FastPT1] LLM question generation omitted target slots after retry; "
+            "using deterministic fallback questions for missing slots: %s",
+            ", ".join(missing_target_slots),
+        )
+        normalized.extend(
+            _deterministic_pt1_fallback_questions(
+                missing_target_slots,
+                user_intake=user_intake,
+                benchmark_compact=benchmark_compact,
+                category_context=category_context or resolve_planning_category_context({}),
+                start_priority=len(normalized) + 1,
+            )
         )
     return normalized
 
@@ -971,6 +991,174 @@ def _questions_from_readiness_next_question(
     normalized_source.setdefault("allow_custom", True)
     normalized_source.setdefault("source", "llm_readiness")
     return _normalize_questions([normalized_source], allowed_slots={pt1_slot})
+
+
+def _deterministic_pt1_fallback_questions(
+    slots: list[str],
+    *,
+    user_intake: dict[str, Any],
+    benchmark_compact: dict[str, Any],
+    category_context: dict[str, Any],
+    start_priority: int,
+) -> list[dict[str, Any]]:
+    questions: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for offset, slot in enumerate(slots):
+        normalized_slot = str(slot or "").strip()
+        if normalized_slot not in PRODUCT_PROMOTION_PT1_COLLECTION_SLOTS or normalized_slot in seen:
+            continue
+        seen.add(normalized_slot)
+        questions.append(
+            _deterministic_pt1_fallback_question(
+                normalized_slot,
+                user_intake=user_intake,
+                benchmark_compact=benchmark_compact,
+                category_context=category_context,
+                priority=start_priority + offset,
+            )
+        )
+    return questions
+
+
+def _deterministic_pt1_fallback_question(
+    slot: str,
+    *,
+    user_intake: dict[str, Any],
+    benchmark_compact: dict[str, Any],
+    category_context: dict[str, Any],
+    priority: int,
+) -> dict[str, Any]:
+    axis = PRODUCT_PROMOTION_SLOT_AXIS_MAP.get(slot, "")
+    title = PRODUCT_PROMOTION_SLOT_RULES_TITLE(slot)
+    subject = _first_text(
+        user_intake.get("core_material"),
+        dict(category_context or {}).get("label"),
+        "이번 영상",
+    )
+    hook_hint = _first_text(
+        benchmark_compact.get("hook_pattern"),
+        benchmark_compact.get("hook_model"),
+        benchmark_compact.get("profile_summary"),
+        "레퍼런스의 성공 구조",
+    )
+    single_select_defaults = _deterministic_pt1_single_select_defaults(slot, subject=subject)
+    base = {
+        "questionId": f"q_{slot}",
+        "slotKey": slot,
+        "questionAxis": axis,
+        "title": title,
+        "question": _deterministic_pt1_question_text(slot, subject=subject),
+        "referenceInsight": f"{hook_hint}를 새 콘텐츠에 적용하려면 {title}을 먼저 확정해야 합니다.",
+        "referenceApplication": "레퍼런스의 흐름은 참고하되, 사용자의 주제와 촬영 조건에 맞게 다시 설계합니다.",
+        "reasonWhyAsked": "이 답변은 PT.1 이후 기획안, 장면 구성, 촬영 가이드의 기준값으로 사용됩니다.",
+        "responseType": "single_select_with_custom",
+        "fields": [],
+        "options": single_select_defaults,
+        "allowCustom": True,
+        "customPlaceholder": "직접 답변을 입력해 주세요.",
+        "submitLabel": "입력 반영",
+        "required": True,
+        "priority": priority,
+        "source": "deterministic_pt1_fallback",
+    }
+    if slot == "core_subject":
+        base["responseType"] = "form"
+        base["fields"] = [
+            {"fieldKey": "product_name", "label": "홍보 대상", "required": True, "inputType": "text", "value": subject},
+            {"fieldKey": "target_customer", "label": "주요 타겟", "required": False, "inputType": "text", "value": ""},
+            {"fieldKey": "proof_material", "label": "보여줄 근거/장면", "required": False, "inputType": "text", "value": ""},
+        ]
+        base["options"] = []
+        base["allowCustom"] = False
+    return base
+
+
+def _deterministic_pt1_question_text(slot: str, *, subject: str) -> str:
+    return {
+        "core_subject": f"{subject}를 기획에 바로 쓸 수 있게 핵심 정보와 보여줄 수 있는 근거를 적어 주세요.",
+        "target_audience": f"{subject} 영상을 가장 먼저 설득해야 할 시청자는 누구인가요?",
+        "hook_point": f"{subject} 영상의 첫 3초에서 어떤 문제나 장면으로 시선을 잡을까요?",
+        "story_direction": f"레퍼런스의 흐름을 참고해 {subject} 영상은 어떤 순서로 전개할까요?",
+        "core_message": f"{subject} 영상에서 시청자가 반드시 기억해야 할 핵심 메시지는 무엇인가요?",
+        "target_reaction": f"{subject} 영상을 본 시청자가 어떤 반응을 하길 원하나요?",
+        "cta_goal": f"{subject} 영상 마지막에는 어떤 행동을 유도할까요?",
+        "proof_source": f"{subject}의 메시지를 믿게 만들기 위해 어떤 장면, 자료, 비교, 후기를 보여줄 수 있나요?",
+        "production_constraints": f"{subject} 영상을 촬영할 때 반드시 고려해야 할 장소, 인물, 장비, 시간 제약은 무엇인가요?",
+        "viewer_problem": f"{subject} 영상에서 먼저 건드릴 시청자의 문제나 욕구는 무엇인가요?",
+        "main_benefit": f"{subject}가 시청자에게 주는 가장 큰 장점은 무엇인가요?",
+        "benchmark_transfer_intent": f"레퍼런스 영상에서 어떤 구조나 표현 방식을 {subject}에 적용하고 싶나요?",
+    }.get(slot, f"{PRODUCT_PROMOTION_SLOT_RULES_TITLE(slot)}에 대해 어떤 방향이 가장 적합한가요?")
+
+
+def _deterministic_pt1_single_select_defaults(slot: str, *, subject: str) -> list[dict[str, str]]:
+    options_by_slot = {
+        "target_audience": [
+            ("a", "문제를 이미 느끼는 사람", "이미 같은 불편이나 니즈를 가진 시청자"),
+            ("b", "비교하고 있는 사람", "비슷한 선택지 사이에서 고민하는 시청자"),
+            ("c", "처음 알게 될 사람", "아직 문제를 명확히 인식하지 못한 시청자"),
+        ],
+        "hook_point": [
+            ("a", "문제 제기", "시청자의 불편을 먼저 보여준다"),
+            ("b", "결과 선공개", "완성 결과나 변화 후 모습을 먼저 보여준다"),
+            ("c", "의외성", "예상과 다른 장면이나 문장으로 시작한다"),
+        ],
+        "story_direction": [
+            ("a", "문제에서 해결로", "문제를 보여준 뒤 해결 흐름으로 전개한다"),
+            ("b", "결과에서 과정으로", "좋은 결과를 먼저 보여주고 이유를 설명한다"),
+            ("c", "비교 중심", "전후나 선택지 비교로 설득한다"),
+        ],
+        "core_message": [
+            ("a", "쉽고 빠르다", f"{subject}를 쉽고 빠르게 이해하거나 사용할 수 있다는 메시지"),
+            ("b", "확실한 차이가 있다", f"{subject}만의 차별점이 분명하다는 메시지"),
+            ("c", "지금 바로 필요하다", f"{subject}가 현재 상황에 바로 도움이 된다는 메시지"),
+        ],
+        "target_reaction": [
+            ("a", "공감", "내 이야기 같다고 느끼게 한다"),
+            ("b", "신뢰", "근거가 충분하다고 느끼게 한다"),
+            ("c", "시도 욕구", "직접 확인하거나 따라 해보고 싶게 한다"),
+        ],
+        "cta_goal": [
+            ("a", "저장", "나중에 다시 보도록 저장을 유도한다"),
+            ("b", "댓글", "질문이나 경험을 댓글로 남기게 한다"),
+            ("c", "링크 이동", "프로필 링크나 상세 페이지로 이동하게 한다"),
+        ],
+        "proof_source": [
+            ("a", "실제 사용 장면", "직접 사용하는 화면으로 메시지를 증명한다"),
+            ("b", "전후 비교", "변화 전후를 비교해 차이를 보여준다"),
+            ("c", "자료 또는 후기", "수치, 후기, 캡처 등 외부 근거를 보여준다"),
+        ],
+        "production_constraints": [
+            ("a", "실내 촬영", "실내에서 촬영 가능한 장면으로 구성한다"),
+            ("b", "얼굴 미노출", "얼굴 없이 손, 화면, 사물 중심으로 촬영한다"),
+            ("c", "짧은 촬영", "짧은 시간 안에 찍을 수 있는 컷만 사용한다"),
+        ],
+        "viewer_problem": [
+            ("a", "시간 부족", "시간이 부족한 상황을 먼저 건드린다"),
+            ("b", "선택 어려움", "무엇을 고를지 모르는 문제를 건드린다"),
+            ("c", "신뢰 부족", "믿을 만한 근거가 부족한 문제를 건드린다"),
+        ],
+        "main_benefit": [
+            ("a", "시간 절약", "더 빠르게 해결할 수 있다는 장점"),
+            ("b", "선택 확신", "결정하기 쉬워진다는 장점"),
+            ("c", "실행 편의", "바로 따라 하거나 사용할 수 있다는 장점"),
+        ],
+        "benchmark_transfer_intent": [
+            ("a", "흐름 참고", "레퍼런스의 전개 순서를 참고한다"),
+            ("b", "톤 참고", "레퍼런스의 말투나 분위기를 참고한다"),
+            ("c", "장면 구조 참고", "레퍼런스의 장면 배치를 참고한다"),
+        ],
+    }
+    return [
+        {"optionId": option_id, "label": label, "value": value}
+        for option_id, label, value in options_by_slot.get(
+            slot,
+            [
+                ("a", "명확하게", "가장 직관적인 방향으로 답변한다"),
+                ("b", "구체적으로", "실제 장면과 근거를 포함해 답변한다"),
+                ("c", "자유롭게", "직접 원하는 방향을 입력한다"),
+            ],
+        )
+    ]
 
 
 def _pt1_slot_for_readiness_slot(slot: str) -> str:
