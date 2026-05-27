@@ -18,6 +18,7 @@ from src.platform.benchmark.apify_instagram_source import (
     BenchmarkSourceProviderBillingError,
     BenchmarkSourceProviderResponseError,
 )
+from src.platform.benchmark.source_video_assets import BenchmarkSourceVideoAssetTooLargeError
 from src.platform.planning.pt1_question_engine import FastPt1QuestionGenerationError
 from src.platform.generation.generation_llm_guide import GenerationGuideLLMError
 from src.platform.workflows.failure_classification import classify_project_failure
@@ -108,6 +109,15 @@ class FailureClassificationTest(unittest.TestCase):
 
         self.assertEqual(result["failureCategory"], "benchmark_source_probe_timeout")
         self.assertTrue(result["retryable"])
+
+    def test_classifies_benchmark_source_video_asset_too_large_as_non_retryable(self):
+        result = classify_project_failure(
+            BenchmarkSourceVideoAssetTooLargeError("benchmark_source_video_asset_too_large: proxy_bytes=60000000")
+        )
+
+        self.assertEqual(result["failureCategory"], "benchmark_source_video_asset_too_large")
+        self.assertFalse(result["retryable"])
+        self.assertEqual(result["summary"], "레퍼런스 영상 저장용 파일이 너무 큽니다. 더 짧은 영상으로 다시 시도해 주세요.")
 
     def test_classifies_benchmark_source_provider_billing_as_non_retryable(self):
         result = classify_project_failure(

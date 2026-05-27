@@ -102,6 +102,16 @@ def classify_project_failure(exc: BaseException) -> dict[str, Any]:
     ):
         category = "benchmark_source_probe_timeout"
         retryable = True
+    elif _chain_contains_type(exc, "BenchmarkSourceVideoAssetTooLargeError") or _contains_any(
+        lowered,
+        (
+            "benchmark_source_video_asset_too_large",
+            "payload too large",
+            "object exceeded the maximum allowed size",
+        ),
+    ):
+        category = "benchmark_source_video_asset_too_large"
+        retryable = False
     elif _chain_contains_type(exc, "BenchmarkSourceProviderBillingError") or _contains_any(
         lowered,
         (
@@ -309,6 +319,8 @@ def _build_summary(category: str, exception_type: str, message: str) -> str:
         return "레퍼런스 영상 원본 다운로드 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요."
     if category == "benchmark_source_probe_timeout":
         return "레퍼런스 영상 길이 확인 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요."
+    if category == "benchmark_source_video_asset_too_large":
+        return "레퍼런스 영상 저장용 파일이 너무 큽니다. 더 짧은 영상으로 다시 시도해 주세요."
     if category == "benchmark_source_provider_billing_required":
         return "Instagram 영상 수집 제공자 결제 또는 사용 한도 설정이 필요합니다."
     if category == "benchmark_source_provider_auth_failed":
