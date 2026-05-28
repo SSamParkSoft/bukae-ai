@@ -250,6 +250,54 @@ class _SlotCandidate:
 
 _VARIABLE_PATTERNS: tuple[tuple[re.Pattern[str], str, str, str], ...] = (
     (
+        re.compile(r"(?P<value>[가-힣A-Za-z0-9+#&·]{2,20})(?:은|는)\s+(?:[0-9]+%?\s*)?(?:환불|보장|무료|지원)"),
+        "브랜드명",
+        "새 영상에서 바꿀 브랜드명이나 서비스명을 입력해주세요.",
+        "brand_name",
+    ),
+    (
+        re.compile(r"(?P<value>[0-9]+%?\s*(?:다\s*)?(?:환불|보장|무료))"),
+        "핵심 혜택",
+        "새 영상에서 바꿀 핵심 혜택을 입력해주세요.",
+        "core_benefit",
+    ),
+    (
+        re.compile(r"(?P<value>[가-힣A-Za-z0-9+#&·]+(?:\s+[가-힣A-Za-z0-9+#&·]+){0,2})(?:하시느라|하느라)"),
+        "고객의 목적",
+        "새 영상에서 바꿀 고객의 목적을 입력해주세요.",
+        "customer_goal",
+    ),
+    (
+        re.compile(r"(?P<value>모집\s+공고\s+하나만(?:\s+오픈)?)"),
+        "최소 행동 요구",
+        "새 영상에서 바꿀 최소 행동 요구를 입력해주세요.",
+        "minimum_action",
+    ),
+    (
+        re.compile(r"(?P<value>원고료,\s*가이드라인에\s*동의한)"),
+        "참여 조건",
+        "새 영상에서 바꿀 참여 조건을 입력해주세요.",
+        "participation_condition",
+    ),
+    (
+        re.compile(r"(?P<value>인플루언서)(?:만\s+지원|가\s+지원)"),
+        "메인 타겟",
+        "새 영상에서 바꿀 메인 타겟을 입력해주세요.",
+        "main_target",
+    ),
+    (
+        re.compile(r"(?P<value>[가-힣A-Za-z0-9+#&·]+(?:\s+[가-힣A-Za-z0-9+#&·]+){0,3}\s+인플루언서)"),
+        "서브 타겟",
+        "새 영상에서 바꿀 서브 타겟을 입력해주세요.",
+        "sub_target",
+    ),
+    (
+        re.compile(r"(?P<value>[0-9]+차\s+활용은\s+평생\s+무료)"),
+        "추가 혜택",
+        "새 영상에서 바꿀 추가 혜택을 입력해주세요.",
+        "additional_benefit",
+    ),
+    (
         re.compile(r"(?:무려\s*)?(?P<value>[가-힣A-Za-z0-9+#&·]{1,12})\s*당일"),
         "핵심 상황",
         "새 영상에서 바꿀 핵심 상황을 입력해주세요.",
@@ -314,7 +362,7 @@ def _extract_variable_units(scene: dict[str, Any]) -> list[_SlotCandidate]:
                     )
                 )
                 seen.add(value)
-                if len(candidates) >= 3:
+                if len(candidates) >= 8:
                     return candidates
 
     fallback = _fallback_short_variable(scene, seen)
@@ -369,11 +417,11 @@ def _is_usable_candidate(value: str) -> bool:
     text = _clean_candidate_text(value)
     if len(text) < 2 or len(text) > 16:
         return False
-    if any(mark in text for mark in (".", "?", "!", "。", "，", ",")):
+    if any(mark in text for mark in (".", "?", "!", "。", "，")):
         return False
     if re.search(r"(습니다|합니다|했어요|돼요|되죠|는데요|더라고요|입니다|인가요)$", text):
         return False
-    if len(text.split()) > 3:
+    if len(text.split()) > 4:
         return False
     return bool(re.search(r"[가-힣A-Za-z0-9]", text))
 

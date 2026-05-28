@@ -81,6 +81,36 @@ class ReferenceTemplateTest(unittest.TestCase):
         self.assertTrue(all(len(text) <= 16 for text in slot_texts))
         self.assertFalse(any("증명." in text or "넘어가." in text for text in slot_texts))
 
+    def test_runtime_extracts_business_copy_slots_as_minimum_semantic_units(self):
+        source_text = (
+            "글로브는 100% 환불해 드려요. 인플루언서 모집하시느라 저희는 글로브 들어오셔서 "
+            "모집 공고 하나만 오픈해 보시라고 말씀드려요. 원고료, 가이드라인에 동의한 "
+            "인플루언서만 지원하게 되는데 마음에 드는 분이 없으면 100% 다 환불해 드립니다. "
+            "뷰티 전문 인플루언서는 물론이고 원고료는 20만 원부터이고 2차 활용은 평생 무료니까 연락 주세요."
+        )
+        result = build_reference_template_preparation(
+            {
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [{"sceneNumber": 1, "spokenTranscript": source_text}]
+                    }
+                }
+            }
+        )
+
+        slot_texts_by_label = {}
+        for slot in result["slots"]:
+            slot_texts_by_label.setdefault(slot["label"], []).append(slot["originalText"])
+        self.assertIn("글로브", slot_texts_by_label["브랜드명"])
+        self.assertIn("100% 환불", slot_texts_by_label["핵심 혜택"])
+        self.assertIn("인플루언서 모집", slot_texts_by_label["고객의 목적"])
+        self.assertIn("모집 공고 하나만 오픈", slot_texts_by_label["최소 행동 요구"])
+        self.assertIn("원고료, 가이드라인에 동의한", slot_texts_by_label["참여 조건"])
+        self.assertIn("인플루언서", slot_texts_by_label["메인 타겟"])
+        self.assertIn("[브랜드명]", result["displayFramework"]["scenes"][0]["spokenTranscript"])
+        self.assertIn("[핵심 혜택]", result["displayFramework"]["scenes"][0]["spokenTranscript"])
+        self.assertNotIn("[글로브는 100% 환불해 드려요]", result["displayFramework"]["scenes"][0]["spokenTranscript"])
+
     def test_generation_context_applies_user_slot_values(self):
         preparation = build_reference_template_preparation(
             {
