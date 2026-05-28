@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from typing import Any
 
+from src.agent.llm_client import llm_client
 from src.platform.reference_template.contracts import (
     REFERENCE_TEMPLATE_CONTRACT_VERSION,
     REFERENCE_TEMPLATE_CREATION_MODE,
@@ -17,20 +19,58 @@ from src.platform.reference_transfer import (
     normalize_reference_transfer_request,
 )
 
+_PROMPT_NAME = "reference_template_preparation_prompt"
+_MAX_LLM_ATTEMPTS = 2
+_MAX_LLM_CANDIDATES = 20
+_MAX_DISPLAY_SLOTS = 12
+_PROMPT_SCENE_LIMIT = 16
+_PROMPT_SCENE_TEXT_LIMIT = 420
+_LLM_MAX_OUTPUT_TOKENS = 4096
+_LLM_TIMEOUT_SECONDS = 45.0
+
 
 def build_reference_template_preparation(context: dict[str, Any]) -> dict[str, Any]:
+    llm_response = _precomputed_candidate_response(context)
+    if not llm_response:
+        raise ReferenceTemplateContractError(
+            "reference template preparation requires AI candidate extraction"
+        )
     analysis_raw_payload = dict(context.get("analysisRawPayload") or {})
     timeline = build_reference_timeline(analysis_raw_payload)
+    candidates = _normalize_llm_candidate_response(llm_response, timeline)
+    return _build_reference_template_payload(context=context, timeline=timeline, candidates=candidates)
+
+
+async def build_reference_template_preparation_async(context: dict[str, Any]) -> dict[str, Any]:
+    analysis_raw_payload = dict(context.get("analysisRawPayload") or {})
+    timeline = build_reference_timeline(analysis_raw_payload)
+    llm_response = await _extract_template_candidates_with_llm(context=context, timeline=timeline)
+    candidates = _normalize_llm_candidate_response(llm_response, timeline)
+    if not candidates:
+        raise ReferenceTemplateContractError("AI did not return usable reference template candidates")
+    return _build_reference_template_payload(context=context, timeline=timeline, candidates=candidates)
+
+
+def _build_reference_template_payload(
+    *,
+    context: dict[str, Any],
+    timeline: list[dict[str, Any]],
+    candidates: list["_SlotCandidate"],
+) -> dict[str, Any]:
     display_scenes = []
     slots = []
     source_mappings = []
+    candidates_by_scene: dict[int, list[_SlotCandidate]] = {}
+    for candidate in candidates[:_MAX_DISPLAY_SLOTS]:
+        candidates_by_scene.setdefault(int(candidate.scene_number), []).append(candidate)
 
     for index, scene in enumerate(timeline[:16], start=1):
         scene_id = f"reference_scene_{int(scene.get('scene_number') or index)}"
-        scene_candidates = _extract_variable_units(scene)
+        scene_number = int(scene.get("scene_number") or index)
+        scene_candidates = candidates_by_scene.get(scene_number, [])
         slot_ids: list[str] = []
         for candidate_index, candidate in enumerate(scene_candidates, start=1):
-            slot_ids.append(f"{scene_id}_{candidate.slot_key}_{candidate_index}")
+            slot_ids.append(f"{scene_id}_slot_{candidate_index}")
 
         display_scenes.append(
             {
@@ -63,7 +103,7 @@ def build_reference_template_preparation(context: dict[str, Any]) -> dict[str, A
                     "required": True,
                     "source": {
                         "sceneId": scene_id,
-                        "sceneNumber": scene.get("scene_number") or index,
+                        "sceneNumber": scene_number,
                         "field": candidate.field_name,
                     },
                 }
@@ -72,7 +112,7 @@ def build_reference_template_preparation(context: dict[str, Any]) -> dict[str, A
                 {
                     "slotId": slot_id,
                     "sceneId": scene_id,
-                    "sceneNumber": scene.get("scene_number") or index,
+                    "sceneNumber": scene_number,
                     "field": candidate.field_name,
                     "originalText": candidate.original_text,
                     "range": {"start": candidate.start, "end": candidate.end},
@@ -245,174 +285,216 @@ class _SlotCandidate:
     end: int
     label: str
     prompt: str
-    slot_key: str
+    scene_number: int
 
 
-_VARIABLE_PATTERNS: tuple[tuple[re.Pattern[str], str, str, str], ...] = (
-    (
-        re.compile(r"(?P<value>[가-힣A-Za-z0-9+#&·]{2,20})(?:은|는)\s+(?:[0-9]+%?\s*)?(?:환불|보장|무료|지원)"),
-        "브랜드명",
-        "새 영상에서 바꿀 브랜드명이나 서비스명을 입력해주세요.",
-        "brand_name",
-    ),
-    (
-        re.compile(r"(?P<value>[0-9]+%?\s*(?:다\s*)?(?:환불|보장|무료))"),
-        "핵심 혜택",
-        "새 영상에서 바꿀 핵심 혜택을 입력해주세요.",
-        "core_benefit",
-    ),
-    (
-        re.compile(r"(?P<value>[가-힣A-Za-z0-9+#&·]+(?:\s+[가-힣A-Za-z0-9+#&·]+){0,2})(?:하시느라|하느라)"),
-        "고객의 목적",
-        "새 영상에서 바꿀 고객의 목적을 입력해주세요.",
-        "customer_goal",
-    ),
-    (
-        re.compile(r"(?P<value>모집\s+공고\s+하나만(?:\s+오픈)?)"),
-        "최소 행동 요구",
-        "새 영상에서 바꿀 최소 행동 요구를 입력해주세요.",
-        "minimum_action",
-    ),
-    (
-        re.compile(r"(?P<value>원고료,\s*가이드라인에\s*동의한)"),
-        "참여 조건",
-        "새 영상에서 바꿀 참여 조건을 입력해주세요.",
-        "participation_condition",
-    ),
-    (
-        re.compile(r"(?P<value>인플루언서)(?:만\s+지원|가\s+지원)"),
-        "메인 타겟",
-        "새 영상에서 바꿀 메인 타겟을 입력해주세요.",
-        "main_target",
-    ),
-    (
-        re.compile(r"(?P<value>[가-힣A-Za-z0-9+#&·]+(?:\s+[가-힣A-Za-z0-9+#&·]+){0,3}\s+인플루언서)"),
-        "서브 타겟",
-        "새 영상에서 바꿀 서브 타겟을 입력해주세요.",
-        "sub_target",
-    ),
-    (
-        re.compile(r"(?P<value>[0-9]+차\s+활용은\s+평생\s+무료)"),
-        "추가 혜택",
-        "새 영상에서 바꿀 추가 혜택을 입력해주세요.",
-        "additional_benefit",
-    ),
-    (
-        re.compile(r"(?:무려\s*)?(?P<value>[가-힣A-Za-z0-9+#&·]{1,12})\s*당일"),
-        "핵심 상황",
-        "새 영상에서 바꿀 핵심 상황을 입력해주세요.",
-        "core_situation",
-    ),
-    (
-        re.compile(r"(?P<value>[가-힣A-Za-z0-9+#&·]{1,12})(?:을|를)\s+하러"),
-        "행동/소재",
-        "새 영상에서 바꿀 행동이나 소재를 입력해주세요.",
-        "action_subject",
-    ),
-    (
-        re.compile(r"(?P<value>[가-힣A-Za-z0-9+#&·]+(?:\s+[가-힣A-Za-z0-9+#&·]+){0,2})(?:을|를)\s+(?:도전|시도|실천|성공|실패)"),
-        "핵심 도전/목표",
-        "새 영상에서 바꿀 핵심 도전이나 목표를 입력해주세요.",
-        "core_challenge",
-    ),
-    (
-        re.compile(r"(?P<value>[가-힣A-Za-z0-9+#&·]+(?:\s+[가-힣A-Za-z0-9+#&·]+){0,2})\s+(?:도전|챌린지|루틴)"),
-        "핵심 도전/목표",
-        "새 영상에서 바꿀 핵심 도전이나 목표를 입력해주세요.",
-        "core_challenge",
-    ),
-    (
-        re.compile(r"(?P<value>[가-힣A-Za-z0-9+#&·]{1,12})(?:이나|나)\s+기르자"),
-        "대상/소재",
-        "새 영상에서 바꿀 대상이나 소재를 입력해주세요.",
-        "subject",
-    ),
-    (
-        re.compile(r"(?P<value>[가-힣A-Za-z0-9+#&·]{1,12})(?:을|를)\s+(?:추천|증명|소개|비교|리뷰)"),
-        "핵심 소재",
-        "새 영상에서 바꿀 핵심 소재를 입력해주세요.",
-        "core_subject",
-    ),
-    (
-        re.compile(r"(?P<value>[가-힣A-Za-z0-9+#&·]{1,12})(?:이|가)\s*[^.?!]{0,20}증명"),
-        "핵심 소재",
-        "새 영상에서 바꿀 핵심 소재를 입력해주세요.",
-        "core_subject",
-    ),
-    (
-        re.compile(r"(?P<value>[0-9]+(?:만|천|백)?\s*(?:원|명|개|회|번|일|주|개월|년))"),
-        "수치/조건",
-        "새 영상에서 바꿀 수치나 조건을 입력해주세요.",
-        "number_condition",
-    ),
-    (
-        re.compile(r"(?P<value>[가-힣A-Za-z0-9+#&·]{2,20}\s+(?:건면|라면|버거|치킨|커피|스무디|팩|크림|앰플|세럼|샴푸|틴트|쿠션|패드))"),
-        "브랜드/상품명",
-        "새 영상에서 바꿀 브랜드나 상품명을 입력해주세요.",
-        "brand_product",
-    ),
-    (
-        re.compile(r"(?P<value>[가-힣A-Za-z0-9+#&·]{1,12}(?:이|가)\s+[가-힣A-Za-z0-9+#&· ]{1,12}\?\s*[가-힣A-Za-z0-9+#&·]{2,12}(?:\s+[가-힣A-Za-z0-9+#&·]{1,12}){0,1})(?:\s+이런\s+농담|\s+농담)?"),
-        "농담/밈 문구",
-        "새 영상에서 바꿀 농담이나 밈 문구를 입력해주세요.",
-        "joke_meme",
-    ),
-)
+async def _extract_template_candidates_with_llm(
+    *,
+    context: dict[str, Any],
+    timeline: list[dict[str, Any]],
+) -> dict[str, Any]:
+    prompt_data = llm_client.load_prompt(_PROMPT_NAME)
+    prompt = str(prompt_data.get("prompt_template") or "").replace(
+        "{reference_template_context_dump}",
+        _reference_template_context_dump(context=context, timeline=timeline),
+    )
+    schema = _reference_template_candidate_schema()
+    last_error: Exception | None = None
+    for attempt in range(1, _MAX_LLM_ATTEMPTS + 1):
+        try:
+            response = await llm_client.generate_json_structured_async(
+                system_instruction=str(prompt_data.get("system_instruction") or ""),
+                prompt=prompt,
+                schema=schema,
+                route="fast",
+                temperature=0.2,
+                prompt_name=_PROMPT_NAME,
+                max_output_tokens=_LLM_MAX_OUTPUT_TOKENS,
+                timeout_seconds=_LLM_TIMEOUT_SECONDS,
+            )
+            candidates = list(response.get("candidates") or [])
+            if candidates and _normalize_llm_candidate_response(response, timeline):
+                return response
+            last_error = ReferenceTemplateContractError("AI candidate response had no usable candidates")
+        except Exception as exc:
+            last_error = exc
+        if attempt >= _MAX_LLM_ATTEMPTS:
+            break
+    raise ReferenceTemplateContractError("reference template AI candidate extraction failed") from last_error
 
 
-def _extract_variable_units(scene: dict[str, Any]) -> list[_SlotCandidate]:
-    candidates: list[_SlotCandidate] = []
-    seen: set[str] = set()
+def _precomputed_candidate_response(context: dict[str, Any]) -> dict[str, Any]:
+    candidates = (
+        context.get("referenceTemplateCandidates")
+        or context.get("reference_template_candidates")
+        or context.get("referenceTemplateCandidateResponse")
+        or context.get("reference_template_candidate_response")
+    )
+    if isinstance(candidates, dict):
+        return dict(candidates)
+    if isinstance(candidates, list):
+        return {"candidates": candidates}
+    return {}
 
-    for field_name in ("spoken_transcript", "on_screen_text", "display_script"):
+
+def _normalize_llm_candidate_response(
+    response: dict[str, Any],
+    timeline: list[dict[str, Any]],
+) -> list[_SlotCandidate]:
+    raw_candidates = response.get("candidates") or response.get("slots") or []
+    if not isinstance(raw_candidates, list):
+        return []
+    normalized: list[_SlotCandidate] = []
+    seen: set[tuple[int, str, str, str]] = set()
+    for raw in raw_candidates[:_MAX_LLM_CANDIDATES]:
+        if not isinstance(raw, dict):
+            continue
+        candidate = _candidate_from_llm_item(raw, timeline)
+        if candidate is None:
+            continue
+        identity = (
+            candidate.scene_number,
+            candidate.field_name,
+            candidate.label,
+            candidate.original_text,
+        )
+        if identity in seen:
+            continue
+        normalized.append(candidate)
+        seen.add(identity)
+        if len(normalized) >= _MAX_DISPLAY_SLOTS:
+            break
+    return sorted(normalized, key=lambda item: (item.scene_number, _field_priority(item.field_name), item.start))
+
+
+def _candidate_from_llm_item(raw: dict[str, Any], timeline: list[dict[str, Any]]) -> _SlotCandidate | None:
+    original_text = _clean_candidate_text(raw.get("originalText") or raw.get("original_text") or raw.get("text"))
+    label = _clean_candidate_text(raw.get("label") or raw.get("slotLabel") or raw.get("slot_label"))
+    if not original_text or not label:
+        return None
+    scene_number = _positive_int(raw.get("sceneNumber") or raw.get("scene_number"), 0)
+    scene = _find_scene(timeline, scene_number)
+    if not scene:
+        return None
+    preferred_field = _normalize_field_name(raw.get("field") or raw.get("sourceField") or raw.get("source_field"))
+    located = _locate_candidate_in_scene(scene, original_text, preferred_field=preferred_field)
+    if located is None:
+        return None
+    field_name, start, end = located
+    prompt = _clean_candidate_text(raw.get("prompt") or raw.get("replacementHint") or raw.get("replacement_hint"))
+    return _SlotCandidate(
+        field_name=field_name,
+        original_text=original_text,
+        start=start,
+        end=end,
+        label=label,
+        prompt=prompt or f"새 영상에서 바꿀 {label}을 입력해주세요.",
+        scene_number=int(scene.get("scene_number") or scene_number),
+    )
+
+
+def _locate_candidate_in_scene(
+    scene: dict[str, Any],
+    original_text: str,
+    *,
+    preferred_field: str = "",
+) -> tuple[str, int, int] | None:
+    field_names = [preferred_field] if preferred_field else []
+    field_names.extend(field for field in ("spoken_transcript", "on_screen_text", "display_script") if field not in field_names)
+    for field_name in field_names:
         text = _string_value(scene.get(field_name), "")
         if not text:
             continue
-        for pattern, label, prompt, slot_key in _VARIABLE_PATTERNS:
-            for match in pattern.finditer(text):
-                value = _clean_candidate_text(match.group("value"))
-                if slot_key == "core_challenge":
-                    value = re.sub(r"(?:을|를)$", "", value).strip()
-                if not _is_usable_candidate(value, slot_key=slot_key) or value in seen:
-                    continue
-                start, end = _locate_clean_value(text, match.start("value"), match.end("value"), value)
-                candidates.append(
-                    _SlotCandidate(
-                        field_name=field_name,
-                        original_text=value,
-                        start=start,
-                        end=end,
-                        label=label,
-                        prompt=prompt,
-                        slot_key=slot_key,
-                    )
-                )
-                seen.add(value)
-                if len(candidates) >= 8:
-                    return candidates
-
-    fallback = _fallback_short_variable(scene, seen)
-    if fallback:
-        candidates.append(fallback)
-    return candidates
-
-
-def _fallback_short_variable(scene: dict[str, Any], seen: set[str]) -> _SlotCandidate | None:
-    for field_name in ("on_screen_text", "display_script", "spoken_transcript"):
-        text = _string_value(scene.get(field_name), "")
-        value = _clean_candidate_text(text)
-        if _is_usable_candidate(value) and value not in seen:
-            start, end = _locate_clean_value(text, 0, len(text), value)
-            return _SlotCandidate(
-                field_name=field_name,
-                original_text=value,
-                start=start,
-                end=end,
-                label="핵심 문구",
-                prompt="새 영상에서 바꿀 핵심 문구를 입력해주세요.",
-                slot_key="core_phrase",
-            )
+        start, end = _locate_clean_value(text, 0, len(text), original_text)
+        if start >= 0 and end > start and text[start:end] == original_text:
+            return field_name, start, end
     return None
+
+
+def _find_scene(timeline: list[dict[str, Any]], scene_number: int) -> dict[str, Any]:
+    for index, scene in enumerate(timeline[:_PROMPT_SCENE_LIMIT], start=1):
+        if int(scene.get("scene_number") or index) == scene_number:
+            return scene
+    if scene_number <= 0 and timeline:
+        return timeline[0]
+    return {}
+
+
+def _normalize_field_name(value: Any) -> str:
+    field = str(value or "").strip()
+    aliases = {
+        "spokenTranscript": "spoken_transcript",
+        "spoken_transcript": "spoken_transcript",
+        "onScreenText": "on_screen_text",
+        "on_screen_text": "on_screen_text",
+        "subtitle": "on_screen_text",
+        "displayScript": "display_script",
+        "display_script": "display_script",
+    }
+    return aliases.get(field, "")
+
+
+def _reference_template_context_dump(*, context: dict[str, Any], timeline: list[dict[str, Any]]) -> str:
+    payload = {
+        "projectId": context.get("projectId"),
+        "benchmarkAnalysisId": context.get("benchmarkAnalysisId"),
+        "videoTitle": _pick_title(context),
+        "scenes": [
+            {
+                "sceneNumber": int(scene.get("scene_number") or index),
+                "timeRange": scene.get("time_range") or "",
+                "role": scene.get("role") or scene.get("scene_function") or "",
+                "spokenTranscript": _clip(scene.get("spoken_transcript"), _PROMPT_SCENE_TEXT_LIMIT),
+                "onScreenText": _clip(scene.get("on_screen_text") or scene.get("display_script"), _PROMPT_SCENE_TEXT_LIMIT),
+                "visualSummary": _clip(scene.get("visual_summary"), 220),
+            }
+            for index, scene in enumerate(timeline[:_PROMPT_SCENE_LIMIT], start=1)
+        ],
+    }
+    return json.dumps(payload, ensure_ascii=False, sort_keys=True)
+
+
+def _pick_title(context: dict[str, Any]) -> str:
+    analysis_raw_payload = dict(context.get("analysisRawPayload") or {})
+    for key in ("title", "videoTitle", "video_title", "sourceTitle", "source_title"):
+        value = context.get(key) or analysis_raw_payload.get(key)
+        if value:
+            return _clip(value, 160)
+    metadata = analysis_raw_payload.get("metadata") if isinstance(analysis_raw_payload.get("metadata"), dict) else {}
+    return _clip(metadata.get("title") or metadata.get("videoTitle"), 160)
+
+
+def _reference_template_candidate_schema() -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": {
+            "candidates": {
+                "type": "array",
+                "maxItems": _MAX_LLM_CANDIDATES,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "sceneNumber": {"type": "integer"},
+                        "field": {"type": "string"},
+                        "originalText": {"type": "string"},
+                        "label": {"type": "string"},
+                        "prompt": {"type": "string"},
+                        "reason": {"type": "string"},
+                    },
+                    "required": ["sceneNumber", "field", "originalText", "label", "prompt"],
+                },
+            }
+        },
+        "required": ["candidates"],
+    }
+
+
+def _field_priority(field_name: str) -> int:
+    return {
+        "spoken_transcript": 0,
+        "on_screen_text": 1,
+        "display_script": 2,
+    }.get(field_name, 9)
 
 
 def _with_slot_placeholders(
@@ -439,28 +521,11 @@ def _clean_candidate_text(value: Any) -> str:
     return text.strip(" \t\r\n'\"“”‘’()[]{}<>.,!?~")
 
 
-def _is_usable_candidate(value: str, *, slot_key: str = "") -> bool:
-    text = _clean_candidate_text(value)
-    if slot_key == "joke_meme":
-        if len(text) < 2 or len(text) > 28:
-            return False
-        return bool(re.search(r"[가-힣A-Za-z0-9]", text))
-    if len(text) < 2 or len(text) > 16:
-        return False
-    if any(mark in text for mark in (".", "?", "!", "。", "，")):
-        return False
-    if re.search(r"(습니다|합니다|했어요|돼요|되죠|는데요|더라고요|입니다|인가요)$", text):
-        return False
-    if len(text.split()) > 4:
-        return False
-    return bool(re.search(r"[가-힣A-Za-z0-9]", text))
-
-
 def _locate_clean_value(text: str, start: int, end: int, value: str) -> tuple[int, int]:
     exact_start = text.find(value, start, end + 8)
     if exact_start >= 0:
         return exact_start, exact_start + len(value)
-    return start, min(end, len(text))
+    return -1, -1
 
 
 def _string_value(value: Any, fallback: str) -> str:
@@ -468,6 +533,14 @@ def _string_value(value: Any, fallback: str) -> str:
         return fallback
     text = str(value).strip()
     return text if text else fallback
+
+
+def _positive_int(value: Any, fallback: int) -> int:
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return fallback
+    return number if number > 0 else fallback
 
 
 def _clip(value: Any, max_length: int) -> str:

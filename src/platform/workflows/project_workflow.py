@@ -468,6 +468,7 @@ class ProjectWorkflow:
                         planning_session_id=queued_event.payload.get("planningSessionId"),
                         attempt_id=self._planning_attempt_id(queued_event.payload),
                         generation_request_id=queued_event.payload.get("generationRequestId"),
+                        reference_template_preparation_id=queued_event.payload.get("preparationId"),
                     ),
                 )
                 failure_persisted = True

@@ -93,6 +93,25 @@ class ProjectPersistencePayloadsTest(unittest.TestCase):
         self.assertEqual(payload["preparationId"], "preparation-1")
         self.assertEqual(payload["payload"]["generationContext"]["version"], "reference_template.v1")
 
+    def test_build_project_failure_payload_maps_reference_template_preparation_source(self):
+        payload = build_project_failure_persistence_payload(
+            project_id="project-1",
+            signal_name="requestReferenceTemplatePreparation",
+            operation_name="handle_reference_template_preparation",
+            current_step="PLANNING",
+            failure={
+                "failureCategory": "llm_structured_output_failed",
+                "summary": "AI 응답 구조를 검증하지 못했습니다. 다시 시도해 주세요.",
+                "retryable": False,
+            },
+            reference_template_preparation_id="preparation-1",
+        )
+
+        failure_payload = payload["payload"]
+        self.assertEqual(payload["referenceTemplatePreparationId"], "preparation-1")
+        self.assertEqual(failure_payload["referenceTemplatePreparationId"], "preparation-1")
+        self.assertEqual(failure_payload["source"], "reference_template_preparation")
+
     def test_build_project_failure_payload_guides_long_benchmark_video(self):
         payload = build_project_failure_persistence_payload(
             project_id="project-1",
