@@ -2,6 +2,7 @@ import unittest
 
 from src.platform.benchmark.transcript_extraction import (
     apply_transcript_payload_to_normalized_analysis,
+    merge_benchmark_transcript_chunks,
     normalize_benchmark_transcript_payload,
 )
 
@@ -214,6 +215,51 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(api_scenes[0]["spoken_transcript"], scenes[0]["scene_transcript"]["spoken_transcript"])
         self.assertEqual(api_scenes[1]["on_screen_text"], ["전자레인지 1분"])
 
+    def test_clips_scene_transcript_copy_but_keeps_canonical_transcript_full(self):
+        normalized = {
+            "analysisVersion": "temporal.benchmark.v3",
+            "normalized_analysis_tabs": {
+                "structure": {
+                    "scenes": [
+                        {
+                            "scene_number": 1,
+                            "start_time_sec": 0.0,
+                            "end_time_sec": 20.0,
+                            "scene_transcript": {
+                                "spoken_transcript": "",
+                                "on_screen_text": [],
+                                "display_script": "",
+                                "transcript_availability": "NO_SPEECH_OR_TEXT",
+                                "confidence": "UNAVAILABLE",
+                                "notes": "",
+                            },
+                        },
+                    ],
+                },
+            },
+        }
+        long_text = " ".join([f"문장{i}" for i in range(80)])
+        transcript = {
+            "segments": [
+                {
+                    "index": 1,
+                    "start_time_sec": 0.0,
+                    "end_time_sec": 20.0,
+                    "type": "SPEECH",
+                    "text": long_text,
+                    "confidence": "OBSERVED",
+                    "notes": "",
+                },
+            ],
+        }
+
+        result = apply_transcript_payload_to_normalized_analysis(normalized, transcript)
+        scene = result["normalized_analysis_tabs"]["structure"]["scenes"][0]
+
+        self.assertLess(len(scene["scene_transcript"]["spoken_transcript"]), len(long_text))
+        self.assertEqual(result["benchmark_transcript"]["full_spoken_transcript"], long_text)
+        self.assertEqual(result["benchmark_scene_transcripts"]["scenes"][0]["spoken_transcript"], long_text)
+
     def test_builds_api_transcript_scenes_from_transcript_segments_not_analysis_scene_count(self):
         normalized = {
             "analysisVersion": "temporal.benchmark.v3",
@@ -292,6 +338,187 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(api_scenes[1]["scene_role"], "proof_or_demo")
         self.assertEqual(api_scenes[1]["visual_summary"], "레시피 시연 전체")
         self.assertIn("레시피 소개", api_scenes[1]["spoken_transcript"])
+
+    def test_merges_overlapping_chunks_with_full_text_preferred(self):
+        payload = merge_benchmark_transcript_chunks(
+            [
+                {
+                    "chunk_index": 1,
+                    "start_time_sec": 0.0,
+                    "end_time_sec": 22.0,
+                    "payload": {
+                        "segments": [
+                            {
+                                "index": 1,
+                                "start_time_sec": 18.5,
+                                "end_time_sec": 21.0,
+                                "type": "SPEECH",
+                                "text": "이 제품을 쓰면",
+                                "confidence": "PARTIAL",
+                                "notes": "",
+                            },
+                            {
+                                "index": 2,
+                                "start_time_sec": 19.0,
+                                "end_time_sec": 21.0,
+                                "type": "ON_SCREEN_TEXT",
+                                "text": "촬영 시간 단축",
+                                "confidence": "OBSERVED",
+                                "notes": "",
+                            },
+                        ],
+                    },
+                },
+                {
+                    "chunk_index": 2,
+                    "start_time_sec": 18.0,
+                    "end_time_sec": 42.0,
+                    "payload": {
+                        "segments": [
+                            {
+                                "index": 1,
+                                "start_time_sec": 18.7,
+                                "end_time_sec": 23.2,
+                                "type": "SPEECH",
+                                "text": "이 제품을 쓰면 촬영 시간이 줄어요",
+                                "confidence": "OBSERVED",
+                                "notes": "",
+                            },
+                            {
+                                "index": 2,
+                                "start_time_sec": 19.1,
+                                "end_time_sec": 21.1,
+                                "type": "ON_SCREEN_TEXT",
+                                "text": "촬영 시간 단축",
+                                "confidence": "OBSERVED",
+                                "notes": "",
+                            },
+                        ],
+                    },
+                },
+            ],
+            duration_sec=42.0,
+        )
+
+        self.assertEqual(len(payload["segments"]), 2)
+        self.assertEqual(payload["segments"][0]["type"], "SPEECH")
+        self.assertEqual(payload["segments"][0]["text"], "이 제품을 쓰면 촬영 시간이 줄어요")
+        self.assertEqual(payload["segments"][1]["type"], "ON_SCREEN_TEXT")
+        self.assertEqual(payload["coverage_report"]["deduped_segment_count"], 2)
+        self.assertEqual(payload["coverage_report"]["raw_segment_count"], 4)
+        self.assertEqual(payload["coverage_report"]["merged_segment_count"], 2)
+
+    def test_offsets_local_chunk_times_before_merge(self):
+        payload = merge_benchmark_transcript_chunks(
+            [
+                {
+                    "chunk_index": 2,
+                    "start_time_sec": 18.0,
+                    "end_time_sec": 42.0,
+                    "payload": {
+                        "segments": [
+                            {
+                                "index": 1,
+                                "start_time_sec": 0.5,
+                                "end_time_sec": 2.0,
+                                "type": "SPEECH",
+                                "text": "경계 근처 문장",
+                                "confidence": "OBSERVED",
+                                "notes": "",
+                            },
+                        ],
+                    },
+                },
+            ],
+            duration_sec=42.0,
+        )
+
+        self.assertEqual(payload["segments"][0]["start_time_sec"], 18.5)
+        self.assertEqual(payload["segments"][0]["end_time_sec"], 20.0)
+
+    def test_keeps_ambiguous_overlap_segments_instead_of_merging(self):
+        payload = merge_benchmark_transcript_chunks(
+            [
+                {
+                    "chunk_index": 1,
+                    "start_time_sec": 0.0,
+                    "end_time_sec": 22.0,
+                    "payload": {
+                        "segments": [
+                            {
+                                "index": 1,
+                                "start_time_sec": 18.5,
+                                "end_time_sec": 21.0,
+                                "type": "SPEECH",
+                                "text": "가격을 먼저 보여줘요",
+                                "confidence": "OBSERVED",
+                                "notes": "",
+                            },
+                        ],
+                    },
+                },
+                {
+                    "chunk_index": 2,
+                    "start_time_sec": 18.0,
+                    "end_time_sec": 42.0,
+                    "payload": {
+                        "segments": [
+                            {
+                                "index": 1,
+                                "start_time_sec": 18.8,
+                                "end_time_sec": 21.2,
+                                "type": "SPEECH",
+                                "text": "재료를 먼저 보여줘요",
+                                "confidence": "OBSERVED",
+                                "notes": "",
+                            },
+                        ],
+                    },
+                },
+            ],
+            duration_sec=42.0,
+        )
+
+        self.assertEqual(len(payload["segments"]), 2)
+        self.assertEqual(payload["coverage_report"]["deduped_segment_count"], 0)
+
+    def test_reports_failed_chunk_as_uncovered_range(self):
+        payload = merge_benchmark_transcript_chunks(
+            [
+                {
+                    "chunk_index": 1,
+                    "start_time_sec": 0.0,
+                    "end_time_sec": 20.0,
+                    "payload": {
+                        "segments": [
+                            {
+                                "index": 1,
+                                "start_time_sec": 1.0,
+                                "end_time_sec": 3.0,
+                                "type": "SPEECH",
+                                "text": "첫 문장",
+                                "confidence": "OBSERVED",
+                                "notes": "",
+                            },
+                        ],
+                    },
+                },
+            ],
+            duration_sec=40.0,
+            failed_chunks=[
+                {
+                    "chunk_index": 2,
+                    "start_time_sec": 18.0,
+                    "end_time_sec": 40.0,
+                    "status": "max_tokens",
+                }
+            ],
+        )
+
+        report = payload["coverage_report"]
+        self.assertEqual(report["chunk_count"], 2)
+        self.assertEqual(report["failed_chunk_count"], 1)
+        self.assertEqual(report["uncovered_ranges"][0]["reason"], "max_tokens")
 
 
 if __name__ == "__main__":

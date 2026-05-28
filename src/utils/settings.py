@@ -61,6 +61,10 @@ class Settings(BaseSettings):
     benchmark_transcript_extraction_model_name: str = ""
     benchmark_transcript_extraction_max_output_tokens: int = 12000
     benchmark_transcript_extraction_timeout_seconds: float = 45.0
+    benchmark_transcript_extraction_chunked_enabled: bool = True
+    benchmark_transcript_extraction_chunk_seconds: float = 20.0
+    benchmark_transcript_extraction_chunk_overlap_seconds: float = 4.0
+    benchmark_transcript_extraction_chunk_retry_max_attempts: int = 2
     benchmark_source_max_duration_seconds: float = 90.0
     benchmark_source_duration_probe_timeout_seconds: float = 30.0
     benchmark_thumbnail_extract_timeout_seconds: float = 30.0
