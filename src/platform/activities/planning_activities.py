@@ -381,7 +381,7 @@ async def handle_planning_message(context: dict[str, Any]) -> dict[str, Any]:
             )
             result["clarifyingQuestions"] = []
             result["planningMode"] = "finalize"
-            result["planningStatus"] = result.get("planningStatus") or "READY_FOR_APPROVAL"
+            result["planningStatus"] = "READY_FOR_APPROVAL"
             result["readyForApproval"] = True
             result.setdefault("planningArtifacts", {})["ready_to_finalize"] = True
             result.setdefault("planningSurface", {})["ready_to_finalize"] = True

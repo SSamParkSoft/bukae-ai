@@ -27,7 +27,7 @@ class PlanningActivitiesTest(unittest.TestCase):
         }
         final_result = {
             "planningMode": "finalize",
-            "planningStatus": "READY_FOR_APPROVAL",
+            "planningStatus": "WAITING_FOR_USER",
             "readyForApproval": True,
             "clarifyingQuestions": [{"questionId": "stale-question"}],
             "planningArtifacts": {},
@@ -50,6 +50,7 @@ class PlanningActivitiesTest(unittest.TestCase):
         )
         detail_mock.assert_not_awaited()
         self.assertEqual(result["planningMode"], "finalize")
+        self.assertEqual(result["planningStatus"], "READY_FOR_APPROVAL")
         self.assertTrue(result["readyForApproval"])
         self.assertEqual(result["clarifyingQuestions"], [])
         self.assertTrue(result["planningArtifacts"]["ready_to_finalize"])
