@@ -153,7 +153,16 @@
   "generationRequestId": "uuid",
   "briefVersionId": "uuid",
   "generationMode": "single | explore | hook_push | proof_push | cta_push",
-  "variantCount": 1
+  "variantCount": 1,
+  "selectedCreationMode": "reference_template",
+  "referenceTemplatePreparationId": "uuid",
+  "referenceTemplate": {
+    "displayFramework": {},
+    "slots": [],
+    "sourceMappings": [],
+    "generationContext": {}
+  },
+  "referenceTemplateSlotValues": {}
 }
 ```
 
@@ -161,6 +170,7 @@
 
 - generation 단계는 variant branching과 reviewer loop를 이미 사용한다.
 - 대표 variant 선택 결과와 scorecard는 artifact payload로 저장된다.
+- reference template 제작 방식에서는 `referenceTemplate.generationContext`가 compact context만 담아야 하며 `analysisRawPayload` 원문을 포함하지 않는다.
 
 ## 8. Activity 경계
 

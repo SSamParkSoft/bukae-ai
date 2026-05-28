@@ -56,5 +56,7 @@
   - brief 수정 요청과 planning revision 복귀
 - `requestGeneration`
   - 승인된 brief 기준 guide/script artifact 생성 시작
+  - reference template 제작 방식이면 generation context에 `selectedCreationMode=reference_template`, `referenceTemplatePreparationId`, `referenceTemplate`, `referenceTemplateSlotValues`가 포함될 수 있다.
+  - `referenceTemplate` 최상위 key는 `displayFramework`, `slots`, `sourceMappings`, `generationContext`이며 `generationContext`는 compact context만 담고 `analysisRawPayload` 원문을 포함하지 않는다.
 
 상세 payload 의미는 `docs/architecture/temporal-workflow-spec.md`와 backend gateway 구현을 함께 본다.

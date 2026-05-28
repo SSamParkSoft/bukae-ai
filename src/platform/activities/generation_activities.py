@@ -4,6 +4,7 @@ from time import perf_counter
 from temporalio import activity
 
 from src.platform.latency_observability import attach_generation_latency_trace
+from src.platform.reference_template.runtime import build_reference_template_preparation
 from src.platform.runtime_entrypoints import build_generation_result_async
 from src.utils.concurrency import async_concurrency_limit
 from src.utils.metrics import track_temporal_activity
@@ -95,6 +96,44 @@ async def handle_generation_request(context: dict[str, Any]) -> dict[str, Any]:
             "has_scorecard": has_scorecard,
             "script_length": script_length,
             "script_preview": script_preview,
+        },
+    )
+    return result
+
+
+@activity.defn
+@track_temporal_activity("reference_template_preparation")
+async def handle_reference_template_preparation(context: dict[str, Any]) -> dict[str, Any]:
+    summary = {
+        "project_id": context.get("projectId"),
+        "preparation_id": context.get("preparationId"),
+        "benchmark_analysis_id": context.get("benchmarkAnalysisId"),
+        "keys": sorted(context.keys()),
+    }
+    activity.logger.info(
+        (
+            "reference template preparation AI activity 시작: "
+            f"project_id={summary.get('project_id')} preparation_id={summary.get('preparation_id')} "
+            f"benchmark_analysis_id={summary.get('benchmark_analysis_id')}"
+        ),
+        extra=summary,
+    )
+    async with async_concurrency_limit(
+        "activity.reference_template_preparation",
+        settings.generation_activity_concurrency,
+        logger=activity.logger,
+    ):
+        result = build_reference_template_preparation(context)
+    activity.logger.info(
+        (
+            "reference template preparation AI activity 완료: "
+            f"project_id={summary.get('project_id')} preparation_id={summary.get('preparation_id')} "
+            f"slot_count={len(list(result.get('slots') or []))}"
+        ),
+        extra={
+            **summary,
+            "result_keys": sorted(result.keys()),
+            "slot_count": len(list(result.get("slots") or [])),
         },
     )
     return result

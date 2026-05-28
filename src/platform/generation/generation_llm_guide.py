@@ -263,6 +263,7 @@ def _build_generation_context_dump_v2(
     )
     product_facts = dict(strategy_context.get("product_facts") or {})
     reference_transfer = dict(strategy_context.get("reference_transfer") or {})
+    reference_template = dict(strategy_context.get("reference_template") or {})
     planning_blueprint = _build_compact_planning_blueprint(project_brief)
     return sanitize_for_llm(
         {
@@ -303,6 +304,7 @@ def _build_generation_context_dump_v2(
                 "validation_context": _compact_validation_context(validation_context),
                 "scene_count_hint": len(list((seed_guide.get("scenes") or []))),
                 "reference_transfer_contract": _build_reference_transfer_contract(reference_transfer, filled_slots),
+                "reference_template_contract": _build_reference_template_contract(reference_template),
                 "duration_contract": _build_duration_contract(
                     max_duration_sec=int(
                         seed_guide.get("meta", {}).get("target_duration_sec")
@@ -578,6 +580,37 @@ def _build_reference_transfer_contract(
             "The generated scenes count and order must exactly match required_ordered_mapping_sequence.",
             "Silent gap beats must keep narration empty unless silent_gap_strategy asks for voiceover.",
             "Preserve scene order and do not merge adjacent reference scenes.",
+        ],
+    }
+
+
+def _build_reference_template_contract(reference_template: dict[str, Any]) -> dict[str, Any]:
+    if not reference_template:
+        return {"mode": "none"}
+    return {
+        "mode": "reference_template",
+        "instruction": (
+            "Use generationContext.sceneOutline as the compact reference framework. Apply slots[].value to the "
+            "matching sourceMappings before writing scenes; do not expose slot ids or raw source mapping internals."
+        ),
+        "preparation_id": _text(reference_template.get("referenceTemplatePreparationId"), 120),
+        "display_framework": _shrink_value(
+            reference_template.get("displayFrameworkSummary"),
+            max_string=220,
+            max_items=16,
+        ),
+        "slots": _shrink_value(reference_template.get("slots"), max_string=220, max_items=24),
+        "source_mappings": _shrink_value(reference_template.get("sourceMappings"), max_string=180, max_items=32),
+        "generation_context": _shrink_value(
+            reference_template.get("generationContext"),
+            max_string=260,
+            max_items=24,
+        ),
+        "strict_rules": [
+            "Reflect each non-empty slot value in at least one generated scene.",
+            "Preserve the reference template scene order unless a user slot explicitly changes the flow.",
+            "Do not paste original reference wording when a slot value replaces it.",
+            "Keep existing guideContent/scriptContent response shape unchanged.",
         ],
     }
 
