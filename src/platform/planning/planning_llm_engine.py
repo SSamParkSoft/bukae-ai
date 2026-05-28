@@ -487,6 +487,14 @@ async def _run_reference_forensics(state: dict[str, Any]) -> list[dict[str, Any]
         reference_selection_dump=_prompt_dump(
             "planning_reference_forensics_prompt", "reference_selection_dump", state.get("reference_selection", {})
         ),
+        reference_template_dump=_prompt_dump(
+            "planning_reference_forensics_prompt",
+            "reference_template_dump",
+            _first_non_empty_payload(
+                llm_context.get("reference_template"),
+                state.get("reference_template", {}),
+            ),
+        ),
         analysis_evidence_dump=_prompt_dump(
             "planning_reference_forensics_prompt",
             "analysis_evidence_dump",
@@ -654,6 +662,14 @@ async def _run_angle_explorer(
             ),
             selection_policy_dump=_prompt_dump(
                 "planning_angle_explorer_prompt", "selection_policy_dump", selection_policy
+            ),
+            reference_template_dump=_prompt_dump(
+                "planning_angle_explorer_prompt",
+                "reference_template_dump",
+                _first_non_empty_payload(
+                    llm_context.get("reference_template"),
+                    state.get("reference_template", {}),
+                ),
             ),
             deep_dive_dump=_prompt_dump(
                 "planning_angle_explorer_prompt",
@@ -843,6 +859,14 @@ async def _run_blueprint_builder(
             _first_non_empty_payload(
                 llm_context.get("benchmark_scene_summary"),
                 {},
+            ),
+        ),
+        reference_template_dump=_prompt_dump(
+            "planning_blueprint_prompt",
+            "reference_template_dump",
+            _first_non_empty_payload(
+                llm_context.get("reference_template"),
+                state.get("reference_template", {}),
             ),
         ),
         deep_dive_dump=_prompt_dump(

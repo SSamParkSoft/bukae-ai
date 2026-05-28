@@ -23,6 +23,7 @@ from src.platform.reference_transfer import (
     compact_reference_transfer_context,
     normalize_reference_transfer_request,
 )
+from src.platform.reference_template import normalize_reference_template_planning_context
 
 
 def build_planning_bridge_state(
@@ -41,6 +42,7 @@ def build_planning_bridge_state(
     analysis_raw_payload = dict(context.get("analysisRawPayload") or {})
     reference_transfer = normalize_reference_transfer_request(context)
     reference_transfer_compact = compact_reference_transfer_context(reference_transfer)
+    reference_template = normalize_reference_template_planning_context(context)
     deep_dive_analysis = dict(analysis_raw_payload.get("deep_dive_analysis") or {})
     latest_generation_feedback = dict(context.get("latestGenerationFeedback") or {})
     slot_answers = _extract_structured_slot_answers(messages)
@@ -191,6 +193,7 @@ def build_planning_bridge_state(
         latest_generation_feedback=latest_generation_feedback,
         revision_focus=revision_focus,
         reference_transfer=reference_transfer_compact,
+        reference_template=reference_template,
     )
     return {
         "project_id": _string_value(context.get("projectId"), "project"),
@@ -218,6 +221,7 @@ def build_planning_bridge_state(
         "latest_generation_feedback": latest_generation_feedback,
         "revision_focus": revision_focus,
         "reference_transfer": reference_transfer_compact,
+        "reference_template": reference_template,
         "planning_llm_context": planning_llm_context,
         "skeleton_data": {
             "benchmark_profile": dict(planning_llm_context.get("benchmark_summary") or {}),
@@ -659,6 +663,7 @@ def build_planning_llm_context_summary(
     latest_generation_feedback: dict[str, Any],
     revision_focus: dict[str, Any],
     reference_transfer: dict[str, Any] | None = None,
+    reference_template: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     benchmark_breakdown = dict(analysis_raw_payload.get("benchmark_breakdown") or {})
     analysis_evidence_summary = dict(analysis_raw_payload.get("analysis_evidence_summary") or {})
@@ -672,15 +677,21 @@ def build_planning_llm_context_summary(
     revision_focus_summary = summarize_revision_focus_for_planning(revision_focus)
     analysis_evidence_compact = summarize_analysis_evidence_for_planning(analysis_evidence_summary)
     reference_transfer = dict(reference_transfer or {})
+    reference_template = dict(reference_template or {})
     reference_scene_count = int(reference_transfer.get("reference_scene_count") or 0)
+    template_scene_count = int((reference_template.get("displayFrameworkSummary") or {}).get("sceneCount") or 0)
+    template_slot_count = len(list(reference_template.get("slots") or []))
     silent_gap_count = len(list(reference_transfer.get("silent_gap_beats") or []))
     benchmark_scene_summary = dict(benchmark_summary.get("scene_summary", {}) or {})
     if reference_transfer:
         benchmark_scene_summary["reference_transfer"] = reference_transfer
+    if reference_template:
+        benchmark_scene_summary["reference_template"] = reference_template
     return {
         "benchmark_summary": benchmark_summary,
         "benchmark_scene_summary": benchmark_scene_summary,
         "reference_transfer": reference_transfer,
+        "reference_template": reference_template,
         "analysis_evidence_summary": analysis_evidence_compact,
         "deep_dive_summary": deep_dive_summary,
         "generation_feedback_summary": generation_feedback_summary,
@@ -689,6 +700,8 @@ def build_planning_llm_context_summary(
             "benchmark_scene_count": int(benchmark_summary.get("scene_summary", {}).get("scene_count", 0) or 0),
             "reference_transfer_scene_count": reference_scene_count,
             "reference_transfer_silent_gap_count": silent_gap_count,
+            "reference_template_scene_count": template_scene_count,
+            "reference_template_slot_count": template_slot_count,
             "deep_dive_takeaway_count": len(list(deep_dive_summary.get("applied_takeaways") or [])),
             "feedback_target_count": len(list(revision_focus_summary.get("carryover_targets") or [])),
         },

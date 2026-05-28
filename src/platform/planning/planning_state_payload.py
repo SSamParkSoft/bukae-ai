@@ -102,6 +102,16 @@ class PlanningReferenceSelection(_StrictModel):
     selection_rationale_cards: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class PlanningReferenceTemplateContext(_StrictModel):
+    selectedCreationMode: str | None = None
+    referenceTemplatePreparationId: str | None = None
+    contractVersion: str | None = None
+    displayFrameworkSummary: dict[str, Any] = Field(default_factory=dict)
+    slots: list[dict[str, Any]] = Field(default_factory=list)
+    sourceMappings: list[dict[str, Any]] = Field(default_factory=list)
+    generationContext: dict[str, Any] = Field(default_factory=dict)
+
+
 class PlanningIntakeContext(_StrictModel):
     category: str = Field(min_length=1)
     intake_version_no: int | None = Field(default=None, ge=1)
@@ -183,6 +193,7 @@ class PlanningAgentInput(_StrictModel):
     benchmark_profile: PlanningBenchmarkProfile
     benchmark_dna: dict[str, Any]
     reference_selection: PlanningReferenceSelection
+    reference_template: PlanningReferenceTemplateContext | None = None
     intake_context: PlanningIntakeContext
     product_fact_sheet: PlanningProductFactSheet
     project_brief_draft: PlanningBriefDraft

@@ -18,6 +18,9 @@ prompt_template: >
   reference_selection:
   {reference_selection_dump}
 
+  reference_template:
+  {reference_template_dump}
+
   analysis_evidence_summary:
   {analysis_evidence_dump}
 
@@ -32,6 +35,7 @@ prompt_template: >
 
   [목표]
   - 사용자가 선택한 reference dimension을 planning용 카드로 해석해.
+  - reference_template이 제공되면 slot value와 scene outline을 planning 근거로 먼저 반영해.
   - deep_dive_analysis가 있으면 grounded trend와 intrinsic takeaway를 함께 읽고 카드 우선순위에 반영해.
   - 각 카드는 dimension_id, reference_axis, action, priority, rationale, evidence, application_rule, copy_risk를 포함해야 해.
   - reference_axis는 반드시 hook, story, message, reaction, cta, proof 중 하나로 분류해.

@@ -112,6 +112,7 @@ def _build_planning_agent_input_model(
             dimension_strengths=reference_selection_profile["dimension_strengths"],
             selection_rationale_cards=reference_selection_profile["selection_rationale_cards"],
         ),
+        reference_template=dict(state.get("reference_template") or {}) or None,
         intake_context=intake_context_factory(
             category=category,
             intake_version_no=1,

@@ -144,6 +144,10 @@ def normalize_reference_template_generation_context(context: dict[str, Any]) -> 
     return compact
 
 
+def normalize_reference_template_planning_context(context: dict[str, Any]) -> dict[str, Any]:
+    return normalize_reference_template_generation_context(context)
+
+
 def _merge_user_slot_values(payload: dict[str, Any], values: dict[str, Any]) -> dict[str, Any]:
     if not values:
         return payload
