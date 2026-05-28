@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+from dataclasses import dataclass
 from typing import Any
 
 from src.platform.reference_template.contracts import (
@@ -25,47 +27,57 @@ def build_reference_template_preparation(context: dict[str, Any]) -> dict[str, A
 
     for index, scene in enumerate(timeline[:16], start=1):
         scene_id = f"reference_scene_{int(scene.get('scene_number') or index)}"
-        field_name, original_text = _primary_editable_text(scene)
-        slot_id = f"{scene_id}_{field_name}" if original_text else ""
+        scene_candidates = _extract_variable_units(scene)
+        slot_ids: list[str] = []
+        for candidate_index, candidate in enumerate(scene_candidates, start=1):
+            slot_ids.append(f"{scene_id}_{candidate.slot_key}_{candidate_index}")
+
         display_scenes.append(
             {
                 "sceneId": scene_id,
                 "sceneNumber": scene.get("scene_number") or index,
                 "timeRange": scene.get("time_range") or "",
                 "role": scene.get("role") or scene.get("scene_function") or "",
-                "subtitle": scene.get("on_screen_text") or scene.get("display_script") or "",
-                "spokenTranscript": scene.get("spoken_transcript") or "",
+                "subtitle": _with_slot_placeholders(
+                    scene.get("on_screen_text") or scene.get("display_script") or "",
+                    scene_candidates,
+                    ("on_screen_text", "display_script"),
+                ),
+                "spokenTranscript": _with_slot_placeholders(
+                    scene.get("spoken_transcript") or "",
+                    scene_candidates,
+                    ("spoken_transcript",),
+                ),
                 "visualSummary": scene.get("visual_summary") or "",
-                "slotIds": [slot_id] if slot_id else [],
+                "slotIds": slot_ids,
             }
         )
-        if not slot_id:
-            continue
-        slots.append(
-            {
-                "slotId": slot_id,
-                "label": f"{index}번 씬 문구",
-                "prompt": "이 씬에서 바꿀 새 문구나 소재를 입력해주세요.",
-                "originalText": original_text,
-                "replacementMode": "replace_text",
-                "required": True,
-                "source": {
+        for slot_id, candidate in zip(slot_ids, scene_candidates, strict=False):
+            slots.append(
+                {
+                    "slotId": slot_id,
+                    "label": candidate.label,
+                    "prompt": candidate.prompt,
+                    "originalText": candidate.original_text,
+                    "replacementMode": "replace_text",
+                    "required": True,
+                    "source": {
+                        "sceneId": scene_id,
+                        "sceneNumber": scene.get("scene_number") or index,
+                        "field": candidate.field_name,
+                    },
+                }
+            )
+            source_mappings.append(
+                {
+                    "slotId": slot_id,
                     "sceneId": scene_id,
                     "sceneNumber": scene.get("scene_number") or index,
-                    "field": field_name,
-                },
-            }
-        )
-        source_mappings.append(
-            {
-                "slotId": slot_id,
-                "sceneId": scene_id,
-                "sceneNumber": scene.get("scene_number") or index,
-                "field": field_name,
-                "originalText": original_text,
-                "range": {"start": 0, "end": len(original_text)},
-            }
-        )
+                    "field": candidate.field_name,
+                    "originalText": candidate.original_text,
+                    "range": {"start": candidate.start, "end": candidate.end},
+                }
+            )
 
     generation_context = {
         "version": REFERENCE_TEMPLATE_CONTRACT_VERSION,
@@ -203,12 +215,152 @@ def _slot_values(context: dict[str, Any]) -> dict[str, Any]:
     return {}
 
 
-def _primary_editable_text(scene: dict[str, Any]) -> tuple[str, str]:
+@dataclass(frozen=True)
+class _SlotCandidate:
+    field_name: str
+    original_text: str
+    start: int
+    end: int
+    label: str
+    prompt: str
+    slot_key: str
+
+
+_VARIABLE_PATTERNS: tuple[tuple[re.Pattern[str], str, str, str], ...] = (
+    (
+        re.compile(r"(?:무려\s*)?(?P<value>[가-힣A-Za-z0-9+#&·]{1,12})\s*당일"),
+        "핵심 상황",
+        "새 영상에서 바꿀 핵심 상황을 입력해주세요.",
+        "core_situation",
+    ),
+    (
+        re.compile(r"(?P<value>[가-힣A-Za-z0-9+#&·]{1,12})(?:을|를)\s+하러"),
+        "행동/소재",
+        "새 영상에서 바꿀 행동이나 소재를 입력해주세요.",
+        "action_subject",
+    ),
+    (
+        re.compile(r"(?P<value>[가-힣A-Za-z0-9+#&·]{1,12})(?:이나|나)\s+기르자"),
+        "대상/소재",
+        "새 영상에서 바꿀 대상이나 소재를 입력해주세요.",
+        "subject",
+    ),
+    (
+        re.compile(r"(?P<value>[가-힣A-Za-z0-9+#&·]{1,12})(?:을|를)\s+(?:추천|증명|소개|비교|리뷰)"),
+        "핵심 소재",
+        "새 영상에서 바꿀 핵심 소재를 입력해주세요.",
+        "core_subject",
+    ),
+    (
+        re.compile(r"(?P<value>[가-힣A-Za-z0-9+#&·]{1,12})(?:이|가)\s*[^.?!]{0,20}증명"),
+        "핵심 소재",
+        "새 영상에서 바꿀 핵심 소재를 입력해주세요.",
+        "core_subject",
+    ),
+    (
+        re.compile(r"(?P<value>[0-9]+(?:만|천|백)?\s*(?:원|명|개|회|번|일|주|개월|년))"),
+        "수치/조건",
+        "새 영상에서 바꿀 수치나 조건을 입력해주세요.",
+        "number_condition",
+    ),
+)
+
+
+def _extract_variable_units(scene: dict[str, Any]) -> list[_SlotCandidate]:
+    candidates: list[_SlotCandidate] = []
+    seen: set[str] = set()
+
     for field_name in ("spoken_transcript", "on_screen_text", "display_script"):
-        value = _string_value(scene.get(field_name), "")
-        if value:
-            return field_name, _clip(value, 420)
-    return "", ""
+        text = _string_value(scene.get(field_name), "")
+        if not text:
+            continue
+        for pattern, label, prompt, slot_key in _VARIABLE_PATTERNS:
+            for match in pattern.finditer(text):
+                value = _clean_candidate_text(match.group("value"))
+                if not _is_usable_candidate(value) or value in seen:
+                    continue
+                start, end = _locate_clean_value(text, match.start("value"), match.end("value"), value)
+                candidates.append(
+                    _SlotCandidate(
+                        field_name=field_name,
+                        original_text=value,
+                        start=start,
+                        end=end,
+                        label=label,
+                        prompt=prompt,
+                        slot_key=slot_key,
+                    )
+                )
+                seen.add(value)
+                if len(candidates) >= 3:
+                    return candidates
+
+    fallback = _fallback_short_variable(scene, seen)
+    if fallback:
+        candidates.append(fallback)
+    return candidates
+
+
+def _fallback_short_variable(scene: dict[str, Any], seen: set[str]) -> _SlotCandidate | None:
+    for field_name in ("on_screen_text", "display_script", "spoken_transcript"):
+        text = _string_value(scene.get(field_name), "")
+        value = _clean_candidate_text(text)
+        if _is_usable_candidate(value) and value not in seen:
+            start, end = _locate_clean_value(text, 0, len(text), value)
+            return _SlotCandidate(
+                field_name=field_name,
+                original_text=value,
+                start=start,
+                end=end,
+                label="핵심 문구",
+                prompt="새 영상에서 바꿀 핵심 문구를 입력해주세요.",
+                slot_key="core_phrase",
+            )
+    return None
+
+
+def _with_slot_placeholders(
+    value: Any,
+    candidates: list[_SlotCandidate],
+    field_names: tuple[str, ...],
+) -> str:
+    text = _string_value(value, "")
+    if not text:
+        return ""
+    result = text
+    for candidate in sorted(
+        (candidate for candidate in candidates if candidate.field_name in field_names),
+        key=lambda candidate: candidate.start,
+        reverse=True,
+    ):
+        result = f"{result[:candidate.start]}[{candidate.label}]{result[candidate.end:]}"
+    return result
+
+
+def _clean_candidate_text(value: Any) -> str:
+    text = _string_value(value, "")
+    text = re.sub(r"\s+", " ", text)
+    return text.strip(" \t\r\n'\"“”‘’()[]{}<>.,!?~")
+
+
+def _is_usable_candidate(value: str) -> bool:
+    text = _clean_candidate_text(value)
+    if len(text) < 2 or len(text) > 16:
+        return False
+    if any(mark in text for mark in (".", "?", "!", "。", "，", ",")):
+        return False
+    if re.search(r"(습니다|합니다|했어요|돼요|되죠|는데요|더라고요|입니다|인가요)$", text):
+        return False
+    if len(text.split()) > 3:
+        return False
+    return bool(re.search(r"[가-힣A-Za-z0-9]", text))
+
+
+def _locate_clean_value(text: str, start: int, end: int, value: str) -> tuple[int, int]:
+    exact_start = text.find(value, start, end + 8)
+    if exact_start >= 0:
+        return exact_start, exact_start + len(value)
+    return start, min(end, len(text))
 
 
 def _string_value(value: Any, fallback: str) -> str:
