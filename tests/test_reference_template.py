@@ -31,7 +31,7 @@ class ReferenceTemplateTest(unittest.TestCase):
                             {
                                 "sceneNumber": 1,
                                 "timeRange": "00:00-00:03",
-                                "spokenTranscript": "아침마다 이 한 잔으로 시작합니다",
+                                "spokenTranscript": "난생 처음으로 히피펌을 하러 왔는데요. 무려 이별 당일 찍어놓은 영상이에요.",
                                 "onScreenText": "아침 루틴",
                                 "visualSummary": "컵을 들어 올리는 손",
                             }
@@ -43,10 +43,42 @@ class ReferenceTemplateTest(unittest.TestCase):
         )
 
         self.assertEqual(result["displayFramework"]["scenes"][0]["sceneId"], "reference_scene_1")
-        self.assertEqual(result["slots"][0]["originalText"], "아침마다 이 한 잔으로 시작합니다")
+        slot_texts = [slot["originalText"] for slot in result["slots"]]
+        self.assertIn("히피펌", slot_texts)
+        self.assertIn("이별", slot_texts)
+        self.assertNotIn("난생 처음으로 히피펌을 하러 왔는데요. 무려 이별 당일 찍어놓은 영상이에요.", slot_texts)
         self.assertEqual(result["sourceMappings"][0]["field"], "spoken_transcript")
+        first_mapping = result["sourceMappings"][0]
+        source_text = "난생 처음으로 히피펌을 하러 왔는데요. 무려 이별 당일 찍어놓은 영상이에요."
+        self.assertEqual(
+            source_text[first_mapping["range"]["start"]:first_mapping["range"]["end"]],
+            first_mapping["originalText"],
+        )
+        self.assertIn("[행동/소재]", result["displayFramework"]["scenes"][0]["spokenTranscript"])
+        self.assertIn("[핵심 상황]", result["displayFramework"]["scenes"][0]["spokenTranscript"])
         self.assertIn("sceneOutline", result["generationContext"])
         self.assertNotIn("analysisRawPayload", result["generationContext"])
+
+    def test_runtime_uses_short_variable_units_instead_of_whole_sentences(self):
+        result = build_reference_template_preparation(
+            {
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [
+                            {
+                                "sceneNumber": 1,
+                                "spokenTranscript": "이상한 거 많이 보면 머리가 빨리 자란다는 말 사실로 증명. 심지어 머리 넘기니까 너무 잘 넘어가.",
+                            }
+                        ]
+                    }
+                }
+            }
+        )
+
+        slot_texts = [slot["originalText"] for slot in result["slots"]]
+        self.assertIn("머리", slot_texts)
+        self.assertTrue(all(len(text) <= 16 for text in slot_texts))
+        self.assertFalse(any("증명." in text or "넘어가." in text for text in slot_texts))
 
     def test_generation_context_applies_user_slot_values(self):
         preparation = build_reference_template_preparation(
