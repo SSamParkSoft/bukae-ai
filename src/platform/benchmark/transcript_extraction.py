@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import re
 from typing import Any
 
 
@@ -13,6 +14,13 @@ _REPETITION_MARKER = "[반복]"
 _REPETITION_MIN_REPEAT_COUNT = 3
 _REPETITION_KEEP_COUNT = 2
 _REPETITION_MAX_NGRAM_WORDS = 8
+_OVERLAP_DUPLICATE_MIN_RATIO = 0.3
+_OVERLAP_DUPLICATE_START_TOLERANCE_SEC = 1.2
+_TEXT_SIMILARITY_THRESHOLD = 0.82
+_BOUNDARY_JOIN_MAX_GAP_SEC = 0.8
+_BOUNDARY_NEAR_EDGE_SEC = 5.0
+_SCENE_TRANSCRIPT_TEXT_LIMIT = 260
+_SCENE_TRANSCRIPT_TEXT_ITEM_LIMIT = 6
 
 
 def normalize_benchmark_transcript_payload(raw_payload: dict[str, Any] | None) -> dict[str, Any]:
@@ -38,7 +46,55 @@ def normalize_benchmark_transcript_payload(raw_payload: dict[str, Any] | None) -
             "segment_count": len(segments),
             "source": "normalizer",
         },
+        **({"coverage_report": dict(payload.get("coverage_report") or {})} if isinstance(payload.get("coverage_report"), dict) else {}),
     }
+
+
+def merge_benchmark_transcript_chunks(
+    chunks: list[dict[str, Any]],
+    *,
+    duration_sec: float | None = None,
+    failed_chunks: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Merge overlapping transcript extraction chunks without asking the LLM to rewrite text."""
+    normalized_chunks = [_normalize_chunk(chunk, fallback_index) for fallback_index, chunk in enumerate(chunks, 1)]
+    raw_segments: list[dict[str, Any]] = []
+    for chunk in normalized_chunks:
+        raw_segments.extend(chunk["segments"])
+
+    raw_segments.sort(
+        key=lambda item: (
+            float(item["start_time_sec"]),
+            float(item["end_time_sec"]),
+            int(item.get("chunk_index") or 0),
+            int(item.get("index") or 0),
+        )
+    )
+    merged_segments, merge_stats = _merge_chunk_segments(raw_segments)
+    for index, segment in enumerate(merged_segments, 1):
+        segment["index"] = index
+
+    payload = normalize_benchmark_transcript_payload(
+        {
+            "version": "benchmark_transcript.v2",
+            "language": _first_non_empty([chunk.get("language") for chunk in normalized_chunks]) or "ko",
+            "segments": merged_segments,
+            "full_on_screen_text": _dedupe_texts(
+                text
+                for chunk in normalized_chunks
+                for text in _string_list(chunk.get("full_on_screen_text"))
+            ),
+            "coverage_report": _build_coverage_report(
+                normalized_chunks=normalized_chunks,
+                raw_segment_count=len(raw_segments),
+                merged_segment_count=len(merged_segments),
+                merge_stats=merge_stats,
+                failed_chunks=failed_chunks or [],
+                duration_sec=duration_sec,
+            ),
+        }
+    )
+    return payload
 
 
 def apply_transcript_payload_to_normalized_analysis(
@@ -219,8 +275,8 @@ def _merge_scene_transcript(scene: Any, segments: list[dict[str, Any]]) -> Any:
     if not speech and not screen_text:
         return result
 
-    spoken_transcript = _join_texts(speech, separator=" ")
-    on_screen_text = screen_text
+    spoken_transcript = _clip_text(_join_texts(speech, separator=" "), _SCENE_TRANSCRIPT_TEXT_LIMIT)
+    on_screen_text = [_clip_text(text, _SCENE_TRANSCRIPT_TEXT_LIMIT) for text in screen_text[:_SCENE_TRANSCRIPT_TEXT_ITEM_LIMIT]]
 
     transcript = {
         **existing,
@@ -273,7 +329,7 @@ def _normalize_segment(value: Any, fallback_index: int) -> dict[str, Any]:
         notes = _join_note_parts(notes, "반복 발화로 축약")
         if confidence == "OBSERVED":
             confidence = "PARTIAL"
-    return {
+    result = {
         "index": int(_number(source.get("index")) or fallback_index),
         "start_time_sec": float(start),
         "end_time_sec": float(end),
@@ -282,6 +338,259 @@ def _normalize_segment(value: Any, fallback_index: int) -> dict[str, Any]:
         "confidence": confidence,
         "notes": notes,
     }
+    for key in ("chunk_index", "chunk_start_sec", "chunk_end_sec"):
+        number = _number(source.get(key))
+        if number is not None:
+            result[key] = int(number) if key == "chunk_index" else float(number)
+    return result
+
+
+def _normalize_chunk(chunk: dict[str, Any], fallback_index: int) -> dict[str, Any]:
+    source = dict(chunk or {})
+    raw_payload = source.get("payload") if isinstance(source.get("payload"), dict) else source
+    chunk_index = int(_number(source.get("chunk_index") or raw_payload.get("chunk_index")) or fallback_index)
+    chunk_start = _number(source.get("start_time_sec") or source.get("chunk_start_sec") or raw_payload.get("chunk_start_sec"))
+    chunk_end = _number(source.get("end_time_sec") or source.get("chunk_end_sec") or raw_payload.get("chunk_end_sec"))
+    payload = normalize_benchmark_transcript_payload(raw_payload)
+    segments = []
+    for segment in payload["segments"]:
+        normalized_segment = dict(segment)
+        if chunk_start is not None and chunk_end is not None:
+            normalized_segment = _offset_local_chunk_segment_if_needed(
+                normalized_segment,
+                chunk_start=chunk_start,
+                chunk_end=chunk_end,
+                all_segments=payload["segments"],
+            )
+            normalized_segment["chunk_start_sec"] = float(chunk_start)
+            normalized_segment["chunk_end_sec"] = float(chunk_end)
+        normalized_segment["chunk_index"] = chunk_index
+        segments.append(normalized_segment)
+    return {
+        "chunk_index": chunk_index,
+        "chunk_start_sec": chunk_start,
+        "chunk_end_sec": chunk_end,
+        "language": payload.get("language"),
+        "full_on_screen_text": payload.get("full_on_screen_text") or [],
+        "segments": segments,
+    }
+
+
+def _offset_local_chunk_segment_if_needed(
+    segment: dict[str, Any],
+    *,
+    chunk_start: float,
+    chunk_end: float,
+    all_segments: list[dict[str, Any]],
+) -> dict[str, Any]:
+    if chunk_start <= 0:
+        return segment
+    duration = max(0.0, chunk_end - chunk_start)
+    max_end = max((_number(item.get("end_time_sec")) or 0.0 for item in all_segments), default=0.0)
+    has_global_time = any((_number(item.get("start_time_sec")) or 0.0) >= chunk_start - 0.5 for item in all_segments)
+    if has_global_time or max_end > duration + 1.0:
+        return segment
+    result = dict(segment)
+    result["start_time_sec"] = round(float(result["start_time_sec"]) + chunk_start, 3)
+    result["end_time_sec"] = round(float(result["end_time_sec"]) + chunk_start, 3)
+    return result
+
+
+def _merge_chunk_segments(segments: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    merged: list[dict[str, Any]] = []
+    stats = {"deduped_segment_count": 0, "boundary_merge_count": 0}
+    for segment in segments:
+        duplicate_index = _find_duplicate_segment_index(merged, segment)
+        if duplicate_index is not None:
+            merged[duplicate_index] = _merge_duplicate_segments(merged[duplicate_index], segment)
+            stats["deduped_segment_count"] += 1
+            continue
+        if merged and _should_join_boundary_fragments(merged[-1], segment):
+            merged[-1] = _join_boundary_fragments(merged[-1], segment)
+            stats["boundary_merge_count"] += 1
+            continue
+        merged.append(dict(segment))
+    return merged, stats
+
+
+def _find_duplicate_segment_index(segments: list[dict[str, Any]], candidate: dict[str, Any]) -> int | None:
+    candidate_start = float(candidate["start_time_sec"])
+    for index in range(len(segments) - 1, -1, -1):
+        segment = segments[index]
+        if candidate_start - float(segment["end_time_sec"]) > _OVERLAP_DUPLICATE_START_TOLERANCE_SEC:
+            break
+        if _is_duplicate_segment(segment, candidate):
+            return index
+    return None
+
+
+def _is_duplicate_segment(left: dict[str, Any], right: dict[str, Any]) -> bool:
+    if left.get("type") != right.get("type"):
+        return False
+    if not _time_ranges_are_duplicate_candidates(left, right):
+        return False
+    left_text = _normalized_compare_text(left.get("text"))
+    right_text = _normalized_compare_text(right.get("text"))
+    if not left_text or not right_text:
+        return False
+    return (
+        left_text == right_text
+        or left_text in right_text
+        or right_text in left_text
+        or _text_similarity(left_text, right_text) >= _TEXT_SIMILARITY_THRESHOLD
+    )
+
+
+def _time_ranges_are_duplicate_candidates(left: dict[str, Any], right: dict[str, Any]) -> bool:
+    left_start = float(left["start_time_sec"])
+    left_end = float(left["end_time_sec"])
+    right_start = float(right["start_time_sec"])
+    right_end = float(right["end_time_sec"])
+    overlap = max(0.0, min(left_end, right_end) - max(left_start, right_start))
+    shortest = max(0.1, min(left_end - left_start, right_end - right_start))
+    return overlap / shortest >= _OVERLAP_DUPLICATE_MIN_RATIO or abs(left_start - right_start) <= _OVERLAP_DUPLICATE_START_TOLERANCE_SEC
+
+
+def _merge_duplicate_segments(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]:
+    preferred = _preferred_duplicate_segment(left, right)
+    result = dict(preferred)
+    result["start_time_sec"] = round(min(float(left["start_time_sec"]), float(right["start_time_sec"])), 3)
+    result["end_time_sec"] = round(max(float(left["end_time_sec"]), float(right["end_time_sec"])), 3)
+    result["confidence"] = _merged_confidence([left, right])
+    result["notes"] = _join_note_parts(left.get("notes"), right.get("notes"), "overlap segment 병합")
+    return result
+
+
+def _preferred_duplicate_segment(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]:
+    return max(
+        [left, right],
+        key=lambda item: (
+            len(_string(item.get("text"))),
+            _confidence_rank(item.get("confidence")),
+            _chunk_center_score(item),
+            float(item["end_time_sec"]) - float(item["start_time_sec"]),
+        ),
+    )
+
+
+def _should_join_boundary_fragments(left: dict[str, Any], right: dict[str, Any]) -> bool:
+    if left.get("type") != right.get("type"):
+        return False
+    gap = float(right["start_time_sec"]) - float(left["end_time_sec"])
+    if gap < 0 or gap > _BOUNDARY_JOIN_MAX_GAP_SEC:
+        return False
+    if _is_duplicate_segment(left, right):
+        return False
+    if not (_near_chunk_end(left) and _near_chunk_start(right)):
+        return False
+    combined = f"{_string(left.get('text'))} {_string(right.get('text'))}".strip()
+    return 0 < len(combined) <= 220
+
+
+def _join_boundary_fragments(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]:
+    result = dict(left)
+    result["end_time_sec"] = round(max(float(left["end_time_sec"]), float(right["end_time_sec"])), 3)
+    result["text"] = f"{_string(left.get('text'))} {_string(right.get('text'))}".strip()
+    result["confidence"] = "PARTIAL"
+    result["notes"] = _join_note_parts(left.get("notes"), right.get("notes"), "merged_boundary_fragment")
+    return result
+
+
+def _build_coverage_report(
+    *,
+    normalized_chunks: list[dict[str, Any]],
+    raw_segment_count: int,
+    merged_segment_count: int,
+    merge_stats: dict[str, int],
+    failed_chunks: list[dict[str, Any]],
+    duration_sec: float | None,
+) -> dict[str, Any]:
+    return {
+        "chunk_count": len(normalized_chunks) + len(failed_chunks),
+        "successful_chunk_count": len(normalized_chunks),
+        "failed_chunk_count": len(failed_chunks),
+        "raw_segment_count": raw_segment_count,
+        "merged_segment_count": merged_segment_count,
+        "deduped_segment_count": int(merge_stats.get("deduped_segment_count") or 0),
+        "boundary_merge_count": int(merge_stats.get("boundary_merge_count") or 0),
+        "low_confidence_count": sum(
+            1
+            for chunk in normalized_chunks
+            for segment in chunk["segments"]
+            if segment.get("confidence") != "OBSERVED"
+        ),
+        "duration_sec": duration_sec,
+        "uncovered_ranges": [
+            {
+                "start_time_sec": item.get("start_time_sec"),
+                "end_time_sec": item.get("end_time_sec"),
+                "reason": item.get("status") or "failed",
+            }
+            for item in failed_chunks
+        ],
+    }
+
+
+def _near_chunk_start(segment: dict[str, Any]) -> bool:
+    chunk_start = _number(segment.get("chunk_start_sec"))
+    if chunk_start is None:
+        return False
+    return float(segment["start_time_sec"]) - chunk_start <= _BOUNDARY_NEAR_EDGE_SEC
+
+
+def _near_chunk_end(segment: dict[str, Any]) -> bool:
+    chunk_end = _number(segment.get("chunk_end_sec"))
+    if chunk_end is None:
+        return False
+    return chunk_end - float(segment["end_time_sec"]) <= _BOUNDARY_NEAR_EDGE_SEC
+
+
+def _chunk_center_score(segment: dict[str, Any]) -> float:
+    chunk_start = _number(segment.get("chunk_start_sec"))
+    chunk_end = _number(segment.get("chunk_end_sec"))
+    if chunk_start is None or chunk_end is None or chunk_end <= chunk_start:
+        return 0.0
+    return min(float(segment["start_time_sec"]) - chunk_start, chunk_end - float(segment["end_time_sec"]))
+
+
+def _confidence_rank(value: Any) -> int:
+    return {"UNAVAILABLE": 0, "PARTIAL": 1, "OBSERVED": 2}.get(_enum(value, _CONFIDENCE_VALUES, "UNAVAILABLE"), 0)
+
+
+def _normalized_compare_text(value: Any) -> str:
+    text = _string(value).lower()
+    return re.sub(r"[\s\W_]+", "", text, flags=re.UNICODE)
+
+
+def _text_similarity(left: str, right: str) -> float:
+    if not left or not right:
+        return 0.0
+    if len(left) < 3 or len(right) < 3:
+        return 1.0 if left == right else 0.0
+    left_grams = _ngrams(left, 3)
+    right_grams = _ngrams(right, 3)
+    if not left_grams or not right_grams:
+        return 0.0
+    return len(left_grams & right_grams) / len(left_grams | right_grams)
+
+
+def _ngrams(value: str, size: int) -> set[str]:
+    return {value[index : index + size] for index in range(0, max(0, len(value) - size + 1))}
+
+
+def _first_non_empty(values: Any) -> str:
+    for value in values:
+        text = _string(value)
+        if text:
+            return text
+    return ""
+
+
+def _clip_text(value: Any, limit: int) -> str:
+    text = _string(value)
+    if len(text) <= limit:
+        return text
+    return text[: max(0, limit - 1)].rstrip() + "…"
 
 
 def _merge_adjacent_repeated_segments(segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
