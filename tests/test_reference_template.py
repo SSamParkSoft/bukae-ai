@@ -1,16 +1,28 @@
 import unittest
+from unittest.mock import AsyncMock, patch
 
 from src.platform.generation.generation_runtime import _build_generation_render_parts
 from src.platform.reference_template import (
     ReferenceTemplateContractError,
     build_reference_template_preparation,
+    build_reference_template_preparation_async,
     normalize_reference_template_generation_context,
     normalize_reference_template_planning_context,
     normalize_reference_template_payload,
 )
 
 
-class ReferenceTemplateTest(unittest.TestCase):
+def _candidate(scene_number: int, original_text: str, label: str, *, field: str = "spoken_transcript") -> dict:
+    return {
+        "sceneNumber": scene_number,
+        "field": field,
+        "originalText": original_text,
+        "label": label,
+        "prompt": f"새 영상에서 바꿀 {label}을 입력해주세요.",
+    }
+
+
+class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
     def test_contract_rejects_raw_analysis_payload_in_generation_context(self):
         with self.assertRaises(ReferenceTemplateContractError):
             normalize_reference_template_payload(
@@ -26,6 +38,10 @@ class ReferenceTemplateTest(unittest.TestCase):
         result = build_reference_template_preparation(
             {
                 "referenceUsageMode": "structure_transfer",
+                "referenceTemplateCandidates": [
+                    _candidate(1, "히피펌", "행동/소재"),
+                    _candidate(1, "이별", "핵심 상황"),
+                ],
                 "analysisRawPayload": {
                     "benchmark_scene_transcripts": {
                         "scenes": [
@@ -63,6 +79,9 @@ class ReferenceTemplateTest(unittest.TestCase):
     def test_runtime_uses_short_variable_units_instead_of_whole_sentences(self):
         result = build_reference_template_preparation(
             {
+                "referenceTemplateCandidates": [
+                    _candidate(1, "머리", "핵심 소재"),
+                ],
                 "analysisRawPayload": {
                     "benchmark_scene_transcripts": {
                         "scenes": [
@@ -90,6 +109,14 @@ class ReferenceTemplateTest(unittest.TestCase):
         )
         result = build_reference_template_preparation(
             {
+                "referenceTemplateCandidates": [
+                    _candidate(1, "글로브", "브랜드명"),
+                    _candidate(1, "100% 환불", "핵심 혜택"),
+                    _candidate(1, "인플루언서 모집", "고객의 목적"),
+                    _candidate(1, "모집 공고 하나만 오픈", "최소 행동 요구"),
+                    _candidate(1, "원고료, 가이드라인에 동의한", "참여 조건"),
+                    _candidate(1, "인플루언서", "메인 타겟"),
+                ],
                 "analysisRawPayload": {
                     "benchmark_scene_transcripts": {
                         "scenes": [{"sceneNumber": 1, "spokenTranscript": source_text}]
@@ -111,9 +138,41 @@ class ReferenceTemplateTest(unittest.TestCase):
         self.assertIn("[핵심 혜택]", result["displayFramework"]["scenes"][0]["spokenTranscript"])
         self.assertNotIn("[글로브는 100% 환불해 드려요]", result["displayFramework"]["scenes"][0]["spokenTranscript"])
 
+    def test_runtime_extracts_routine_brand_and_joke_units(self):
+        source_text = (
+            "새벽 루틴 챌린지를 도전한 사람입니다. 아침부터 파도가 웃으면? 해웃음 이런 농담을 하고 "
+            "하늘 크래커를 먹었습니다."
+        )
+        result = build_reference_template_preparation(
+            {
+                "referenceTemplateCandidates": [
+                    _candidate(1, "새벽 루틴 챌린지", "핵심 도전/목표"),
+                    _candidate(1, "파도가 웃으면? 해웃음", "농담/밈 문구"),
+                    _candidate(1, "하늘 크래커", "브랜드/상품명"),
+                ],
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [{"sceneNumber": 1, "spokenTranscript": source_text}]
+                    }
+                }
+            }
+        )
+
+        slot_texts_by_label = {}
+        for slot in result["slots"]:
+            slot_texts_by_label.setdefault(slot["label"], []).append(slot["originalText"])
+
+        self.assertIn("새벽 루틴 챌린지", slot_texts_by_label["핵심 도전/목표"])
+        self.assertIn("파도가 웃으면? 해웃음", slot_texts_by_label["농담/밈 문구"])
+        self.assertIn("하늘 크래커", slot_texts_by_label["브랜드/상품명"])
+        self.assertIn("[핵심 도전/목표]", result["displayFramework"]["scenes"][0]["spokenTranscript"])
+        self.assertIn("[농담/밈 문구]", result["displayFramework"]["scenes"][0]["spokenTranscript"])
+        self.assertIn("[브랜드/상품명]", result["displayFramework"]["scenes"][0]["spokenTranscript"])
+
     def test_generation_context_applies_user_slot_values(self):
         preparation = build_reference_template_preparation(
             {
+                "referenceTemplateCandidates": [_candidate(1, "원본 문구", "핵심 문구")],
                 "analysisRawPayload": {
                     "benchmark_scene_transcripts": {
                         "scenes": [{"sceneNumber": 1, "spokenTranscript": "원본 문구"}]
@@ -140,6 +199,7 @@ class ReferenceTemplateTest(unittest.TestCase):
     def test_generation_context_accepts_backend_preparation_and_payload_fields(self):
         preparation = build_reference_template_preparation(
             {
+                "referenceTemplateCandidates": [_candidate(1, "원본 문구", "핵심 문구")],
                 "analysisRawPayload": {
                     "benchmark_scene_transcripts": {
                         "scenes": [{"sceneNumber": 1, "spokenTranscript": "원본 문구"}]
@@ -172,6 +232,7 @@ class ReferenceTemplateTest(unittest.TestCase):
     def test_planning_context_accepts_slot_values_from_planning_messages(self):
         preparation = build_reference_template_preparation(
             {
+                "referenceTemplateCandidates": [_candidate(1, "이별", "핵심 상황")],
                 "analysisRawPayload": {
                     "benchmark_scene_transcripts": {
                         "scenes": [{"sceneNumber": 1, "spokenTranscript": "이별 당일 찍어놓은 영상"}]
@@ -202,6 +263,7 @@ class ReferenceTemplateTest(unittest.TestCase):
     def test_generation_runtime_includes_reference_template_strategy_context(self):
         preparation = build_reference_template_preparation(
             {
+                "referenceTemplateCandidates": [_candidate(1, "원본 훅", "핵심 문구")],
                 "analysisRawPayload": {
                     "benchmark_scene_transcripts": {
                         "scenes": [{"sceneNumber": 1, "spokenTranscript": "원본 훅"}]
@@ -225,6 +287,73 @@ class ReferenceTemplateTest(unittest.TestCase):
         reference_template = parts["strategy_context"]["reference_template"]
         self.assertEqual(reference_template["slots"][0]["value"], "사용자 훅")
         self.assertNotIn("analysisRawPayload", reference_template["generationContext"])
+
+    async def test_async_preparation_retries_llm_candidate_extraction_once(self):
+        response = {
+            "candidates": [
+                _candidate(1, "주인공 이름", "인물/핵심 대상"),
+                _candidate(1, "현장 부스", "이벤트/현장 명칭"),
+            ]
+        }
+        with patch(
+            "src.platform.reference_template.runtime.llm_client.generate_json_structured_async",
+            new=AsyncMock(side_effect=[RuntimeError("temporary llm failure"), response]),
+        ) as generate_json:
+            result = await build_reference_template_preparation_async(
+                {
+                    "analysisRawPayload": {
+                        "benchmark_scene_transcripts": {
+                            "scenes": [
+                                {
+                                    "sceneNumber": 1,
+                                    "spokenTranscript": "주인공 이름! 현장 부스 가셔서 제 이름 말하세요.",
+                                }
+                            ]
+                        }
+                    }
+                }
+            )
+
+        self.assertEqual(generate_json.await_count, 2)
+        self.assertEqual([slot["originalText"] for slot in result["slots"]], ["주인공 이름", "현장 부스"])
+
+    async def test_async_preparation_retries_when_llm_candidates_are_unusable(self):
+        unusable_response = {"candidates": [_candidate(1, "없는 문구", "핵심 문구")]}
+        usable_response = {"candidates": [_candidate(1, "원본 문구", "핵심 문구")]}
+        with patch(
+            "src.platform.reference_template.runtime.llm_client.generate_json_structured_async",
+            new=AsyncMock(side_effect=[unusable_response, usable_response]),
+        ) as generate_json:
+            result = await build_reference_template_preparation_async(
+                {
+                    "analysisRawPayload": {
+                        "benchmark_scene_transcripts": {
+                            "scenes": [{"sceneNumber": 1, "spokenTranscript": "원본 문구"}]
+                        }
+                    }
+                }
+            )
+
+        self.assertEqual(generate_json.await_count, 2)
+        self.assertEqual([slot["originalText"] for slot in result["slots"]], ["원본 문구"])
+
+    async def test_async_preparation_fails_after_single_retry(self):
+        with patch(
+            "src.platform.reference_template.runtime.llm_client.generate_json_structured_async",
+            new=AsyncMock(side_effect=[RuntimeError("first"), RuntimeError("second")]),
+        ) as generate_json:
+            with self.assertRaises(ReferenceTemplateContractError):
+                await build_reference_template_preparation_async(
+                    {
+                        "analysisRawPayload": {
+                            "benchmark_scene_transcripts": {
+                                "scenes": [{"sceneNumber": 1, "spokenTranscript": "반복 이름! 반복 이름!"}]
+                            }
+                        }
+                    }
+                )
+
+        self.assertEqual(generate_json.await_count, 2)
 
     def test_other_creation_modes_keep_reference_template_empty(self):
         self.assertEqual(normalize_reference_template_generation_context({"selectedCreationMode": "basic"}), {})

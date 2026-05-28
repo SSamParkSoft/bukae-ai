@@ -4,7 +4,7 @@ from time import perf_counter
 from temporalio import activity
 
 from src.platform.latency_observability import attach_generation_latency_trace
-from src.platform.reference_template.runtime import build_reference_template_preparation
+from src.platform.reference_template.runtime import build_reference_template_preparation_async
 from src.platform.runtime_entrypoints import build_generation_result_async
 from src.utils.concurrency import async_concurrency_limit
 from src.utils.metrics import track_temporal_activity
@@ -123,7 +123,7 @@ async def handle_reference_template_preparation(context: dict[str, Any]) -> dict
         settings.generation_activity_concurrency,
         logger=activity.logger,
     ):
-        result = build_reference_template_preparation(context)
+        result = await build_reference_template_preparation_async(context)
     activity.logger.info(
         (
             "reference template preparation AI activity 완료: "

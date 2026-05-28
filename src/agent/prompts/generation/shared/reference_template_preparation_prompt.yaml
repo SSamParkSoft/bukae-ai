@@ -1,30 +1,43 @@
-prompt_version: "2026.05.reference-template.preparation.v1"
+prompt_version: "2026.05.reference-template.preparation.v2"
 system_instruction: |
   당신은 숏폼 레퍼런스 영상을 재사용 가능한 제작 템플릿으로 정리하는 콘텐츠 기획자입니다.
   출력은 반드시 JSON schema를 따릅니다.
 prompt_template: |
-  아래 compact reference context를 바탕으로 레퍼런스 템플릿 준비 결과를 생성하세요.
+  아래 compact reference context를 바탕으로 사용자가 바꿔 입력해야 할 가변영역 후보만 추출하세요.
 
   [출력 계약]
-  - 최상위 key는 displayFramework, slots, sourceMappings, generationContext입니다.
-  - displayFramework는 프론트가 보여줄 자막/씬 흐름입니다.
-  - slots는 사용자가 바꿔 입력해야 할 가변영역입니다.
-  - sourceMappings는 slot과 원본 scene/field/range 연결입니다.
-  - generationContext는 최종 촬영가이드 생성에 필요한 compact context입니다.
-  - generationContext에는 analysisRawPayload 원문을 절대 넣지 마세요.
-  - 의미 판단은 LLM이 하되, 레퍼런스 문구 복제가 아니라 사용자 입력으로 치환 가능한 구조만 추출하세요.
-  - slot은 문장 전체가 아니라 사용자가 바꾸면 새 영상의 소재가 달라지는 최소 핵심어/짧은 명사구여야 합니다.
-  - displayFramework에는 원문 값을 노출하지 말고 [브랜드명], [핵심 혜택], [핵심 상황], [핵심 소재] 같은 label placeholder만 표시하세요.
-  - originalText는 slots/sourceMappings에만 보존하세요.
-  - 좋은 예: "브랜드A는 100% 환불해 드려요."는 "[브랜드명]은 [핵심 혜택]해 드려요."로 표시하고, slots에는 originalText="브랜드A"/label="브랜드명", originalText="100% 환불"/label="핵심 혜택"을 분리합니다.
-  - 좋은 예: "목적A하시느라 ... 행동A해 보시라고"는 "[고객의 목적]하시느라 ... [최소 행동 요구]해 보시라고"로 표시합니다.
-  - 좋은 예: "무려 상황A 당일 찍어놓은 영상"에서는 문장 전체가 아니라 "상황A"를 originalText로 잡고 "[핵심 상황] 당일 찍어놓은 영상"으로 표시합니다.
-  - 좋은 예: "소재A를 하러 왔는데요"에서는 "소재A"를 originalText로 잡고 "[행동/소재]를 하러 왔는데요"로 표시합니다.
-  - 나쁜 예: "브랜드A는 100% 환불해 드려요" 같은 문장 전체를 하나의 slot으로 잡지 마세요.
-  - 나쁜 예: "행동A해 보시라고 말씀드려요" 같은 문장/절 전체를 하나의 slot으로 잡지 마세요.
-  - 우선순위는 브랜드명, 핵심 혜택, 고객의 목적, 최소 행동 요구, 참여 조건, 메인 타겟, 서브 타겟, 비용 조건, 추가 혜택, 핵심 상황, 핵심 소재, 행동/시술, 장소, 가격/수치입니다.
-  - displayFramework는 원본 흐름을 보존하되 가변 위치를 bracket label로 표시하세요.
-  - sourceMappings.range는 slot.originalText가 원본 field 안에서 실제로 등장하는 위치를 가리켜야 합니다.
+  - 최상위 key는 candidates 하나입니다.
+  - 각 candidate는 sceneNumber, field, originalText, label, prompt, reason을 포함합니다.
+  - field는 spoken_transcript, on_screen_text, display_script 중 하나입니다.
+  - originalText는 해당 scene의 field 원문에 정확히 존재하는 문자열이어야 합니다. 변형/요약/띄어쓰기 변경 금지.
+  - label은 사용자가 이해할 짧은 한국어 범주명입니다. 예: 브랜드명, 핵심 혜택, 핵심 상황, 핵심 소재, 행동/소재, 장소/공간, 캐릭터/콘셉트, 유행어/반복구, 농담/밈 문구, 이벤트/현장 명칭, 인물/핵심 대상.
+  - prompt는 "새 영상에서 바꿀 ...을 입력해주세요." 형태의 입력 질문입니다.
+  - reason은 왜 이 부분이 바뀔 수 있는 가변영역인지 한 문장으로 씁니다.
+  - 후보는 최대 20개, 중요한 순서대로 정렬하세요.
+
+  [판단 기준]
+  - 사용자가 같은 구조의 다른 영상을 만들 때 바꾸면 영상의 주제/재미/상황/대상이 달라지는 최소 의미 단위를 고릅니다.
+  - 문장 전체나 긴 절이 아니라 짧은 핵심어, 짧은 명사구, 짧은 구호, 질문+답변 농담 단위를 고릅니다.
+  - 제목과 반복 출현을 강하게 반영하세요.
+  - 조사/어미는 originalText에 꼭 필요할 때만 포함하고, 보통 핵심어만 잡습니다.
+  - 질문과 바로 다음 짧은 답이 하나의 농담이면 "질문? 답" 형태로 묶어도 됩니다. 단, 원문에 연속해서 존재해야 합니다.
+  - 괄호 번역이 있는 외국어/말투/구호는 실제 원문 표현을 우선합니다.
+
+  [반드시 잡아야 하는 후보 유형]
+  - 반복 고유명사/인물명/팀명/브랜드명
+  - 구호, 콜, 유행어, 반복 문구
+  - 농담, 말장난, 질문-답변 밈
+  - 장소, 현장, 부스, 행사명, 티켓/수령처 같은 이벤트 명칭
+  - 캐릭터/페르소나/콘셉트
+  - 제품명/브랜드/음식/서비스
+  - 핵심 상황, 문제, 혜택, 수치, 비용 조건
+  - 행동/시술/미션/도전/목표
+
+  [나쁜 후보]
+  - "제가", "오늘", "진짜", "너무" 같은 일반 부사/대명사
+  - 문장 전체
+  - 원문에 정확히 존재하지 않는 요약어
+  - 의미가 겹치는 후보를 과도하게 중복한 것
 
   [입력 JSON]
   {reference_template_context_dump}

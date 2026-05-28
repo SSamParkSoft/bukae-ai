@@ -65,6 +65,7 @@ def build_project_failure_persistence_payload(
     planning_session_id: str | None = None,
     attempt_id: str | None = None,
     generation_request_id: str | None = None,
+    reference_template_preparation_id: str | None = None,
 ) -> dict[str, Any]:
     payload = {
         "projectId": project_id,
@@ -91,6 +92,9 @@ def build_project_failure_persistence_payload(
     if generation_request_id:
         payload["generationRequestId"] = generation_request_id
         payload["payload"]["generationRequestId"] = generation_request_id
+    if reference_template_preparation_id:
+        payload["referenceTemplatePreparationId"] = reference_template_preparation_id
+        payload["payload"]["referenceTemplatePreparationId"] = reference_template_preparation_id
     return payload
 
 
@@ -132,6 +136,8 @@ def _string_value(value: Any, fallback: str) -> str:
 
 def _source_from_signal(signal_name: str, operation_name: str, current_step: str) -> str:
     token = " ".join([signal_name, operation_name, current_step]).lower()
+    if "reference_template_preparation" in token or "reference template preparation" in token:
+        return "reference_template_preparation"
     if "generation" in token or "brief_approval" in token:
         return "generation"
     if (
