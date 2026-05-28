@@ -6,6 +6,7 @@ from src.platform.generation.generation_llm_guide import (
     GenerationGuideLLMError,
     _build_generation_context_dump,
     _build_generation_context_dump_v2,
+    _build_reference_template_contract,
     _build_reference_transfer_contract,
     _normalize_llm_guide,
     _response_schema,
@@ -201,6 +202,22 @@ class GenerationLLMGuideTest(unittest.TestCase):
         self.assertIn("CTA는 단순 행동명으로 끝내지 말고", prompt)
         self.assertIn("target_duration_sec는 최종 영상의 최대 길이", prompt)
         self.assertIn("duration_check.scene_duration_sum_sec는 실제 scenes[].duration_sec 합계", prompt)
+        self.assertIn("reference_template_contract.mode가 `reference_template`", prompt)
+
+    def test_reference_template_contract_compacts_generation_payload_for_llm(self):
+        contract = _build_reference_template_contract(
+            {
+                "referenceTemplatePreparationId": "prep-1",
+                "displayFrameworkSummary": {"sceneCount": 1},
+                "slots": [{"slotId": "slot_1", "value": "새 훅", "originalText": "원본 훅"}],
+                "sourceMappings": [{"slotId": "slot_1", "sceneId": "scene_1"}],
+                "generationContext": {"sceneOutline": [{"sceneId": "scene_1", "spokenTranscript": "원본 훅"}]},
+            }
+        )
+
+        self.assertEqual(contract["mode"], "reference_template")
+        self.assertEqual(contract["preparation_id"], "prep-1")
+        self.assertEqual(contract["slots"][0]["value"], "새 훅")
 
     def test_generation_context_dump_includes_coverage_and_visible_field_contracts(self):
         dump = _build_generation_context_dump(

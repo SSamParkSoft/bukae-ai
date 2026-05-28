@@ -3,6 +3,7 @@ import unittest
 from src.platform.contracts import (
     SIGNAL_APPROVE_BRIEF,
     SIGNAL_REQUEST_GENERATION,
+    SIGNAL_REQUEST_REFERENCE_TEMPLATE_PREPARATION,
     SIGNAL_SUBMIT_BENCHMARK,
     SIGNAL_SUBMIT_INTAKE,
 )
@@ -52,6 +53,12 @@ class ProjectWorkflowPoliciesTest(unittest.TestCase):
         self.assertTrue(is_signal_allowed("BRIEF_REVIEW", SIGNAL_REQUEST_GENERATION))
         self.assertTrue(is_signal_allowed("GENERATION", SIGNAL_REQUEST_GENERATION))
         self.assertTrue(is_signal_allowed("RESULT", SIGNAL_REQUEST_GENERATION))
+
+    def test_request_reference_template_preparation_is_allowed_during_intake_and_planning(self):
+        self.assertTrue(is_signal_allowed("INTAKE_FORM", SIGNAL_REQUEST_REFERENCE_TEMPLATE_PREPARATION))
+        self.assertTrue(is_signal_allowed("PLANNING", SIGNAL_REQUEST_REFERENCE_TEMPLATE_PREPARATION))
+        self.assertTrue(is_signal_allowed("BRIEF_REVIEW", SIGNAL_REQUEST_REFERENCE_TEMPLATE_PREPARATION))
+        self.assertFalse(is_signal_allowed("BENCHMARK_ANALYSIS", SIGNAL_REQUEST_REFERENCE_TEMPLATE_PREPARATION))
 
     def test_rejection_reason_includes_current_step_and_allowed_steps(self):
         reason = build_signal_rejection_reason("BENCHMARK_ANALYSIS", SIGNAL_SUBMIT_INTAKE)

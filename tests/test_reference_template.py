@@ -1,0 +1,141 @@
+import unittest
+
+from src.platform.generation.generation_runtime import _build_generation_render_parts
+from src.platform.reference_template import (
+    ReferenceTemplateContractError,
+    build_reference_template_preparation,
+    normalize_reference_template_generation_context,
+    normalize_reference_template_payload,
+)
+
+
+class ReferenceTemplateTest(unittest.TestCase):
+    def test_contract_rejects_raw_analysis_payload_in_generation_context(self):
+        with self.assertRaises(ReferenceTemplateContractError):
+            normalize_reference_template_payload(
+                {
+                    "displayFramework": {"scenes": []},
+                    "slots": [],
+                    "sourceMappings": [],
+                    "generationContext": {"analysisRawPayload": {"too": "large"}},
+                }
+            )
+
+    def test_runtime_builds_compact_preparation_from_scene_transcripts(self):
+        result = build_reference_template_preparation(
+            {
+                "referenceUsageMode": "structure_transfer",
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [
+                            {
+                                "sceneNumber": 1,
+                                "timeRange": "00:00-00:03",
+                                "spokenTranscript": "아침마다 이 한 잔으로 시작합니다",
+                                "onScreenText": "아침 루틴",
+                                "visualSummary": "컵을 들어 올리는 손",
+                            }
+                        ]
+                    },
+                    "heavy_field": "x" * 5000,
+                },
+            }
+        )
+
+        self.assertEqual(result["displayFramework"]["scenes"][0]["sceneId"], "reference_scene_1")
+        self.assertEqual(result["slots"][0]["originalText"], "아침마다 이 한 잔으로 시작합니다")
+        self.assertEqual(result["sourceMappings"][0]["field"], "spoken_transcript")
+        self.assertIn("sceneOutline", result["generationContext"])
+        self.assertNotIn("analysisRawPayload", result["generationContext"])
+
+    def test_generation_context_applies_user_slot_values(self):
+        preparation = build_reference_template_preparation(
+            {
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [{"sceneNumber": 1, "spokenTranscript": "원본 문구"}]
+                    }
+                }
+            }
+        )
+        slot_id = preparation["slots"][0]["slotId"]
+
+        compact = normalize_reference_template_generation_context(
+            {
+                "selectedCreationMode": "reference_template",
+                "referenceTemplatePreparationId": "prep-1",
+                "referenceTemplate": preparation,
+                "referenceTemplateSlotValues": {slot_id: "새 문구"},
+            }
+        )
+
+        self.assertEqual(compact["selectedCreationMode"], "reference_template")
+        self.assertEqual(compact["referenceTemplatePreparationId"], "prep-1")
+        self.assertEqual(compact["slots"][0]["value"], "새 문구")
+        self.assertIn("displayFrameworkSummary", compact)
+
+    def test_generation_context_accepts_backend_preparation_and_payload_fields(self):
+        preparation = build_reference_template_preparation(
+            {
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [{"sceneNumber": 1, "spokenTranscript": "원본 문구"}]
+                    }
+                }
+            }
+        )
+        slot_id = preparation["slots"][0]["slotId"]
+
+        compact = normalize_reference_template_generation_context(
+            {
+                "selectedCreationMode": "reference_template",
+                "referenceTemplatePreparationId": "prep-1",
+                "referenceTemplatePreparation": preparation,
+                "referenceTemplatePayload": {
+                    "slotValues": {slot_id: "백엔드 경유 문구"},
+                    "customSlots": [{
+                        "slotId": "custom-1",
+                        "label": "사용자 지정",
+                        "sourceText": "원본",
+                    }],
+                },
+            }
+        )
+
+        self.assertEqual(compact["referenceTemplatePreparationId"], "prep-1")
+        self.assertEqual(compact["slots"][0]["value"], "백엔드 경유 문구")
+        self.assertTrue(any(slot["slotId"] == "custom-1" for slot in compact["slots"]))
+
+    def test_generation_runtime_includes_reference_template_strategy_context(self):
+        preparation = build_reference_template_preparation(
+            {
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [{"sceneNumber": 1, "spokenTranscript": "원본 훅"}]
+                    }
+                }
+            }
+        )
+        slot_id = preparation["slots"][0]["slotId"]
+
+        parts = _build_generation_render_parts(
+            {
+                "selectedCreationMode": "reference_template",
+                "referenceTemplate": preparation,
+                "referenceTemplateSlotValues": {slot_id: "사용자 훅"},
+                "projectBrief": {"core_message": "핵심 메시지"},
+                "productFactSheet": {"product_name": "테스트"},
+                "analysisRawPayload": {},
+            }
+        )
+
+        reference_template = parts["strategy_context"]["reference_template"]
+        self.assertEqual(reference_template["slots"][0]["value"], "사용자 훅")
+        self.assertNotIn("analysisRawPayload", reference_template["generationContext"])
+
+    def test_other_creation_modes_keep_reference_template_empty(self):
+        self.assertEqual(normalize_reference_template_generation_context({"selectedCreationMode": "basic"}), {})
+
+
+if __name__ == "__main__":
+    unittest.main()

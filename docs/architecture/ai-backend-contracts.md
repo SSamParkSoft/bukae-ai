@@ -112,6 +112,14 @@
   - `reopened_slots`
   - `scene_rewrite_targets`
   - `script_rewrite_targets`
+- reference template 제작 방식은 generation execution context에 아래 optional field를 전달한다.
+  - `selectedCreationMode: "reference_template"`
+  - `referenceTemplatePreparationId: string | null`
+  - `referenceTemplate`: 템플릿 준비 결과. 최상위 key는 `displayFramework`, `slots`, `sourceMappings`, `generationContext`다.
+  - `referenceTemplateSlotValues`: 최종 생성 시 사용자가 입력한 slot 값 map이다.
+  - AI worker는 `referenceTemplate.generationContext`에 `analysisRawPayload` 원문이 들어오면 contract failure로 처리한다.
+  - AI worker는 compact reference template context를 generation strategy와 LLM prompt contract에 주입하되, 기존 `guideContent` / `scriptContent` 결과 shape은 유지한다.
+  - `selectedCreationMode`가 `reference_template`이 아닌 경우 기존 generation 동작을 유지한다.
 
 ## 문서 수정 시 함께 갱신할 곳
 

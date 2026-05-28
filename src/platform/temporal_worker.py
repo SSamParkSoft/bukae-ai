@@ -14,6 +14,7 @@ from src.platform.activities.benchmark_activities import (
 from src.platform.activities.generation_activities import (
     handle_brief_approval,
     handle_generation_request,
+    handle_reference_template_preparation,
 )
 from src.platform.activities.planning_activities import (
     handle_brief_revision_request,
@@ -118,6 +119,7 @@ async def run_temporal_worker() -> None:
                 handle_brief_approval,
                 handle_brief_revision_request,
                 handle_generation_request,
+                handle_reference_template_preparation,
             ],
             max_concurrent_activities=positive_limit_or_none(settings.temporal_max_concurrent_activities),
             max_concurrent_workflow_tasks=positive_limit_or_none(settings.temporal_max_concurrent_workflow_tasks),

@@ -12,6 +12,7 @@ SIGNAL_SUBMIT_INTAKE = "submitIntake"
 SIGNAL_SUBMIT_PLANNING_MESSAGE = "submitPlanningMessage"
 SIGNAL_APPROVE_BRIEF = "approveBrief"
 SIGNAL_REQUEST_BRIEF_REVISION = "requestBriefRevision"
+SIGNAL_REQUEST_REFERENCE_TEMPLATE_PREPARATION = "requestReferenceTemplatePreparation"
 SIGNAL_REQUEST_GENERATION = "requestGeneration"
 ACTIVITY_FETCH_BENCHMARK_CONTEXT = "fetchBenchmarkContext"
 ACTIVITY_PERSIST_BENCHMARK_ANALYSIS = "persistBenchmarkAnalysis"
@@ -20,6 +21,8 @@ ACTIVITY_FETCH_PLANNING_CONTEXT = "fetchPlanningContext"
 ACTIVITY_PERSIST_PLANNING_RESULT = "persistPlanningResult"
 ACTIVITY_FETCH_GENERATION_CONTEXT = "fetchGenerationContext"
 ACTIVITY_PERSIST_GENERATION_RESULT = "persistGenerationResult"
+ACTIVITY_FETCH_REFERENCE_TEMPLATE_PREPARATION_CONTEXT = "fetchReferenceTemplatePreparationContext"
+ACTIVITY_PERSIST_REFERENCE_TEMPLATE_PREPARATION_RESULT = "persistReferenceTemplatePreparationResult"
 ACTIVITY_RECORD_PROJECT_FAILURE = "recordProjectFailure"
 
 
@@ -78,3 +81,13 @@ class RequestGenerationSignalInput(WorkflowPayloadModel):
     brief_version_id: str = Field(alias="briefVersionId")
     generation_mode: str = Field(alias="generationMode")
     variant_count: int | None = Field(default=None, alias="variantCount")
+    selected_creation_mode: str | None = Field(default=None, alias="selectedCreationMode")
+    reference_template_preparation_id: str | None = Field(default=None, alias="referenceTemplatePreparationId")
+    reference_template: dict[str, Any] = Field(default_factory=dict, alias="referenceTemplate")
+    reference_template_slot_values: dict[str, Any] = Field(default_factory=dict, alias="referenceTemplateSlotValues")
+
+
+class RequestReferenceTemplatePreparationSignalInput(WorkflowPayloadModel):
+    project_id: str = Field(alias="projectId")
+    preparation_id: str = Field(alias="preparationId")
+    benchmark_analysis_id: str = Field(alias="benchmarkAnalysisId")

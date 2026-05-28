@@ -5,6 +5,7 @@ from src.platform.workflows.persistence_payloads import (
     build_generation_result_persistence_payload,
     build_planning_result_persistence_payload,
     build_project_failure_persistence_payload,
+    build_reference_template_preparation_persistence_payload,
 )
 
 
@@ -75,6 +76,22 @@ class ProjectPersistencePayloadsTest(unittest.TestCase):
         self.assertEqual(payload["generationRequestId"], "generation-1")
         self.assertEqual(payload["evaluationTrace"]["selectedVariantId"], "proof_push")
         self.assertEqual(payload["persistenceTrace"]["payloadEvaluationTracePath"], "payload.evaluationTrace")
+
+    def test_build_reference_template_preparation_payload_carries_preparation_id(self):
+        payload = build_reference_template_preparation_persistence_payload(
+            "project-1",
+            "preparation-1",
+            {
+                "displayFramework": {"scenes": []},
+                "slots": [],
+                "sourceMappings": [],
+                "generationContext": {"version": "reference_template.v1"},
+            },
+        )
+
+        self.assertEqual(payload["projectId"], "project-1")
+        self.assertEqual(payload["preparationId"], "preparation-1")
+        self.assertEqual(payload["payload"]["generationContext"]["version"], "reference_template.v1")
 
     def test_build_project_failure_payload_guides_long_benchmark_video(self):
         payload = build_project_failure_persistence_payload(

@@ -43,6 +43,18 @@ def build_generation_result_persistence_payload(
     )
 
 
+def build_reference_template_preparation_persistence_payload(
+    project_id: str,
+    preparation_id: str,
+    preparation_result: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "projectId": project_id,
+        "preparationId": preparation_id,
+        "payload": preparation_result,
+    }
+
+
 def build_project_failure_persistence_payload(
     *,
     project_id: str,

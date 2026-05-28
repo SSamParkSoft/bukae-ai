@@ -13,6 +13,7 @@ with workflow.unsafe.imports_passed_through():
     from src.platform.activities.generation_activities import (
         handle_brief_approval,
         handle_generation_request,
+        handle_reference_template_preparation,
     )
     from src.platform.activities.planning_activities import (
         handle_brief_revision_request,
@@ -23,14 +24,17 @@ with workflow.unsafe.imports_passed_through():
         ACTIVITY_FETCH_BENCHMARK_CONTEXT,
         ACTIVITY_FETCH_GENERATION_CONTEXT,
         ACTIVITY_FETCH_PLANNING_CONTEXT,
+        ACTIVITY_FETCH_REFERENCE_TEMPLATE_PREPARATION_CONTEXT,
         ACTIVITY_PERSIST_BENCHMARK_ANALYSIS,
         ACTIVITY_PERSIST_GENERATION_RESULT,
         ACTIVITY_PERSIST_PLANNING_RESULT,
+        ACTIVITY_PERSIST_REFERENCE_TEMPLATE_PREPARATION_RESULT,
         ACTIVITY_RECORD_PROJECT_FAILURE,
         PROJECT_WORKFLOW_NAME,
         SIGNAL_APPROVE_BRIEF,
         SIGNAL_REQUEST_BRIEF_REVISION,
         SIGNAL_REQUEST_GENERATION,
+        SIGNAL_REQUEST_REFERENCE_TEMPLATE_PREPARATION,
         SIGNAL_SUBMIT_BENCHMARK,
         SIGNAL_SUBMIT_INTAKE,
         SIGNAL_SUBMIT_PLANNING_MESSAGE,
@@ -38,6 +42,7 @@ with workflow.unsafe.imports_passed_through():
         ProjectWorkflowStartInput,
         RequestBriefRevisionSignalInput,
         RequestGenerationSignalInput,
+        RequestReferenceTemplatePreparationSignalInput,
         SubmitBenchmarkSignalInput,
         SubmitIntakeSignalInput,
         SubmitPlanningMessageSignalInput,
@@ -48,6 +53,7 @@ with workflow.unsafe.imports_passed_through():
         build_benchmark_analysis_persistence_payload,
         build_generation_result_persistence_payload,
         build_project_failure_persistence_payload,
+        build_reference_template_preparation_persistence_payload,
         build_planning_result_persistence_payload,
     )
     from src.platform.workflows.policies import build_signal_rejection_reason, is_signal_allowed
@@ -130,6 +136,10 @@ class ProjectWorkflow:
     @workflow.signal(name=SIGNAL_REQUEST_GENERATION)
     def request_generation(self, payload: dict[str, Any]) -> None:
         self._enqueue_signal(SIGNAL_REQUEST_GENERATION, payload)
+
+    @workflow.signal(name=SIGNAL_REQUEST_REFERENCE_TEMPLATE_PREPARATION)
+    def request_reference_template_preparation(self, payload: dict[str, Any]) -> None:
+        self._enqueue_signal(SIGNAL_REQUEST_REFERENCE_TEMPLATE_PREPARATION, payload)
 
     def _enqueue_signal(self, signal_name: str, payload: dict[str, Any]) -> None:
         signature = self._planning_slot_answer_signature(signal_name, payload)
@@ -413,6 +423,29 @@ class ProjectWorkflow:
                             payload.generation_request_id,
                             generation_result,
                         ),
+                    ),
+                )
+            elif queued_event.signal_name == SIGNAL_REQUEST_REFERENCE_TEMPLATE_PREPARATION:
+                failed_operation_name = "handle_reference_template_preparation"
+                payload = RequestReferenceTemplatePreparationSignalInput.model_validate(queued_event.payload)
+                preparation_context = await self._execute_persistence_activity(
+                    ACTIVITY_FETCH_REFERENCE_TEMPLATE_PREPARATION_CONTEXT,
+                    {
+                        "projectId": payload.project_id,
+                        "preparationId": payload.preparation_id,
+                    },
+                )
+                preparation_result = await self._execute_ai_activity(
+                    "handle_reference_template_preparation",
+                    handle_reference_template_preparation,
+                    preparation_context,
+                )
+                await self._execute_persistence_activity(
+                    ACTIVITY_PERSIST_REFERENCE_TEMPLATE_PREPARATION_RESULT,
+                    build_reference_template_preparation_persistence_payload(
+                        payload.project_id,
+                        payload.preparation_id,
+                        preparation_result,
                     ),
                 )
         except Exception as exc:

@@ -1,0 +1,248 @@
+from __future__ import annotations
+
+import json
+from typing import Any
+
+REFERENCE_TEMPLATE_CREATION_MODE = "reference_template"
+REFERENCE_TEMPLATE_CONTRACT_VERSION = "reference_template.v1"
+
+MAX_DISPLAY_SCENES = 16
+MAX_SLOTS = 24
+MAX_SOURCE_MAPPINGS = 32
+MAX_GENERATION_CONTEXT_CHARS = 12000
+
+
+class ReferenceTemplateContractError(ValueError):
+    pass
+
+
+def normalize_reference_template_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise ReferenceTemplateContractError("referenceTemplate must be an object")
+
+    display_framework = _normalize_display_framework(_pick(payload, "displayFramework", "display_framework"))
+    slots = _normalize_slots(_pick(payload, "slots"))
+    source_mappings = _normalize_source_mappings(_pick(payload, "sourceMappings", "source_mappings"))
+    generation_context = _normalize_generation_context(_pick(payload, "generationContext", "generation_context"))
+
+    _validate_generation_context_budget(generation_context)
+    return {
+        "contractVersion": _string_value(
+            _pick(payload, "contractVersion", "contract_version"),
+            REFERENCE_TEMPLATE_CONTRACT_VERSION,
+        ),
+        "displayFramework": display_framework,
+        "slots": slots,
+        "sourceMappings": source_mappings,
+        "generationContext": generation_context,
+    }
+
+
+def compact_reference_template_for_generation(payload: dict[str, Any]) -> dict[str, Any]:
+    normalized = normalize_reference_template_payload(payload)
+    return {
+        "contractVersion": normalized["contractVersion"],
+        "displayFrameworkSummary": {
+            "sceneCount": len(list(normalized["displayFramework"].get("scenes") or [])),
+            "scenes": [
+                {
+                    "sceneId": scene.get("sceneId"),
+                    "sceneNumber": scene.get("sceneNumber"),
+                    "timeRange": scene.get("timeRange"),
+                    "role": _clip(scene.get("role"), 80),
+                    "subtitle": _clip(scene.get("subtitle"), 160),
+                    "spokenTranscript": _clip(scene.get("spokenTranscript"), 180),
+                    "visualSummary": _clip(scene.get("visualSummary"), 180),
+                    "slotIds": list(scene.get("slotIds") or [])[:8],
+                }
+                for scene in list(normalized["displayFramework"].get("scenes") or [])[:MAX_DISPLAY_SCENES]
+                if isinstance(scene, dict)
+            ],
+        },
+        "slots": [
+            {
+                "slotId": slot["slotId"],
+                "label": _clip(slot.get("label"), 80),
+                "prompt": _clip(slot.get("prompt"), 160),
+                "originalText": _clip(slot.get("originalText"), 180),
+                "replacementMode": slot.get("replacementMode"),
+                "required": bool(slot.get("required")),
+                "value": _clip(slot.get("value"), 220),
+            }
+            for slot in normalized["slots"][:MAX_SLOTS]
+        ],
+        "sourceMappings": normalized["sourceMappings"][:MAX_SOURCE_MAPPINGS],
+        "generationContext": dict(normalized["generationContext"]),
+    }
+
+
+def _normalize_display_framework(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ReferenceTemplateContractError("displayFramework must be an object")
+    scenes = value.get("scenes")
+    if not isinstance(scenes, list):
+        raise ReferenceTemplateContractError("displayFramework.scenes must be a list")
+    return {
+        "version": _string_value(value.get("version"), "display_framework.v1"),
+        "summary": _clip(value.get("summary"), 500),
+        "scenes": [
+            _normalize_display_scene(scene, index)
+            for index, scene in enumerate(scenes[:MAX_DISPLAY_SCENES], 1)
+        ],
+    }
+
+
+def _normalize_display_scene(scene: Any, index: int) -> dict[str, Any]:
+    if not isinstance(scene, dict):
+        raise ReferenceTemplateContractError("displayFramework.scenes[] must be objects")
+    scene_id = _string_value(_pick(scene, "sceneId", "scene_id"), f"scene_{index}")
+    return {
+        "sceneId": scene_id,
+        "sceneNumber": _positive_int(_pick(scene, "sceneNumber", "scene_number"), index),
+        "timeRange": _clip(_pick(scene, "timeRange", "time_range"), 40),
+        "role": _clip(scene.get("role"), 80),
+        "subtitle": _clip(_pick(scene, "subtitle", "onScreenText", "on_screen_text"), 320),
+        "spokenTranscript": _clip(_pick(scene, "spokenTranscript", "spoken_transcript"), 420),
+        "visualSummary": _clip(_pick(scene, "visualSummary", "visual_summary"), 320),
+        "slotIds": _string_list(_pick(scene, "slotIds", "slot_ids"))[:8],
+    }
+
+
+def _normalize_slots(value: Any) -> list[dict[str, Any]]:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ReferenceTemplateContractError("slots must be a list")
+    return [_normalize_slot(slot, index) for index, slot in enumerate(value[:MAX_SLOTS], 1)]
+
+
+def _normalize_slot(slot: Any, index: int) -> dict[str, Any]:
+    if not isinstance(slot, dict):
+        raise ReferenceTemplateContractError("slots[] must be objects")
+    slot_id = _string_value(_pick(slot, "slotId", "slot_id"), f"slot_{index}")
+    return {
+        "slotId": slot_id,
+        "label": _clip(slot.get("label"), 100) or f"가변영역 {index}",
+        "prompt": _clip(slot.get("prompt"), 240) or "변경할 내용을 입력해주세요.",
+        "originalText": _clip(_pick(slot, "originalText", "original_text"), 420),
+        "replacementMode": _string_value(_pick(slot, "replacementMode", "replacement_mode"), "replace_text"),
+        "required": bool(slot.get("required", True)),
+        "value": _clip(_pick(slot, "value", "userValue", "user_value"), 500),
+        "source": _normalize_source_ref(slot.get("source") or {}),
+    }
+
+
+def _normalize_source_mappings(value: Any) -> list[dict[str, Any]]:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ReferenceTemplateContractError("sourceMappings must be a list")
+    normalized = []
+    for index, mapping in enumerate(value[:MAX_SOURCE_MAPPINGS], 1):
+        if not isinstance(mapping, dict):
+            raise ReferenceTemplateContractError("sourceMappings[] must be objects")
+        normalized.append(
+            {
+                "slotId": _string_value(_pick(mapping, "slotId", "slot_id"), f"slot_{index}"),
+                "sceneId": _string_value(_pick(mapping, "sceneId", "scene_id"), ""),
+                "sceneNumber": _positive_int(_pick(mapping, "sceneNumber", "scene_number"), 0),
+                "field": _string_value(mapping.get("field"), ""),
+                "originalText": _clip(_pick(mapping, "originalText", "original_text"), 420),
+                "range": _normalize_range(mapping.get("range") or {}),
+            }
+        )
+    return normalized
+
+
+def _normalize_generation_context(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ReferenceTemplateContractError("generationContext must be an object")
+    if "analysisRawPayload" in value or "analysis_raw_payload" in value:
+        raise ReferenceTemplateContractError("generationContext must not embed analysisRawPayload")
+    context = dict(value)
+    context.setdefault("version", REFERENCE_TEMPLATE_CONTRACT_VERSION)
+    return _shrink_nested(context)
+
+
+def _validate_generation_context_budget(value: dict[str, Any]) -> None:
+    try:
+        encoded = json.dumps(value, ensure_ascii=False, sort_keys=True)
+    except TypeError as exc:
+        raise ReferenceTemplateContractError("generationContext must be JSON serializable") from exc
+    if len(encoded) > MAX_GENERATION_CONTEXT_CHARS:
+        raise ReferenceTemplateContractError("generationContext is too large")
+
+
+def _normalize_source_ref(value: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        return {}
+    return {
+        "sceneId": _string_value(_pick(value, "sceneId", "scene_id"), ""),
+        "sceneNumber": _positive_int(_pick(value, "sceneNumber", "scene_number"), 0),
+        "field": _string_value(value.get("field"), ""),
+    }
+
+
+def _normalize_range(value: dict[str, Any]) -> dict[str, int]:
+    if not isinstance(value, dict):
+        return {}
+    start = _positive_int(value.get("start"), 0)
+    end = _positive_int(value.get("end"), 0)
+    return {"start": start, "end": max(start, end)}
+
+
+def _shrink_nested(value: Any, *, max_string: int = 600, max_items: int = 24, depth: int = 0) -> Any:
+    if depth >= 5:
+        return _clip(value, max_string)
+    if isinstance(value, dict):
+        return {
+            str(key): _shrink_nested(item, max_string=max_string, max_items=max_items, depth=depth + 1)
+            for key, item in list(value.items())[:max_items]
+            if key not in {"analysisRawPayload", "analysis_raw_payload"}
+        }
+    if isinstance(value, list):
+        return [
+            _shrink_nested(item, max_string=max_string, max_items=max_items, depth=depth + 1)
+            for item in value[:max_items]
+        ]
+    if isinstance(value, str):
+        return _clip(value, max_string)
+    return value
+
+
+def _pick(mapping: dict[str, Any], *keys: str) -> Any:
+    if not isinstance(mapping, dict):
+        return None
+    for key in keys:
+        value = mapping.get(key)
+        if value not in (None, ""):
+            return value
+    return None
+
+
+def _string_value(value: Any, fallback: str) -> str:
+    if value is None:
+        return fallback
+    text = str(value).strip()
+    return text if text else fallback
+
+
+def _string_list(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [str(item).strip() for item in value if str(item or "").strip()]
+
+
+def _positive_int(value: Any, default: int) -> int:
+    try:
+        numeric = int(value)
+    except (TypeError, ValueError):
+        return default
+    return numeric if numeric >= 0 else default
+
+
+def _clip(value: Any, max_length: int) -> str:
+    text = str(value or "").strip()
+    if len(text) <= max_length:
+        return text
+    return text[: max_length - 3].rstrip() + "..."

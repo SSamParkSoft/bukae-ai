@@ -57,6 +57,8 @@
   - 승인 가능한 기획안 버전과 보정 상태를 담는다.
 - generation response
   - Scene별 산출물, quality review, artifact metadata를 담는다.
+  - reference template 제작 방식의 generation request/context는 `selectedCreationMode=reference_template`, `referenceTemplatePreparationId`, `referenceTemplate`, `referenceTemplateSlotValues`를 포함할 수 있다.
+  - `referenceTemplate`은 `displayFramework`, `slots`, `sourceMappings`, `generationContext`를 포함하며, `generationContext`는 compact template context만 담고 `analysisRawPayload` 원문을 포함하지 않는다.
   - 현재 public DTO는 top-level typed `scenes[]`를 직접 노출하지 않고 `guidePreview`, `scriptPreview`, `generationQualityReview`, `variantBundle`, `artifacts`를 중심으로 노출한다.
   - scene preview는 `guidePreview.scenes` 또는 guide preview 내부 구조를 통해 렌더링한다.
   - 각 scene은 가능한 경우 `role_purpose`, `planning_rationale`, `reference_mapping` 같은 기획 근거를 포함할 수 있다.
