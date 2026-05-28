@@ -3,13 +3,38 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 try:
-    from src.platform.activities.planning_activities import handle_planning_message
+    from src.platform.activities.planning_activities import handle_intake_submission, handle_planning_message
 except ModuleNotFoundError:
+    handle_intake_submission = None
     handle_planning_message = None
 
 
-@unittest.skipIf(handle_planning_message is None, "temporalio dependency is not installed in the local test environment")
+@unittest.skipIf(
+    handle_planning_message is None or handle_intake_submission is None,
+    "temporalio dependency is not installed in the local test environment",
+)
 class PlanningActivitiesTest(unittest.TestCase):
+    def test_reference_template_intake_does_not_generate_product_promotion_questions(self):
+        context = {
+            "projectId": "project-1",
+            "planningSessionId": "planning-1",
+            "selectedCreationMode": "reference_template",
+            "messages": [],
+        }
+
+        with patch(
+            "src.platform.activities.planning_activities.build_fast_pt1_question_result",
+            new=AsyncMock(),
+        ) as pt1_mock:
+            result = asyncio.run(handle_intake_submission(context))
+
+        pt1_mock.assert_not_awaited()
+        self.assertEqual(result["planningMode"], "reference_template_intake")
+        self.assertEqual(result["planningStatus"], "WAITING_FOR_USER")
+        self.assertFalse(result["readyForApproval"])
+        self.assertEqual(result["clarifyingQuestions"], [])
+        self.assertEqual(result["candidateAngles"], [])
+
     def test_reference_template_slot_values_finalize_without_clarifying_questions(self):
         context = {
             "projectId": "project-1",

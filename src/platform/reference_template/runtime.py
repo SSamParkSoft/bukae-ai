@@ -58,19 +58,44 @@ def _build_reference_template_payload(
     candidates: list["_SlotCandidate"],
 ) -> dict[str, Any]:
     display_scenes = []
-    slots = []
+    active_candidates = candidates[:_MAX_DISPLAY_SLOTS]
+    slots = [
+        {
+            "slotId": _slot_id(candidate_index),
+            "label": candidate.label,
+            "prompt": candidate.prompt,
+            "originalText": candidate.original_text,
+            "replacementMode": "replace_text",
+            "required": True,
+            "source": {
+                "sceneId": f"reference_scene_{candidate.scene_number}",
+                "sceneNumber": candidate.scene_number,
+                "field": candidate.field_name,
+            },
+        }
+        for candidate_index, candidate in enumerate(active_candidates, start=1)
+    ]
     source_mappings = []
-    candidates_by_scene: dict[int, list[_SlotCandidate]] = {}
-    for candidate in candidates[:_MAX_DISPLAY_SLOTS]:
-        candidates_by_scene.setdefault(int(candidate.scene_number), []).append(candidate)
 
     for index, scene in enumerate(timeline[:16], start=1):
         scene_id = f"reference_scene_{int(scene.get('scene_number') or index)}"
         scene_number = int(scene.get("scene_number") or index)
-        scene_candidates = candidates_by_scene.get(scene_number, [])
-        slot_ids: list[str] = []
-        for candidate_index, candidate in enumerate(scene_candidates, start=1):
-            slot_ids.append(f"{scene_id}_slot_{candidate_index}")
+        subtitle_occurrences = _slot_occurrences_for_text(
+            scene_id=scene_id,
+            scene_number=scene_number,
+            field_name=_display_field_name(scene),
+            text=scene.get("on_screen_text") or scene.get("display_script") or "",
+            candidates=active_candidates,
+        )
+        spoken_occurrences = _slot_occurrences_for_text(
+            scene_id=scene_id,
+            scene_number=scene_number,
+            field_name="spoken_transcript",
+            text=scene.get("spoken_transcript") or "",
+            candidates=active_candidates,
+        )
+        scene_occurrences = subtitle_occurrences + spoken_occurrences
+        slot_ids = _unique_ordered([occurrence.slot_id for occurrence in scene_occurrences])
 
         display_scenes.append(
             {
@@ -80,42 +105,25 @@ def _build_reference_template_payload(
                 "role": scene.get("role") or scene.get("scene_function") or "",
                 "subtitle": _with_slot_placeholders(
                     scene.get("on_screen_text") or scene.get("display_script") or "",
-                    scene_candidates,
-                    ("on_screen_text", "display_script"),
+                    subtitle_occurrences,
                 ),
                 "spokenTranscript": _with_slot_placeholders(
                     scene.get("spoken_transcript") or "",
-                    scene_candidates,
-                    ("spoken_transcript",),
+                    spoken_occurrences,
                 ),
                 "visualSummary": scene.get("visual_summary") or "",
                 "slotIds": slot_ids,
             }
         )
-        for slot_id, candidate in zip(slot_ids, scene_candidates, strict=False):
-            slots.append(
-                {
-                    "slotId": slot_id,
-                    "label": candidate.label,
-                    "prompt": candidate.prompt,
-                    "originalText": candidate.original_text,
-                    "replacementMode": "replace_text",
-                    "required": True,
-                    "source": {
-                        "sceneId": scene_id,
-                        "sceneNumber": scene_number,
-                        "field": candidate.field_name,
-                    },
-                }
-            )
+        for occurrence in scene_occurrences:
             source_mappings.append(
                 {
-                    "slotId": slot_id,
+                    "slotId": occurrence.slot_id,
                     "sceneId": scene_id,
                     "sceneNumber": scene_number,
-                    "field": candidate.field_name,
-                    "originalText": candidate.original_text,
-                    "range": {"start": candidate.start, "end": candidate.end},
+                    "field": occurrence.field_name,
+                    "originalText": occurrence.original_text,
+                    "range": {"start": occurrence.start, "end": occurrence.end},
                 }
             )
 
@@ -286,6 +294,16 @@ class _SlotCandidate:
     label: str
     prompt: str
     scene_number: int
+
+
+@dataclass(frozen=True)
+class _SlotOccurrence:
+    slot_id: str
+    label: str
+    original_text: str
+    field_name: str
+    start: int
+    end: int
 
 
 async def _extract_template_candidates_with_llm(
@@ -497,21 +515,107 @@ def _field_priority(field_name: str) -> int:
     }.get(field_name, 9)
 
 
+def _slot_id(candidate_index: int) -> str:
+    return f"reference_slot_{candidate_index}"
+
+
+def _display_field_name(scene: dict[str, Any]) -> str:
+    if _string_value(scene.get("on_screen_text"), ""):
+        return "on_screen_text"
+    if _string_value(scene.get("display_script"), ""):
+        return "display_script"
+    return "on_screen_text"
+
+
+def _field_group(field_name: str) -> str:
+    if field_name == "spoken_transcript":
+        return "spoken"
+    if field_name in {"on_screen_text", "display_script"}:
+        return "display"
+    return ""
+
+
+def _slot_occurrences_for_text(
+    *,
+    scene_id: str,
+    scene_number: int,
+    field_name: str,
+    text: Any,
+    candidates: list[_SlotCandidate],
+) -> list[_SlotOccurrence]:
+    del scene_id, scene_number
+    source_text = _string_value(text, "")
+    if not source_text:
+        return []
+    field_group = _field_group(field_name)
+    selected: list[_SlotOccurrence] = []
+    occupied: list[tuple[int, int]] = []
+    indexed_candidates = [
+        (candidate_index, candidate)
+        for candidate_index, candidate in enumerate(candidates, start=1)
+        if _field_group(candidate.field_name) == field_group
+    ]
+    for candidate_index, candidate in sorted(
+        indexed_candidates,
+        key=lambda item: (-len(item[1].original_text), item[1].scene_number, item[1].start),
+    ):
+        for start, end in _find_all_exact(source_text, candidate.original_text):
+            if any(start < occupied_end and end > occupied_start for occupied_start, occupied_end in occupied):
+                continue
+            selected.append(
+                _SlotOccurrence(
+                    slot_id=_slot_id(candidate_index),
+                    label=candidate.label,
+                    original_text=candidate.original_text,
+                    field_name=field_name,
+                    start=start,
+                    end=end,
+                )
+            )
+            occupied.append((start, end))
+    return sorted(selected, key=lambda occurrence: occurrence.start)
+
+
+def _find_all_exact(text: str, needle: str) -> list[tuple[int, int]]:
+    if not needle:
+        return []
+    matches = []
+    start = 0
+    while True:
+        index = text.find(needle, start)
+        if index < 0:
+            break
+        end = index + len(needle)
+        matches.append((index, end))
+        start = end
+    return matches
+
+
+def _unique_ordered(values: list[str]) -> list[str]:
+    result = []
+    seen = set()
+    for value in values:
+        if value in seen:
+            continue
+        result.append(value)
+        seen.add(value)
+    return result
+
+
 def _with_slot_placeholders(
     value: Any,
-    candidates: list[_SlotCandidate],
-    field_names: tuple[str, ...],
+    occurrences: list[_SlotOccurrence],
 ) -> str:
     text = _string_value(value, "")
     if not text:
         return ""
     result = text
-    for candidate in sorted(
-        (candidate for candidate in candidates if candidate.field_name in field_names),
-        key=lambda candidate: candidate.start,
+    for occurrence in sorted(
+        occurrences,
+        key=lambda item: item.start,
         reverse=True,
     ):
-        result = f"{result[:candidate.start]}[{candidate.label}]{result[candidate.end:]}"
+        result = f"{result[:occurrence.start]}[{occurrence.label}]{result[occurrence.end:]}"
     return result
 
 

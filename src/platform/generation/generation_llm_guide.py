@@ -607,9 +607,16 @@ def _build_reference_template_contract(reference_template: dict[str, Any]) -> di
             max_items=24,
         ),
         "strict_rules": [
-            "Reflect each non-empty slot value in at least one generated scene.",
+            "This is template-fill mode, not inspiration mode: first mentally replace mapped source text with "
+            "slots[].value, then write the guide from that filled framework.",
+            "Reflect each non-empty slot value in every generated scene where the mapped source text appears.",
             "Preserve the reference template scene order unless a user slot explicitly changes the flow.",
-            "Do not paste original reference wording when a slot value replaces it.",
+            "Preserve non-slot subtitle/spoken framework, scene role, pacing, and joke/story mechanics as closely as "
+            "possible; only adjust grammar directly around replaced values.",
+            "Do not convert the template into a generic product-promotion hook/problem/proof/CTA structure unless "
+            "that structure is already present in generationContext.sceneOutline.",
+            "Do not paste original reference wording when a slot value replaces it, but keep non-slot wording's "
+            "meaning and order.",
             "Keep existing guideContent/scriptContent response shape unchanged.",
         ],
     }

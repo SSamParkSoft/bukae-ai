@@ -100,6 +100,43 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(len(text) <= 16 for text in slot_texts))
         self.assertFalse(any("증명." in text or "넘어가." in text for text in slot_texts))
 
+    def test_runtime_applies_repeated_candidate_to_every_matching_scene(self):
+        result = build_reference_template_preparation(
+            {
+                "referenceTemplateCandidates": [
+                    _candidate(1, "스윙스", "핵심인물"),
+                ],
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [
+                            {
+                                "sceneNumber": 1,
+                                "spokenTranscript": "스윙스를 떠난 오카시 멤버들 이야기를 나눴습니다.",
+                            },
+                            {
+                                "sceneNumber": 2,
+                                "spokenTranscript": "스윙스 형이랑 길게 얘기를 나눴어요.",
+                            },
+                            {
+                                "sceneNumber": 3,
+                                "spokenTranscript": "마지막에 스윙스 형이 응원한다고 했습니다.",
+                            },
+                        ]
+                    }
+                },
+            }
+        )
+
+        scenes = result["displayFramework"]["scenes"]
+        self.assertEqual(len(result["slots"]), 1)
+        self.assertIn("[핵심인물]를 떠난", scenes[0]["spokenTranscript"])
+        self.assertIn("[핵심인물] 형이랑", scenes[1]["spokenTranscript"])
+        self.assertIn("[핵심인물] 형이", scenes[2]["spokenTranscript"])
+        self.assertEqual(
+            [mapping["slotId"] for mapping in result["sourceMappings"]],
+            [result["slots"][0]["slotId"]] * 3,
+        )
+
     def test_runtime_extracts_business_copy_slots_as_minimum_semantic_units(self):
         source_text = (
             "글로브는 100% 환불해 드려요. 인플루언서 모집하시느라 저희는 글로브 들어오셔서 "
