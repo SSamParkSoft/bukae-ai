@@ -5,6 +5,64 @@ from src.platform.planning.planning_runtime_bridge import build_planning_bridge_
 
 
 class PlanningRuntimeBridgeTest(unittest.TestCase):
+    def test_reference_template_context_reaches_planning_state_and_payload(self):
+        reference_template = {
+            "displayFramework": {
+                "scenes": [
+                    {
+                        "sceneId": "reference_scene_1",
+                        "sceneNumber": 1,
+                        "spokenTranscript": "[핵심 소재]를 보여준다",
+                        "slotIds": ["slot-1"],
+                    }
+                ]
+            },
+            "slots": [
+                {
+                    "slotId": "slot-1",
+                    "label": "핵심 소재",
+                    "prompt": "새 소재",
+                    "originalText": "원본 소재",
+                    "required": True,
+                }
+            ],
+            "sourceMappings": [],
+            "generationContext": {"sceneOutline": [{"sceneId": "reference_scene_1"}]},
+        }
+        context = {
+            "projectId": "project-template",
+            "planningSessionId": "planning-template",
+            "category": "PRODUCT_PROMOTION",
+            "selectedCreationMode": "reference_template",
+            "referenceTemplatePreparationId": "prep-1",
+            "referenceTemplatePreparation": reference_template,
+            "referenceTemplatePayload": {"slotValues": {"slot-1": "사용자 소재"}},
+            "productFactSheet": {
+                "product_name": "테스트 상품",
+                "target_customer": "20대 직장인",
+                "one_line_intro": "가볍게 꺼내 쓰는 경험",
+                "core_problem": "무거워서 자주 못 꺼냄",
+                "proof_points": ["초경량 설계"],
+                "cta_goal": "상세페이지 클릭",
+                "face_exposure_plan": "face_off",
+                "target_duration_sec": 20,
+                "upload_platforms": ["YOUTUBE"],
+            },
+            "messages": [],
+        }
+
+        state = build_planning_bridge_state(context, planning_mode="draft", force_ready=False)
+        payload = build_planning_state_payload(state)["planning_input_payload"]
+
+        self.assertEqual(state["reference_template"]["referenceTemplatePreparationId"], "prep-1")
+        self.assertEqual(state["reference_template"]["slots"][0]["value"], "사용자 소재")
+        self.assertEqual(
+            state["planning_llm_context"]["reference_template"]["slots"][0]["value"],
+            "사용자 소재",
+        )
+        self.assertEqual(payload["reference_template"]["slots"][0]["value"], "사용자 소재")
+        self.assertNotIn("analysisRawPayload", payload["reference_template"]["generationContext"])
+
     def test_build_bridge_state_carries_fixed_inputs_and_shoot_environment_gap(self):
         context = {
             "projectId": "project-1",

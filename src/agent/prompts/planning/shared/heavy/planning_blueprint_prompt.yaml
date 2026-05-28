@@ -31,6 +31,9 @@ prompt_template: >
   benchmark_breakdown:
   {benchmark_breakdown_dump}
 
+  reference_template:
+  {reference_template_dump}
+
   deep_dive_analysis:
   {deep_dive_dump}
 
@@ -42,6 +45,7 @@ prompt_template: >
 
   [목표]
   - evidence_pack은 "어떤 단서를 어디에 쓸지"가 보여야 한다.
+  - reference_template이 있으면 scene outline과 slot value를 storyboard/script 설계의 선행 입력으로 사용한다.
   - deep_dive_analysis의 applied_takeaways와 trend context가 있으면 beat 설계와 filming rule에 녹여.
   - storyboard_rewrite_plan은 beat_goal, visual_intent, spoken_intent, subtitle_intent를 반드시 포함한다.
   - storyboard_rewrite_plan은 최소 hook, context_problem, proof_story, cta_closing 역할을 포함해야 한다.

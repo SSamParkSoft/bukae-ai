@@ -9,6 +9,7 @@ from src.platform.reference_template.contracts import (
 from src.platform.reference_template.runtime import (
     build_reference_template_preparation,
     normalize_reference_template_generation_context,
+    normalize_reference_template_planning_context,
 )
 
 __all__ = [
@@ -18,4 +19,5 @@ __all__ = [
     "compact_reference_template_for_generation",
     "normalize_reference_template_generation_context",
     "normalize_reference_template_payload",
+    "normalize_reference_template_planning_context",
 ]

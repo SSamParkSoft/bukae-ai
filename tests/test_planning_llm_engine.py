@@ -116,6 +116,42 @@ class PlanningLlmEngineTest(unittest.TestCase):
         self.assertEqual(captured["route"], "fast")
         self.assertEqual(questions[0]["slot_key"], "hook_point")
 
+    def test_reference_forensics_prompt_receives_reference_template_context(self):
+        captured = {}
+
+        async def fake_generate_json(prompt_name, prompt, schema, route):
+            captured["prompt"] = prompt
+            captured["route"] = route
+            return {"reference_dimension_cards": []}
+
+        state = {
+            "reference_template": {
+                "selectedCreationMode": "reference_template",
+                "referenceTemplatePreparationId": "prep-1",
+                "slots": [{"slotId": "slot-1", "value": "사용자 소재"}],
+                "displayFrameworkSummary": {"sceneCount": 1},
+                "generationContext": {"sceneOutline": [{"sceneId": "reference_scene_1"}]},
+            },
+            "planning_llm_context": {
+                "reference_template": {
+                    "selectedCreationMode": "reference_template",
+                    "referenceTemplatePreparationId": "prep-1",
+                    "slots": [{"slotId": "slot-1", "value": "사용자 소재"}],
+                    "displayFrameworkSummary": {"sceneCount": 1},
+                    "generationContext": {"sceneOutline": [{"sceneId": "reference_scene_1"}]},
+                }
+            },
+        }
+
+        with patch("src.platform.planning.planning_llm_engine._generate_json", side_effect=fake_generate_json):
+            result = asyncio.run(planning_llm_engine._run_reference_forensics(state))
+
+        self.assertEqual(result, [])
+        self.assertEqual(captured["route"], "quality")
+        self.assertIn("reference_template:", captured["prompt"])
+        self.assertIn("사용자 소재", captured["prompt"])
+        self.assertIn("prep-1", captured["prompt"])
+
     def test_maybe_run_llm_planning_pipeline_returns_empty_when_unavailable(self):
         with patch("src.platform.planning.planning_llm_engine.is_planning_llm_available", return_value=False):
             result = asyncio.run(maybe_run_llm_planning_pipeline({}))
