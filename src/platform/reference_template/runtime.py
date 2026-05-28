@@ -212,10 +212,28 @@ def _slot_values(context: dict[str, Any]) -> dict[str, Any]:
         else None,
         reference_template.get("slotValues"),
         reference_template.get("slot_values"),
+        _slot_values_from_planning_messages(context),
     ]
     for candidate in candidates:
         if isinstance(candidate, dict):
             return {str(key): value for key, value in candidate.items() if value not in (None, "")}
+    return {}
+
+
+def _slot_values_from_planning_messages(context: dict[str, Any]) -> dict[str, Any]:
+    messages = context.get("messages")
+    if not isinstance(messages, list):
+        return {}
+    for message in reversed(messages):
+        if not isinstance(message, dict):
+            continue
+        message_type = _string_value(message.get("message_type") or message.get("messageType"), "")
+        payload = message.get("payload")
+        if message_type != "reference_template_slot_values" or not isinstance(payload, dict):
+            continue
+        values = payload.get("slot_values") or payload.get("slotValues")
+        if isinstance(values, dict):
+            return {str(key): value for key, value in values.items() if value not in (None, "")}
     return {}
 
 

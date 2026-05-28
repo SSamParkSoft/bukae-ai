@@ -5,6 +5,7 @@ from src.platform.reference_template import (
     ReferenceTemplateContractError,
     build_reference_template_preparation,
     normalize_reference_template_generation_context,
+    normalize_reference_template_planning_context,
     normalize_reference_template_payload,
 )
 
@@ -137,6 +138,36 @@ class ReferenceTemplateTest(unittest.TestCase):
         self.assertEqual(compact["referenceTemplatePreparationId"], "prep-1")
         self.assertEqual(compact["slots"][0]["value"], "백엔드 경유 문구")
         self.assertTrue(any(slot["slotId"] == "custom-1" for slot in compact["slots"]))
+
+    def test_planning_context_accepts_slot_values_from_planning_messages(self):
+        preparation = build_reference_template_preparation(
+            {
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [{"sceneNumber": 1, "spokenTranscript": "이별 당일 찍어놓은 영상"}]
+                    }
+                }
+            }
+        )
+        slot_id = preparation["slots"][0]["slotId"]
+
+        compact = normalize_reference_template_planning_context(
+            {
+                "selectedCreationMode": "reference_template",
+                "referenceTemplatePreparationId": "prep-1",
+                "referenceTemplatePreparation": preparation,
+                "messages": [
+                    {
+                        "message_type": "reference_template_slot_values",
+                        "payload": {
+                            "slot_values": {slot_id: "권고사직"},
+                        },
+                    }
+                ],
+            }
+        )
+
+        self.assertEqual(compact["slots"][0]["value"], "권고사직")
 
     def test_generation_runtime_includes_reference_template_strategy_context(self):
         preparation = build_reference_template_preparation(
