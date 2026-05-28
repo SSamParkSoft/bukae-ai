@@ -11,6 +11,8 @@ from src.utils.concurrency import async_concurrency_limit
 from src.utils.metrics import track_temporal_activity
 from src.utils.settings import settings
 
+REFERENCE_TEMPLATE_SLOT_VALUES_MESSAGE_TYPE = "reference_template_slot_values"
+
 
 def _planning_context_summary(payload: dict[str, Any]) -> dict[str, Any]:
     messages = list(payload.get("messages") or [])
@@ -119,6 +121,10 @@ def _latest_message_for_planning(context: dict[str, Any]) -> dict[str, Any]:
         return signal_message
     latest_messages = list(context.get("messages") or [])
     return latest_messages[-1] if latest_messages and isinstance(latest_messages[-1], dict) else {}
+
+
+def _is_reference_template_slot_values_message(message_type: str) -> bool:
+    return str(message_type or "").strip() == REFERENCE_TEMPLATE_SLOT_VALUES_MESSAGE_TYPE
 
 
 def _planning_message_log_summary(context: dict[str, Any]) -> dict[str, Any]:
@@ -367,6 +373,19 @@ async def handle_planning_message(context: dict[str, Any]) -> dict[str, Any]:
                 force_ready=True,
             )
             resolved_planning_mode = "finalize"
+        elif _is_reference_template_slot_values_message(message_type):
+            result = await build_planning_result_async(
+                context,
+                planning_mode="finalize",
+                force_ready=True,
+            )
+            result["clarifyingQuestions"] = []
+            result["planningMode"] = "finalize"
+            result["planningStatus"] = result.get("planningStatus") or "READY_FOR_APPROVAL"
+            result["readyForApproval"] = True
+            result.setdefault("planningArtifacts", {})["ready_to_finalize"] = True
+            result.setdefault("planningSurface", {})["ready_to_finalize"] = True
+            resolved_planning_mode = "reference_template_finalize"
         else:
             result = await build_planning_detail_result_async(
                 context,
