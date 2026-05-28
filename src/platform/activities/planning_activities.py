@@ -12,6 +12,7 @@ from src.utils.metrics import track_temporal_activity
 from src.utils.settings import settings
 
 REFERENCE_TEMPLATE_SLOT_VALUES_MESSAGE_TYPE = "reference_template_slot_values"
+REFERENCE_TEMPLATE_CREATION_MODE = "reference_template"
 
 
 def _planning_context_summary(payload: dict[str, Any]) -> dict[str, Any]:
@@ -125,6 +126,41 @@ def _latest_message_for_planning(context: dict[str, Any]) -> dict[str, Any]:
 
 def _is_reference_template_slot_values_message(message_type: str) -> bool:
     return str(message_type or "").strip() == REFERENCE_TEMPLATE_SLOT_VALUES_MESSAGE_TYPE
+
+
+def _selected_creation_mode(context: dict[str, Any]) -> str:
+    intake = context.get("intakeContext")
+    intake_context = dict(intake) if isinstance(intake, dict) else {}
+    return str(
+        context.get("selectedCreationMode")
+        or context.get("selected_creation_mode")
+        or intake_context.get("selectedCreationMode")
+        or intake_context.get("selected_creation_mode")
+        or ""
+    ).strip()
+
+
+def _is_reference_template_flow(context: dict[str, Any]) -> bool:
+    return _selected_creation_mode(context) == REFERENCE_TEMPLATE_CREATION_MODE
+
+
+def _reference_template_intake_result() -> dict[str, Any]:
+    return {
+        "planningMode": "reference_template_intake",
+        "planningStatus": "WAITING_FOR_USER",
+        "readyForApproval": False,
+        "clarifyingQuestions": [],
+        "candidateAngles": [],
+        "decisionCards": [],
+        "canonicalSlotState": {},
+        "planningArtifacts": {
+            "selected_creation_mode": REFERENCE_TEMPLATE_CREATION_MODE,
+            "ready_to_finalize": False,
+        },
+        "planningSurface": {
+            "ready_to_finalize": False,
+        },
+    }
 
 
 def _planning_message_log_summary(context: dict[str, Any]) -> dict[str, Any]:
@@ -302,7 +338,10 @@ async def handle_intake_submission(context: dict[str, Any]) -> dict[str, Any]:
         settings.planning_activity_concurrency,
         logger=activity.logger,
     ):
-        result = await build_fast_pt1_question_result(context, allow_llm=True)
+        if _is_reference_template_flow(context):
+            result = _reference_template_intake_result()
+        else:
+            result = await build_fast_pt1_question_result(context, allow_llm=True)
     _log_pt1_questions("planning PT1 질문 생성 결과(intake)", result, summary)
     duration_ms = round((perf_counter() - started_at) * 1000, 2)
     attach_planning_latency_trace(result, total_latency_ms=duration_ms)
