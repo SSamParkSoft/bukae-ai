@@ -111,6 +111,32 @@ class ReferenceTemplateTest(unittest.TestCase):
         self.assertIn("[핵심 혜택]", result["displayFramework"]["scenes"][0]["spokenTranscript"])
         self.assertNotIn("[글로브는 100% 환불해 드려요]", result["displayFramework"]["scenes"][0]["spokenTranscript"])
 
+    def test_runtime_extracts_routine_brand_and_joke_units(self):
+        source_text = (
+            "미라클 모닝을 도전한 사람입니다. 아침부터 오리가 얼면? tlqkf 언덕 이런 농담을 하고 "
+            "짜왕 건면을 먹었습니다."
+        )
+        result = build_reference_template_preparation(
+            {
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [{"sceneNumber": 1, "spokenTranscript": source_text}]
+                    }
+                }
+            }
+        )
+
+        slot_texts_by_label = {}
+        for slot in result["slots"]:
+            slot_texts_by_label.setdefault(slot["label"], []).append(slot["originalText"])
+
+        self.assertIn("미라클 모닝", slot_texts_by_label["핵심 도전/목표"])
+        self.assertIn("오리가 얼면? tlqkf 언덕", slot_texts_by_label["농담/밈 문구"])
+        self.assertIn("짜왕 건면", slot_texts_by_label["브랜드/상품명"])
+        self.assertIn("[핵심 도전/목표]", result["displayFramework"]["scenes"][0]["spokenTranscript"])
+        self.assertIn("[농담/밈 문구]", result["displayFramework"]["scenes"][0]["spokenTranscript"])
+        self.assertIn("[브랜드/상품명]", result["displayFramework"]["scenes"][0]["spokenTranscript"])
+
     def test_generation_context_applies_user_slot_values(self):
         preparation = build_reference_template_preparation(
             {

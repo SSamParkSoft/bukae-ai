@@ -310,6 +310,18 @@ _VARIABLE_PATTERNS: tuple[tuple[re.Pattern[str], str, str, str], ...] = (
         "action_subject",
     ),
     (
+        re.compile(r"(?P<value>[가-힣A-Za-z0-9+#&·]+(?:\s+[가-힣A-Za-z0-9+#&·]+){0,2})(?:을|를)\s+(?:도전|시도|실천|성공|실패)"),
+        "핵심 도전/목표",
+        "새 영상에서 바꿀 핵심 도전이나 목표를 입력해주세요.",
+        "core_challenge",
+    ),
+    (
+        re.compile(r"(?P<value>[가-힣A-Za-z0-9+#&·]+(?:\s+[가-힣A-Za-z0-9+#&·]+){0,2})\s+(?:도전|챌린지|루틴)"),
+        "핵심 도전/목표",
+        "새 영상에서 바꿀 핵심 도전이나 목표를 입력해주세요.",
+        "core_challenge",
+    ),
+    (
         re.compile(r"(?P<value>[가-힣A-Za-z0-9+#&·]{1,12})(?:이나|나)\s+기르자"),
         "대상/소재",
         "새 영상에서 바꿀 대상이나 소재를 입력해주세요.",
@@ -333,6 +345,18 @@ _VARIABLE_PATTERNS: tuple[tuple[re.Pattern[str], str, str, str], ...] = (
         "새 영상에서 바꿀 수치나 조건을 입력해주세요.",
         "number_condition",
     ),
+    (
+        re.compile(r"(?P<value>[가-힣A-Za-z0-9+#&·]{2,20}\s+(?:건면|라면|버거|치킨|커피|스무디|팩|크림|앰플|세럼|샴푸|틴트|쿠션|패드))"),
+        "브랜드/상품명",
+        "새 영상에서 바꿀 브랜드나 상품명을 입력해주세요.",
+        "brand_product",
+    ),
+    (
+        re.compile(r"(?P<value>[가-힣A-Za-z0-9+#&·]{1,12}(?:이|가)\s+[가-힣A-Za-z0-9+#&· ]{1,12}\?\s*[가-힣A-Za-z0-9+#&·]{2,12}(?:\s+[가-힣A-Za-z0-9+#&·]{1,12}){0,1})(?:\s+이런\s+농담|\s+농담)?"),
+        "농담/밈 문구",
+        "새 영상에서 바꿀 농담이나 밈 문구를 입력해주세요.",
+        "joke_meme",
+    ),
 )
 
 
@@ -347,7 +371,9 @@ def _extract_variable_units(scene: dict[str, Any]) -> list[_SlotCandidate]:
         for pattern, label, prompt, slot_key in _VARIABLE_PATTERNS:
             for match in pattern.finditer(text):
                 value = _clean_candidate_text(match.group("value"))
-                if not _is_usable_candidate(value) or value in seen:
+                if slot_key == "core_challenge":
+                    value = re.sub(r"(?:을|를)$", "", value).strip()
+                if not _is_usable_candidate(value, slot_key=slot_key) or value in seen:
                     continue
                 start, end = _locate_clean_value(text, match.start("value"), match.end("value"), value)
                 candidates.append(
@@ -413,8 +439,12 @@ def _clean_candidate_text(value: Any) -> str:
     return text.strip(" \t\r\n'\"“”‘’()[]{}<>.,!?~")
 
 
-def _is_usable_candidate(value: str) -> bool:
+def _is_usable_candidate(value: str, *, slot_key: str = "") -> bool:
     text = _clean_candidate_text(value)
+    if slot_key == "joke_meme":
+        if len(text) < 2 or len(text) > 28:
+            return False
+        return bool(re.search(r"[가-힣A-Za-z0-9]", text))
     if len(text) < 2 or len(text) > 16:
         return False
     if any(mark in text for mark in (".", "?", "!", "。", "，")):
