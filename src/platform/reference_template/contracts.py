@@ -10,6 +10,22 @@ MAX_DISPLAY_SCENES = 16
 MAX_SLOTS = 24
 MAX_SOURCE_MAPPINGS = 32
 MAX_GENERATION_CONTEXT_CHARS = 12000
+_TRANSITION_LABELS = {
+    "cut": "바로 다음 장면으로 전환",
+    "jump_cut": "같은 구도에서 시간을 건너뛰듯 끊어 전환",
+    "match_cut": "비슷한 구도/동작/형태를 맞춰 전환",
+    "fade": "서서히 사라지거나 나타나며 전환",
+    "dissolve": "두 장면이 겹치며 전환",
+    "slide": "화면이 밀리듯 전환",
+    "wipe": "화면을 쓸고 지나가듯 전환",
+    "zoom": "줌 움직임으로 전환",
+    "whip_pan": "빠른 카메라 회전/모션 블러로 전환",
+    "flash": "번쩍이는 빛으로 전환",
+    "glitch": "화면 깨짐/노이즈 효과로 전환",
+    "mask": "물체가 화면을 가렸다가 다음 장면으로 전환",
+    "hold": "같은 화면 유지 후 전환",
+    "unknown": "전환 방식 판단 불가",
+}
 
 
 class ReferenceTemplateContractError(ValueError):
@@ -53,6 +69,7 @@ def compact_reference_template_for_generation(payload: dict[str, Any]) -> dict[s
                     "subtitle": _clip(scene.get("subtitle"), 160),
                     "spokenTranscript": _clip(scene.get("spokenTranscript"), 180),
                     "visualSummary": _clip(scene.get("visualSummary"), 180),
+                    "transition": _normalize_transition(scene.get("transition")),
                     "slotIds": list(scene.get("slotIds") or [])[:8],
                 }
                 for scene in list(normalized["displayFramework"].get("scenes") or [])[:MAX_DISPLAY_SCENES]
@@ -104,8 +121,32 @@ def _normalize_display_scene(scene: Any, index: int) -> dict[str, Any]:
         "subtitle": _clip(_pick(scene, "subtitle", "onScreenText", "on_screen_text"), 320),
         "spokenTranscript": _clip(_pick(scene, "spokenTranscript", "spoken_transcript"), 420),
         "visualSummary": _clip(_pick(scene, "visualSummary", "visual_summary"), 320),
+        "transition": _normalize_transition(scene.get("transition")),
         "slotIds": _string_list(_pick(scene, "slotIds", "slot_ids"))[:8],
     }
+
+
+def _normalize_transition(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        return {
+            "type": "unknown",
+            "label": "전환 방식 판단 불가",
+            "evidence": "",
+            "confidence": 0.0,
+        }
+    transition_type = _string_value(_pick(value, "type", "transitionType", "transition_type"), "unknown")
+    if transition_type not in _TRANSITION_LABELS:
+        transition_type = "unknown"
+    return {
+        "type": transition_type,
+        "label": _clip(value.get("label"), 120) or _transition_label(transition_type),
+        "evidence": _clip(_pick(value, "evidence", "reason"), 240),
+        "confidence": _bounded_float(value.get("confidence")),
+    }
+
+
+def _transition_label(transition_type: str) -> str:
+    return _TRANSITION_LABELS.get(transition_type, _TRANSITION_LABELS["unknown"])
 
 
 def _normalize_slots(value: Any) -> list[dict[str, Any]]:
@@ -239,6 +280,14 @@ def _positive_int(value: Any, default: int) -> int:
     except (TypeError, ValueError):
         return default
     return numeric if numeric >= 0 else default
+
+
+def _bounded_float(value: Any) -> float:
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return max(0.0, min(1.0, numeric))
 
 
 def _clip(value: Any, max_length: int) -> str:

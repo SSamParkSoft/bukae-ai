@@ -373,7 +373,7 @@ def _build_reference_template_filming_guide(
                 "subject": subject,
                 "narration": narration,
                 "subtitle_text": subtitle,
-                "transition": "하드컷",
+                "transition": _reference_template_transition_label(scene),
                 "reference_dimensions": ["reference_template"],
                 "proof_insertion": "",
                 "must_show": _reference_template_must_show(subject, visual_summary),
@@ -541,6 +541,32 @@ def _reference_template_must_show(subject: str, visual_summary: str) -> list[str
     if visual_summary and visual_summary != subject:
         values.append(visual_summary)
     return values[:3]
+
+
+def _reference_template_transition_label(scene: dict[str, Any]) -> str:
+    transition = scene.get("transition")
+    if isinstance(transition, dict):
+        label = _string_value(transition.get("label"), "")
+        if label:
+            return label
+        transition_type = _string_value(transition.get("type"), "")
+        return {
+            "cut": "바로 다음 장면으로 전환",
+            "jump_cut": "같은 구도에서 시간을 건너뛰듯 끊어 전환",
+            "match_cut": "비슷한 구도/동작/형태를 맞춰 전환",
+            "fade": "서서히 사라지거나 나타나며 전환",
+            "dissolve": "두 장면이 겹치며 전환",
+            "slide": "화면이 밀리듯 전환",
+            "wipe": "화면을 쓸고 지나가듯 전환",
+            "zoom": "줌 움직임으로 전환",
+            "whip_pan": "빠른 카메라 회전/모션 블러로 전환",
+            "flash": "번쩍이는 빛으로 전환",
+            "glitch": "화면 깨짐/노이즈 효과로 전환",
+            "mask": "물체가 화면을 가렸다가 다음 장면으로 전환",
+            "hold": "같은 화면 유지 후 전환",
+            "unknown": "전환 방식 판단 불가",
+        }.get(transition_type, "전환 방식 판단 불가")
+    return "바로 다음 장면으로 전환"
 
 
 def _reference_template_director_note(*, visual_summary: str, subtitle: str, narration: str) -> str:

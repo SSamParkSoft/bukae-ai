@@ -27,6 +27,22 @@ _PROMPT_SCENE_LIMIT = 16
 _PROMPT_SCENE_TEXT_LIMIT = 420
 _LLM_MAX_OUTPUT_TOKENS = 4096
 _LLM_TIMEOUT_SECONDS = 45.0
+_TRANSITION_LABELS = {
+    "cut": "바로 다음 장면으로 전환",
+    "jump_cut": "같은 구도에서 시간을 건너뛰듯 끊어 전환",
+    "match_cut": "비슷한 구도/동작/형태를 맞춰 전환",
+    "fade": "서서히 사라지거나 나타나며 전환",
+    "dissolve": "두 장면이 겹치며 전환",
+    "slide": "화면이 밀리듯 전환",
+    "wipe": "화면을 쓸고 지나가듯 전환",
+    "zoom": "줌 움직임으로 전환",
+    "whip_pan": "빠른 카메라 회전/모션 블러로 전환",
+    "flash": "번쩍이는 빛으로 전환",
+    "glitch": "화면 깨짐/노이즈 효과로 전환",
+    "mask": "물체가 화면을 가렸다가 다음 장면으로 전환",
+    "hold": "같은 화면 유지 후 전환",
+    "unknown": "전환 방식 판단 불가",
+}
 
 
 def build_reference_template_preparation(context: dict[str, Any]) -> dict[str, Any]:
@@ -38,7 +54,12 @@ def build_reference_template_preparation(context: dict[str, Any]) -> dict[str, A
     analysis_raw_payload = dict(context.get("analysisRawPayload") or {})
     timeline = build_reference_timeline(analysis_raw_payload)
     candidates = _normalize_llm_candidate_response(llm_response, timeline)
-    return _build_reference_template_payload(context=context, timeline=timeline, candidates=candidates)
+    return _build_reference_template_payload(
+        context=context,
+        timeline=timeline,
+        candidates=candidates,
+        llm_response=llm_response,
+    )
 
 
 async def build_reference_template_preparation_async(context: dict[str, Any]) -> dict[str, Any]:
@@ -48,7 +69,12 @@ async def build_reference_template_preparation_async(context: dict[str, Any]) ->
     candidates = _normalize_llm_candidate_response(llm_response, timeline)
     if not candidates:
         raise ReferenceTemplateContractError("AI did not return usable reference template candidates")
-    return _build_reference_template_payload(context=context, timeline=timeline, candidates=candidates)
+    return _build_reference_template_payload(
+        context=context,
+        timeline=timeline,
+        candidates=candidates,
+        llm_response=llm_response,
+    )
 
 
 def _build_reference_template_payload(
@@ -56,9 +82,11 @@ def _build_reference_template_payload(
     context: dict[str, Any],
     timeline: list[dict[str, Any]],
     candidates: list["_SlotCandidate"],
+    llm_response: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     display_scenes = []
     active_candidates = candidates[:_MAX_DISPLAY_SLOTS]
+    transition_by_scene = _transition_analysis_by_scene(context, dict(llm_response or {}))
     slots = [
         {
             "slotId": _slot_id(candidate_index),
@@ -80,6 +108,7 @@ def _build_reference_template_payload(
     for index, scene in enumerate(timeline[:16], start=1):
         scene_id = f"reference_scene_{int(scene.get('scene_number') or index)}"
         scene_number = int(scene.get("scene_number") or index)
+        transition = transition_by_scene.get(scene_number) or _default_transition_analysis()
         subtitle_occurrences = _slot_occurrences_for_text(
             scene_id=scene_id,
             scene_number=scene_number,
@@ -112,6 +141,7 @@ def _build_reference_template_payload(
                     spoken_occurrences,
                 ),
                 "visualSummary": scene.get("visual_summary") or "",
+                "transition": transition,
                 "slotIds": slot_ids,
             }
         )
@@ -139,6 +169,7 @@ def _build_reference_template_payload(
                 "subtitle": _clip(scene.get("subtitle"), 160),
                 "spokenTranscript": _clip(scene.get("spokenTranscript"), 180),
                 "visualSummary": _clip(scene.get("visualSummary"), 180),
+                "transition": scene.get("transition"),
             }
             for scene in display_scenes
         ],
@@ -355,6 +386,59 @@ def _precomputed_candidate_response(context: dict[str, Any]) -> dict[str, Any]:
     return {}
 
 
+def _transition_analysis_by_scene(context: dict[str, Any], response: dict[str, Any]) -> dict[int, dict[str, Any]]:
+    raw = (
+        response.get("transitionAnalysis")
+        or response.get("transition_analysis")
+        or context.get("referenceTemplateTransitionAnalysis")
+        or context.get("reference_template_transition_analysis")
+        or {}
+    )
+    raw_scenes = raw.get("scenes") if isinstance(raw, dict) else []
+    result: dict[int, dict[str, Any]] = {}
+    for item in list(raw_scenes or []):
+        if not isinstance(item, dict):
+            continue
+        scene_number = _positive_int(item.get("sceneNumber") or item.get("scene_number"), 0)
+        if scene_number <= 0:
+            continue
+        transition_type = _normalize_transition_type(item.get("type") or item.get("transitionType") or item.get("transition_type"))
+        result[scene_number] = {
+            "type": transition_type,
+            "label": _transition_label(transition_type, item.get("label")),
+            "evidence": _clean_candidate_text(item.get("evidence") or item.get("reason")),
+            "confidence": _safe_confidence(item.get("confidence")),
+        }
+    return result
+
+
+def _default_transition_analysis() -> dict[str, Any]:
+    return {
+        "type": "unknown",
+        "label": _TRANSITION_LABELS["unknown"],
+        "evidence": "",
+        "confidence": 0.0,
+    }
+
+
+def _normalize_transition_type(value: Any) -> str:
+    transition_type = str(value or "").strip().lower()
+    return transition_type if transition_type in _TRANSITION_LABELS else "unknown"
+
+
+def _transition_label(transition_type: str, raw_label: Any = "") -> str:
+    label = _clean_candidate_text(raw_label)
+    return label or _TRANSITION_LABELS.get(transition_type, _TRANSITION_LABELS["unknown"])
+
+
+def _safe_confidence(value: Any) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return max(0.0, min(1.0, number))
+
+
 def _normalize_llm_candidate_response(
     response: dict[str, Any],
     timeline: list[dict[str, Any]],
@@ -501,7 +585,28 @@ def _reference_template_candidate_schema() -> dict[str, Any]:
                     },
                     "required": ["sceneNumber", "field", "originalText", "label", "prompt"],
                 },
-            }
+            },
+            "transitionAnalysis": {
+                "type": "object",
+                "properties": {
+                    "scenes": {
+                        "type": "array",
+                        "maxItems": _PROMPT_SCENE_LIMIT,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "sceneNumber": {"type": "integer"},
+                                "type": {"type": "string", "enum": list(_TRANSITION_LABELS.keys())},
+                                "label": {"type": "string"},
+                                "evidence": {"type": "string"},
+                                "confidence": {"type": "number"},
+                            },
+                            "required": ["sceneNumber", "type", "label", "evidence", "confidence"],
+                        },
+                    }
+                },
+                "required": ["scenes"],
+            },
         },
         "required": ["candidates"],
     }
