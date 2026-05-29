@@ -57,7 +57,10 @@ class GenerationArtifactsTest(unittest.TestCase):
         markdown = build_script_markdown(filming_guide)
         payload = build_script_payload(filming_guide, markdown)
 
-        self.assertTrue(markdown.startswith("| 타임라인 |"))
+        self.assertTrue(markdown.startswith("# 촬영가이드 & 스크립트"))
+        self.assertIn("## Scene 1", markdown)
+        self.assertIn("# Shotlist", markdown)
+        self.assertIn("| 타임라인 |", markdown)
         self.assertEqual(payload["scene_count"], 2)
         self.assertEqual(payload["hook_line"], "꺼내기부터 버겁지 않나요?")
         self.assertEqual(payload["cta_line"], "지금 바로 확인하세요.")

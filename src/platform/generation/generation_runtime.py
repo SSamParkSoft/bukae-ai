@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from src.platform.evaluation.evaluation_trace import build_generation_evaluation_trace
@@ -201,6 +202,16 @@ def _finalize_generation_variant_candidates(
 
 def _render_single_generation_result(context: dict[str, Any]) -> dict[str, Any]:
     parts = _build_generation_render_parts(context)
+    reference_template_guide = _build_reference_template_filming_guide(
+        parts["strategy_context"],
+        validation_context=parts["validation_context"],
+    )
+    if reference_template_guide:
+        return _finish_single_generation_result(
+            context=context,
+            parts=parts,
+            filming_guide=reference_template_guide,
+        )
     filming_guide = build_filming_guide(
         context=context,
         validation_context=parts["validation_context"],
@@ -212,6 +223,16 @@ def _render_single_generation_result(context: dict[str, Any]) -> dict[str, Any]:
 
 async def _render_single_generation_result_async(context: dict[str, Any]) -> dict[str, Any]:
     parts = _build_generation_render_parts(context)
+    reference_template_guide = _build_reference_template_filming_guide(
+        parts["strategy_context"],
+        validation_context=parts["validation_context"],
+    )
+    if reference_template_guide:
+        return _finish_single_generation_result(
+            context=context,
+            parts=parts,
+            filming_guide=reference_template_guide,
+        )
     if settings.generation_llm_guide_enabled:
         filming_guide = await build_llm_filming_guide(
             context=context,
@@ -247,6 +268,16 @@ def _build_generation_render_parts(context: dict[str, Any]) -> dict[str, Any]:
     canonical_slot_state = dict(context.get("canonicalSlotState") or {})
     reference_transfer = compact_reference_transfer_context(normalize_reference_transfer_request(context))
     reference_template = normalize_reference_template_generation_context(context)
+    if reference_template:
+        reference_transfer = {
+            "reference_usage_mode": "inspiration_only",
+            "reference_focus_point": "",
+            "reference_scene_count": 0,
+            "has_meaningful_silent_gaps": False,
+            "reference_timeline": [],
+            "silent_gap_beats": [],
+        }
+        validation_context["reference_transfer"] = reference_transfer
 
     video_type = video_type_label_from_context(context, validation_context)
     filled_slots = build_filled_slots_from_context(context)
@@ -291,6 +322,236 @@ def _build_generation_render_parts(context: dict[str, Any]) -> dict[str, Any]:
         "benchmark_breakdown": benchmark_breakdown,
         "strategy_context": strategy_context,
     }
+
+
+def _build_reference_template_filming_guide(
+    strategy_context: dict[str, Any],
+    *,
+    validation_context: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    reference_template = dict(strategy_context.get("reference_template") or {})
+    if reference_template.get("selectedCreationMode") != "reference_template":
+        return {}
+    display_summary = dict(reference_template.get("displayFrameworkSummary") or {})
+    scenes = [scene for scene in list(display_summary.get("scenes") or []) if isinstance(scene, dict)]
+    if not scenes:
+        return {}
+
+    slots = {str(slot.get("slotId") or ""): dict(slot) for slot in list(reference_template.get("slots") or []) if isinstance(slot, dict)}
+    generated_scenes = []
+    for index, scene in enumerate(scenes, start=1):
+        scene_number = _positive_int(scene.get("sceneNumber"), index)
+        start_sec, end_sec = _parse_time_range(scene.get("timeRange"), fallback_start=sum(
+            float(item.get("duration_sec") or 0.0) for item in generated_scenes
+        ))
+        duration_sec = round(max(0.5, end_sec - start_sec), 2)
+        role = _string_value(scene.get("role"), "reference_scene")
+        visual_summary = _string_value(scene.get("visualSummary"), "")
+        narration = _correct_korean_particles(_apply_template_slot_values(
+            _string_value(scene.get("spokenTranscript"), ""),
+            scene_slot_ids=list(scene.get("slotIds") or []),
+            slots=slots,
+        ))
+        subtitle = _correct_korean_particles(_apply_template_slot_values(
+            _string_value(scene.get("subtitle"), ""),
+            scene_slot_ids=list(scene.get("slotIds") or []),
+            slots=slots,
+        ))
+        subject = visual_summary or subtitle or narration or f"레퍼런스 Scene {scene_number}"
+        shot_type = _infer_reference_shot_type(visual_summary)
+        camera_action = _infer_reference_camera_action(visual_summary)
+        generated_scenes.append(
+            {
+                "scene_number": scene_number,
+                "beat_id": _string_value(scene.get("sceneId"), f"reference_scene_{scene_number}"),
+                "scene_role": role or "reference_scene",
+                "role_purpose": f"레퍼런스 Scene {scene_number}의 자막과 화면 흐름을 유지합니다.",
+                "time_range": _format_time_range(start_sec, end_sec),
+                "duration_sec": duration_sec,
+                "shot_type": shot_type,
+                "camera_action": camera_action,
+                "subject": subject,
+                "narration": narration,
+                "subtitle_text": subtitle,
+                "transition": "하드컷",
+                "reference_dimensions": ["reference_template"],
+                "proof_insertion": "",
+                "must_show": _reference_template_must_show(subject, visual_summary),
+                "must_say": [narration] if narration else [],
+                "emotion_target": "레퍼런스와 같은 장면 감정 유지",
+                "retention_trigger": subtitle or narration or "레퍼런스 자막 흐름 유지",
+                "proof_requirement": "",
+                "forbidden_moves": ["레퍼런스에 없는 새 장면 추가 금지", "사용자가 입력하지 않은 슬롯 재작성 금지"],
+                "line_budget_chars": max(24, len(narration) + 8) if narration else 42,
+                "subtitle_budget_chars": max(16, len(subtitle) + 6) if subtitle else 24,
+                "scene_emphasis": role or "reference_template",
+                "planning_rationale": (
+                    f"이 장면은 레퍼런스의 {scene_number}번 scene 순서와 시간대를 그대로 사용합니다. "
+                    "자막과 나레이션은 사용자가 입력한 가변영역만 치환한 정본을 사용합니다. "
+                    "촬영가이드는 추가 창작보다 기존 분석의 visualSummary를 우선해 레퍼런스 화면 흐름을 보존합니다."
+                ),
+                "reference_mapping": (
+                    f"reference scene {scene_number}의 visualSummary, subtitle, spokenTranscript를 "
+                    "사용자 슬롯 값만 바꾼 템플릿 scene으로 매핑합니다."
+                ),
+                "director_note": _reference_template_director_note(
+                    visual_summary=visual_summary,
+                    subtitle=subtitle,
+                    narration=narration,
+                ),
+            }
+        )
+
+    validation_context = dict(validation_context or {})
+    scene_duration_total = int(round(sum(float(scene.get("duration_sec") or 0.0) for scene in generated_scenes)))
+    target_duration_sec = min(60, max(15, scene_duration_total))
+    return {
+        "meta": {
+            "target_duration_sec": target_duration_sec,
+            "aspect_ratio": "9:16",
+            "narration_type": "레퍼런스 템플릿",
+        },
+        "hook_strategy": _string_value(generated_scenes[0].get("narration") or generated_scenes[0].get("subtitle_text"), ""),
+        "viral_point": "레퍼런스 자막/씬 프레임워크를 유지하고 가변영역만 치환합니다.",
+        "benchmark_rationale": "레퍼런스 템플릿 모드에서는 scene outline과 치환 결과를 정본으로 사용합니다.",
+        "camera_guide": {
+            "primary_angle": "레퍼런스 visualSummary 기준",
+            "movement": "원본 scene 흐름을 보존하는 컷 구성",
+            "face_instruction": "원본 장면의 출연/비출연 맥락을 따릅니다.",
+        },
+        "layout_guide": {
+            "subtitle_zone": "레퍼런스 자막 위치를 우선하고, 정보가 길면 하단 중앙에 배치합니다.",
+            "text_density": "원본 자막 길이를 유지합니다.",
+        },
+        "differentiation": {},
+        "delivery_strategy": {},
+        "production_specs": {
+            "recommended_cut_count": len(generated_scenes),
+            "target_cps": float(validation_context.get("cps") or 0.0),
+            "target_silence_ratio": float(validation_context.get("silence_ratio") or 0.0),
+        },
+        "scenes": generated_scenes,
+    }
+
+
+def _apply_template_slot_values(text: str, *, scene_slot_ids: list[Any], slots: dict[str, dict[str, Any]]) -> str:
+    result = text
+    for raw_slot_id in scene_slot_ids:
+        slot = slots.get(str(raw_slot_id))
+        if not slot:
+            continue
+        value = _string_value(slot.get("value"), "")
+        if not value:
+            continue
+        label = _string_value(slot.get("label"), "")
+        original_text = _string_value(slot.get("originalText"), "")
+        if label:
+            result = result.replace(f"[{label}]", value)
+        if original_text:
+            result = result.replace(original_text, value)
+    return result
+
+
+def _correct_korean_particles(text: str) -> str:
+    replacements = [
+        ("를", "을"),
+        ("가", "이"),
+        ("는", "은"),
+        ("와", "과"),
+    ]
+    result = text
+    for vowel_particle, consonant_particle in replacements:
+        result = re.sub(
+            rf"([가-힣]){vowel_particle}\b",
+            lambda match: f"{match.group(1)}{vowel_particle if _has_jongseong(match.group(1)) is False else consonant_particle}",
+            result,
+        )
+        result = re.sub(
+            rf"([가-힣]){consonant_particle}\b",
+            lambda match: f"{match.group(1)}{consonant_particle if _has_jongseong(match.group(1)) else vowel_particle}",
+            result,
+        )
+    result = re.sub(
+        r"([가-힣])으로\b",
+        lambda match: f"{match.group(1)}{'으로' if _has_jongseong(match.group(1)) and _jongseong_index(match.group(1)) != 8 else '로'}",
+        result,
+    )
+    return result
+
+
+def _has_jongseong(char: str) -> bool:
+    return _jongseong_index(char) != 0
+
+
+def _jongseong_index(char: str) -> int:
+    code = ord(char) - ord("가")
+    if code < 0 or code > 11171:
+        return 0
+    return code % 28
+
+
+def _parse_time_range(value: Any, *, fallback_start: float) -> tuple[float, float]:
+    text = _string_value(value, "")
+    numbers = re.findall(r"(\d+(?:\.\d+)?)s", text)
+    if len(numbers) >= 2:
+        start = float(numbers[0])
+        end = float(numbers[1])
+        return start, end if end > start else start + 1.0
+    mmss = re.findall(r"(\d{1,2}):(\d{2})", text)
+    if len(mmss) >= 2:
+        start = int(mmss[0][0]) * 60 + int(mmss[0][1])
+        end = int(mmss[1][0]) * 60 + int(mmss[1][1])
+        return float(start), float(end if end > start else start + 1)
+    return fallback_start, fallback_start + 3.0
+
+
+def _format_time_range(start_sec: float, end_sec: float) -> str:
+    return f"{round(start_sec, 1)}s - {round(end_sec, 1)}s"
+
+
+def _positive_int(value: Any, fallback: int) -> int:
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return fallback
+    return number if number > 0 else fallback
+
+
+def _infer_reference_shot_type(visual_summary: str) -> str:
+    text = visual_summary.lower()
+    if "클로즈" in text or "표정" in visual_summary or "얼굴" in visual_summary:
+        return "클로즈업"
+    if "손" in visual_summary or "제품" in visual_summary or "물건" in visual_summary:
+        return "디테일 샷"
+    if "화면" in visual_summary or "자막" in visual_summary:
+        return "화면 중심 샷"
+    return "레퍼런스 구도 유지"
+
+
+def _infer_reference_camera_action(visual_summary: str) -> str:
+    if "움직" in visual_summary or "이동" in visual_summary:
+        return "레퍼런스 움직임 유지"
+    if "줌" in visual_summary:
+        return "줌 움직임 유지"
+    return "고정샷"
+
+
+def _reference_template_must_show(subject: str, visual_summary: str) -> list[str]:
+    values = [subject]
+    if visual_summary and visual_summary != subject:
+        values.append(visual_summary)
+    return values[:3]
+
+
+def _reference_template_director_note(*, visual_summary: str, subtitle: str, narration: str) -> str:
+    visual = visual_summary or "원본 레퍼런스와 같은 화면 구도"
+    line = subtitle or narration
+    subtitle_note = f"자막은 '{line}' 문장이 읽히도록 원본과 같은 위치와 호흡으로 고정합니다." if line else "자막은 원본과 같은 위치와 호흡으로 고정합니다."
+    return (
+        f"{visual}을 기준으로 피사체 배치와 컷 길이를 맞춥니다. "
+        f"{subtitle_note} "
+        "새 장면을 추가하지 말고, 사용자 입력으로 치환된 소재만 화면 안에서 바꿔 촬영하세요."
+    )
 
 
 def _finish_single_generation_result(

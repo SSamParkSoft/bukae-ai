@@ -4,11 +4,74 @@ from typing import Any
 
 
 def build_script_markdown(filming_guide: dict[str, Any]) -> str:
+    scenes = list(filming_guide.get("scenes", []) or [])
+    document_lines = ["# 촬영가이드 & 스크립트", ""]
+    for scene in scenes:
+        scene_number = int(scene.get("scene_number") or 0)
+        role = _string_value(scene.get("scene_role"), "scene")
+        time_range = _string_value(scene.get("time_range"), "")
+        document_lines.extend(
+            [
+                f"## Scene {scene_number} · {role} · {time_range}".strip(),
+                "",
+                "### 비주얼 촬영 가이드",
+                f"- 화면/피사체: {_markdown_line(scene.get('subject'))}",
+                f"- 샷 타입: {_markdown_line(scene.get('shot_type'))}",
+                f"- 카메라: {_markdown_line(scene.get('camera_action'))}",
+                f"- 전환: {_markdown_line(scene.get('transition'))}",
+            ]
+        )
+        must_show = _normalize_string_list(scene.get("must_show"))
+        if must_show:
+            document_lines.append("- 필수 노출:")
+            document_lines.extend(f"  - {_markdown_line(item)}" for item in must_show)
+        forbidden_moves = _normalize_string_list(scene.get("forbidden_moves"))
+        if forbidden_moves:
+            document_lines.append("- 금지 연출:")
+            document_lines.extend(f"  - {_markdown_line(item)}" for item in forbidden_moves)
+        document_lines.extend(
+            [
+                "",
+                "### 오디오 스크립트",
+                f"- 나레이션: {_markdown_line(scene.get('narration') or '(무음/BGM)')}",
+            ]
+        )
+        must_say = _normalize_string_list(scene.get("must_say"))
+        if must_say:
+            document_lines.append("- 필수 멘트:")
+            document_lines.extend(f"  - {_markdown_line(item)}" for item in must_say)
+        document_lines.extend(
+            [
+                "",
+                "### 자막 스크립트",
+                f"- 자막: {_markdown_line(scene.get('subtitle_text'))}",
+                "",
+                "### 기획 및 산출 근거",
+                "- AI 디렉팅:",
+            ]
+        )
+        director_note = _normalize_string_list(_split_director_note(scene.get("director_note")))
+        if director_note:
+            document_lines.extend(f"  - {_markdown_line(item)}" for item in director_note)
+        else:
+            document_lines.append("  - ")
+        for label, key in (
+            ("감정 목표", "emotion_target"),
+            ("증거 요구사항", "proof_requirement"),
+            ("증거 삽입", "proof_insertion"),
+            ("레퍼런스 매핑", "reference_mapping"),
+        ):
+            value = _string_value(scene.get(key), "")
+            if value:
+                document_lines.append(f"- {label}: {_markdown_line(value)}")
+        document_lines.extend(["", "---", ""])
+
+    document_lines.extend(["# Shotlist", ""])
     rows = [
         "| 타임라인 | 화면/피사체 | 자막 | 나레이션 | 감독 지시 |",
         "| :--- | :--- | :--- | :--- | :--- |",
     ]
-    for scene in filming_guide.get("scenes", []) or []:
+    for scene in scenes:
         rows.append(
             "| {time_range} | {subject} / {shot_type} | {subtitle} | {narration} | {note} |".format(
                 time_range=_markdown_cell(scene.get("time_range")),
@@ -19,7 +82,8 @@ def build_script_markdown(filming_guide: dict[str, Any]) -> str:
                 note=_markdown_cell(scene.get("director_note")),
             )
         )
-    return "\n".join(rows)
+    document_lines.extend(rows)
+    return "\n".join(document_lines).strip() + "\n"
 
 
 def build_script_payload(filming_guide: dict[str, Any], script_markdown: str) -> dict[str, Any]:
@@ -203,3 +267,19 @@ def _markdown_cell(value: Any) -> str:
     if not text:
         return ""
     return text.replace("\n", "<br>").replace("|", "\\|")
+
+
+def _markdown_line(value: Any) -> str:
+    text = _string_value(value, "")
+    return text.replace("\n", " ").replace("|", "\\|")
+
+
+def _split_director_note(value: Any) -> list[str]:
+    text = _string_value(value, "")
+    if not text:
+        return []
+    return [
+        item.strip()
+        for item in text.replace("습니다. ", "습니다.\n").replace("세요. ", "세요.\n").split("\n")
+        if item.strip()
+    ]
