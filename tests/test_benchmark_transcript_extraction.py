@@ -1,5 +1,16 @@
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
+from src.platform.benchmark.engines.base import BenchmarkAnalysisEngineContext
+from src.platform.benchmark.engines.gemini_direct_engine import (
+    GeminiDirectAnalysisResponseError,
+    GeminiDirectBenchmarkAnalysisEngine,
+    _is_transcript_compact_retry_eligible,
+)
+from src.platform.benchmark.prompts.gemini_transcript_extraction_prompt import (
+    build_gemini_benchmark_transcript_compact_retry_prompt,
+)
 from src.platform.benchmark.transcript_extraction import (
     apply_transcript_payload_to_normalized_analysis,
     merge_benchmark_transcript_chunks,
@@ -8,6 +19,120 @@ from src.platform.benchmark.transcript_extraction import (
 
 
 class BenchmarkTranscriptExtractionTest(unittest.TestCase):
+    def test_compact_retry_prompt_includes_failure_hint_and_hard_limits(self):
+        prompt = build_gemini_benchmark_transcript_compact_retry_prompt(
+            start_time_sec=10.0,
+            end_time_sec=20.0,
+            failure_excerpt="finish_reason=MAX_TOKENS tail=하하하하하하하하하하하하하하",
+        )
+
+        self.assertIn("10.0초부터 20.0초까지", prompt)
+        self.assertIn("이전 전사 추출 응답이 MAX_TOKENS로 잘려", prompt)
+        self.assertIn("하하하하하하하하하하", prompt)
+        self.assertIn("segment.text는 80자 이하", prompt)
+        self.assertIn("full_spoken_transcript는 600자 이하", prompt)
+        self.assertIn("full_on_screen_text는 최대 20개", prompt)
+        self.assertIn("같은 한 글자가 10회 이상 반복", prompt)
+        self.assertIn("긴 표, 숫자, 종목, 댓글, 목록", prompt)
+        self.assertIn("JSON을 반드시 끝까지 닫습니다", prompt)
+
+    def test_compact_retry_is_only_eligible_for_max_tokens_parse_failures(self):
+        self.assertTrue(
+            _is_transcript_compact_retry_eligible(
+                GeminiDirectAnalysisResponseError(
+                    "Gemini direct benchmark analysis was truncated before valid JSON: finish_reason=MAX_TOKENS"
+                )
+            )
+        )
+        self.assertFalse(
+            _is_transcript_compact_retry_eligible(
+                GeminiDirectAnalysisResponseError(
+                    "Gemini direct benchmark analysis returned malformed JSON: finish_reason=STOP"
+                )
+            )
+        )
+        self.assertFalse(_is_transcript_compact_retry_eligible(RuntimeError("finish_reason=MAX_TOKENS")))
+
+    def test_compact_retry_emits_progress_and_returns_chunk_payload(self):
+        class FakeEngine(GeminiDirectBenchmarkAnalysisEngine):
+            def __init__(self):
+                self.prompts = []
+                self.progress_events = []
+
+            def _generate_transcript_extraction_response(self, **kwargs):
+                self.prompts.append(kwargs["prompt_text"])
+                return SimpleNamespace(
+                    parsed={
+                        "version": "benchmark_transcript.v2",
+                        "language": "ko",
+                        "full_spoken_transcript": "압축된 발화",
+                        "full_on_screen_text": [],
+                        "segments": [
+                            {
+                                "index": 1,
+                                "start_time_sec": 10.0,
+                                "end_time_sec": 12.0,
+                                "type": "SPEECH",
+                                "text": "압축된 발화",
+                                "confidence": "OBSERVED",
+                                "notes": "",
+                            }
+                        ],
+                    },
+                    text='{"segments":[]}',
+                    candidates=[SimpleNamespace(finish_reason=SimpleNamespace(name="STOP"))],
+                    usage_metadata=None,
+                )
+
+            def _emit_progress(self, context, *, stage, stage_label, stage_index, percent, metadata=None):
+                self.progress_events.append(
+                    {
+                        "stage": stage,
+                        "stage_label": stage_label,
+                        "stage_index": stage_index,
+                        "percent": percent,
+                        "metadata": metadata or {},
+                    }
+                )
+
+        engine = FakeEngine()
+        context = BenchmarkAnalysisEngineContext(
+            project_id="project-a",
+            benchmark_submission_id="submission-a",
+            source_url="https://example.test/video",
+        )
+
+        with patch(
+            "src.platform.benchmark.engines.gemini_direct_engine.emit_gemini_observability_event_sync"
+        ):
+            result = engine._try_compact_transcript_chunk_retry(
+                model_name="gemini-test",
+                video_part=object(),
+                context=context,
+                video_input=SimpleNamespace(method="inline_video"),
+                chunk_index=2,
+                chunk_start=10.0,
+                chunk_end=20.0,
+                timeout_seconds=1.0,
+                failure_exc=GeminiDirectAnalysisResponseError(
+                    "finish_reason=MAX_TOKENS tail=하하하하하하하하하하하하"
+                ),
+            )
+
+        self.assertIsNotNone(result)
+        self.assertEqual(result["chunk"]["chunk_index"], 2)
+        self.assertEqual(result["chunk"]["retry_mode"], "compact")
+        self.assertEqual(result["trace"]["retry_mode"], "compact")
+        self.assertEqual(result["trace"]["status"], "success")
+        self.assertEqual(engine.progress_events[0]["stage"], "transcript_compact_retry")
+        self.assertEqual(engine.progress_events[0]["percent"], 85)
+        self.assertEqual(
+            engine.progress_events[0]["stage_label"],
+            "반복되는 자막과 대사를 정리해 더 정확한 분석을 준비하고 있습니다.",
+        )
+        self.assertIn("Compact 출력 규칙", engine.prompts[0])
+        self.assertIn("하하하하하하하하하하", engine.prompts[0])
+
     def test_normalizes_transcript_segments_and_full_text(self):
         payload = normalize_benchmark_transcript_payload(
             {

@@ -46,6 +46,48 @@ segment 규칙:
 """.strip()
 
 
+def build_gemini_benchmark_transcript_compact_retry_prompt(
+    *,
+    start_time_sec: float,
+    end_time_sec: float,
+    failure_excerpt: str,
+) -> str:
+    excerpt = _clip_prompt_text(failure_excerpt, 900)
+    return (
+        f"{GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_PROMPT}\n\n"
+        "추가 범위 제한:\n"
+        f"- 이번 호출에서는 영상 전체가 아니라 {start_time_sec:.1f}초부터 {end_time_sec:.1f}초까지의 구간만 전사합니다.\n"
+        "- start_time_sec와 end_time_sec는 반드시 전체 영상 기준 절대 시간으로 작성합니다.\n"
+        "- 지정 구간 밖에서만 등장하는 발화/화면 텍스트는 포함하지 않습니다.\n"
+        "- 구간 경계에 걸친 문장은 들리는 만큼만 포함하고 confidence를 PARTIAL로 둡니다.\n\n"
+        "재시도 이유:\n"
+        "- 이전 전사 추출 응답이 MAX_TOKENS로 잘려 JSON을 완성하지 못했습니다.\n"
+        "- 아래 excerpt는 참고용 위험 힌트입니다. 이 힌트에만 한정하지 말고 전체 구간에서 반복 문자, 긴 목록, 긴 숫자 나열, 중복 자막을 모두 압축하세요.\n"
+        f"- 실패 excerpt: {excerpt or '(없음)'}\n\n"
+        "Compact 출력 규칙:\n"
+        "- 원문 완전 복원보다 JSON 완결성과 구조 안정성을 우선합니다.\n"
+        "- JSON을 반드시 끝까지 닫습니다.\n"
+        "- segment.text는 80자 이하로 작성합니다.\n"
+        "- full_spoken_transcript는 600자 이하로 작성합니다.\n"
+        "- full_on_screen_text는 최대 20개까지만 작성합니다.\n"
+        "- full_on_screen_text 각 항목은 60자 이하로 작성합니다.\n"
+        "- 같은 의미의 화면 텍스트가 반복되면 1회만 남깁니다.\n"
+        "- 긴 표, 숫자, 종목, 댓글, 목록은 대표 3개만 남기고 \"[목록 반복]\"으로 축약합니다.\n"
+        "- 같은 한 글자가 10회 이상 반복되면 10자까지만 남기고 \"... [반복]\"을 붙입니다.\n"
+        "- 같은 2글자 패턴이 5회 이상 반복되면 5회까지만 남기고 \"... [반복]\"을 붙입니다.\n"
+        "- 같은 3글자 패턴이 4회 이상 반복되면 4회까지만 남기고 \"... [반복]\"을 붙입니다.\n"
+        "- 판단이 어려우면 원문 복원보다 축약을 우선합니다.\n"
+        "- BGM, 효과음, 무음은 segment로 만들지 않습니다.\n"
+    )
+
+
+def _clip_prompt_text(value: Any, limit: int) -> str:
+    text = " ".join(str(value or "").split())
+    if len(text) <= limit:
+        return text
+    return f"{text[:limit].rstrip()}..."
+
+
 GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_RESPONSE_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
