@@ -15,8 +15,8 @@ prompt_template: |
   - reason은 왜 이 부분이 바뀔 수 있는 가변영역인지 한 문장으로 씁니다.
   - 후보는 최대 20개, 중요한 순서대로 정렬하세요.
   - transitionAnalysis.scenes에는 각 scene의 전환 방식 분석을 포함합니다.
-  - transitionAnalysis.scenes[].type은 cut, fade, slide, zoom, hold, unknown 중 하나입니다.
-  - transitionAnalysis.scenes[].label은 촬영자가 이해할 수 있는 쉬운 한국어 설명입니다. 예: 바로 다음 장면으로 전환, 화면이 서서히 바뀌는 전환, 화면이 옆으로 밀리듯 바뀌는 전환.
+  - transitionAnalysis.scenes[].type은 cut, jump_cut, match_cut, fade, dissolve, slide, wipe, zoom, whip_pan, flash, glitch, mask, hold, unknown 중 하나입니다.
+  - transitionAnalysis.scenes[].label은 촬영자가 이해할 수 있는 쉬운 한국어 설명입니다. 예: 바로 다음 장면으로 전환, 같은 구도에서 시간을 건너뛰듯 끊어 전환, 화면이 밀리듯 전환.
   - transitionAnalysis.scenes[].evidence는 왜 그렇게 판단했는지 한 문장으로 씁니다.
   - transitionAnalysis.scenes[].confidence는 0.0부터 1.0 사이 숫자입니다.
 
@@ -48,11 +48,19 @@ prompt_template: |
 
   [전환 방식 판단 기준]
   - 별도 화면 효과 없이 다음 장면으로 바뀌면 type=cut, label="바로 다음 장면으로 전환"입니다.
-  - 화면이 서서히 어두워지거나 밝아지며 넘어가면 type=fade입니다.
-  - 다음 화면이 옆/위/아래에서 밀리듯 들어오면 type=slide입니다.
-  - 줌인/줌아웃 또는 카메라 움직임으로 다음 장면이 이어지면 type=zoom입니다.
-  - 같은 화면을 잠깐 유지하거나 멈춘 뒤 이어지면 type=hold입니다.
-  - transcript/visualSummary만으로 판단할 수 없으면 type=unknown, label="전환 방식 판단 불가", confidence=0.0으로 둡니다.
+  - 같은 구도에서 시간만 건너뛰듯 끊기면 type=jump_cut, label="같은 구도에서 시간을 건너뛰듯 끊어 전환"입니다.
+  - 비슷한 구도/동작/형태를 맞춰 장면이 이어지면 type=match_cut, label="비슷한 구도/동작/형태를 맞춰 전환"입니다.
+  - 화면이 서서히 사라지거나 나타나면 type=fade, label="서서히 사라지거나 나타나며 전환"입니다.
+  - 두 장면이 겹치며 바뀌면 type=dissolve, label="두 장면이 겹치며 전환"입니다.
+  - 다음 화면이 옆/위/아래에서 밀리듯 들어오면 type=slide, label="화면이 밀리듯 전환"입니다.
+  - 선이나 면이 화면을 쓸고 지나가듯 바뀌면 type=wipe, label="화면을 쓸고 지나가듯 전환"입니다.
+  - 줌인/줌아웃 움직임으로 이어지면 type=zoom, label="줌 움직임으로 전환"입니다.
+  - 빠른 카메라 회전이나 모션 블러로 넘어가면 type=whip_pan, label="빠른 카메라 회전/모션 블러로 전환"입니다.
+  - 번쩍이는 빛으로 장면이 바뀌면 type=flash, label="번쩍이는 빛으로 전환"입니다.
+  - 화면 깨짐/노이즈 효과가 보이면 type=glitch, label="화면 깨짐/노이즈 효과로 전환"입니다.
+  - 물체나 사람이 화면을 가렸다가 다음 장면으로 바뀌면 type=mask, label="물체가 화면을 가렸다가 다음 장면으로 전환"입니다.
+  - 같은 화면을 잠깐 유지하거나 멈춘 뒤 이어지면 type=hold, label="같은 화면 유지 후 전환"입니다.
+  - transcript/visualSummary만으로 판단할 수 없을 때만 type=unknown, label="전환 방식 판단 불가", confidence=0.0으로 둡니다.
   - "하드컷" 같은 전문 용어만 단독으로 쓰지 말고 label은 쉬운 말로 풀이하세요.
 
   [입력 JSON]
