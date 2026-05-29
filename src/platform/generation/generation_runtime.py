@@ -346,15 +346,20 @@ def _build_reference_template_filming_guide(
         ))
         duration_sec = round(max(0.5, end_sec - start_sec), 2)
         role = _string_value(scene.get("role"), "reference_scene")
-        visual_summary = _string_value(scene.get("visualSummary"), "")
+        scene_slot_ids = list(scene.get("slotIds") or [])
+        visual_summary = _correct_korean_particles(_apply_template_slot_values(
+            _string_value(scene.get("visualSummary"), ""),
+            scene_slot_ids=scene_slot_ids,
+            slots=slots,
+        ))
         narration = _correct_korean_particles(_apply_template_slot_values(
             _string_value(scene.get("spokenTranscript"), ""),
-            scene_slot_ids=list(scene.get("slotIds") or []),
+            scene_slot_ids=scene_slot_ids,
             slots=slots,
         ))
         subtitle = _correct_korean_particles(_apply_template_slot_values(
             _string_value(scene.get("subtitle"), ""),
-            scene_slot_ids=list(scene.get("slotIds") or []),
+            scene_slot_ids=scene_slot_ids,
             slots=slots,
         ))
         subject = visual_summary or subtitle or narration or f"레퍼런스 Scene {scene_number}"
@@ -436,7 +441,9 @@ def _build_reference_template_filming_guide(
 
 def _apply_template_slot_values(text: str, *, scene_slot_ids: list[Any], slots: dict[str, dict[str, Any]]) -> str:
     result = text
-    for raw_slot_id in scene_slot_ids:
+    ordered_slot_ids = [str(raw_slot_id) for raw_slot_id in scene_slot_ids]
+    ordered_slot_ids.extend(slot_id for slot_id in slots.keys() if slot_id not in ordered_slot_ids)
+    for raw_slot_id in ordered_slot_ids:
         slot = slots.get(str(raw_slot_id))
         if not slot:
             continue
@@ -651,5 +658,8 @@ def _finish_single_generation_result(
 def _string_value(value: Any, fallback: str) -> str:
     if value is None:
         return fallback
+    if isinstance(value, list):
+        text = " ".join(_string_value(item, "") for item in value).strip()
+        return text if text else fallback
     text = str(value).strip()
     return text if text else fallback
