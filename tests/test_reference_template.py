@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from src.platform.generation.generation_runtime import _build_generation_render_parts
+from src.platform.generation.generation_runtime import _build_generation_render_parts, render_generation_result
 from src.platform.reference_template import (
     ReferenceTemplateContractError,
     build_reference_template_preparation,
@@ -324,6 +324,79 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
         reference_template = parts["strategy_context"]["reference_template"]
         self.assertEqual(reference_template["slots"][0]["value"], "사용자 훅")
         self.assertNotIn("analysisRawPayload", reference_template["generationContext"])
+        self.assertEqual(parts["strategy_context"]["reference_transfer"]["reference_usage_mode"], "inspiration_only")
+        self.assertEqual(parts["strategy_context"]["reference_transfer"]["silent_gap_beats"], [])
+
+    def test_generation_runtime_uses_deterministic_reference_template_scenes(self):
+        preparation = build_reference_template_preparation(
+            {
+                "referenceUsageMode": "structure_transfer",
+                "referenceTemplateCandidates": [
+                    _candidate(1, "스윙스", "핵심인물"),
+                    _candidate(2, "오카시", "팀명"),
+                ],
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [
+                            {
+                                "sceneNumber": 1,
+                                "timeRange": "0.0s - 3.0s",
+                                "spokenTranscript": "스윙스를 떠난 오카시 이야기를 나눕니다.",
+                                "onScreenText": "스윙스 이슈",
+                                "visualSummary": "출연자가 정면에서 진지한 표정으로 이야기하는 모습",
+                            },
+                            {
+                                "sceneNumber": 2,
+                                "timeRange": "3.0s - 7.0s",
+                                "spokenTranscript": "오카시 멤버들이 바로 보여드릴게요.",
+                                "onScreenText": "오카시 멤버",
+                                "visualSummary": "출연자의 표정 변화가 보이는 클로즈업",
+                            },
+                        ]
+                    }
+                },
+            }
+        )
+        slot_values = {slot["slotId"]: "침착맨" if slot["label"] == "핵심인물" else "샌드박스" for slot in preparation["slots"]}
+
+        result = render_generation_result(
+            {
+                "selectedCreationMode": "reference_template",
+                "referenceUsageMode": "structure_transfer",
+                "referenceTemplate": preparation,
+                "referenceTemplateSlotValues": slot_values,
+                "projectBrief": {"core_message": "핵심 메시지"},
+                "productFactSheet": {"product_name": "테스트"},
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [
+                            {
+                                "sceneNumber": 1,
+                                "startSec": 0,
+                                "endSec": 3,
+                                "spokenTranscript": "스윙스를 떠난 오카시 이야기를 나눕니다.",
+                            },
+                            {
+                                "sceneNumber": 2,
+                                "startSec": 7,
+                                "endSec": 10,
+                                "spokenTranscript": "오카시 멤버들이 바로 보여드릴게요.",
+                            },
+                        ]
+                    }
+                },
+            }
+        )
+
+        scenes = result["guideContent"]["filming_guide"]["scenes"]
+        self.assertEqual([scene["beat_id"] for scene in scenes], ["reference_scene_1", "reference_scene_2"])
+        self.assertFalse(any("silent_gap" in scene["beat_id"] for scene in scenes))
+        self.assertEqual(scenes[0]["narration"], "침착맨을 떠난 샌드박스 이야기를 나눕니다.")
+        self.assertEqual(scenes[1]["narration"], "샌드박스 멤버들이 바로 보여드릴게요.")
+        self.assertIn("출연자가 정면", scenes[0]["subject"])
+        self.assertIn("## Scene 1", result["scriptContent"])
+        self.assertIn("# Shotlist", result["scriptContent"])
+        self.assertIn("## Scene 2", result["scriptContent"])
 
     async def test_async_preparation_retries_llm_candidate_extraction_once(self):
         response = {
