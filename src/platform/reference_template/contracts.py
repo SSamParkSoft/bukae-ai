@@ -53,6 +53,7 @@ def compact_reference_template_for_generation(payload: dict[str, Any]) -> dict[s
                     "subtitle": _clip(scene.get("subtitle"), 160),
                     "spokenTranscript": _clip(scene.get("spokenTranscript"), 180),
                     "visualSummary": _clip(scene.get("visualSummary"), 180),
+                    "transition": _normalize_transition(scene.get("transition")),
                     "slotIds": list(scene.get("slotIds") or [])[:8],
                 }
                 for scene in list(normalized["displayFramework"].get("scenes") or [])[:MAX_DISPLAY_SCENES]
@@ -104,8 +105,39 @@ def _normalize_display_scene(scene: Any, index: int) -> dict[str, Any]:
         "subtitle": _clip(_pick(scene, "subtitle", "onScreenText", "on_screen_text"), 320),
         "spokenTranscript": _clip(_pick(scene, "spokenTranscript", "spoken_transcript"), 420),
         "visualSummary": _clip(_pick(scene, "visualSummary", "visual_summary"), 320),
+        "transition": _normalize_transition(scene.get("transition")),
         "slotIds": _string_list(_pick(scene, "slotIds", "slot_ids"))[:8],
     }
+
+
+def _normalize_transition(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        return {
+            "type": "unknown",
+            "label": "전환 방식 판단 불가",
+            "evidence": "",
+            "confidence": 0.0,
+        }
+    transition_type = _string_value(_pick(value, "type", "transitionType", "transition_type"), "unknown")
+    if transition_type not in {"cut", "fade", "slide", "zoom", "hold", "unknown"}:
+        transition_type = "unknown"
+    return {
+        "type": transition_type,
+        "label": _clip(value.get("label"), 120) or _transition_label(transition_type),
+        "evidence": _clip(_pick(value, "evidence", "reason"), 240),
+        "confidence": _bounded_float(value.get("confidence")),
+    }
+
+
+def _transition_label(transition_type: str) -> str:
+    return {
+        "cut": "바로 다음 장면으로 전환",
+        "fade": "화면이 서서히 바뀌는 전환",
+        "slide": "화면이 밀리듯 바뀌는 전환",
+        "zoom": "줌 또는 카메라 움직임으로 이어지는 전환",
+        "hold": "같은 화면을 잠깐 유지한 뒤 전환",
+        "unknown": "전환 방식 판단 불가",
+    }.get(transition_type, "전환 방식 판단 불가")
 
 
 def _normalize_slots(value: Any) -> list[dict[str, Any]]:
@@ -239,6 +271,14 @@ def _positive_int(value: Any, default: int) -> int:
     except (TypeError, ValueError):
         return default
     return numeric if numeric >= 0 else default
+
+
+def _bounded_float(value: Any) -> float:
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return max(0.0, min(1.0, numeric))
 
 
 def _clip(value: Any, max_length: int) -> str:

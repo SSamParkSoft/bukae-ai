@@ -76,6 +76,55 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("sceneOutline", result["generationContext"])
         self.assertNotIn("analysisRawPayload", result["generationContext"])
 
+    def test_reference_template_preparation_preserves_scene_transition_analysis(self):
+        result = build_reference_template_preparation(
+            {
+                "referenceTemplateCandidates": [
+                    _candidate(1, "취업 준비", "핵심 상황"),
+                ],
+                "referenceTemplateTransitionAnalysis": {
+                    "scenes": [
+                        {
+                            "sceneNumber": 1,
+                            "type": "fade",
+                            "label": "화면이 서서히 바뀌는 전환",
+                            "evidence": "다음 장면으로 넘어갈 때 화면이 부드럽게 사라집니다.",
+                            "confidence": 0.81,
+                        }
+                    ]
+                },
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [
+                            {
+                                "sceneNumber": 1,
+                                "timeRange": "0.0s - 2.0s",
+                                "spokenTranscript": "취업 준비만 1년 했는데 이걸 이제야 발견함.",
+                                "onScreenText": "취업준비만 1년 했는데 이걸 이제야 발견함...",
+                                "visualSummary": "메모지를 보여주는 장면",
+                            }
+                        ]
+                    }
+                },
+            }
+        )
+
+        scene = result["displayFramework"]["scenes"][0]
+        self.assertEqual(scene["transition"]["type"], "fade")
+        self.assertEqual(scene["transition"]["label"], "화면이 서서히 바뀌는 전환")
+        self.assertEqual(scene["transition"]["confidence"], 0.81)
+
+        compact = normalize_reference_template_generation_context(
+            {
+                "selectedCreationMode": "reference_template",
+                "referenceTemplate": result,
+            }
+        )
+        self.assertEqual(
+            compact["displayFrameworkSummary"]["scenes"][0]["transition"]["label"],
+            "화면이 서서히 바뀌는 전환",
+        )
+
     def test_runtime_uses_short_variable_units_instead_of_whole_sentences(self):
         result = build_reference_template_preparation(
             {
@@ -335,6 +384,17 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
                     _candidate(1, "스윙스", "핵심인물"),
                     _candidate(2, "오카시", "팀명"),
                 ],
+                "referenceTemplateTransitionAnalysis": {
+                    "scenes": [
+                        {
+                            "sceneNumber": 1,
+                            "type": "slide",
+                            "label": "화면이 오른쪽으로 밀리듯 바뀌는 전환",
+                            "evidence": "다음 화면이 옆에서 들어오는 구조입니다.",
+                            "confidence": 0.76,
+                        }
+                    ]
+                },
                 "analysisRawPayload": {
                     "benchmark_scene_transcripts": {
                         "scenes": [
@@ -393,6 +453,8 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any("silent_gap" in scene["beat_id"] for scene in scenes))
         self.assertEqual(scenes[0]["narration"], "침착맨을 떠난 샌드박스 이야기를 나눕니다.")
         self.assertEqual(scenes[1]["narration"], "샌드박스 멤버들이 바로 보여드릴게요.")
+        self.assertEqual(scenes[0]["transition"], "화면이 오른쪽으로 밀리듯 바뀌는 전환")
+        self.assertEqual(scenes[1]["transition"], "전환 방식 판단 불가")
         self.assertIn("출연자가 정면", scenes[0]["subject"])
         self.assertIn("## Scene 1", result["scriptContent"])
         self.assertIn("# Shotlist", result["scriptContent"])
