@@ -1,7 +1,11 @@
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from src.platform.generation.generation_runtime import _build_generation_render_parts, render_generation_result
+from src.platform.generation.generation_runtime import (
+    _build_generation_render_parts,
+    render_generation_result,
+    render_generation_result_async,
+)
 from src.platform.reference_template import (
     ReferenceTemplateContractError,
     build_reference_template_preparation,
@@ -480,7 +484,7 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
             }
         )
         slot_id = preparation["slots"][0]["slotId"]
-        preparation["displayFramework"]["scenes"][0]["subtitle"] = ["취업준비만 1년 했는데 이걸 이제야 발견함."]
+        preparation["displayFramework"]["scenes"][0]["subtitle"] = "['[핵심 상황]만 1년 했는데 이걸 이제야 발견함.']"
 
         result = render_generation_result(
             {
@@ -513,6 +517,130 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(scene["subtitle_text"], "릴스 준비만 1년 했는데 이걸 이제야 발견함.")
         self.assertNotIn("[", scene["subtitle_text"])
         self.assertIn("레퍼런스 URL을 보여주며 영상 장면", scene["subject"])
+
+    def test_generation_runtime_flattens_multi_item_stringified_subtitle_lists(self):
+        preparation = build_reference_template_preparation(
+            {
+                "referenceTemplateCandidates": [_candidate(1, "취업준비", "핵심 상황")],
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [
+                            {
+                                "sceneNumber": 1,
+                                "timeRange": "0.0s - 2.0s",
+                                "spokenTranscript": "취업준비 1년차입니다.",
+                                "onScreenText": "취업준비 1년차입니다.",
+                            }
+                        ]
+                    }
+                },
+            }
+        )
+        slot_id = preparation["slots"][0]["slotId"]
+        preparation["displayFramework"]["scenes"][0]["subtitle"] = "['[핵심 상황] 1년차입니다.', '이제야 발견함.']"
+
+        result = render_generation_result(
+            {
+                "selectedCreationMode": "reference_template",
+                "referenceTemplate": preparation,
+                "referenceTemplateSlotValues": {slot_id: "크리에이터"},
+            }
+        )
+
+        scene = result["guideContent"]["filming_guide"]["scenes"][0]
+        self.assertEqual(scene["subtitle_text"], "크리에이터 1년차입니다. 이제야 발견함.")
+        self.assertNotIn("[", scene["subtitle_text"])
+        self.assertNotIn("]", scene["subtitle_text"])
+
+    async def test_async_generation_enriches_reference_template_director_comments(self):
+        preparation = build_reference_template_preparation(
+            {
+                "referenceTemplateCandidates": [_candidate(1, "취업준비", "핵심 상황")],
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [
+                            {
+                                "sceneNumber": 1,
+                                "timeRange": "0.0s - 2.0s",
+                                "spokenTranscript": "취업준비만 1년 했는데 이걸 이제야 발견함.",
+                                "onScreenText": "취업준비만 1년 했는데 이걸 이제야 발견함.",
+                                "visualSummary": "메모지를 든 손을 화면 중앙에 보여주는 디테일 샷",
+                            }
+                        ]
+                    }
+                },
+            }
+        )
+        slot_id = preparation["slots"][0]["slotId"]
+        response = {
+            "scenes": [
+                {
+                    "sceneNumber": 1,
+                    "directorNote": "손에 든 메모지가 먼저 읽히도록 화면 중앙에 고정하고, 자막은 손 아래 여백에 짧게 붙이세요.",
+                    "planningRationale": "레퍼런스의 발견감은 손에 든 메모지와 짧은 자막이 동시에 보일 때 살아납니다.",
+                    "referenceMapping": "원본의 메모지 발견 구조를 크리에이터 준비 상황으로 치환합니다.",
+                    "emotionTarget": "드디어 찾았다는 발견감",
+                }
+            ]
+        }
+
+        with patch(
+            "src.platform.generation.generation_runtime.llm_client.generate_json_structured_async",
+            new=AsyncMock(return_value=response),
+        ) as generate_json:
+            result = await render_generation_result_async(
+                {
+                    "selectedCreationMode": "reference_template",
+                    "referenceTemplate": preparation,
+                    "referenceTemplateSlotValues": {slot_id: "크리에이터 준비"},
+                }
+            )
+
+        scene = result["guideContent"]["filming_guide"]["scenes"][0]
+        self.assertEqual(generate_json.await_count, 1)
+        self.assertEqual(scene["director_note"], response["scenes"][0]["directorNote"])
+        self.assertEqual(scene["planning_rationale"], response["scenes"][0]["planningRationale"])
+        self.assertEqual(scene["reference_mapping"], response["scenes"][0]["referenceMapping"])
+        self.assertEqual(scene["emotion_target"], response["scenes"][0]["emotionTarget"])
+        self.assertEqual(scene["subtitle_text"], "크리에이터 준비만 1년 했는데 이걸 이제야 발견함.")
+
+    async def test_async_generation_keeps_reference_template_fallback_when_director_comment_llm_fails(self):
+        preparation = build_reference_template_preparation(
+            {
+                "referenceTemplateCandidates": [_candidate(1, "취업준비", "핵심 상황")],
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [
+                            {
+                                "sceneNumber": 1,
+                                "timeRange": "0.0s - 2.0s",
+                                "spokenTranscript": "취업준비만 1년 했는데 이걸 이제야 발견함.",
+                                "onScreenText": "취업준비만 1년 했는데 이걸 이제야 발견함.",
+                                "visualSummary": "메모지를 든 손을 화면 중앙에 보여주는 디테일 샷",
+                            }
+                        ]
+                    }
+                },
+            }
+        )
+        slot_id = preparation["slots"][0]["slotId"]
+
+        with patch(
+            "src.platform.generation.generation_runtime.llm_client.generate_json_structured_async",
+            new=AsyncMock(side_effect=RuntimeError("director comment timeout")),
+        ):
+            result = await render_generation_result_async(
+                {
+                    "selectedCreationMode": "reference_template",
+                    "referenceTemplate": preparation,
+                    "referenceTemplateSlotValues": {slot_id: "크리에이터 준비"},
+                }
+            )
+
+        scene = result["guideContent"]["filming_guide"]["scenes"][0]
+        self.assertIn("메모지를 든 손", scene["director_note"])
+        self.assertEqual(scene["emotion_target"], "레퍼런스와 같은 장면 감정 유지")
+        self.assertEqual(scene["subtitle_text"], "크리에이터 준비만 1년 했는데 이걸 이제야 발견함.")
 
     async def test_async_preparation_retries_llm_candidate_extraction_once(self):
         response = {

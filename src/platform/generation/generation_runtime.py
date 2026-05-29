@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import ast
+import json
 import re
 from typing import Any
 
+from src.agent.llm_client import llm_client
 from src.platform.evaluation.evaluation_trace import build_generation_evaluation_trace
 from src.platform.generation.generation_artifacts import (
     build_output_audit_report,
@@ -228,6 +231,10 @@ async def _render_single_generation_result_async(context: dict[str, Any]) -> dic
         validation_context=parts["validation_context"],
     )
     if reference_template_guide:
+        reference_template_guide = await _enrich_reference_template_director_comments_async(
+            filming_guide=reference_template_guide,
+            reference_template=dict(parts["strategy_context"].get("reference_template") or {}),
+        )
         return _finish_single_generation_result(
             context=context,
             parts=parts,
@@ -576,6 +583,158 @@ def _reference_template_transition_label(scene: dict[str, Any]) -> str:
     return "바로 다음 장면으로 전환"
 
 
+async def _enrich_reference_template_director_comments_async(
+    *,
+    filming_guide: dict[str, Any],
+    reference_template: dict[str, Any],
+) -> dict[str, Any]:
+    scenes = [scene for scene in list(filming_guide.get("scenes") or []) if isinstance(scene, dict)]
+    if not scenes:
+        return filming_guide
+    try:
+        response = await llm_client.generate_json_structured_async(
+            system_instruction=(
+                "당신은 숏폼 레퍼런스 영상을 실제 촬영 가능한 가이드로 번역하는 촬영감독입니다. "
+                "최종 자막과 나레이션은 절대 다시 쓰지 말고, 촬영자가 이해할 수 있는 코멘트만 작성합니다."
+            ),
+            prompt=_reference_template_director_comment_prompt(
+                filming_guide=filming_guide,
+                reference_template=reference_template,
+            ),
+            schema=_reference_template_director_comment_schema(),
+            route="quality",
+            model_name=settings.generation_guide_model_name,
+            temperature=0.25,
+            prompt_name="reference_template_director_comment_prompt",
+        )
+    except Exception:
+        return filming_guide
+    comments_by_scene = _reference_template_director_comments_by_scene(response)
+    if not comments_by_scene:
+        return filming_guide
+    enriched = dict(filming_guide)
+    enriched["scenes"] = [
+        _merge_reference_template_director_comment(scene, comments_by_scene)
+        if isinstance(scene, dict)
+        else scene
+        for scene in list(filming_guide.get("scenes") or [])
+    ]
+    return enriched
+
+
+def _reference_template_director_comment_prompt(
+    *,
+    filming_guide: dict[str, Any],
+    reference_template: dict[str, Any],
+) -> str:
+    payload = {
+        "instruction": {
+            "goal": "씬별 AI 촬영감독 코멘트를 작성합니다.",
+            "keep_unchanged": ["narration", "subtitle_text", "subject", "shot_type", "camera_action", "transition"],
+            "write": ["director_note", "planning_rationale", "reference_mapping", "emotion_target"],
+            "tone": "촬영감독이 촬영자에게 직접 말하듯 구체적이고 실행 가능한 한국어",
+        },
+        "slotValues": [
+            {
+                "label": _string_value(slot.get("label"), ""),
+                "originalText": _string_value(slot.get("originalText"), ""),
+                "value": _string_value(slot.get("value"), ""),
+            }
+            for slot in list(reference_template.get("slots") or [])
+            if isinstance(slot, dict)
+        ],
+        "scenes": [
+            {
+                "sceneNumber": scene.get("scene_number"),
+                "role": scene.get("scene_role"),
+                "timeRange": scene.get("time_range"),
+                "subject": scene.get("subject"),
+                "shotType": scene.get("shot_type"),
+                "cameraAction": scene.get("camera_action"),
+                "transition": scene.get("transition"),
+                "mustShow": scene.get("must_show"),
+                "narration": scene.get("narration"),
+                "subtitleText": scene.get("subtitle_text"),
+                "currentDirectorNote": scene.get("director_note"),
+                "currentPlanningRationale": scene.get("planning_rationale"),
+                "currentReferenceMapping": scene.get("reference_mapping"),
+            }
+            for scene in list(filming_guide.get("scenes") or [])
+            if isinstance(scene, dict)
+        ],
+    }
+    return (
+        "아래 JSON을 보고 scenes 배열만 JSON schema에 맞춰 반환하세요. "
+        "각 directorNote는 피사체, 구도, 손동작/표정, 자막 위치, 컷 길이, 전환 감각 중 최소 3가지를 포함하세요. "
+        "planningRationale은 왜 이 장면이 필요한지 레퍼런스 구조와 사용자 치환 소재를 연결해 1-2문장으로 설명하세요. "
+        "referenceMapping은 원본 장면의 어떤 작동 원리를 새 소재로 옮겼는지 짧게 쓰세요. "
+        "emotionTarget은 시청자가 받아야 할 감정을 짧게 쓰세요.\n\n"
+        f"{json.dumps(payload, ensure_ascii=False, sort_keys=True)}"
+    )
+
+
+def _reference_template_director_comment_schema() -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": {
+            "scenes": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "sceneNumber": {"type": "integer"},
+                        "directorNote": {"type": "string"},
+                        "planningRationale": {"type": "string"},
+                        "referenceMapping": {"type": "string"},
+                        "emotionTarget": {"type": "string"},
+                    },
+                    "required": [
+                        "sceneNumber",
+                        "directorNote",
+                        "planningRationale",
+                        "referenceMapping",
+                        "emotionTarget",
+                    ],
+                },
+            }
+        },
+        "required": ["scenes"],
+    }
+
+
+def _reference_template_director_comments_by_scene(response: dict[str, Any]) -> dict[int, dict[str, str]]:
+    result: dict[int, dict[str, str]] = {}
+    for raw in list(response.get("scenes") or []):
+        if not isinstance(raw, dict):
+            continue
+        scene_number = _positive_int(raw.get("sceneNumber") or raw.get("scene_number"), 0)
+        if scene_number <= 0:
+            continue
+        result[scene_number] = {
+            "director_note": _string_value(raw.get("directorNote") or raw.get("director_note"), ""),
+            "planning_rationale": _string_value(raw.get("planningRationale") or raw.get("planning_rationale"), ""),
+            "reference_mapping": _string_value(raw.get("referenceMapping") or raw.get("reference_mapping"), ""),
+            "emotion_target": _string_value(raw.get("emotionTarget") or raw.get("emotion_target"), ""),
+        }
+    return result
+
+
+def _merge_reference_template_director_comment(
+    scene: dict[str, Any],
+    comments_by_scene: dict[int, dict[str, str]],
+) -> dict[str, Any]:
+    scene_number = _positive_int(scene.get("scene_number"), 0)
+    comment = comments_by_scene.get(scene_number)
+    if not comment:
+        return scene
+    updated = dict(scene)
+    for key in ("director_note", "planning_rationale", "reference_mapping", "emotion_target"):
+        value = _string_value(comment.get(key), "")
+        if value:
+            updated[key] = value
+    return updated
+
+
 def _reference_template_director_note(*, visual_summary: str, subtitle: str, narration: str) -> str:
     visual = visual_summary or "원본 레퍼런스와 같은 화면 구도"
     line = subtitle or narration
@@ -661,5 +820,17 @@ def _string_value(value: Any, fallback: str) -> str:
     if isinstance(value, list):
         text = " ".join(_string_value(item, "") for item in value).strip()
         return text if text else fallback
-    text = str(value).strip()
+    text = _unwrap_stringified_list(str(value).strip())
     return text if text else fallback
+
+
+def _unwrap_stringified_list(text: str) -> str:
+    if not (text.startswith("[") and text.endswith("]")):
+        return text
+    try:
+        parsed = ast.literal_eval(text)
+    except (SyntaxError, ValueError):
+        return text
+    if not isinstance(parsed, list):
+        return text
+    return " ".join(_string_value(item, "") for item in parsed).strip()

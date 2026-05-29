@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import json
 import re
 from dataclasses import dataclass
@@ -743,8 +744,20 @@ def _string_value(value: Any, fallback: str) -> str:
     if isinstance(value, list):
         text = " ".join(_string_value(item, "") for item in value).strip()
         return text if text else fallback
-    text = str(value).strip()
+    text = _unwrap_stringified_list(str(value).strip())
     return text if text else fallback
+
+
+def _unwrap_stringified_list(text: str) -> str:
+    if not (text.startswith("[") and text.endswith("]")):
+        return text
+    try:
+        parsed = ast.literal_eval(text)
+    except (SyntaxError, ValueError):
+        return text
+    if not isinstance(parsed, list):
+        return text
+    return " ".join(_string_value(item, "") for item in parsed).strip()
 
 
 def _positive_int(value: Any, fallback: int) -> int:
