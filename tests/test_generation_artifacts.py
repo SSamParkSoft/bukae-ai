@@ -30,7 +30,7 @@ class GenerationArtifactsTest(unittest.TestCase):
                     "reference_dimensions": ["hook_idea"],
                     "must_show": ["무거운 청소기"],
                     "must_say": ["버겁지 않나요"],
-                    "forbidden_moves": [],
+                    "forbidden_moves": ["레퍼런스에 없는 장면 추가 금지"],
                     "scene_emphasis": "hook",
                 },
                 {
@@ -61,10 +61,13 @@ class GenerationArtifactsTest(unittest.TestCase):
         self.assertIn("## Scene 1", markdown)
         self.assertIn("# Shotlist", markdown)
         self.assertIn("| 타임라인 |", markdown)
+        self.assertNotIn("금지 연출", markdown)
+        self.assertNotIn("레퍼런스에 없는 장면 추가 금지", markdown)
         self.assertEqual(payload["scene_count"], 2)
         self.assertEqual(payload["hook_line"], "꺼내기부터 버겁지 않나요?")
         self.assertEqual(payload["cta_line"], "지금 바로 확인하세요.")
         self.assertEqual(payload["beats"][0]["scene_role"], "hook")
+        self.assertEqual(payload["beats"][0]["forbidden_moves"], ["레퍼런스에 없는 장면 추가 금지"])
         self.assertEqual(payload["subtitle_track"][1]["text"], "지금 바로 확인")
         self.assertEqual(payload["message_ladder"]["hook"], "문제 제기")
 

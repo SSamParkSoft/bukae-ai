@@ -25,10 +25,6 @@ def build_script_markdown(filming_guide: dict[str, Any]) -> str:
         if must_show:
             document_lines.append("- 필수 노출:")
             document_lines.extend(f"  - {_markdown_line(item)}" for item in must_show)
-        forbidden_moves = _normalize_string_list(scene.get("forbidden_moves"))
-        if forbidden_moves:
-            document_lines.append("- 금지 연출:")
-            document_lines.extend(f"  - {_markdown_line(item)}" for item in forbidden_moves)
         document_lines.extend(
             [
                 "",
