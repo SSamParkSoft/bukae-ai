@@ -740,6 +740,9 @@ def _locate_clean_value(text: str, start: int, end: int, value: str) -> tuple[in
 def _string_value(value: Any, fallback: str) -> str:
     if value is None:
         return fallback
+    if isinstance(value, list):
+        text = " ".join(_string_value(item, "") for item in value).strip()
+        return text if text else fallback
     text = str(value).strip()
     return text if text else fallback
 
@@ -753,7 +756,7 @@ def _positive_int(value: Any, fallback: int) -> int:
 
 
 def _clip(value: Any, max_length: int) -> str:
-    text = str(value or "").strip()
+    text = _string_value(value, "")
     if len(text) <= max_length:
         return text
     return text[: max_length - 3].rstrip() + "..."

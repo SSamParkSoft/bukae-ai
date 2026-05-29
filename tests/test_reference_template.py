@@ -460,6 +460,60 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("# Shotlist", result["scriptContent"])
         self.assertIn("## Scene 2", result["scriptContent"])
 
+    def test_generation_runtime_replaces_custom_slots_and_flattens_subtitle_lists(self):
+        preparation = build_reference_template_preparation(
+            {
+                "referenceTemplateCandidates": [_candidate(1, "취업준비", "핵심 상황")],
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [
+                            {
+                                "sceneNumber": 1,
+                                "timeRange": "0.0s - 2.0s",
+                                "spokenTranscript": "취업준비만 1년 했는데 이걸 이제야 발견함.",
+                                "onScreenText": "취업준비만 1년 했는데 이걸 이제야 발견함.",
+                                "visualSummary": "작성할 문항을 보여주며 공고 분석 장면을 촬영합니다.",
+                            }
+                        ]
+                    }
+                },
+            }
+        )
+        slot_id = preparation["slots"][0]["slotId"]
+        preparation["displayFramework"]["scenes"][0]["subtitle"] = ["취업준비만 1년 했는데 이걸 이제야 발견함."]
+
+        result = render_generation_result(
+            {
+                "selectedCreationMode": "reference_template",
+                "referenceTemplate": preparation,
+                "referenceTemplatePayload": {
+                    "slotValues": {
+                        slot_id: "릴스 준비",
+                        "custom-url": "레퍼런스 URL",
+                        "custom-topic": "영상",
+                    },
+                    "customSlots": [
+                        {
+                            "slotId": "custom-url",
+                            "label": "사용자 지정",
+                            "sourceText": "작성할 문항",
+                        },
+                        {
+                            "slotId": "custom-topic",
+                            "label": "사용자 지정",
+                            "sourceText": "공고 분석",
+                        },
+                    ],
+                },
+            }
+        )
+
+        scene = result["guideContent"]["filming_guide"]["scenes"][0]
+        self.assertEqual(scene["narration"], "릴스 준비만 1년 했는데 이걸 이제야 발견함.")
+        self.assertEqual(scene["subtitle_text"], "릴스 준비만 1년 했는데 이걸 이제야 발견함.")
+        self.assertNotIn("[", scene["subtitle_text"])
+        self.assertIn("레퍼런스 URL을 보여주며 영상 장면", scene["subject"])
+
     async def test_async_preparation_retries_llm_candidate_extraction_once(self):
         response = {
             "candidates": [
