@@ -99,6 +99,7 @@ def merge_benchmark_transcript_chunks(
         {
             "version": "benchmark_transcript.v2",
             "language": _first_non_empty([chunk.get("language") for chunk in normalized_chunks]) or "ko",
+            **_merged_script_source_payload(normalized_chunks),
             "segments": merged_segments,
             "full_on_screen_text": _dedupe_texts(
                 text
@@ -171,6 +172,15 @@ def _build_api_scene_transcripts(
                 "scene has meaningful narration"
                 if script
                 else "narrated source video; this scene is visual or non-verbal"
+            )
+            display_script = script
+        elif transcript.get("script_source") == "subtitle":
+            script = _join_texts(screen_text, separator=", ")
+            script_source = "subtitle" if script else "scene_context"
+            script_source_reason = (
+                _string(transcript.get("script_source_reason"))
+                if script
+                else "subtitle source video; this scene has no script text"
             )
             display_script = script
         else:
@@ -422,8 +432,46 @@ def _normalize_chunk(chunk: dict[str, Any], fallback_index: int) -> dict[str, An
         "chunk_end_sec": chunk_end,
         "language": payload.get("language"),
         "full_on_screen_text": payload.get("full_on_screen_text") or [],
+        "script_source": payload.get("script_source"),
+        "script_source_confidence": payload.get("script_source_confidence"),
+        "script_source_reason": payload.get("script_source_reason"),
         "segments": segments,
     }
+
+
+def _merged_script_source_payload(chunks: list[dict[str, Any]]) -> dict[str, str]:
+    sources = [_script_source(chunk.get("script_source")) for chunk in chunks]
+    classified_sources = [source for source in sources if source != "uncertain"]
+    if "narration" in classified_sources:
+        source = "narration"
+    elif "subtitle" in classified_sources:
+        source = "subtitle"
+    elif classified_sources and all(source == "none" for source in classified_sources):
+        source = "none"
+    else:
+        source = "uncertain"
+
+    reasons = _dedupe_texts(chunk.get("script_source_reason") for chunk in chunks if _string(chunk.get("script_source_reason")))
+    return {
+        "script_source": source,
+        "script_source_confidence": _merged_script_source_confidence(chunks, source),
+        "script_source_reason": _join_note_parts(*reasons) or f"merged chunk script_source={source}",
+    }
+
+
+def _merged_script_source_confidence(chunks: list[dict[str, Any]], source: str) -> str:
+    confidences = [
+        _string(chunk.get("script_source_confidence")).lower()
+        for chunk in chunks
+        if _script_source(chunk.get("script_source")) == source
+    ]
+    if "high" in confidences:
+        return "high"
+    if "medium" in confidences:
+        return "medium"
+    if "low" in confidences:
+        return "low"
+    return "high" if source in {"narration", "subtitle"} else "low"
 
 
 def _offset_local_chunk_segment_if_needed(
