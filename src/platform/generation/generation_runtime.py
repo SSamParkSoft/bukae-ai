@@ -369,7 +369,12 @@ def _build_reference_template_filming_guide(
             scene_slot_ids=scene_slot_ids,
             slots=slots,
         ))
-        subject = visual_summary or subtitle or narration or f"레퍼런스 Scene {scene_number}"
+        subject = _reference_template_visual_subject(
+            scene_number=scene_number,
+            visual_summary=visual_summary,
+            subtitle=subtitle,
+            narration=narration,
+        )
         shot_type = _infer_reference_shot_type(visual_summary)
         camera_action = _infer_reference_camera_action(visual_summary)
         generated_scenes.append(
@@ -388,7 +393,7 @@ def _build_reference_template_filming_guide(
                 "transition": _reference_template_transition_label(scene),
                 "reference_dimensions": ["reference_template"],
                 "proof_insertion": "",
-                "must_show": _reference_template_must_show(subject, visual_summary),
+                "must_show": _reference_template_must_show(subject, visual_summary, subtitle, narration),
                 "must_say": [narration] if narration else [],
                 "emotion_target": "레퍼런스와 같은 장면 감정 유지",
                 "retention_trigger": subtitle or narration or "레퍼런스 자막 흐름 유지",
@@ -573,11 +578,50 @@ def _infer_reference_camera_action(visual_summary: str) -> str:
     return "고정샷"
 
 
-def _reference_template_must_show(subject: str, visual_summary: str) -> list[str]:
+def _reference_template_visual_subject(
+    *,
+    scene_number: int,
+    visual_summary: str,
+    subtitle: str,
+    narration: str,
+) -> str:
+    if visual_summary and not _is_script_like_visual_summary(visual_summary, subtitle, narration):
+        return visual_summary
+    return f"레퍼런스 {scene_number}번 장면의 화면 구도와 피사체 배치"
+
+
+def _is_script_like_visual_summary(visual_summary: str, subtitle: str, narration: str) -> bool:
+    visual = _normalized_compare_text(visual_summary)
+    if not visual:
+        return True
+    script_candidates = [_normalized_compare_text(subtitle), _normalized_compare_text(narration)]
+    return any(
+        candidate and (visual == candidate or _text_similarity(visual, candidate) >= 0.86)
+        for candidate in script_candidates
+    )
+
+
+def _reference_template_must_show(subject: str, visual_summary: str, subtitle: str, narration: str) -> list[str]:
     values = [subject]
-    if visual_summary and visual_summary != subject:
+    if visual_summary and visual_summary != subject and not _is_script_like_visual_summary(visual_summary, subtitle, narration):
         values.append(visual_summary)
     return values[:3]
+
+
+def _normalized_compare_text(value: Any) -> str:
+    return re.sub(r"[\s\W_]+", "", _string_value(value, "").lower(), flags=re.UNICODE)
+
+
+def _text_similarity(left: str, right: str) -> float:
+    if not left or not right:
+        return 0.0
+    if len(left) < 3 or len(right) < 3:
+        return 1.0 if left == right else 0.0
+    left_grams = {left[index:index + 3] for index in range(len(left) - 2)}
+    right_grams = {right[index:index + 3] for index in range(len(right) - 2)}
+    if not left_grams or not right_grams:
+        return 0.0
+    return len(left_grams & right_grams) / len(left_grams | right_grams)
 
 
 def _reference_template_transition_label(scene: dict[str, Any]) -> str:
