@@ -267,6 +267,47 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertIn("no meaningful narration", payload["script_source_reason"])
         self.assertEqual(payload["full_spoken_transcript"], "와 하하하")
 
+    def test_merges_adjacent_prefix_speech_fragment_into_full_sentence(self):
+        payload = normalize_benchmark_transcript_payload(
+            {
+                "script_source": "narration",
+                "script_source_confidence": "high",
+                "script_source_reason": "meaningful narration detected by model",
+                "segments": [
+                    {
+                        "index": 1,
+                        "type": "SPEECH",
+                        "start_time_sec": 4,
+                        "end_time_sec": 6,
+                        "text": "요즘 좋은 AI들이 너무나도 많이",
+                        "confidence": "PARTIAL",
+                        "notes": "",
+                    },
+                    {
+                        "index": 2,
+                        "type": "SPEECH",
+                        "start_time_sec": 6,
+                        "end_time_sec": 12,
+                        "text": "요즘 좋은 AI들이 너무나도 많이 생겨났어요. 그래서 저는 문득 궁금해졌습니다.",
+                        "confidence": "OBSERVED",
+                        "notes": "",
+                    },
+                ],
+            }
+        )
+
+        self.assertEqual(len(payload["segments"]), 1)
+        self.assertEqual(payload["segments"][0]["start_time_sec"], 4.0)
+        self.assertEqual(payload["segments"][0]["end_time_sec"], 12.0)
+        self.assertEqual(
+            payload["segments"][0]["text"],
+            "요즘 좋은 AI들이 너무나도 많이 생겨났어요. 그래서 저는 문득 궁금해졌습니다.",
+        )
+        self.assertEqual(
+            payload["full_spoken_transcript"],
+            "요즘 좋은 AI들이 너무나도 많이 생겨났어요. 그래서 저는 문득 궁금해졌습니다.",
+        )
+
     def test_subtitle_source_scene_does_not_promote_reaction_audio_to_script(self):
         result = apply_transcript_payload_to_normalized_analysis(
             {

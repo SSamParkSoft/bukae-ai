@@ -1,3 +1,4 @@
+import json
 import unittest
 from unittest.mock import AsyncMock, patch
 
@@ -14,6 +15,7 @@ from src.platform.reference_template import (
     normalize_reference_template_planning_context,
     normalize_reference_template_payload,
 )
+from src.platform.reference_template.contracts import MAX_GENERATION_CONTEXT_CHARS
 
 
 def _candidate(scene_number: int, original_text: str, label: str, *, field: str = "spoken_transcript") -> dict:
@@ -258,6 +260,37 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("[핵심 도전/목표]", result["displayFramework"]["scenes"][0]["spokenTranscript"])
         self.assertIn("[농담/밈 문구]", result["displayFramework"]["scenes"][0]["spokenTranscript"])
         self.assertIn("[브랜드/상품명]", result["displayFramework"]["scenes"][0]["spokenTranscript"])
+
+    def test_runtime_keeps_generation_context_under_budget_for_long_reference_timeline(self):
+        scenes = [
+            {
+                "sceneNumber": index,
+                "timeRange": f"00:{index:02d}-00:{index + 1:02d}",
+                "spokenTranscript": f"원본 문구 {index} " + ("긴 나레이션 " * 30),
+                "onScreenText": f"화면 자막 {index} " + ("긴 자막 " * 30),
+                "visualSummary": "긴 장면 설명 " * 40,
+                "sceneFunction": "긴 씬 기능 설명 " * 20,
+            }
+            for index in range(1, 17)
+        ]
+
+        result = build_reference_template_preparation(
+            {
+                "referenceUsageMode": "structure_transfer",
+                "referenceFocusPoint": "자막과 컷 흐름 유지",
+                "referenceTemplateCandidates": [
+                    _candidate(1, "원본 문구 1", "핵심 문구"),
+                ],
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {"scenes": scenes},
+                },
+            }
+        )
+
+        encoded_context = json.dumps(result["generationContext"], ensure_ascii=False, sort_keys=True)
+        self.assertLessEqual(len(encoded_context), MAX_GENERATION_CONTEXT_CHARS)
+        self.assertNotIn("reference_timeline", result["generationContext"]["referenceTransfer"])
+        self.assertEqual(result["generationContext"]["referenceTransfer"]["reference_scene_count"], 16)
 
     def test_generation_context_applies_user_slot_values(self):
         preparation = build_reference_template_preparation(

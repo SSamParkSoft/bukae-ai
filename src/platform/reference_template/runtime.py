@@ -161,24 +161,12 @@ def _build_reference_template_payload(
     generation_context = {
         "version": REFERENCE_TEMPLATE_CONTRACT_VERSION,
         "templateIntent": "preserve_reference_subtitle_and_scene_flow_with_user_replacements",
-        "sceneOutline": [
-            {
-                "sceneId": scene.get("sceneId"),
-                "sceneNumber": scene.get("sceneNumber"),
-                "timeRange": scene.get("timeRange"),
-                "role": scene.get("role"),
-                "subtitle": _clip(scene.get("subtitle"), 160),
-                "spokenTranscript": _clip(scene.get("spokenTranscript"), 180),
-                "visualSummary": _clip(scene.get("visualSummary"), 180),
-                "transition": scene.get("transition"),
-            }
-            for scene in display_scenes
-        ],
+        "sceneOutline": _compact_scene_outline_for_template_context(display_scenes),
         "slotApplicationRule": (
             "Apply provided slot values as replacements for mapped source text. "
             "Keep reference order and timing shape compactly."
         ),
-        "referenceTransfer": compact_reference_transfer_context(normalize_reference_transfer_request(context)),
+        "referenceTransfer": _compact_reference_transfer_for_template_context(context),
     }
     return normalize_reference_template_payload(
         {
@@ -195,6 +183,43 @@ def _build_reference_template_payload(
             "generationContext": generation_context,
         }
     )
+
+
+def _compact_reference_transfer_for_template_context(context: dict[str, Any]) -> dict[str, Any]:
+    compact = compact_reference_transfer_context(normalize_reference_transfer_request(context))
+    return {
+        "reference_usage_mode": compact.get("reference_usage_mode"),
+        "reference_focus_point": compact.get("reference_focus_point"),
+        "reference_scene_count": compact.get("reference_scene_count"),
+        "has_meaningful_silent_gaps": compact.get("has_meaningful_silent_gaps"),
+        "silent_gap_beats": list(compact.get("silent_gap_beats") or [])[:8],
+    }
+
+
+def _compact_scene_outline_for_template_context(display_scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {
+            "sceneId": scene.get("sceneId"),
+            "sceneNumber": scene.get("sceneNumber"),
+            "timeRange": scene.get("timeRange"),
+            "role": _clip(scene.get("role"), 48),
+            "subtitle": _clip(scene.get("subtitle"), 80),
+            "spokenTranscript": _clip(scene.get("spokenTranscript"), 100),
+            "visualSummary": _clip(scene.get("visualSummary"), 100),
+            "transition": _compact_transition_for_template_context(scene.get("transition")),
+        }
+        for scene in display_scenes[:_PROMPT_SCENE_LIMIT]
+    ]
+
+
+def _compact_transition_for_template_context(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        return _default_transition_analysis()
+    return {
+        "type": _string_value(value.get("type"), "unknown"),
+        "label": _clip(value.get("label"), 80),
+        "confidence": value.get("confidence", 0.0),
+    }
 
 
 def normalize_reference_template_generation_context(context: dict[str, Any]) -> dict[str, Any]:

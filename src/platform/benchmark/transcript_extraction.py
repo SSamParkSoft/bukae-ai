@@ -30,6 +30,7 @@ def normalize_benchmark_transcript_payload(raw_payload: dict[str, Any] | None) -
     segments = [segment for segment in segments if segment["text"]]
     segments.sort(key=lambda item: (item["start_time_sec"], item["end_time_sec"], item["index"]))
     segments = _merge_adjacent_repeated_segments(segments)
+    segments = _merge_adjacent_prefix_segments(segments)
     spoken_texts = [segment["text"] for segment in segments if segment["type"] == "SPEECH"]
     screen_texts = [segment["text"] for segment in segments if segment["type"] == "ON_SCREEN_TEXT"]
     full_on_screen_text = _string_list(payload.get("full_on_screen_text")) or screen_texts
@@ -712,6 +713,52 @@ def _merge_adjacent_repeated_segments(segments: list[dict[str, Any]]) -> list[di
     for index, segment in enumerate(merged, 1):
         segment["index"] = index
     return merged
+
+
+def _merge_adjacent_prefix_segments(segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    merged: list[dict[str, Any]] = []
+    for segment in segments:
+        if not merged:
+            merged.append(segment)
+            continue
+        previous = merged[-1]
+        if _is_adjacent_prefix_segment(previous, segment):
+            preferred = _preferred_duplicate_segment(previous, segment)
+            result = dict(preferred)
+            result["start_time_sec"] = round(
+                min(float(previous["start_time_sec"]), float(segment["start_time_sec"])),
+                3,
+            )
+            result["end_time_sec"] = round(
+                max(float(previous["end_time_sec"]), float(segment["end_time_sec"])),
+                3,
+            )
+            result["confidence"] = _merged_confidence([previous, segment])
+            result["notes"] = _join_note_parts(previous.get("notes"), segment.get("notes"), "앞부분 segment 병합")
+            merged[-1] = result
+            continue
+        merged.append(segment)
+    for index, segment in enumerate(merged, 1):
+        segment["index"] = index
+    return merged
+
+
+def _is_adjacent_prefix_segment(left: dict[str, Any], right: dict[str, Any]) -> bool:
+    if left.get("type") != right.get("type"):
+        return False
+    gap = float(right["start_time_sec"]) - float(left["end_time_sec"])
+    if gap < -0.1 or gap > _API_SCENE_GAP_BREAK_SEC:
+        return False
+    left_text = _normalized_compare_text(left.get("text"))
+    right_text = _normalized_compare_text(right.get("text"))
+    if len(left_text) < 8 or len(right_text) < 8 or left_text == right_text:
+        return False
+    shorter, longer = (
+        (left_text, right_text)
+        if len(left_text) <= len(right_text)
+        else (right_text, left_text)
+    )
+    return longer.startswith(shorter) and len(shorter) / max(len(longer), 1) <= 0.85
 
 
 def _collapse_repeated_text(value: str) -> str:
