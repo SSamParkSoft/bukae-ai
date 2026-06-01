@@ -86,6 +86,9 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
     def test_marks_meaningful_speech_as_narration_script_source(self):
         payload = normalize_benchmark_transcript_payload(
             {
+                "script_source": "narration",
+                "script_source_confidence": "high",
+                "script_source_reason": "meaningful narration detected by model",
                 "segments": [
                     {
                         "type": "SPEECH",
@@ -112,6 +115,9 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
     def test_uses_subtitle_when_audio_is_only_reaction_or_noise(self):
         payload = normalize_benchmark_transcript_payload(
             {
+                "script_source": "subtitle",
+                "script_source_confidence": "high",
+                "script_source_reason": "no meaningful narration; using on-screen text",
                 "segments": [
                     {
                         "type": "SPEECH",
@@ -134,10 +140,12 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(payload["script"], "3초 만에 흡수되는 선크림")
         self.assertEqual(payload["script_source"], "subtitle")
         self.assertIn("no meaningful narration", payload["script_source_reason"])
+        self.assertEqual(payload["full_spoken_transcript"], "와 하하하")
 
     def test_collapses_character_repetition_without_marker(self):
         payload = normalize_benchmark_transcript_payload(
             {
+                "script_source": "subtitle",
                 "full_spoken_transcript": "하하하하하하하하하하",
                 "segments": [
                     {
@@ -158,6 +166,7 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
     def test_merges_adjacent_duplicate_transcript_segments(self):
         payload = normalize_benchmark_transcript_payload(
             {
+                "script_source": "narration",
                 "segments": [
                     {
                         "index": 1,
@@ -353,6 +362,9 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
                 }
             },
             {
+                "script_source": "narration",
+                "script_source_confidence": "high",
+                "script_source_reason": "meaningful narration detected by model",
                 "segments": [
                     {
                         "type": "SPEECH",

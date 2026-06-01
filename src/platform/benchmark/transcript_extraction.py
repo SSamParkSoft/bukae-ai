@@ -14,31 +14,7 @@ _REPETITION_MARKER = "..."
 _REPETITION_MIN_REPEAT_COUNT = 3
 _REPETITION_KEEP_COUNT = 2
 _REPETITION_MAX_NGRAM_WORDS = 8
-_NON_SEMANTIC_SPEECH_TOKENS = {
-    "와",
-    "오",
-    "아",
-    "어",
-    "음",
-    "흠",
-    "하",
-    "하하",
-    "하하하",
-    "ㅋㅋ",
-    "ㅋㅋㅋ",
-    "ㅎㅎ",
-    "ㅎㅎㅎ",
-}
-_NON_SEMANTIC_AUDIO_TERMS = {
-    "bgm",
-    "브금",
-    "음악",
-    "효과음",
-    "환경음",
-    "잡음",
-    "박수",
-    "웃음",
-}
+_SCRIPT_SOURCE_VALUES = {"narration", "subtitle", "none", "uncertain"}
 _OVERLAP_DUPLICATE_MIN_RATIO = 0.3
 _OVERLAP_DUPLICATE_START_TOLERANCE_SEC = 1.2
 _TEXT_SIMILARITY_THRESHOLD = 0.82
@@ -55,30 +31,26 @@ def normalize_benchmark_transcript_payload(raw_payload: dict[str, Any] | None) -
     segments.sort(key=lambda item: (item["start_time_sec"], item["end_time_sec"], item["index"]))
     segments = _merge_adjacent_repeated_segments(segments)
     spoken_texts = [segment["text"] for segment in segments if segment["type"] == "SPEECH"]
-    semantic_spoken_texts = _semantic_speech_texts(segments)
     screen_texts = [segment["text"] for segment in segments if segment["type"] == "ON_SCREEN_TEXT"]
     full_on_screen_text = _string_list(payload.get("full_on_screen_text")) or screen_texts
     clean_screen_texts = _dedupe_texts(full_on_screen_text)
     raw_full_spoken = _collapse_repeated_text(_string(payload.get("full_spoken_transcript")))
     derived_full_spoken = _join_texts(spoken_texts, separator=" ")
-    semantic_script = _join_texts(semantic_spoken_texts, separator=" ")
+    script_source = _script_source(payload.get("script_source"))
     subtitle_script = _join_texts(clean_screen_texts, separator=", ")
-    if semantic_script:
-        script = semantic_script
-        script_source = "narration"
-        script_source_reason = "meaningful narration detected"
-    elif subtitle_script:
-        script = subtitle_script
-        script_source = "subtitle"
-        script_source_reason = "no meaningful narration; using on-screen text"
-    elif derived_full_spoken or raw_full_spoken:
+    if script_source == "narration":
         script = derived_full_spoken or raw_full_spoken
-        script_source = "uncertain"
-        script_source_reason = "speech-like audio detected but semantic narration was uncertain"
-    else:
+        script_source_reason = _string(payload.get("script_source_reason")) or "meaningful narration detected by transcript extraction"
+    elif script_source == "subtitle":
+        script = subtitle_script
+        script_source_reason = _string(payload.get("script_source_reason")) or "no meaningful narration; using on-screen text"
+    elif script_source == "none":
         script = ""
-        script_source = "none"
-        script_source_reason = "no meaningful narration or on-screen text"
+        script_source_reason = _string(payload.get("script_source_reason")) or "no meaningful narration or on-screen text"
+    else:
+        script = derived_full_spoken or raw_full_spoken or subtitle_script
+        script_source = "uncertain"
+        script_source_reason = _string(payload.get("script_source_reason")) or "script source was not classified by transcript extraction"
     return {
         "version": "benchmark_transcript.v2",
         "language": _string(payload.get("language")) or "ko",
@@ -86,7 +58,7 @@ def normalize_benchmark_transcript_payload(raw_payload: dict[str, Any] | None) -
         "full_on_screen_text": clean_screen_texts,
         "script": script,
         "script_source": script_source,
-        "script_source_confidence": "high" if script_source in {"narration", "subtitle"} else "low",
+        "script_source_confidence": _script_source_confidence(payload.get("script_source_confidence"), script_source),
         "script_source_reason": script_source_reason,
         "segments": segments,
         "repetition_guard": {
@@ -190,13 +162,10 @@ def _build_api_scene_transcripts(
             index=index,
         )
         speech = _dedupe_texts(segment["text"] for segment in group if segment["type"] == "SPEECH")
-        semantic_speech = _dedupe_texts(
-            segment["text"] for segment in group if segment["type"] == "SPEECH" and _is_meaningful_speech(segment["text"])
-        )
         screen_text = _dedupe_texts(segment["text"] for segment in group if segment["type"] == "ON_SCREEN_TEXT")
         spoken_transcript = _join_texts(speech, separator=" ")
         if transcript.get("script_source") == "narration":
-            script = _join_texts(semantic_speech, separator=" ")
+            script = spoken_transcript
             script_source = "narration" if script else "scene_context"
             script_source_reason = (
                 "scene has meaningful narration"
@@ -755,30 +724,16 @@ def _collapse_character_repetition(value: str) -> str:
     return re.sub(r"([가-힣ㅋㅎㅠㅜA-Za-z0-9])\1{5,}", replace, text)
 
 
-def _semantic_speech_texts(segments: list[dict[str, Any]]) -> list[str]:
-    return [
-        segment["text"]
-        for segment in segments
-        if segment.get("type") == "SPEECH" and _is_meaningful_speech(segment["text"])
-    ]
+def _script_source(value: Any) -> str:
+    normalized = _string(value).lower().replace("-", "_").replace(" ", "_")
+    return normalized if normalized in _SCRIPT_SOURCE_VALUES else "uncertain"
 
 
-def _is_meaningful_speech(value: Any) -> bool:
-    text = _collapse_character_repetition(_string(value)).replace("...", " ")
-    normalized = re.sub(r"[^0-9A-Za-z가-힣\s]", " ", text).strip().lower()
-    if not normalized:
-        return False
-    tokens = [token for token in normalized.split() if token]
-    if not tokens:
-        return False
-    if all(token in _NON_SEMANTIC_SPEECH_TOKENS or token in _NON_SEMANTIC_AUDIO_TERMS for token in tokens):
-        return False
-    semantic_tokens = [
-        token
-        for token in tokens
-        if token not in _NON_SEMANTIC_SPEECH_TOKENS and token not in _NON_SEMANTIC_AUDIO_TERMS
-    ]
-    return sum(len(token) for token in semantic_tokens) >= 6
+def _script_source_confidence(value: Any, script_source: str) -> str:
+    normalized = _string(value).lower().replace("-", "_").replace(" ", "_")
+    if normalized in {"high", "medium", "low"}:
+        return normalized
+    return "high" if script_source in {"narration", "subtitle"} else "low"
 
 
 def _segments_contain_repetition_marker(segments: list[dict[str, Any]]) -> bool:
