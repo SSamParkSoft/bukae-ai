@@ -66,6 +66,7 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT = """
 - thumbnail.coreAnalysis와 hook.coreAnalysis는 각각 2문장 이상으로 씁니다. 화면에 보이는 텍스트/구도/행동이 왜 클릭 또는 시청 지속에 유리한지 설명합니다.
 - thumbnail.mainText가 채널명/시리즈명에 가깝고 실제 후킹 문구가 따로 있으면 coreAnalysis에서 반드시 구분합니다.
 - ctrGrade는 등급만 쓰지 말고 coreAnalysis나 evidence에 등급 판단 근거를 남깁니다.
+- thumbnail.colors는 반드시 CSS hex 6자리 문자열 배열로 씁니다. 예: ["#EF4444", "#FFFFFF"]. "빨간색", "흰색" 같은 색상명은 절대 넣지 않습니다.
 - thumbnail.evidence와 hook.evidence는 각각 3개 이상 작성합니다. 실제 자막, 장면 구도, 색상, 제품 노출, 컷 리듬 같은 관찰 근거만 넣습니다.
 - scenes의 각 scene_point는 2문장 이상으로 씁니다. 화면 행동, 자막/내레이션 단서, 이 구간의 목적을 모두 포함합니다.
 - scenes의 각 why_it_works는 2문장 이상으로 씁니다. 작동 원리와 실제 관찰 근거를 같이 씁니다.
@@ -211,7 +212,13 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA: dict[str, Any] = {
                         "textRatio": {"type": "number"},
                         "layoutComposition": {"type": "string"},
                         "ctrGrade": {"type": "string"},
-                        "colors": {"type": "array", "items": {"type": "string"}},
+                        "colors": {
+                            "type": "array",
+                            "items": {
+                                "type": "string",
+                                "description": "CSS hex 6자리 색상 코드. 예: #EF4444. 색상명 금지.",
+                            },
+                        },
                         "facePresence": {"type": "string"},
                         "numberEmphasis": {"type": "boolean"},
                         "emotionTrigger": {"type": "string"},

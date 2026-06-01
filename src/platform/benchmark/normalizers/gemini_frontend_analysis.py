@@ -23,6 +23,55 @@ _TRANSCRIPT_AVAILABILITY_ALIASES = {
     "AMBIGUOUS": "UNCLEAR",
 }
 
+_KOREAN_COLOR_HEX_ALIASES = {
+    "검은색": "#111111",
+    "검정색": "#111111",
+    "흰색": "#FFFFFF",
+    "하얀색": "#FFFFFF",
+    "빨간색": "#EF4444",
+    "붉은색": "#EF4444",
+    "파란색": "#3B82F6",
+    "푸른색": "#3B82F6",
+    "초록색": "#22C55E",
+    "녹색": "#22C55E",
+    "노란색": "#FACC15",
+    "보라색": "#A855F7",
+    "분홍색": "#EC4899",
+    "핑크색": "#EC4899",
+    "주황색": "#F97316",
+    "회색": "#9CA3AF",
+    "은색": "#D1D5DB",
+    "금색": "#F59E0B",
+    "갈색": "#92400E",
+    "베이지색": "#D6B98C",
+}
+
+
+def _normalize_hex_color(value: Any) -> str:
+    text = _string(value).strip()
+    if not text:
+        return ""
+
+    hex_match = re.fullmatch(r"#?([0-9a-fA-F]{6})", text)
+    if hex_match:
+        return f"#{hex_match.group(1).upper()}"
+
+    short_hex_match = re.fullmatch(r"#?([0-9a-fA-F]{3})", text)
+    if short_hex_match:
+        short = short_hex_match.group(1).upper()
+        return "#" + "".join(char * 2 for char in short)
+
+    return _KOREAN_COLOR_HEX_ALIASES.get(text, "")
+
+
+def _normalize_thumbnail_colors(value: Any) -> list[str]:
+    normalized: list[str] = []
+    for item in _string_list(value):
+        color = _normalize_hex_color(item)
+        if color and color not in normalized:
+            normalized.append(color)
+    return normalized
+
 
 def normalize_gemini_frontend_analysis(
     raw_payload: dict[str, Any],
@@ -180,6 +229,7 @@ def _normalize_thumbnail(tabs: dict[str, Any]) -> None:
         thumbnail.get("evidence"),
         "normalized_analysis_tabs.thumbnail.evidence",
     )
+    thumbnail["colors"] = _normalize_thumbnail_colors(thumbnail.get("colors"))
     for key in ("facePresence", "emotionTrigger", "layoutComposition"):
         if key in thumbnail:
             thumbnail[key] = _korean_display_label(thumbnail.get(key))
