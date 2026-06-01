@@ -415,8 +415,9 @@ def _build_reference_template_filming_guide(
         )
 
     validation_context = dict(validation_context or {})
-    scene_duration_total = int(round(sum(float(scene.get("duration_sec") or 0.0) for scene in generated_scenes)))
-    target_duration_sec = min(60, max(15, scene_duration_total))
+    generated_scenes = _fit_reference_template_scene_durations(generated_scenes)
+    scene_duration_total = round(sum(float(scene.get("duration_sec") or 0.0) for scene in generated_scenes), 2)
+    target_duration_sec = min(60, max(15, int(round(scene_duration_total))))
     return {
         "meta": {
             "target_duration_sec": target_duration_sec,
@@ -444,6 +445,28 @@ def _build_reference_template_filming_guide(
         },
         "scenes": generated_scenes,
     }
+
+
+def _fit_reference_template_scene_durations(scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    total = round(sum(float(scene.get("duration_sec") or 0.0) for scene in scenes), 2)
+    if total <= 60.0:
+        return scenes
+
+    ratio = 60.0 / total
+    fitted: list[dict[str, Any]] = []
+    cursor = 0.0
+    for index, scene in enumerate(scenes):
+        updated = dict(scene)
+        if index == len(scenes) - 1:
+            duration = round(max(0.5, 60.0 - cursor), 2)
+        else:
+            duration = round(max(0.5, float(scene.get("duration_sec") or 0.0) * ratio), 2)
+        end = round(min(60.0, cursor + duration), 2)
+        updated["duration_sec"] = round(max(0.1, end - cursor), 2)
+        updated["time_range"] = _format_time_range(cursor, end)
+        fitted.append(updated)
+        cursor = end
+    return fitted
 
 
 def _apply_template_slot_values(text: str, *, scene_slot_ids: list[Any], slots: dict[str, dict[str, Any]]) -> str:
