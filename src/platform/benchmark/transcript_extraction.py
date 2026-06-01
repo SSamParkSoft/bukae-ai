@@ -389,6 +389,7 @@ def _normalize_segment(value: Any, fallback_index: int) -> dict[str, Any]:
         end = start
     raw_text = _string(source.get("text"))
     text = _collapse_repeated_text(raw_text)
+    text = _dedupe_repeated_sentence_units(text)
     notes = _string(source.get("notes"))
     if text != raw_text and "반복" not in notes:
         notes = _join_note_parts(notes, "반복 발화로 축약")
@@ -883,6 +884,31 @@ def _collapse_repeated_text(value: str) -> str:
 
     collapsed = " ".join(output).strip()
     return collapsed if changed else text
+
+
+def _dedupe_repeated_sentence_units(value: str) -> str:
+    text = _string(value)
+    if not text:
+        return ""
+    parts = [part.strip() for part in re.split(r"(?<=[.!?。！？])\s+", text) if part.strip()]
+    if len(parts) < 2:
+        return text
+
+    result: list[str] = []
+    seen: list[str] = []
+    changed = False
+    for part in parts:
+        normalized = _normalized_compare_text(part)
+        if normalized and any(
+            normalized == previous or _text_similarity(normalized, previous) >= 0.9
+            for previous in seen
+        ):
+            changed = True
+            continue
+        result.append(part)
+        if normalized:
+            seen.append(normalized)
+    return " ".join(result).strip() if changed else text
 
 
 def _collapse_character_repetition(value: str) -> str:

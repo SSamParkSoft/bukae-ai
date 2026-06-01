@@ -355,6 +355,36 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         )
         self.assertEqual(payload["full_spoken_transcript"].count("계좌가 삭제될 것 같아서"), 1)
 
+    def test_removes_repeated_sentence_inside_single_segment(self):
+        payload = normalize_benchmark_transcript_payload(
+            {
+                "script_source": "narration",
+                "script_source_confidence": "high",
+                "script_source_reason": "meaningful narration detected by model",
+                "segments": [
+                    {
+                        "index": 1,
+                        "type": "SPEECH",
+                        "start_time_sec": 58,
+                        "end_time_sec": 66,
+                        "text": (
+                            "근데 사려고 보니까 로켓랩 두 배 ETF가 있더라고요. "
+                            "아 이거는 못 참지. "
+                            "근데 사려고 보니까 로켓랩 두 배 ETF가 있더라고요."
+                        ),
+                        "confidence": "OBSERVED",
+                        "notes": "",
+                    },
+                ],
+            }
+        )
+
+        self.assertEqual(
+            payload["segments"][0]["text"],
+            "근데 사려고 보니까 로켓랩 두 배 ETF가 있더라고요. 아 이거는 못 참지.",
+        )
+        self.assertEqual(payload["full_spoken_transcript"].count("로켓랩 두 배 ETF가 있더라고요"), 1)
+
     def test_subtitle_source_scene_does_not_promote_reaction_audio_to_script(self):
         result = apply_transcript_payload_to_normalized_analysis(
             {
