@@ -798,6 +798,17 @@ def _merge_adjacent_overlapping_text_segments(segments: list[dict[str, Any]]) ->
             result["notes"] = _join_note_parts(previous.get("notes"), segment.get("notes"), "포함된 문장 구간 병합")
             merged[-1] = result
             continue
+        if _right_contains_previous_text(previous, segment):
+            result = dict(segment)
+            result["start_time_sec"] = round(
+                min(float(previous["start_time_sec"]), float(segment["start_time_sec"])),
+                3,
+            )
+            result["end_time_sec"] = round(max(float(previous["end_time_sec"]), float(segment["end_time_sec"])), 3)
+            result["confidence"] = _merged_confidence([previous, segment])
+            result["notes"] = _join_note_parts(previous.get("notes"), segment.get("notes"), "포함된 이전 문장 병합")
+            merged[-1] = result
+            continue
         merged.append(segment)
     for index, segment in enumerate(merged, 1):
         segment["index"] = index
@@ -838,6 +849,22 @@ def _contained_prefix_overlap_word_count(left: dict[str, Any], right: dict[str, 
         if right_prefix and right_prefix in left_text:
             return word_count
     return 0
+
+
+def _right_contains_previous_text(left: dict[str, Any], right: dict[str, Any]) -> bool:
+    if left.get("type") != right.get("type"):
+        return False
+    gap = float(right["start_time_sec"]) - float(left["end_time_sec"])
+    if gap < -0.1 or gap > _ADJACENT_TEXT_OVERLAP_MAX_GAP_SEC:
+        return False
+    left_words = _string(left.get("text")).split()
+    if len(left_words) < _ADJACENT_TEXT_OVERLAP_MIN_WORDS:
+        return False
+    left_text = _normalized_compare_text(left.get("text"))
+    right_text = _normalized_compare_text(right.get("text"))
+    if not left_text or not right_text or left_text == right_text:
+        return False
+    return left_text in right_text
 
 
 def _collapse_repeated_text(value: str) -> str:

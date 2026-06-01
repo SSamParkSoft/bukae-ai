@@ -355,6 +355,44 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         )
         self.assertEqual(payload["full_spoken_transcript"].count("계좌가 삭제될 것 같아서"), 1)
 
+    def test_merges_repeated_previous_sentence_when_next_has_reaction_prefix(self):
+        payload = normalize_benchmark_transcript_payload(
+            {
+                "script_source": "narration",
+                "script_source_confidence": "high",
+                "script_source_reason": "meaningful narration detected by model",
+                "segments": [
+                    {
+                        "index": 1,
+                        "type": "SPEECH",
+                        "start_time_sec": 66,
+                        "end_time_sec": 72,
+                        "text": "세 배는 계좌가 삭제될 것 같아서 두 배로 1000만 원 들어가 보도록 하겠습니다.",
+                        "confidence": "OBSERVED",
+                        "notes": "",
+                    },
+                    {
+                        "index": 2,
+                        "type": "SPEECH",
+                        "start_time_sec": 72,
+                        "end_time_sec": 78,
+                        "text": "아 이거는 못 참지. 세 배는 계좌가 삭제될 것 같아서 두 배로 천만 원 들어가 보도록 하겠습니다.",
+                        "confidence": "OBSERVED",
+                        "notes": "",
+                    },
+                ],
+            }
+        )
+
+        self.assertEqual(len(payload["segments"]), 1)
+        self.assertEqual(payload["segments"][0]["start_time_sec"], 66.0)
+        self.assertEqual(payload["segments"][0]["end_time_sec"], 78.0)
+        self.assertEqual(
+            payload["segments"][0]["text"],
+            "아 이거는 못 참지. 세 배는 계좌가 삭제될 것 같아서 두 배로 천만 원 들어가 보도록 하겠습니다.",
+        )
+        self.assertEqual(payload["full_spoken_transcript"].count("계좌가 삭제될 것 같아서"), 1)
+
     def test_removes_repeated_sentence_inside_single_segment(self):
         payload = normalize_benchmark_transcript_payload(
             {
