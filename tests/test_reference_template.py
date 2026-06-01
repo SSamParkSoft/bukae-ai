@@ -497,6 +497,45 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("# Shotlist", result["scriptContent"])
         self.assertIn("## Scene 2", result["scriptContent"])
 
+    def test_generation_runtime_scales_long_reference_template_duration_under_sixty_seconds(self):
+        scenes = [
+            {
+                "sceneNumber": index,
+                "timeRange": f"{(index - 1) * 5}.0s - {index * 5}.0s",
+                "spokenTranscript": f"원본 문구 {index}",
+                "onScreenText": f"자막 {index}",
+                "visualSummary": f"{index}번 장면",
+            }
+            for index in range(1, 17)
+        ]
+        preparation = build_reference_template_preparation(
+            {
+                "referenceUsageMode": "structure_transfer",
+                "referenceTemplateCandidates": [_candidate(1, "원본 문구 1", "핵심 문구")],
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {"scenes": scenes}
+                },
+            }
+        )
+        slot_id = preparation["slots"][0]["slotId"]
+
+        result = render_generation_result(
+            {
+                "selectedCreationMode": "reference_template",
+                "referenceUsageMode": "structure_transfer",
+                "referenceTemplate": preparation,
+                "referenceTemplateSlotValues": {slot_id: "사용자 문구"},
+                "projectBrief": {"core_message": "핵심 메시지"},
+                "productFactSheet": {"product_name": "테스트"},
+                "analysisRawPayload": {},
+            }
+        )
+
+        guide = result["guideContent"]["filming_guide"]
+        self.assertEqual(guide["meta"]["target_duration_sec"], 60)
+        self.assertLessEqual(sum(scene["duration_sec"] for scene in guide["scenes"]), 60.1)
+        self.assertEqual(guide["scenes"][-1]["time_range"], "56.2s - 60.0s")
+
     def test_generation_runtime_replaces_custom_slots_and_flattens_subtitle_lists(self):
         preparation = build_reference_template_preparation(
             {
