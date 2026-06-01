@@ -10,10 +10,11 @@ _CONFIDENCE_VALUES = {"OBSERVED", "PARTIAL", "UNAVAILABLE"}
 _API_SCENE_MAX_DURATION_SEC = 8.0
 _API_SCENE_MIN_DURATION_SEC = 1.0
 _API_SCENE_GAP_BREAK_SEC = 0.75
-_REPETITION_MARKER = "[반복]"
+_REPETITION_MARKER = "..."
 _REPETITION_MIN_REPEAT_COUNT = 3
 _REPETITION_KEEP_COUNT = 2
 _REPETITION_MAX_NGRAM_WORDS = 8
+_SCRIPT_SOURCE_VALUES = {"narration", "subtitle", "none", "uncertain"}
 _OVERLAP_DUPLICATE_MIN_RATIO = 0.3
 _OVERLAP_DUPLICATE_START_TOLERANCE_SEC = 1.2
 _TEXT_SIMILARITY_THRESHOLD = 0.82
@@ -32,13 +33,33 @@ def normalize_benchmark_transcript_payload(raw_payload: dict[str, Any] | None) -
     spoken_texts = [segment["text"] for segment in segments if segment["type"] == "SPEECH"]
     screen_texts = [segment["text"] for segment in segments if segment["type"] == "ON_SCREEN_TEXT"]
     full_on_screen_text = _string_list(payload.get("full_on_screen_text")) or screen_texts
+    clean_screen_texts = _dedupe_texts(full_on_screen_text)
     raw_full_spoken = _collapse_repeated_text(_string(payload.get("full_spoken_transcript")))
     derived_full_spoken = _join_texts(spoken_texts, separator=" ")
+    script_source = _script_source(payload.get("script_source"))
+    subtitle_script = _join_texts(clean_screen_texts, separator=", ")
+    if script_source == "narration":
+        script = derived_full_spoken or raw_full_spoken
+        script_source_reason = _string(payload.get("script_source_reason")) or "meaningful narration detected by transcript extraction"
+    elif script_source == "subtitle":
+        script = subtitle_script
+        script_source_reason = _string(payload.get("script_source_reason")) or "no meaningful narration; using on-screen text"
+    elif script_source == "none":
+        script = ""
+        script_source_reason = _string(payload.get("script_source_reason")) or "no meaningful narration or on-screen text"
+    else:
+        script = derived_full_spoken or raw_full_spoken or subtitle_script
+        script_source = "uncertain"
+        script_source_reason = _string(payload.get("script_source_reason")) or "script source was not classified by transcript extraction"
     return {
         "version": "benchmark_transcript.v2",
         "language": _string(payload.get("language")) or "ko",
         "full_spoken_transcript": derived_full_spoken or raw_full_spoken,
-        "full_on_screen_text": _dedupe_texts(full_on_screen_text),
+        "full_on_screen_text": clean_screen_texts,
+        "script": script,
+        "script_source": script_source,
+        "script_source_confidence": _script_source_confidence(payload.get("script_source_confidence"), script_source),
+        "script_source_reason": script_source_reason,
         "segments": segments,
         "repetition_guard": {
             "enabled": True,
@@ -78,6 +99,7 @@ def merge_benchmark_transcript_chunks(
         {
             "version": "benchmark_transcript.v2",
             "language": _first_non_empty([chunk.get("language") for chunk in normalized_chunks]) or "ko",
+            **_merged_script_source_payload(normalized_chunks),
             "segments": merged_segments,
             "full_on_screen_text": _dedupe_texts(
                 text
@@ -108,10 +130,13 @@ def apply_transcript_payload_to_normalized_analysis(
     payload = deepcopy(normalized_payload or {})
     tabs = dict(payload.get("normalized_analysis_tabs") or {})
     structure = dict(tabs.get("structure") or {})
-    scenes = list(structure.get("scenes") or [])
+    scenes = list(structure.get("scenes") or tabs.get("scenes") or [])
     merged_scenes = [_merge_scene_transcript(scene, transcript["segments"]) for scene in scenes]
-    structure["scenes"] = merged_scenes
-    tabs["structure"] = structure
+    if structure.get("scenes") or "structure" in tabs:
+        structure["scenes"] = merged_scenes
+        tabs["structure"] = structure
+    elif tabs.get("scenes"):
+        tabs["scenes"] = merged_scenes
     payload["normalized_analysis_tabs"] = tabs
     payload["benchmark_scene_transcripts"] = _build_api_scene_transcripts(merged_scenes, transcript)
     payload["benchmark_transcript"] = transcript
@@ -133,11 +158,36 @@ def _build_api_scene_transcripts(
         if end <= start:
             end = start + 0.1
         previous_end = end
-        context_scene = _scene_context_for_range(analysis_scenes, start=start, end=end)
+        context_scene = _scene_context_for_range(analysis_scenes, start=start, end=end) or _scene_context_by_index(
+            analysis_scenes,
+            index=index,
+        )
         speech = _dedupe_texts(segment["text"] for segment in group if segment["type"] == "SPEECH")
         screen_text = _dedupe_texts(segment["text"] for segment in group if segment["type"] == "ON_SCREEN_TEXT")
         spoken_transcript = _join_texts(speech, separator=" ")
-        display_script = spoken_transcript or _join_texts(screen_text, separator=", ")
+        if transcript.get("script_source") == "narration":
+            script = spoken_transcript
+            script_source = "narration" if script else "scene_context"
+            script_source_reason = (
+                "scene has meaningful narration"
+                if script
+                else "narrated source video; this scene is visual or non-verbal"
+            )
+            display_script = script
+        elif transcript.get("script_source") == "subtitle":
+            script = _join_texts(screen_text, separator=", ")
+            script_source = "subtitle" if script else "scene_context"
+            script_source_reason = (
+                _string(transcript.get("script_source_reason"))
+                if script
+                else "subtitle source video; this scene has no script text"
+            )
+            display_script = script
+        else:
+            script = _join_texts(screen_text, separator=", ") or spoken_transcript
+            script_source = _string(transcript.get("script_source")) or ("subtitle" if script else "none")
+            script_source_reason = _string(transcript.get("script_source_reason"))
+            display_script = script
         api_scenes.append(
             {
                 "scene_number": index,
@@ -149,6 +199,9 @@ def _build_api_scene_transcripts(
                 "visual_summary": _string(context_scene.get("visual_summary")) if context_scene else "",
                 "spoken_transcript": spoken_transcript,
                 "on_screen_text": screen_text,
+                "script": script,
+                "script_source": script_source,
+                "script_source_reason": script_source_reason,
                 "display_script": display_script,
                 "transcript_availability": "PRESENT" if display_script else "NO_SPEECH_OR_TEXT",
                 "confidence": _merged_confidence(group),
@@ -259,6 +312,13 @@ def _scene_context_for_range(analysis_scenes: list[Any], *, start: float, end: f
             best_overlap = overlap
             best_scene = scene
     return best_scene
+
+
+def _scene_context_by_index(analysis_scenes: list[Any], *, index: int) -> dict[str, Any]:
+    if index <= 0 or index > len(analysis_scenes):
+        return {}
+    scene = analysis_scenes[index - 1]
+    return scene if isinstance(scene, dict) else {}
 
 
 def _merge_scene_transcript(scene: Any, segments: list[dict[str, Any]]) -> Any:
@@ -372,8 +432,46 @@ def _normalize_chunk(chunk: dict[str, Any], fallback_index: int) -> dict[str, An
         "chunk_end_sec": chunk_end,
         "language": payload.get("language"),
         "full_on_screen_text": payload.get("full_on_screen_text") or [],
+        "script_source": payload.get("script_source"),
+        "script_source_confidence": payload.get("script_source_confidence"),
+        "script_source_reason": payload.get("script_source_reason"),
         "segments": segments,
     }
+
+
+def _merged_script_source_payload(chunks: list[dict[str, Any]]) -> dict[str, str]:
+    sources = [_script_source(chunk.get("script_source")) for chunk in chunks]
+    classified_sources = [source for source in sources if source != "uncertain"]
+    if "narration" in classified_sources:
+        source = "narration"
+    elif "subtitle" in classified_sources:
+        source = "subtitle"
+    elif classified_sources and all(source == "none" for source in classified_sources):
+        source = "none"
+    else:
+        source = "uncertain"
+
+    reasons = _dedupe_texts(chunk.get("script_source_reason") for chunk in chunks if _string(chunk.get("script_source_reason")))
+    return {
+        "script_source": source,
+        "script_source_confidence": _merged_script_source_confidence(chunks, source),
+        "script_source_reason": _join_note_parts(*reasons) or f"merged chunk script_source={source}",
+    }
+
+
+def _merged_script_source_confidence(chunks: list[dict[str, Any]], source: str) -> str:
+    confidences = [
+        _string(chunk.get("script_source_confidence")).lower()
+        for chunk in chunks
+        if _script_source(chunk.get("script_source")) == source
+    ]
+    if "high" in confidences:
+        return "high"
+    if "medium" in confidences:
+        return "medium"
+    if "low" in confidences:
+        return "low"
+    return "high" if source in {"narration", "subtitle"} else "low"
 
 
 def _offset_local_chunk_segment_if_needed(
@@ -617,7 +715,7 @@ def _merge_adjacent_repeated_segments(segments: list[dict[str, Any]]) -> list[di
 
 
 def _collapse_repeated_text(value: str) -> str:
-    text = " ".join(_string(value).split())
+    text = _collapse_character_repetition(" ".join(_string(value).split()))
     if not text or _REPETITION_MARKER in text:
         return text
     words = text.split()
@@ -660,6 +758,30 @@ def _collapse_repeated_text(value: str) -> str:
 
     collapsed = " ".join(output).strip()
     return collapsed if changed else text
+
+
+def _collapse_character_repetition(value: str) -> str:
+    text = _string(value)
+    if not text:
+        return ""
+
+    def replace(match: re.Match[str]) -> str:
+        repeated = match.group(0)
+        return repeated[:5] + "..."
+
+    return re.sub(r"([가-힣ㅋㅎㅠㅜA-Za-z0-9])\1{5,}", replace, text)
+
+
+def _script_source(value: Any) -> str:
+    normalized = _string(value).lower().replace("-", "_").replace(" ", "_")
+    return normalized if normalized in _SCRIPT_SOURCE_VALUES else "uncertain"
+
+
+def _script_source_confidence(value: Any, script_source: str) -> str:
+    normalized = _string(value).lower().replace("-", "_").replace(" ", "_")
+    if normalized in {"high", "medium", "low"}:
+        return normalized
+    return "high" if script_source in {"narration", "subtitle"} else "low"
 
 
 def _segments_contain_repetition_marker(segments: list[dict[str, Any]]) -> bool:
