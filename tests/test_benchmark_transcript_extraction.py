@@ -308,6 +308,53 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
             "요즘 좋은 AI들이 너무나도 많이 생겨났어요. 그래서 저는 문득 궁금해졌습니다.",
         )
 
+    def test_merges_adjacent_suffix_prefix_overlap_without_repeating_sentence(self):
+        payload = normalize_benchmark_transcript_payload(
+            {
+                "script_source": "narration",
+                "script_source_confidence": "high",
+                "script_source_reason": "meaningful narration detected by model",
+                "segments": [
+                    {
+                        "index": 1,
+                        "type": "SPEECH",
+                        "start_time_sec": 64,
+                        "end_time_sec": 69,
+                        "text": (
+                            "근데 사려고 보니까 로켓랩 두 배 ETF가 있더라고요. "
+                            "세 배는 계좌가 삭제될 것 같아서 두 배로 1000만 원 들어가 보도록 하겠습니다. "
+                            "아 이거는 잠시."
+                        ),
+                        "confidence": "OBSERVED",
+                        "notes": "",
+                    },
+                    {
+                        "index": 2,
+                        "type": "SPEECH",
+                        "start_time_sec": 69,
+                        "end_time_sec": 76,
+                        "text": (
+                            "세 배는 계좌가 삭제될 것 같아서 두 배로 천만 원 들어가 보도록 하겠습니다. "
+                            "과연 AI는 저를 부자로 만들어 줄까요?"
+                        ),
+                        "confidence": "OBSERVED",
+                        "notes": "",
+                    },
+                ],
+            }
+        )
+
+        self.assertEqual(len(payload["segments"]), 1)
+        self.assertEqual(
+            payload["segments"][0]["text"],
+            (
+                "근데 사려고 보니까 로켓랩 두 배 ETF가 있더라고요. "
+                "세 배는 계좌가 삭제될 것 같아서 두 배로 1000만 원 들어가 보도록 하겠습니다. "
+                "아 이거는 잠시. 과연 AI는 저를 부자로 만들어 줄까요?"
+            ),
+        )
+        self.assertEqual(payload["full_spoken_transcript"].count("계좌가 삭제될 것 같아서"), 1)
+
     def test_subtitle_source_scene_does_not_promote_reaction_audio_to_script(self):
         result = apply_transcript_payload_to_normalized_analysis(
             {

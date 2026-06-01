@@ -14,6 +14,9 @@ GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_PROMPT = """
 - 요약, 분석, 의도 추정, 장면 해설을 넣지 않습니다.
 - 들리는 발화는 SPEECH segment로 분리합니다.
 - 화면에 보이는 자막/문구는 ON_SCREEN_TEXT segment로 분리합니다.
+- 화면에 보이는 문장을 사람이 말한 것처럼 추정하지 않습니다.
+- 화면 자막/문구가 보이지만 같은 문장이 실제 음성으로 들리지 않으면 반드시 ON_SCREEN_TEXT로만 기록합니다.
+- BGM 위에 자막만 있는 영상은 narration이 아니라 subtitle입니다.
 - 발화가 길면 의미 단위로 여러 segment로 나눕니다.
 - 가능한 한 원문 순서와 표현을 유지합니다.
 - 불명확한 발화는 들리는 만큼만 쓰고 confidence를 PARTIAL로 둡니다.
@@ -21,6 +24,7 @@ GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_PROMPT = """
 - 말이 없고 화면 텍스트만 있으면 full_spoken_transcript는 빈 문자열입니다.
 - 화면 텍스트가 여러 번 등장해도 의미가 다른 문구면 모두 포함합니다.
 - 의미 있는 사람 발화/나레이션이 있으면 script_source는 "narration"입니다.
+- script_source="narration"은 실제 음성으로 들리는 문장이 확인될 때만 사용합니다.
 - BGM, 효과음, 환경음, 웃음, 짧은 감탄, 리듬성 반복만 있고 의미 있는 발화가 없으면 script_source는 "narration"이 아닙니다.
 - 의미 있는 발화가 없고 화면 자막/문구가 내용을 전달하면 script_source는 "subtitle"입니다.
 - 의미 있는 발화와 화면 텍스트가 모두 없으면 script_source는 "none"입니다.

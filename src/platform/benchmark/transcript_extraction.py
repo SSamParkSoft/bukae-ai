@@ -20,6 +20,9 @@ _OVERLAP_DUPLICATE_START_TOLERANCE_SEC = 1.2
 _TEXT_SIMILARITY_THRESHOLD = 0.82
 _BOUNDARY_JOIN_MAX_GAP_SEC = 0.8
 _BOUNDARY_NEAR_EDGE_SEC = 5.0
+_ADJACENT_TEXT_OVERLAP_MAX_GAP_SEC = 1.0
+_ADJACENT_TEXT_OVERLAP_MIN_WORDS = 4
+_ADJACENT_TEXT_OVERLAP_MIN_SIMILARITY = 0.72
 _SCENE_TRANSCRIPT_TEXT_LIMIT = 260
 _SCENE_TRANSCRIPT_TEXT_ITEM_LIMIT = 6
 
@@ -31,6 +34,7 @@ def normalize_benchmark_transcript_payload(raw_payload: dict[str, Any] | None) -
     segments.sort(key=lambda item: (item["start_time_sec"], item["end_time_sec"], item["index"]))
     segments = _merge_adjacent_repeated_segments(segments)
     segments = _merge_adjacent_prefix_segments(segments)
+    segments = _merge_adjacent_overlapping_text_segments(segments)
     spoken_texts = [segment["text"] for segment in segments if segment["type"] == "SPEECH"]
     screen_texts = [segment["text"] for segment in segments if segment["type"] == "ON_SCREEN_TEXT"]
     full_on_screen_text = _string_list(payload.get("full_on_screen_text")) or screen_texts
@@ -658,6 +662,7 @@ def _confidence_rank(value: Any) -> int:
 
 def _normalized_compare_text(value: Any) -> str:
     text = _string(value).lower()
+    text = text.replace("천만원", "1000만원").replace("천만 원", "1000만 원").replace("천만", "1000만")
     return re.sub(r"[\s\W_]+", "", text, flags=re.UNICODE)
 
 
@@ -759,6 +764,79 @@ def _is_adjacent_prefix_segment(left: dict[str, Any], right: dict[str, Any]) -> 
         else (right_text, left_text)
     )
     return longer.startswith(shorter) and len(shorter) / max(len(longer), 1) <= 0.85
+
+
+def _merge_adjacent_overlapping_text_segments(segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    merged: list[dict[str, Any]] = []
+    for segment in segments:
+        if not merged:
+            merged.append(segment)
+            continue
+        previous = merged[-1]
+        overlap_words = _adjacent_overlap_word_count(previous, segment)
+        if overlap_words > 0:
+            result = dict(previous)
+            right_tail = " ".join(_string(segment.get("text")).split()[overlap_words:]).strip()
+            if right_tail:
+                result["text"] = f"{_string(previous.get('text'))} {right_tail}".strip()
+            result["end_time_sec"] = round(max(float(previous["end_time_sec"]), float(segment["end_time_sec"])), 3)
+            result["confidence"] = _merged_confidence([previous, segment])
+            result["notes"] = _join_note_parts(previous.get("notes"), segment.get("notes"), "겹친 문장 구간 병합")
+            merged[-1] = result
+            continue
+        contained_overlap_words = _contained_prefix_overlap_word_count(previous, segment)
+        if contained_overlap_words > 0:
+            result = dict(previous)
+            previous_text = _string(previous.get("text"))
+            right_words = _string(segment.get("text")).split()
+            right_tail = " ".join(right_words[contained_overlap_words:]).strip()
+            if right_tail and _normalized_compare_text(right_tail) not in _normalized_compare_text(previous_text):
+                result["text"] = f"{previous_text} {right_tail}".strip()
+            result["end_time_sec"] = round(max(float(previous["end_time_sec"]), float(segment["end_time_sec"])), 3)
+            result["confidence"] = _merged_confidence([previous, segment])
+            result["notes"] = _join_note_parts(previous.get("notes"), segment.get("notes"), "포함된 문장 구간 병합")
+            merged[-1] = result
+            continue
+        merged.append(segment)
+    for index, segment in enumerate(merged, 1):
+        segment["index"] = index
+    return merged
+
+
+def _adjacent_overlap_word_count(left: dict[str, Any], right: dict[str, Any]) -> int:
+    if left.get("type") != right.get("type"):
+        return 0
+    gap = float(right["start_time_sec"]) - float(left["end_time_sec"])
+    if gap < -0.1 or gap > _ADJACENT_TEXT_OVERLAP_MAX_GAP_SEC:
+        return 0
+    left_words = _string(left.get("text")).split()
+    right_words = _string(right.get("text")).split()
+    max_words = min(len(left_words), len(right_words))
+    for word_count in range(max_words, _ADJACENT_TEXT_OVERLAP_MIN_WORDS - 1, -1):
+        left_suffix = _normalized_compare_text(" ".join(left_words[-word_count:]))
+        right_prefix = _normalized_compare_text(" ".join(right_words[:word_count]))
+        if not left_suffix or not right_prefix:
+            continue
+        if left_suffix == right_prefix:
+            return word_count
+        if _text_similarity(left_suffix, right_prefix) >= _ADJACENT_TEXT_OVERLAP_MIN_SIMILARITY:
+            return word_count
+    return 0
+
+
+def _contained_prefix_overlap_word_count(left: dict[str, Any], right: dict[str, Any]) -> int:
+    if left.get("type") != right.get("type"):
+        return 0
+    gap = float(right["start_time_sec"]) - float(left["end_time_sec"])
+    if gap < -0.1 or gap > _ADJACENT_TEXT_OVERLAP_MAX_GAP_SEC:
+        return 0
+    left_text = _normalized_compare_text(left.get("text"))
+    right_words = _string(right.get("text")).split()
+    for word_count in range(len(right_words), _ADJACENT_TEXT_OVERLAP_MIN_WORDS - 1, -1):
+        right_prefix = _normalized_compare_text(" ".join(right_words[:word_count]))
+        if right_prefix and right_prefix in left_text:
+            return word_count
+    return 0
 
 
 def _collapse_repeated_text(value: str) -> str:
