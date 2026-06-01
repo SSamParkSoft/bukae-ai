@@ -376,6 +376,7 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
         normalized = normalize_gemini_frontend_analysis(payload, source_url="https://www.youtube.com/shorts/demo")
         tabs = normalized["normalized_analysis_tabs"]
 
+        self.assertEqual(tabs["thumbnail"]["colors"], ["#EF4444", "#FFFFFF"])
         self.assertEqual(tabs["thumbnail"]["emotionTrigger"], "호기심 자극")
         self.assertEqual(tabs["thumbnail"]["facePresence"], "없음")
         self.assertEqual(tabs["hook"]["coreCard"]["openingType"], "결과 선공개형")
