@@ -630,6 +630,57 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("[", scene["subtitle_text"])
         self.assertIn("레퍼런스 URL을 보여주며 영상 장면", scene["subject"])
 
+    def test_generation_runtime_applies_replacement_directives_to_filming_guide(self):
+        preparation = build_reference_template_preparation(
+            {
+                "referenceTemplateCandidates": [_candidate(1, "남친", "핵심 인물")],
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [
+                            {
+                                "sceneNumber": 1,
+                                "timeRange": "0.0s - 4.0s",
+                                "spokenTranscript": "남친이 옷을 골라주는 장면입니다.",
+                                "onScreenText": "남친이 옷을 골라주는 장면",
+                                "visualSummary": "남친이 옷을 고르는 장면",
+                            }
+                        ]
+                    }
+                },
+            }
+        )
+        slot_id = preparation["slots"][0]["slotId"]
+
+        result = render_generation_result(
+            {
+                "selectedCreationMode": "reference_template",
+                "referenceTemplate": preparation,
+                "referenceTemplatePayload": {
+                    "slotValues": {
+                        slot_id: "직원분",
+                    },
+                    "replacementDirectives": [
+                        {
+                            "slotId": slot_id,
+                            "label": "핵심 인물",
+                            "originalText": "남친",
+                            "replacementText": "직원분",
+                            "source": "ai",
+                            "applyTo": ["script", "visualGuide", "directorComment"],
+                        }
+                    ],
+                },
+            }
+        )
+
+        scene = result["guideContent"]["filming_guide"]["scenes"][0]
+        self.assertIn("직원분", scene["subject"])
+        self.assertIn("직원분", " ".join(scene["must_show"]))
+        self.assertIn("직원분", scene["director_note"])
+        self.assertNotIn("남친", scene["subject"])
+        self.assertNotIn("남친", " ".join(scene["must_show"]))
+        self.assertNotIn("남친", scene["director_note"])
+
     def test_generation_runtime_flattens_multi_item_stringified_subtitle_lists(self):
         preparation = build_reference_template_preparation(
             {

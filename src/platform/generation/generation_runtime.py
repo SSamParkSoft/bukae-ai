@@ -345,6 +345,7 @@ def _build_reference_template_filming_guide(
         return {}
 
     slots = {str(slot.get("slotId") or ""): dict(slot) for slot in list(reference_template.get("slots") or []) if isinstance(slot, dict)}
+    replacement_directives = _reference_template_replacement_directives(reference_template)
     generated_scenes = []
     for index, scene in enumerate(scenes, start=1):
         scene_number = _positive_int(scene.get("sceneNumber"), index)
@@ -359,16 +360,19 @@ def _build_reference_template_filming_guide(
             scene_slot_ids=scene_slot_ids,
             slots=slots,
         ))
+        visual_summary = _apply_replacement_directives_to_text(visual_summary, replacement_directives)
         narration = _correct_korean_particles(_apply_template_slot_values(
             _string_value(scene.get("spokenTranscript"), ""),
             scene_slot_ids=scene_slot_ids,
             slots=slots,
         ))
+        narration = _apply_replacement_directives_to_text(narration, replacement_directives)
         subtitle = _correct_korean_particles(_apply_template_slot_values(
             _string_value(scene.get("subtitle"), ""),
             scene_slot_ids=scene_slot_ids,
             slots=slots,
         ))
+        subtitle = _apply_replacement_directives_to_text(subtitle, replacement_directives)
         subject = _reference_template_visual_subject(
             scene_number=scene_number,
             visual_summary=visual_summary,
@@ -423,7 +427,7 @@ def _build_reference_template_filming_guide(
     generated_scenes = _fit_reference_template_scene_durations(generated_scenes)
     scene_duration_total = round(sum(float(scene.get("duration_sec") or 0.0) for scene in generated_scenes), 2)
     target_duration_sec = min(60, max(15, int(round(scene_duration_total))))
-    return {
+    return _apply_replacement_directives_to_filming_guide({
         "meta": {
             "target_duration_sec": target_duration_sec,
             "aspect_ratio": "9:16",
@@ -449,7 +453,7 @@ def _build_reference_template_filming_guide(
             "target_silence_ratio": float(validation_context.get("silence_ratio") or 0.0),
         },
         "scenes": generated_scenes,
-    }
+    }, replacement_directives)
 
 
 def _fit_reference_template_scene_durations(scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -472,6 +476,61 @@ def _fit_reference_template_scene_durations(scenes: list[dict[str, Any]]) -> lis
         fitted.append(updated)
         cursor = end
     return fitted
+
+
+def _reference_template_replacement_directives(reference_template: dict[str, Any]) -> list[dict[str, str]]:
+    directives = []
+    for raw in list(reference_template.get("replacementDirectives") or []):
+        if not isinstance(raw, dict):
+            continue
+        original_text = _string_value(raw.get("originalText") or raw.get("original_text"), "")
+        replacement_text = _string_value(raw.get("replacementText") or raw.get("replacement_text"), "")
+        if not original_text or not replacement_text or original_text == replacement_text:
+            continue
+        directives.append(
+            {
+                "originalText": original_text,
+                "replacementText": replacement_text,
+            }
+        )
+    return directives
+
+
+def _apply_replacement_directives_to_text(text: str, directives: list[dict[str, str]]) -> str:
+    result = text
+    for directive in directives:
+        original_text = directive.get("originalText") or ""
+        replacement_text = directive.get("replacementText") or ""
+        if original_text and replacement_text:
+            result = result.replace(original_text, replacement_text)
+    return result
+
+
+def _apply_replacement_directives_to_value(value: Any, directives: list[dict[str, str]]) -> Any:
+    if isinstance(value, str):
+        return _apply_replacement_directives_to_text(value, directives)
+    if isinstance(value, list):
+        return [_apply_replacement_directives_to_value(item, directives) for item in value]
+    return value
+
+
+def _apply_replacement_directives_to_filming_guide(
+    filming_guide: dict[str, Any],
+    directives: list[dict[str, str]],
+) -> dict[str, Any]:
+    if not directives:
+        return filming_guide
+    updated = dict(filming_guide)
+    updated["scenes"] = [
+        {
+            key: _apply_replacement_directives_to_value(value, directives)
+            for key, value in scene.items()
+        }
+        if isinstance(scene, dict)
+        else scene
+        for scene in list(filming_guide.get("scenes") or [])
+    ]
+    return updated
 
 
 def _apply_template_slot_values(text: str, *, scene_slot_ids: list[Any], slots: dict[str, dict[str, Any]]) -> str:
@@ -679,6 +738,7 @@ async def _enrich_reference_template_director_comments_async(
     comments_by_scene = _reference_template_director_comments_by_scene(response)
     if not comments_by_scene:
         return filming_guide
+    replacement_directives = _reference_template_replacement_directives(reference_template)
     enriched = dict(filming_guide)
     enriched["scenes"] = [
         _merge_reference_template_director_comment(scene, comments_by_scene)
@@ -686,7 +746,7 @@ async def _enrich_reference_template_director_comments_async(
         else scene
         for scene in list(filming_guide.get("scenes") or [])
     ]
-    return enriched
+    return _apply_replacement_directives_to_filming_guide(enriched, replacement_directives)
 
 
 def _reference_template_director_comment_prompt(
@@ -709,6 +769,13 @@ def _reference_template_director_comment_prompt(
             }
             for slot in list(reference_template.get("slots") or [])
             if isinstance(slot, dict)
+        ],
+        "replacementDirectives": [
+            {
+                "originalText": directive["originalText"],
+                "replacementText": directive["replacementText"],
+            }
+            for directive in _reference_template_replacement_directives(reference_template)
         ],
         "scenes": [
             {
@@ -733,6 +800,7 @@ def _reference_template_director_comment_prompt(
     return (
         "아래 JSON을 보고 scenes 배열만 JSON schema에 맞춰 반환하세요. "
         "각 directorNote는 피사체, 구도, 손동작/표정, 자막 위치, 컷 길이, 전환 감각 중 최소 3가지를 포함하세요. "
+        "replacementDirectives의 originalText는 원본 레퍼런스 표현이므로 절대 다시 쓰지 말고 replacementText로 치환하세요. "
         "planningRationale은 왜 이 장면이 필요한지 레퍼런스 구조와 사용자 치환 소재를 연결해 1-2문장으로 설명하세요. "
         "referenceMapping은 원본 장면의 어떤 작동 원리를 새 소재로 옮겼는지 짧게 쓰세요. "
         "emotionTarget은 시청자가 받아야 할 감정을 짧게 쓰세요.\n\n"
