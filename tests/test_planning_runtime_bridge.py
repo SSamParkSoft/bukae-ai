@@ -27,6 +27,16 @@ class PlanningRuntimeBridgeTest(unittest.TestCase):
                 }
             ],
             "sourceMappings": [],
+            "replacementDirectives": [
+                {
+                    "slotId": "slot-1",
+                    "label": "핵심 소재",
+                    "originalText": "원본 소재",
+                    "replacementText": "사용자 소재",
+                    "source": "ai",
+                    "applyTo": ["script", "visualGuide", "directorComment"],
+                }
+            ],
             "generationContext": {"sceneOutline": [{"sceneId": "reference_scene_1"}]},
         }
         context = {
@@ -61,6 +71,10 @@ class PlanningRuntimeBridgeTest(unittest.TestCase):
             "사용자 소재",
         )
         self.assertEqual(payload["reference_template"]["slots"][0]["value"], "사용자 소재")
+        self.assertEqual(
+            payload["reference_template"]["replacementDirectives"][0]["replacementText"],
+            "사용자 소재",
+        )
         self.assertNotIn("analysisRawPayload", payload["reference_template"]["generationContext"])
 
     def test_build_bridge_state_carries_fixed_inputs_and_shoot_environment_gap(self):

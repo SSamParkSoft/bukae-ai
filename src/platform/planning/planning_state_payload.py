@@ -109,6 +109,7 @@ class PlanningReferenceTemplateContext(_StrictModel):
     displayFrameworkSummary: dict[str, Any] = Field(default_factory=dict)
     slots: list[dict[str, Any]] = Field(default_factory=list)
     sourceMappings: list[dict[str, Any]] = Field(default_factory=list)
+    replacementDirectives: list[dict[str, Any]] = Field(default_factory=list)
     generationContext: dict[str, Any] = Field(default_factory=dict)
 
 
