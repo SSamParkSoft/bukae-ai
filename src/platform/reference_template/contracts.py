@@ -11,6 +11,7 @@ REFERENCE_TEMPLATE_CONTRACT_VERSION = "reference_template.v1"
 MAX_DISPLAY_SCENES = 16
 MAX_SLOTS = 24
 MAX_SOURCE_MAPPINGS = 32
+MAX_REPLACEMENT_DIRECTIVES = 32
 MAX_GENERATION_CONTEXT_CHARS = 12000
 _TRANSITION_LABELS = {
     "cut": "바로 다음 장면으로 전환",
@@ -41,6 +42,9 @@ def normalize_reference_template_payload(payload: dict[str, Any]) -> dict[str, A
     display_framework = _normalize_display_framework(_pick(payload, "displayFramework", "display_framework"))
     slots = _normalize_slots(_pick(payload, "slots"))
     source_mappings = _normalize_source_mappings(_pick(payload, "sourceMappings", "source_mappings"))
+    replacement_directives = _normalize_replacement_directives(
+        _pick(payload, "replacementDirectives", "replacement_directives")
+    )
     generation_context = _normalize_generation_context(_pick(payload, "generationContext", "generation_context"))
 
     _validate_generation_context_budget(generation_context)
@@ -52,6 +56,7 @@ def normalize_reference_template_payload(payload: dict[str, Any]) -> dict[str, A
         "displayFramework": display_framework,
         "slots": slots,
         "sourceMappings": source_mappings,
+        "replacementDirectives": replacement_directives,
         "generationContext": generation_context,
     }
 
@@ -91,6 +96,7 @@ def compact_reference_template_for_generation(payload: dict[str, Any]) -> dict[s
             for slot in normalized["slots"][:MAX_SLOTS]
         ],
         "sourceMappings": normalized["sourceMappings"][:MAX_SOURCE_MAPPINGS],
+        "replacementDirectives": normalized["replacementDirectives"][:MAX_REPLACEMENT_DIRECTIVES],
         "generationContext": dict(normalized["generationContext"]),
     }
 
@@ -173,6 +179,44 @@ def _normalize_slot(slot: Any, index: int) -> dict[str, Any]:
         "value": _clip(_pick(slot, "value", "userValue", "user_value"), 500),
         "source": _normalize_source_ref(slot.get("source") or {}),
     }
+
+
+def _normalize_replacement_directives(value: Any) -> list[dict[str, Any]]:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ReferenceTemplateContractError("replacementDirectives must be a list")
+    normalized = []
+    for index, directive in enumerate(value[:MAX_REPLACEMENT_DIRECTIVES], 1):
+        if not isinstance(directive, dict):
+            raise ReferenceTemplateContractError("replacementDirectives[] must be objects")
+        original_text = _clip(_pick(directive, "originalText", "original_text"), 240)
+        replacement_text = _clip(_pick(directive, "replacementText", "replacement_text"), 240)
+        if not original_text or not replacement_text or original_text == replacement_text:
+            continue
+        normalized.append(
+            {
+                "slotId": _string_value(_pick(directive, "slotId", "slot_id"), f"slot_{index}"),
+                "label": _clip(directive.get("label"), 80),
+                "originalText": original_text,
+                "replacementText": replacement_text,
+                "source": _string_value(directive.get("source"), "ai"),
+                "applyTo": _normalize_apply_to(_pick(directive, "applyTo", "apply_to")),
+            }
+        )
+    return normalized
+
+
+def _normalize_apply_to(value: Any) -> list[str]:
+    allowed = {"script", "visualGuide", "directorComment"}
+    if not isinstance(value, list):
+        return ["script", "visualGuide", "directorComment"]
+    normalized = [
+        str(item)
+        for item in value
+        if isinstance(item, str) and item in allowed
+    ]
+    return normalized or ["script", "visualGuide", "directorComment"]
 
 
 def _normalize_source_mappings(value: Any) -> list[dict[str, Any]]:

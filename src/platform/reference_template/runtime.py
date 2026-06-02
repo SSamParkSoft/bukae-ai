@@ -294,7 +294,14 @@ def _reference_template_payload(context: dict[str, Any]) -> dict[str, Any]:
 
     user_payload = context.get("referenceTemplatePayload") or context.get("reference_template_payload")
     if isinstance(user_payload, dict):
-        for key in ("displayFramework", "display_framework", "generationContext", "generation_context"):
+        for key in (
+            "displayFramework",
+            "display_framework",
+            "generationContext",
+            "generation_context",
+            "replacementDirectives",
+            "replacement_directives",
+        ):
             if key in user_payload and key not in payload:
                 payload[key] = user_payload[key]
         payload_slots = list(payload.get("slots") or [])
