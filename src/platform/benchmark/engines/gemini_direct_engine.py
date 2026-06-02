@@ -173,11 +173,25 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 project_id=context.project_id,
                 benchmark_submission_id=context.benchmark_submission_id,
             )
+            self._emit_progress(
+                context,
+                stage="source_video_asset_upload",
+                stage_label="분석용 영상 자산을 저장하고 있습니다.",
+                stage_index=3,
+                percent=30,
+            )
             source_video_asset = create_benchmark_source_video_asset(
                 prepared_source=prepared_source,
                 project_id=context.project_id,
                 user_id=context.user_id,
                 benchmark_submission_id=context.benchmark_submission_id,
+            )
+            self._emit_progress(
+                context,
+                stage="thumbnail_materialization",
+                stage_label="레퍼런스 썸네일을 준비하고 있습니다.",
+                stage_index=4,
+                percent=40,
             )
             thumbnail_asset = create_benchmark_thumbnail_asset(
                 prepared_source=prepared_source,
@@ -270,6 +284,13 @@ class GeminiDirectBenchmarkAnalysisEngine:
                         config=config,
                         context=context,
                         video_input=video_input,
+                    )
+                    self._emit_progress(
+                        context,
+                        stage="gemini_response_received",
+                        stage_label="영상 분석 응답을 수신해 후처리하고 있습니다.",
+                        stage_index=7,
+                        percent=75,
                     )
                     if settings.benchmark_transcript_extraction_enabled:
                         transcript_payload, transcript_trace = self._extract_transcript_with_timeout(
@@ -513,8 +534,15 @@ class GeminiDirectBenchmarkAnalysisEngine:
         transcript_started_at = time.perf_counter()
         timeout_seconds = max(1.0, float(settings.benchmark_transcript_extraction_timeout_seconds or 45.0))
         chunk_ranges = _benchmark_transcript_chunk_ranges(duration_sec)
+        self._emit_progress(
+            context,
+            stage="transcript_extraction_started",
+            stage_label="자막과 대사 흐름을 정밀 추출하고 있습니다.",
+            stage_index=7,
+            percent=78,
+        )
         if len(chunk_ranges) > 1:
-            return self._extract_chunked_transcript(
+            transcript_payload, transcript_trace = self._extract_chunked_transcript(
                 model_name=transcript_model_name,
                 video_part=video_part,
                 context=context,
@@ -524,6 +552,14 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 duration_sec=duration_sec,
                 chunk_ranges=chunk_ranges,
             )
+            self._emit_progress(
+                context,
+                stage="transcript_extraction_completed",
+                stage_label="자막과 대사 흐름 추출을 마무리했습니다.",
+                stage_index=7,
+                percent=88,
+            )
+            return transcript_payload, transcript_trace
         executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="gemini-transcript")
         future = executor.submit(
             self._generate_transcript_extraction_response,
@@ -563,6 +599,13 @@ class GeminiDirectBenchmarkAnalysisEngine:
                     "segment_count": len(transcript_payload.get("segments") or []),
                 },
             )
+            self._emit_progress(
+                context,
+                stage="transcript_extraction_completed",
+                stage_label="자막과 대사 흐름 추출을 마무리했습니다.",
+                stage_index=7,
+                percent=88,
+            )
             return transcript_payload, transcript_trace
         except FutureTimeoutError as exc:
             future.cancel()
@@ -591,6 +634,13 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 if compact_chunk is not None:
                     transcript_payload = compact_chunk["chunk"]["payload"]
                     compact_trace = compact_chunk["trace"]
+                    self._emit_progress(
+                        context,
+                        stage="transcript_extraction_completed",
+                        stage_label="자막과 대사 흐름 추출을 마무리했습니다.",
+                        stage_index=7,
+                        percent=88,
+                    )
                     return transcript_payload, {
                         "enabled": True,
                         "status": "success",
@@ -630,8 +680,16 @@ class GeminiDirectBenchmarkAnalysisEngine:
         failed_chunks: list[dict[str, Any]] = []
         chunk_traces: list[dict[str, Any]] = []
         retry_max_attempts = max(1, int(settings.benchmark_transcript_extraction_chunk_retry_max_attempts or 1))
+        chunk_count = max(1, len(chunk_ranges))
 
         for chunk_index, (chunk_start, chunk_end) in enumerate(chunk_ranges, 1):
+            self._emit_progress(
+                context,
+                stage="transcript_chunk_extraction",
+                stage_label=f"자막과 대사 흐름을 구간별로 추출하고 있습니다. ({chunk_index}/{chunk_count})",
+                stage_index=7,
+                percent=_transcript_chunk_progress_percent(chunk_index - 1, chunk_count),
+            )
             attempt = 1
             while attempt <= retry_max_attempts:
                 chunk_started_at = time.perf_counter()
@@ -685,6 +743,13 @@ class GeminiDirectBenchmarkAnalysisEngine:
                             "chunk_index": chunk_index,
                             "segment_count": chunk_trace["segment_count"],
                         },
+                    )
+                    self._emit_progress(
+                        context,
+                        stage="transcript_chunk_extracted",
+                        stage_label=f"자막과 대사 흐름 구간 추출을 완료했습니다. ({chunk_index}/{chunk_count})",
+                        stage_index=7,
+                        percent=_transcript_chunk_progress_percent(chunk_index, chunk_count),
                     )
                     break
                 except FutureTimeoutError as exc:
@@ -1136,6 +1201,14 @@ def _transcript_chunk_failure_trace(
     if status == "max_tokens":
         trace["finish_reason"] = "MAX_TOKENS"
     return trace
+
+
+def _transcript_chunk_progress_percent(completed_chunks: int, chunk_count: int) -> int:
+    total = max(1, int(chunk_count or 1))
+    completed = max(0, min(int(completed_chunks or 0), total))
+    progress_window = 6
+    percent = 78 + round((completed / total) * progress_window)
+    return max(78, min(84, int(percent)))
 
 
 def _transcript_failure_status(exc: BaseException) -> str:
