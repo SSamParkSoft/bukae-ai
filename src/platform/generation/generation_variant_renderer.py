@@ -29,12 +29,16 @@ class GenerationVariantRenderer:
         self._render_single_async = render_single_async
 
     def render(self, context: dict[str, Any]) -> dict[str, Any]:
+        if not _should_render_variants(context):
+            return self._render_single(context)
         variant_candidates = self._render_variant_candidates(context)
         return self.finalize(context, variant_candidates)
 
     async def render_async(self, context: dict[str, Any]) -> dict[str, Any]:
         if self._render_single_async is None:
             return self.render(context)
+        if not _should_render_variants(context):
+            return await self._render_single_async(context)
         variant_candidates = await self._render_variant_candidates_async(context)
         return self.finalize(context, variant_candidates)
 
@@ -166,6 +170,15 @@ def _variant_metadata(variant_spec: dict[str, Any]) -> dict[str, Any]:
         "focus": variant_spec["focus"],
         "priority": variant_spec["priority"],
     }
+
+
+def _should_render_variants(context: dict[str, Any]) -> bool:
+    generation_mode = _string_value(context.get("generationMode"), "single").lower()
+    try:
+        variant_count = int(context.get("variantCount") or 1)
+    except (TypeError, ValueError):
+        variant_count = 1
+    return variant_count > 1 or generation_mode not in {"single", "balanced", "default"}
 
 
 def _string_value(value: Any, fallback: str) -> str:

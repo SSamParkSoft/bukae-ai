@@ -782,7 +782,10 @@ def _finish_single_generation_result(
     guide_content["evaluation_trace"] = evaluation_trace
     return {
         "guideContent": guide_content,
-        "scriptContent": script_content,
+        "scriptContent": _top_level_script_content(
+            script_content,
+            strategy_context=strategy_context,
+        ),
         "generationQualityReview": {},
         "generationScorecard": dict(guide_content.get("generation_scorecard") or {}),
         "variantBundle": {},
@@ -791,6 +794,16 @@ def _finish_single_generation_result(
         "categoryProfile": resolve_planning_category_context(context)["profile"],
         "evaluationTrace": evaluation_trace,
     }
+
+
+def _top_level_script_content(script_content: str, *, strategy_context: dict[str, Any]) -> str:
+    if strategy_context.get("reference_template"):
+        return script_content
+    marker = "| 타임라인 |"
+    marker_index = script_content.find(marker)
+    if marker_index < 0:
+        return script_content
+    return script_content[marker_index:].strip() + "\n"
 
 
 def _string_value(value: Any, fallback: str) -> str:
