@@ -23,184 +23,28 @@ from src.platform.generation.generation_context import (
 )
 from src.platform.generation.generation_filming_guide import build_filming_guide
 from src.platform.generation.generation_llm_guide import build_llm_filming_guide
-from src.platform.generation.generation_variants import (
-    apply_generation_variant_profile,
-    build_generation_variant_specs,
-    generation_variant_default_score,
-)
+from src.platform.generation.generation_variant_renderer import GenerationVariantRenderer
 from src.platform.planning.category_context import resolve_planning_category_context
 from src.platform.reference_template import normalize_reference_template_generation_context
 from src.platform.reference_transfer import compact_reference_transfer_context, normalize_reference_transfer_request
 from src.platform.runtime_surfaces import (
     build_generation_production_surface,
     build_generation_qa_surface,
-    build_variant_comparison_summary,
     build_variant_scorecard,
 )
 from src.utils.artifact_validation import build_generation_strategy_context, validate_generated_outputs
 from src.utils.settings import settings
 
+
 def render_generation_result(context: dict[str, Any]) -> dict[str, Any]:
-    variant_candidates = _render_generation_variant_candidates(context)
-    return _finalize_generation_variant_candidates(context, variant_candidates)
+    return GenerationVariantRenderer(render_single=_render_single_generation_result).render(context)
 
 
 async def render_generation_result_async(context: dict[str, Any]) -> dict[str, Any]:
-    variant_candidates = await _render_generation_variant_candidates_async(context)
-    return _finalize_generation_variant_candidates(context, variant_candidates)
-
-
-def _render_generation_variant_candidates(context: dict[str, Any]) -> list[dict[str, Any]]:
-    variant_specs = build_generation_variant_specs(context)
-    candidates: list[dict[str, Any]] = []
-    for variant_spec in variant_specs:
-        variant_context = apply_generation_variant_profile(context, variant_spec)
-        rendered = _render_single_generation_result(variant_context)
-        guide_content = dict(rendered.get("guideContent") or {})
-        strategy_context = dict(guide_content.get("generation_strategy_context") or {})
-        strategy_context["generation_variant"] = {
-            "variant_id": variant_spec["variant_id"],
-            "title": variant_spec["title"],
-            "focus": variant_spec["focus"],
-            "priority": variant_spec["priority"],
-        }
-        guide_content["generation_strategy_context"] = strategy_context
-        guide_content["generation_variant"] = {
-            "variant_id": variant_spec["variant_id"],
-            "title": variant_spec["title"],
-            "focus": variant_spec["focus"],
-            "priority": variant_spec["priority"],
-        }
-        candidates.append(
-            {
-                "variant_id": variant_spec["variant_id"],
-                "title": variant_spec["title"],
-                "focus": variant_spec["focus"],
-                "priority": int(variant_spec["priority"]),
-                "guide_content": guide_content,
-                "script_content": str(rendered.get("scriptContent") or ""),
-                "quality_review": {},
-                "overall_score": generation_variant_default_score(int(variant_spec["priority"])),
-            }
-        )
-    return candidates
-
-
-async def _render_generation_variant_candidates_async(context: dict[str, Any]) -> list[dict[str, Any]]:
-    variant_specs = build_generation_variant_specs(context)
-    candidates: list[dict[str, Any]] = []
-    for variant_spec in variant_specs:
-        variant_context = apply_generation_variant_profile(context, variant_spec)
-        rendered = await _render_single_generation_result_async(variant_context)
-        guide_content = dict(rendered.get("guideContent") or {})
-        strategy_context = dict(guide_content.get("generation_strategy_context") or {})
-        strategy_context["generation_variant"] = {
-            "variant_id": variant_spec["variant_id"],
-            "title": variant_spec["title"],
-            "focus": variant_spec["focus"],
-            "priority": variant_spec["priority"],
-        }
-        guide_content["generation_strategy_context"] = strategy_context
-        guide_content["generation_variant"] = {
-            "variant_id": variant_spec["variant_id"],
-            "title": variant_spec["title"],
-            "focus": variant_spec["focus"],
-            "priority": variant_spec["priority"],
-        }
-        candidates.append(
-            {
-                "variant_id": variant_spec["variant_id"],
-                "title": variant_spec["title"],
-                "focus": variant_spec["focus"],
-                "priority": int(variant_spec["priority"]),
-                "guide_content": guide_content,
-                "script_content": str(rendered.get("scriptContent") or ""),
-                "quality_review": {},
-                "overall_score": generation_variant_default_score(int(variant_spec["priority"])),
-            }
-        )
-    return candidates
-
-
-def _finalize_generation_variant_candidates(
-    context: dict[str, Any],
-    variant_candidates: list[dict[str, Any]],
-) -> dict[str, Any]:
-    if not variant_candidates:
-        return _render_single_generation_result(context)
-
-    ranked_candidates = sorted(
-        variant_candidates,
-        key=lambda candidate: (
-            float(candidate.get("overall_score", 0.0) or 0.0),
-            -int(candidate.get("priority", 99) or 99),
-        ),
-        reverse=True,
-    )
-    primary_candidate = ranked_candidates[0]
-    guide_content = dict(primary_candidate.get("guide_content") or {})
-    guide_content["script_markdown"] = str(primary_candidate.get("script_content") or "")
-    guide_content["generation_quality_review"] = dict(primary_candidate.get("quality_review") or {})
-    guide_content["generation_scorecard"] = build_variant_scorecard(primary_candidate)
-    guide_content["production_surface"] = build_generation_production_surface(primary_candidate)
-
-    if len(ranked_candidates) > 1:
-        variant_scorecards = [build_variant_scorecard(candidate) for candidate in ranked_candidates]
-        guide_content["variant_bundle"] = {
-            "generation_mode": _string_value(context.get("generationMode"), "single"),
-            "requested_variant_count": max(1, int(context.get("variantCount") or 1)),
-            "selected_variant_id": primary_candidate["variant_id"],
-            "comparison_summary": build_variant_comparison_summary(ranked_candidates),
-            "selected_variant_scorecard": build_variant_scorecard(primary_candidate),
-            "variant_scorecards": variant_scorecards,
-            "variants": [
-                {
-                    "variant_id": candidate["variant_id"],
-                    "title": candidate["title"],
-                    "focus": candidate["focus"],
-                    "priority": candidate["priority"],
-                    "overall_score": round(float(candidate.get("overall_score", 0.0) or 0.0), 3),
-                    "quality_review": dict(candidate.get("quality_review") or {}),
-                    "scorecard": build_variant_scorecard(candidate),
-                    "output_audit_report": dict(
-                        (candidate.get("guide_content") or {}).get("output_audit_report") or {}
-                    ),
-                    "production_surface": build_generation_production_surface(candidate),
-                    "filming_guide": dict((candidate.get("guide_content") or {}).get("filming_guide") or {}),
-                    "script_payload": dict((candidate.get("guide_content") or {}).get("script_payload") or {}),
-                    "script_markdown": str(candidate.get("script_content") or ""),
-                }
-                for candidate in ranked_candidates
-            ],
-        }
-
-    generation_quality_review = dict(primary_candidate.get("quality_review") or {})
-    generation_scorecard = dict(guide_content.get("generation_scorecard") or {})
-    production_surface = dict(guide_content.get("production_surface") or {})
-    qa_surface = build_generation_qa_surface(
-        category=_string_value(context.get("category"), "PRODUCT_PROMOTION"),
-        guide_content=guide_content,
-        primary_candidate=primary_candidate,
-        ranked_candidates=ranked_candidates,
-    )
-    evaluation_trace = build_generation_evaluation_trace(
-        context=context,
-        primary_candidate=primary_candidate,
-        ranked_candidates=ranked_candidates,
-    )
-    guide_content["qa_surface"] = qa_surface
-    guide_content["evaluation_trace"] = evaluation_trace
-    return {
-        "guideContent": guide_content,
-        "scriptContent": str(primary_candidate.get("script_content") or ""),
-        "generationQualityReview": generation_quality_review,
-        "generationScorecard": generation_scorecard,
-        "variantBundle": dict(guide_content.get("variant_bundle") or {}),
-        "productionSurface": production_surface,
-        "qaSurface": qa_surface,
-        "categoryProfile": resolve_planning_category_context(context)["profile"],
-        "evaluationTrace": evaluation_trace,
-    }
+    return await GenerationVariantRenderer(
+        render_single=_render_single_generation_result,
+        render_single_async=_render_single_generation_result_async,
+    ).render_async(context)
 
 
 def _render_single_generation_result(context: dict[str, Any]) -> dict[str, Any]:
