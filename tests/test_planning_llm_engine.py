@@ -3,7 +3,9 @@ import unittest
 from unittest.mock import patch
 
 from src.platform.planning import planning_llm_engine
+from src.platform.planning import planning_llm_stage_runner
 from src.platform.planning.planning_llm_engine import maybe_run_llm_planning_pipeline
+from src.platform.planning.planning_llm_stage_runner import PlanningLlmStageRunner
 from src.platform.planning.planning_state_payload import PlanningArtifacts
 
 
@@ -51,14 +53,14 @@ class PlanningLlmEngineTest(unittest.TestCase):
             captured["temperature"] = kwargs["temperature"]
             return {"ok": True}
 
-        with patch.object(planning_llm_engine.llm_client, "load_prompt", return_value={"system_instruction": "sys"}), \
+        with patch.object(planning_llm_stage_runner.llm_client, "load_prompt", return_value={"system_instruction": "sys"}), \
              patch.object(
-                 planning_llm_engine.llm_client,
+                 planning_llm_stage_runner.llm_client,
                  "generate_json_structured_async",
                  side_effect=fake_generate_json_structured_async,
              ):
             result = asyncio.run(
-                planning_llm_engine._generate_json(
+                PlanningLlmStageRunner()._generate_json(
                     "planning_quality_critic_prompt",
                     "prompt",
                     {"type": "object"},
@@ -98,10 +100,10 @@ class PlanningLlmEngineTest(unittest.TestCase):
                 ]
             }
 
-        with patch("src.platform.planning.planning_llm_engine._format_prompt", return_value="prompt"), \
-             patch("src.platform.planning.planning_llm_engine._generate_json", side_effect=fake_generate_json):
+        with patch("src.platform.planning.planning_llm_stage_runner.PlanningLlmStageRunner._format_prompt", return_value="prompt"), \
+             patch("src.platform.planning.planning_llm_stage_runner.PlanningLlmStageRunner._generate_json", side_effect=fake_generate_json):
             questions = asyncio.run(
-                planning_llm_engine._run_clarifying_question_polish(
+                PlanningLlmStageRunner().run_clarifying_question_polish(
                     {"current_target_slots": ["hook_point"]},
                     reference_dimension_cards=[],
                     selection_policy={},
@@ -143,8 +145,8 @@ class PlanningLlmEngineTest(unittest.TestCase):
             },
         }
 
-        with patch("src.platform.planning.planning_llm_engine._generate_json", side_effect=fake_generate_json):
-            result = asyncio.run(planning_llm_engine._run_reference_forensics(state))
+        with patch("src.platform.planning.planning_llm_stage_runner.PlanningLlmStageRunner._generate_json", side_effect=fake_generate_json):
+            result = asyncio.run(PlanningLlmStageRunner().run_reference_forensics(state))
 
         self.assertEqual(result, [])
         self.assertEqual(captured["route"], "quality")
@@ -196,7 +198,7 @@ class PlanningLlmEngineTest(unittest.TestCase):
         }
 
         with patch("src.platform.planning.planning_llm_engine.is_planning_llm_available", return_value=True), \
-             patch("src.platform.planning.planning_llm_engine._generate_json", side_effect=fail_generate_json):
+             patch("src.platform.planning.planning_llm_stage_runner.PlanningLlmStageRunner._generate_json", side_effect=fail_generate_json):
             result = asyncio.run(maybe_run_llm_planning_pipeline(state))
 
         artifacts = result["planning_llm_artifacts"]
@@ -368,7 +370,7 @@ class PlanningLlmEngineTest(unittest.TestCase):
         }
 
         with patch("src.platform.planning.planning_llm_engine.is_planning_llm_available", return_value=True), \
-             patch("src.platform.planning.planning_llm_engine._generate_json", side_effect=fail_generate_json):
+             patch("src.platform.planning.planning_llm_stage_runner.PlanningLlmStageRunner._generate_json", side_effect=fail_generate_json):
             result = asyncio.run(maybe_run_llm_planning_pipeline(state))
 
         artifacts = result["planning_llm_artifacts"]
@@ -392,7 +394,7 @@ class PlanningLlmEngineTest(unittest.TestCase):
         }
 
         with patch("src.platform.planning.planning_llm_engine.is_planning_llm_available", return_value=True), \
-             patch("src.platform.planning.planning_llm_engine._generate_json", side_effect=fail_generate_json):
+             patch("src.platform.planning.planning_llm_stage_runner.PlanningLlmStageRunner._generate_json", side_effect=fail_generate_json):
             result = asyncio.run(maybe_run_llm_planning_pipeline(state))
 
         self.assertEqual(result, {})
@@ -438,7 +440,7 @@ class PlanningLlmEngineTest(unittest.TestCase):
 
         with patch("src.platform.planning.planning_llm_engine.is_planning_llm_available", return_value=True), \
              patch.object(planning_llm_engine.settings, "planning_llm_heavy_chain_enabled", True), \
-             patch("src.platform.planning.planning_llm_engine._generate_json", side_effect=fake_generate_json), \
+             patch("src.platform.planning.planning_llm_stage_runner.PlanningLlmStageRunner._generate_json", side_effect=fake_generate_json), \
              patch("src.platform.planning.planning_llm_engine.logger.warning") as warning_mock:
             with self.assertRaises(ValueError):
                 asyncio.run(maybe_run_llm_planning_pipeline({}))
@@ -833,7 +835,7 @@ class PlanningLlmEngineTest(unittest.TestCase):
         with patch("src.platform.planning.planning_llm_engine.is_planning_llm_available", return_value=True), \
              patch.object(planning_llm_engine.settings, "planning_llm_heavy_chain_enabled", True), \
              patch.object(planning_llm_engine.settings, "planning_llm_repair_max", 1):
-            with patch("src.platform.planning.planning_llm_engine._generate_json", side_effect=fake_generate_json):
+            with patch("src.platform.planning.planning_llm_stage_runner.PlanningLlmStageRunner._generate_json", side_effect=fake_generate_json):
                 result = asyncio.run(
                     maybe_run_llm_planning_pipeline(
                         {
