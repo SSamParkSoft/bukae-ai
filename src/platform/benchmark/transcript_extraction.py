@@ -620,9 +620,10 @@ def _normalize_segment(value: Any, fallback_index: int) -> dict[str, Any]:
 def _normalize_chunk(chunk: dict[str, Any], fallback_index: int) -> dict[str, Any]:
     source = dict(chunk or {})
     raw_payload = source.get("payload") if isinstance(source.get("payload"), dict) else source
-    chunk_index = int(_number(source.get("chunk_index") or raw_payload.get("chunk_index")) or fallback_index)
-    chunk_start = _number(source.get("start_time_sec") or source.get("chunk_start_sec") or raw_payload.get("chunk_start_sec"))
-    chunk_end = _number(source.get("end_time_sec") or source.get("chunk_end_sec") or raw_payload.get("chunk_end_sec"))
+    chunk_index = int(_first_number(source.get("chunk_index"), raw_payload.get("chunk_index")) or fallback_index)
+    chunk_start = _first_number(source.get("start_time_sec"), source.get("chunk_start_sec"), raw_payload.get("chunk_start_sec"))
+    chunk_end = _first_number(source.get("end_time_sec"), source.get("chunk_end_sec"), raw_payload.get("chunk_end_sec"))
+    clipped = bool(source.get("clipped") or raw_payload.get("clipped"))
     payload = normalize_benchmark_transcript_payload(raw_payload)
     segments = []
     for segment in payload["segments"]:
@@ -633,6 +634,7 @@ def _normalize_chunk(chunk: dict[str, Any], fallback_index: int) -> dict[str, An
                 chunk_start=chunk_start,
                 chunk_end=chunk_end,
                 all_segments=payload["segments"],
+                clipped=clipped,
             )
             normalized_segment["chunk_start_sec"] = float(chunk_start)
             normalized_segment["chunk_end_sec"] = float(chunk_end)
@@ -692,14 +694,25 @@ def _offset_local_chunk_segment_if_needed(
     chunk_start: float,
     chunk_end: float,
     all_segments: list[dict[str, Any]],
+    clipped: bool = False,
 ) -> dict[str, Any]:
     if chunk_start <= 0:
         return segment
     duration = max(0.0, chunk_end - chunk_start)
+    if clipped:
+        segment_end = _number(segment.get("end_time_sec")) or 0.0
+        if duration > 0 and segment_end > duration + 1.0:
+            return segment
+        return _offset_chunk_segment(segment, chunk_start)
+
     max_end = max((_number(item.get("end_time_sec")) or 0.0 for item in all_segments), default=0.0)
     has_global_time = any((_number(item.get("start_time_sec")) or 0.0) >= chunk_start - 0.5 for item in all_segments)
     if has_global_time or max_end > duration + 1.0:
         return segment
+    return _offset_chunk_segment(segment, chunk_start)
+
+
+def _offset_chunk_segment(segment: dict[str, Any], chunk_start: float) -> dict[str, Any]:
     result = dict(segment)
     result["start_time_sec"] = round(float(result["start_time_sec"]) + chunk_start, 3)
     result["end_time_sec"] = round(float(result["end_time_sec"]) + chunk_start, 3)
@@ -895,6 +908,14 @@ def _first_non_empty(values: Any) -> str:
         if text:
             return text
     return ""
+
+
+def _first_number(*values: Any) -> float | None:
+    for value in values:
+        number = _number(value)
+        if number is not None:
+            return number
+    return None
 
 
 def _clip_text(value: Any, limit: int) -> str:

@@ -1385,6 +1385,64 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(payload["segments"][0]["start_time_sec"], 18.5)
         self.assertEqual(payload["segments"][0]["end_time_sec"], 20.0)
 
+    def test_offsets_clipped_chunk_times_even_when_relative_start_exceeds_chunk_start(self):
+        payload = merge_benchmark_transcript_chunks(
+            [
+                {
+                    "chunk_index": 2,
+                    "start_time_sec": 6.0,
+                    "end_time_sec": 30.0,
+                    "clipped": True,
+                    "payload": {
+                        "segments": [
+                            {
+                                "index": 1,
+                                "start_time_sec": 7.0,
+                                "end_time_sec": 9.0,
+                                "type": "ON_SCREEN_TEXT",
+                                "text": "clip 내부 상대 시간 문장",
+                                "confidence": "OBSERVED",
+                                "notes": "",
+                            },
+                        ],
+                    },
+                },
+            ],
+            duration_sec=30.0,
+        )
+
+        self.assertEqual(payload["segments"][0]["start_time_sec"], 13.0)
+        self.assertEqual(payload["segments"][0]["end_time_sec"], 15.0)
+
+    def test_keeps_clipped_chunk_global_times_when_segment_exceeds_clip_duration(self):
+        payload = merge_benchmark_transcript_chunks(
+            [
+                {
+                    "chunk_index": 2,
+                    "start_time_sec": 6.0,
+                    "end_time_sec": 30.0,
+                    "clipped": True,
+                    "payload": {
+                        "segments": [
+                            {
+                                "index": 1,
+                                "start_time_sec": 28.0,
+                                "end_time_sec": 29.0,
+                                "type": "SPEECH",
+                                "text": "이미 원본 시간인 문장",
+                                "confidence": "OBSERVED",
+                                "notes": "",
+                            },
+                        ],
+                    },
+                },
+            ],
+            duration_sec=30.0,
+        )
+
+        self.assertEqual(payload["segments"][0]["start_time_sec"], 28.0)
+        self.assertEqual(payload["segments"][0]["end_time_sec"], 29.0)
+
     def test_keeps_ambiguous_overlap_segments_instead_of_merging(self):
         payload = merge_benchmark_transcript_chunks(
             [

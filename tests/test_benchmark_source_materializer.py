@@ -10,8 +10,8 @@ from src.platform.benchmark.engines.gemini_direct_engine import (
     GeminiDirectAnalysisResponseError,
     GeminiDirectBenchmarkAnalysisEngine,
     _benchmark_analysis_thinking_config,
-    _transcript_failure_status,
 )
+from src.platform.benchmark.engines.gemini_transcript_extraction_runner import transcript_failure_status
 from src.platform.benchmark.engines.base import BenchmarkAnalysisEngineContext
 from src.platform.benchmark.source_materializer import (
     BENCHMARK_SOURCE_TOO_LONG_MESSAGE,
@@ -1157,7 +1157,7 @@ class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
         self.assertIn("usage=", message)
 
     def test_transcript_failure_status_detects_max_tokens(self):
-        status = _transcript_failure_status(
+        status = transcript_failure_status(
             GeminiDirectAnalysisResponseError(
                 "Gemini direct benchmark analysis was truncated before valid JSON: finish_reason=MAX_TOKENS"
             )
