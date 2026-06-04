@@ -122,6 +122,7 @@ start_worker() {
     PYTHONUNBUFFERED="${PYTHONUNBUFFERED:-1}" \
     nohup /bin/bash "$RUN_SCRIPT" </dev/null >"$LOG_FILE" 2>&1 &
   else
+    env -u CUDA_VISIBLE_DEVICES \
     CONDA_ENV_NAME="${CONDA_ENV_NAME:-bukae-ai}" \
     PYTHONUNBUFFERED="${PYTHONUNBUFFERED:-1}" \
     nohup /bin/bash "$RUN_SCRIPT" </dev/null >"$LOG_FILE" 2>&1 &
