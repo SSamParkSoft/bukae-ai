@@ -41,7 +41,10 @@ class GeminiDirectEngineRepairLoopTest(unittest.TestCase):
             stage_timings=[],
         )
 
-        self.assertIs(result, repaired_payload)
+        self.assertEqual(
+            result["normalized_analysis_tabs"]["structure"]["scenes"],
+            repaired_payload["normalized_analysis_tabs"]["structure"]["scenes"],
+        )
         self.assertEqual(client.models.call_count, 1)
         self.assertIn("coverage_end", client.models.last_prompt)
         self.assertIn("현재 마지막으로 분석된 시점 이후", client.models.last_prompt)
@@ -142,7 +145,10 @@ class GeminiDirectEngineRepairLoopTest(unittest.TestCase):
             stage_timings=[],
         )
 
-        self.assertIs(result, repaired_payload)
+        self.assertEqual(
+            result["normalized_analysis_tabs"]["structure"]["scenes"],
+            repaired_payload["normalized_analysis_tabs"]["structure"]["scenes"],
+        )
         self.assertEqual(client.models.call_count, 1)
         self.assertIn("timeline_gap", client.models.last_prompt)
         self.assertIn("끝 누락으로 처리하지 말고", client.models.last_prompt)
@@ -162,11 +168,13 @@ class GeminiDirectEngineRepairLoopTest(unittest.TestCase):
             scene_count=4,
         )
         client = _FakeClient(repaired_payload)
+        progress_events = []
         context = BenchmarkAnalysisEngineContext(
             project_id="project-1",
             benchmark_submission_id="submission-1",
             source_url="https://www.tiktok.com/@demo/video/1",
             platform_type="TIKTOK",
+            progress_callback=progress_events.append,
         )
 
         result = GeminiDirectBenchmarkAnalysisEngine()._repair_analysis_payload_if_needed(
@@ -180,10 +188,58 @@ class GeminiDirectEngineRepairLoopTest(unittest.TestCase):
             stage_timings=[],
         )
 
-        self.assertIs(result, repaired_payload)
+        self.assertEqual(
+            result["normalized_analysis_tabs"]["structure"]["scenes"],
+            repaired_payload["normalized_analysis_tabs"]["structure"]["scenes"],
+        )
         self.assertEqual(client.models.call_count, 1)
         self.assertIn("scene_count", client.models.last_prompt)
         self.assertIn("30초 이상 영상은 최소 4개", client.models.last_prompt)
+        self.assertEqual([event["percent"] for event in progress_events], [82, 84, 88])
+        self.assertTrue(all("검증" not in event["stageLabel"] for event in progress_events))
+
+    def test_merges_only_repaired_scenes_when_repair_candidate_breaks_other_structure_fields(self):
+        initial_payload = _sample_payload()
+        initial_payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 40.301
+        initial_payload["normalized_analysis_tabs"]["structure"]["scenes"] = _timeline_scenes(
+            end_time_sec=38,
+            scene_count=2,
+        )
+        original_editing_directions = list(initial_payload["normalized_analysis_tabs"]["structure"]["editingDirections"])
+        repaired_payload = _sample_payload()
+        repaired_payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 40.301
+        repaired_payload["normalized_analysis_tabs"]["structure"]["scenes"] = _timeline_scenes(
+            end_time_sec=40.301,
+            scene_count=6,
+        )
+        repaired_payload["normalized_analysis_tabs"]["structure"]["editingDirections"] = [
+            {"key": "visual_focus", "title": "깨진 필드", "summary": "Gemini repair가 줄인 필드"}
+        ]
+        client = _FakeClient(repaired_payload)
+        context = BenchmarkAnalysisEngineContext(
+            project_id="project-1",
+            benchmark_submission_id="submission-1",
+            source_url="https://www.youtube.com/shorts/demo",
+            platform_type="YOUTUBE",
+        )
+
+        result = GeminiDirectBenchmarkAnalysisEngine()._repair_analysis_payload_if_needed(
+            client=client,
+            model_name="gemini-test",
+            video_part=types.Part(text="video"),
+            config=None,
+            parsed_payload=initial_payload,
+            context=context,
+            source_duration_sec=40.301,
+            stage_timings=[],
+        )
+
+        self.assertEqual(len(result["normalized_analysis_tabs"]["structure"]["scenes"]), 6)
+        self.assertEqual(
+            result["normalized_analysis_tabs"]["structure"]["editingDirections"],
+            original_editing_directions,
+        )
+        self.assertIn("editingDirections", client.models.last_prompt)
 
 
 class _FakeClient:

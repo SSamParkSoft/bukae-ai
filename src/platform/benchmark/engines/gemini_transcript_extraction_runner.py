@@ -73,7 +73,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
             stage="transcript_extraction_started",
             stage_label="자막과 대사 흐름을 정밀 추출하고 있습니다.",
             stage_index=7,
-            percent=78,
+            percent=64,
         )
         if len(chunk_ranges) > 1:
             transcript_payload, transcript_trace = self._extract_chunked_transcript(
@@ -208,7 +208,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
             stage="speech_transcription_started",
             stage_label="실제 들리는 나레이션을 음성 인식으로 추출하고 있습니다.",
             stage_index=7,
-            percent=86,
+            percent=76,
         )
         try:
             speech_payload, speech_trace = transcribe_benchmark_speech_with_faster_whisper(prepared_source.local_path)
@@ -221,7 +221,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
                 stage="speech_transcription_completed",
                 stage_label="나레이션 음성 추출을 마무리했습니다.",
                 stage_index=7,
-                percent=88,
+                percent=78,
             )
             return merged_payload, {
                 **transcript_trace,
@@ -480,7 +480,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
             stage="transcript_compact_retry",
             stage_label="반복되는 자막과 대사를 정리해 더 정확한 분석을 준비하고 있습니다.",
             stage_index=7,
-            percent=85,
+            percent=76,
         )
         compact_started_at = time.perf_counter()
         executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="gemini-transcript-compact-retry")
@@ -681,7 +681,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
             stage="transcript_extraction_completed",
             stage_label="자막과 대사 흐름 추출을 마무리했습니다.",
             stage_index=7,
-            percent=88,
+            percent=78,
         )
 
 
@@ -752,9 +752,9 @@ def transcript_chunk_failure_trace(
 def transcript_chunk_progress_percent(completed_chunks: int, chunk_count: int) -> int:
     total = max(1, int(chunk_count or 1))
     completed = max(0, min(int(completed_chunks or 0), total))
-    progress_window = 6
-    percent = 78 + round((completed / total) * progress_window)
-    return max(78, min(84, int(percent)))
+    progress_window = 12
+    percent = 64 + round((completed / total) * progress_window)
+    return max(64, min(76, int(percent)))
 
 
 def transcript_failure_status(exc: BaseException) -> str:

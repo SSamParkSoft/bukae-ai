@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from copy import deepcopy
 from json import JSONDecodeError
 from typing import Any
 
@@ -243,7 +244,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                         stage="gemini_token_count",
                         stage_label="영상 분석 입력 규모를 확인하고 있습니다.",
                         stage_index=5,
-                        percent=55,
+                        percent=45,
                     )
                     contents = types.Content(
                         parts=[
@@ -275,7 +276,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                         stage="gemini_generate_content",
                         stage_label="후킹, 전개, CTA, 연출 포인트를 분석하고 있습니다.",
                         stage_index=6,
-                        percent=70,
+                        percent=58,
                     )
                     generation_started_at = time.perf_counter()
                     response = self._generate_benchmark_response_with_retry(
@@ -291,7 +292,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                         stage="gemini_response_received",
                         stage_label="영상 분석 응답을 수신해 후처리하고 있습니다.",
                         stage_index=7,
-                        percent=75,
+                        percent=62,
                     )
                     if settings.benchmark_transcript_extraction_enabled:
                         transcript_runner = self._transcript_extraction_runner()
@@ -383,7 +384,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
             stage="analysis_normalization",
             stage_label="프론트 표시용 분석 결과를 정리하고 있습니다.",
             stage_index=8,
-            percent=90,
+            percent=94,
         )
         if parsed_payload is None:
             raise RuntimeError("Gemini benchmark analysis did not produce a parsed payload")
@@ -478,6 +479,13 @@ class GeminiDirectBenchmarkAnalysisEngine:
         if not isinstance(parsed_payload.get("normalized_analysis_tabs"), dict):
             return parsed_payload
 
+        self._emit_progress(
+            context,
+            stage="analysis_refinement",
+            stage_label="분석 결과를 프론트 표시 기준에 맞게 다듬고 있습니다.",
+            stage_index=8,
+            percent=82,
+        )
         validation = validate_gemini_frontend_analysis_scene_contract(
             parsed_payload,
             source_url=context.source_url,
@@ -493,6 +501,13 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 payload=repaired_payload,
                 validation=validation,
                 source_duration_sec=source_duration_sec,
+            )
+            self._emit_progress(
+                context,
+                stage="analysis_refinement",
+                stage_label="누락된 장면 흐름을 보강하고 있습니다.",
+                stage_index=8,
+                percent=84,
             )
             logger.warning(
                 "[GeminiDirectBenchmarkAnalysisEngine] benchmark 분석 보정 요청 "
@@ -511,6 +526,17 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 config=config,
             )
             candidate_payload = self._parse_response_payload(response)
+            candidate_payload = _merge_repaired_scenes(
+                original_payload=repaired_payload,
+                candidate_payload=candidate_payload,
+            )
+            self._emit_progress(
+                context,
+                stage="analysis_refinement",
+                stage_label="보강된 분석 결과를 정리하고 있습니다.",
+                stage_index=8,
+                percent=88,
+            )
             validation = validate_gemini_frontend_analysis_scene_contract(
                 candidate_payload,
                 source_url=context.source_url,
@@ -748,6 +774,7 @@ def _build_benchmark_analysis_repair_prompt(
     return (
         "아래 JSON은 숏폼 벤치마크 영상 분석 결과입니다. 서버 검증에서 실패했습니다.\n"
         "같은 영상을 다시 보고, 기존 JSON 전체 구조를 유지한 채 normalized_analysis_tabs.structure.scenes를 보정한 전체 JSON만 반환하세요.\n"
+        "보정 대상은 normalized_analysis_tabs.structure.scenes입니다. editingDirections, viralPointCards, thumbnail, hook 등 다른 필드는 줄이거나 삭제하지 마세요.\n"
         "다른 설명, markdown, 코드블록은 쓰지 마세요.\n\n"
         f"원본 영상 길이: {round(float(source_duration_sec or validation.duration_sec or 0.0), 3)}초\n"
         f"현재 분석 마지막 end_time_sec: {validation.last_end_time_sec}초\n"
@@ -793,6 +820,26 @@ def _analysis_scenes(payload: dict[str, Any]) -> list[dict[str, Any]]:
     tabs = dict(payload.get("normalized_analysis_tabs") or {})
     structure = dict(tabs.get("structure") or {})
     return [scene for scene in list(structure.get("scenes") or []) if isinstance(scene, dict)]
+
+
+def _merge_repaired_scenes(
+    *,
+    original_payload: dict[str, Any],
+    candidate_payload: dict[str, Any],
+) -> dict[str, Any]:
+    candidate_scenes = _analysis_scenes(candidate_payload)
+    if not candidate_scenes:
+        return candidate_payload
+
+    merged_payload = deepcopy(original_payload)
+    tabs = merged_payload.setdefault("normalized_analysis_tabs", {})
+    if not isinstance(tabs, dict):
+        return candidate_payload
+    structure = tabs.setdefault("structure", {})
+    if not isinstance(structure, dict):
+        return candidate_payload
+    structure["scenes"] = candidate_scenes
+    return merged_payload
 
 
 def _validation_issue_summary(validation: BenchmarkSceneValidationResult) -> list[dict[str, Any]]:

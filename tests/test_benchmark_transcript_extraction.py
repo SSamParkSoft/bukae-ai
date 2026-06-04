@@ -12,6 +12,7 @@ from src.platform.benchmark.engines.gemini_direct_engine import (
 )
 from src.platform.benchmark.engines.gemini_transcript_extraction_runner import (
     GeminiBenchmarkTranscriptExtractionRunner,
+    transcript_chunk_progress_percent,
 )
 from src.platform.benchmark.gemini_video_inputs import GeminiVideoInputCandidate
 from src.platform.benchmark.prompts.gemini_transcript_extraction_prompt import (
@@ -29,6 +30,10 @@ from src.platform.benchmark.transcript_extraction import (
 
 
 class BenchmarkTranscriptExtractionTest(unittest.TestCase):
+    def test_transcript_chunk_progress_leaves_room_for_analysis_refinement(self):
+        self.assertEqual(transcript_chunk_progress_percent(0, 3), 64)
+        self.assertEqual(transcript_chunk_progress_percent(3, 3), 76)
+
     def test_faster_whisper_speech_replaces_gemini_speech_but_keeps_screen_text(self):
         payload = merge_speech_transcript_with_screen_text(
             screen_text_payload={
@@ -316,7 +321,7 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(result["trace"]["retry_mode"], "compact")
         self.assertEqual(result["trace"]["status"], "success")
         self.assertEqual(runner.progress_events[0]["stage"], "transcript_compact_retry")
-        self.assertEqual(runner.progress_events[0]["percent"], 85)
+        self.assertEqual(runner.progress_events[0]["percent"], 76)
         self.assertEqual(
             runner.progress_events[0]["stage_label"],
             "반복되는 자막과 대사를 정리해 더 정확한 분석을 준비하고 있습니다.",
