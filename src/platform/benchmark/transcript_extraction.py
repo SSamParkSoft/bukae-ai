@@ -152,6 +152,51 @@ def apply_transcript_payload_to_normalized_analysis(
     return payload
 
 
+def merge_speech_transcript_with_screen_text(
+    *,
+    screen_text_payload: dict[str, Any] | None,
+    speech_payload: dict[str, Any] | None,
+) -> dict[str, Any]:
+    screen_text_transcript = normalize_benchmark_transcript_payload(screen_text_payload)
+    speech_transcript = normalize_benchmark_transcript_payload(speech_payload)
+    speech_segments = [
+        dict(segment)
+        for segment in speech_transcript.get("segments", [])
+        if segment.get("type") == "SPEECH"
+    ]
+    screen_text_segments = [
+        dict(segment)
+        for segment in screen_text_transcript.get("segments", [])
+        if segment.get("type") == "ON_SCREEN_TEXT"
+    ]
+    merged_segments = sorted(
+        [*speech_segments, *screen_text_segments],
+        key=lambda segment: (
+            float(segment.get("start_time_sec") or 0.0),
+            0 if segment.get("type") == "SPEECH" else 1,
+            float(segment.get("end_time_sec") or 0.0),
+        ),
+    )
+    return normalize_benchmark_transcript_payload(
+        {
+            "version": "benchmark_transcript.v2",
+            "language": _string(speech_transcript.get("language"))
+            or _string(screen_text_transcript.get("language"))
+            or "ko",
+            "script_source": "narration" if speech_segments else screen_text_transcript.get("script_source"),
+            "script_source_confidence": "high" if speech_segments else screen_text_transcript.get("script_source_confidence"),
+            "script_source_reason": (
+                "speech extracted by faster-whisper; on-screen text extracted by Gemini"
+                if speech_segments
+                else screen_text_transcript.get("script_source_reason")
+            ),
+            "full_spoken_transcript": speech_transcript.get("full_spoken_transcript"),
+            "full_on_screen_text": screen_text_transcript.get("full_on_screen_text"),
+            "segments": merged_segments,
+        }
+    )
+
+
 def _build_api_scene_transcripts(
     analysis_scenes: list[Any],
     transcript: dict[str, Any],
