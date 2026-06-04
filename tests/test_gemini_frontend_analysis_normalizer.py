@@ -12,13 +12,16 @@ from src.platform.benchmark.prompts.gemini_direct_analysis_prompt import (
 
 
 class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
-    def test_gemini_direct_prompt_and_schema_require_at_least_two_scenes(self):
+    def test_gemini_direct_prompt_requires_full_timeline_scene_coverage(self):
         scenes_schema = GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA["properties"]["normalized_analysis_tabs"][
             "properties"
         ]["structure"]["properties"]["scenes"]
 
         self.assertEqual(scenes_schema["minItems"], 2)
         self.assertIn("scenes 배열은 반드시 최소 2개 이상", GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT)
+        self.assertIn("영상 0초부터 마지막 초까지 빠짐없이 시간 순서대로 전체 타임라인", GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT)
+        self.assertIn("40초 이상 영상은 2개 안팎의 큰 구간으로 뭉치지 않습니다", GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT)
+        self.assertNotIn("story scene은 2~6개 의미 단위로 압축합니다", GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT)
 
     def test_normalizes_gemini_payload_to_existing_frontend_contract_values(self):
         payload = normalize_gemini_frontend_analysis(
