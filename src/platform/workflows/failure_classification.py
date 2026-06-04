@@ -14,6 +14,8 @@ def classify_project_failure(exc: BaseException) -> dict[str, Any]:
         (
             "benchmark_source_too_long",
             "benchmarksourcedurationexceedederror",
+            "영상이 3분을 초과했습니다",
+            "3분 이하 영상만 분석할 수 있습니다",
             "영상이 너무 깁니다",
             "1분 30초 이하 영상만 분석할 수 있습니다",
         ),
@@ -306,7 +308,7 @@ def _chain_contains_any_type(exc: BaseException, expected_types: set[str]) -> bo
 
 def _build_summary(category: str, exception_type: str, message: str) -> str:
     if category == "benchmark_source_too_long":
-        return "영상이 너무 깁니다. 1분 30초 이하 영상만 분석할 수 있습니다."
+        return "영상이 3분을 초과했습니다. 3분 이하 영상만 분석할 수 있습니다."
     if category == "benchmark_source_invalid_url_type":
         return "채널이나 프로필 URL이 아니라 분석할 개별 영상 URL을 입력해 주세요."
     if category == "benchmark_source_auth_required":

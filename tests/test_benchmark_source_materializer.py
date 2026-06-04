@@ -489,10 +489,10 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
         def fake_run(*args, **kwargs):
             command = args[0]
             self.assertEqual(command[0], "yt-dlp")
-            return SimpleNamespace(returncode=0, stdout='{"duration":90,"thumbnail":"https://img.youtube.com/demo.jpg"}')
+            return SimpleNamespace(returncode=0, stdout='{"duration":180,"thumbnail":"https://img.youtube.com/demo.jpg"}')
 
         with patch("src.platform.benchmark.source_materializer.subprocess.run", side_effect=fake_run), \
-             patch("src.platform.benchmark.source_materializer.settings.benchmark_source_max_duration_seconds", 90):
+             patch("src.platform.benchmark.source_materializer.settings.benchmark_source_max_duration_seconds", 180):
             prepared = prepare_benchmark_source(
                 source_url="https://www.youtube.com/shorts/demo",
                 platform_type="YOUTUBE",
@@ -501,7 +501,7 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
             )
 
         self.assertEqual(prepared.mode, "direct-url")
-        self.assertEqual(prepared.duration_sec, 90.0)
+        self.assertEqual(prepared.duration_sec, 180.0)
         self.assertEqual(prepared.thumbnail_url, "https://img.youtube.com/demo.jpg")
 
     def test_prepare_downloaded_source_rejects_video_longer_than_limit_and_cleans_up(self):

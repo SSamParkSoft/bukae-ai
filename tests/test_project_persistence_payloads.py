@@ -120,16 +120,16 @@ class ProjectPersistencePayloadsTest(unittest.TestCase):
             current_step="BENCHMARK_ANALYSIS",
             failure={
                 "failureCategory": "benchmark_source_too_long",
-                "summary": "영상이 너무 깁니다. 1분 30초 이하 영상만 분석할 수 있습니다.",
+                "summary": "영상이 3분을 초과했습니다. 3분 이하 영상만 분석할 수 있습니다.",
                 "retryable": False,
             },
         )
 
         failure_payload = payload["payload"]
         self.assertEqual(failure_payload["failureCategory"], "benchmark_source_too_long")
-        self.assertEqual(failure_payload["failureSummary"], "영상이 너무 깁니다. 1분 30초 이하 영상만 분석할 수 있습니다.")
+        self.assertEqual(failure_payload["failureSummary"], "영상이 3분을 초과했습니다. 3분 이하 영상만 분석할 수 있습니다.")
         self.assertEqual(failure_payload["source"], "benchmark")
-        self.assertEqual(failure_payload["suggestedAction"], "1분 30초 이하의 레퍼런스 영상 URL로 다시 시도해 주세요.")
+        self.assertEqual(failure_payload["suggestedAction"], "3분 이하의 레퍼런스 영상 URL로 다시 시도해 주세요.")
 
     def test_build_project_failure_payload_guides_instagram_auth_refresh(self):
         payload = build_project_failure_persistence_payload(

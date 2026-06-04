@@ -208,7 +208,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                     metadata={
                         "mode": prepared_source.mode,
                         "duration_sec": prepared_source.duration_sec,
-                        "max_duration_sec": float(settings.benchmark_source_max_duration_seconds or 90.0),
+                        "max_duration_sec": float(settings.benchmark_source_max_duration_seconds or 180.0),
                     },
                 )
             )

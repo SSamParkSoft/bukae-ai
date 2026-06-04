@@ -294,6 +294,8 @@ class PlanningLlmEngineTest(unittest.TestCase):
         summary = review["proposed_summary"]
         self.assertIn("결과 먼저 보여주기 구조", summary)
         self.assertIn("댓글로 레시피 문의하기", summary)
+        self.assertIn("숏폼 기획", summary)
+        self.assertNotIn("상품홍보 기획", summary)
         self.assertNotIn("질문 맥락", summary)
         self.assertNotIn("질문 의도", summary)
         self.assertNotIn("대상 슬롯", summary)

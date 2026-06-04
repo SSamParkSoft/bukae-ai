@@ -159,7 +159,7 @@ def _source_from_signal(signal_name: str, operation_name: str, current_step: str
 def _suggested_action(failure: dict[str, Any]) -> str:
     category = _string_value(failure.get("failureCategory"), "").upper()
     if category == "BENCHMARK_SOURCE_TOO_LONG":
-        return "1분 30초 이하의 레퍼런스 영상 URL로 다시 시도해 주세요."
+        return "3분 이하의 레퍼런스 영상 URL로 다시 시도해 주세요."
     if category == "BENCHMARK_SOURCE_AUTH_REQUIRED":
         return "Instagram/TikTok 접근 쿠키 또는 전용 수집 계정 세션을 갱신한 뒤 다시 시도해 주세요."
     if category == "BENCHMARK_SOURCE_PROVIDER_AUTH_FAILED":

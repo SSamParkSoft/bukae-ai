@@ -14,7 +14,7 @@ from src.utils.settings import settings
 from src.utils.supabase_storage import is_supabase_storage_configured
 
 
-BENCHMARK_SOURCE_TOO_LONG_MESSAGE = "영상이 너무 깁니다. 1분 30초 이하 영상만 분석할 수 있습니다."
+BENCHMARK_SOURCE_TOO_LONG_MESSAGE = "영상이 3분을 초과했습니다. 3분 이하 영상만 분석할 수 있습니다."
 _COOKIE_FILE_UNSET = object()
 
 
@@ -671,7 +671,7 @@ def _probe_local_video_duration_sec(path: Path) -> float:
 
 
 def _validate_video_duration(duration_sec: float) -> None:
-    max_duration_sec = float(settings.benchmark_source_max_duration_seconds or 90.0)
+    max_duration_sec = float(settings.benchmark_source_max_duration_seconds or 180.0)
     if max_duration_sec <= 0:
         return
     if float(duration_sec) > max_duration_sec:

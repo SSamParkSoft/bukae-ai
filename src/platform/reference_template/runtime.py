@@ -94,6 +94,7 @@ def _build_reference_template_payload(
             "label": candidate.label,
             "prompt": candidate.prompt,
             "originalText": candidate.original_text,
+            "reason": candidate.reason,
             "replacementMode": "replace_text",
             "required": True,
             "source": {
@@ -357,6 +358,7 @@ class _SlotCandidate:
     end: int
     label: str
     prompt: str
+    reason: str
     scene_number: int
 
 
@@ -524,6 +526,7 @@ def _candidate_from_llm_item(raw: dict[str, Any], timeline: list[dict[str, Any]]
         end=end,
         label=label,
         prompt=prompt or f"새 영상에서 바꿀 {label}을 입력해주세요.",
+        reason=_clean_candidate_text(raw.get("reason") or raw.get("evidence")),
         scene_number=int(scene.get("scene_number") or scene_number),
     )
 

@@ -18,13 +18,21 @@ from src.platform.reference_template import (
 from src.platform.reference_template.contracts import MAX_GENERATION_CONTEXT_CHARS
 
 
-def _candidate(scene_number: int, original_text: str, label: str, *, field: str = "spoken_transcript") -> dict:
+def _candidate(
+    scene_number: int,
+    original_text: str,
+    label: str,
+    *,
+    field: str = "spoken_transcript",
+    reason: str = "원본에서 바꿔야 하는 핵심 가변 요소입니다.",
+) -> dict:
     return {
         "sceneNumber": scene_number,
         "field": field,
         "originalText": original_text,
         "label": label,
         "prompt": f"새 영상에서 바꿀 {label}을 입력해주세요.",
+        "reason": reason,
     }
 
 
@@ -69,6 +77,7 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
         slot_texts = [slot["originalText"] for slot in result["slots"]]
         self.assertIn("히피펌", slot_texts)
         self.assertIn("이별", slot_texts)
+        self.assertEqual(result["slots"][0]["reason"], "원본에서 바꿔야 하는 핵심 가변 요소입니다")
         self.assertNotIn("난생 처음으로 히피펌을 하러 왔는데요. 무려 이별 당일 찍어놓은 영상이에요.", slot_texts)
         self.assertEqual(result["sourceMappings"][0]["field"], "spoken_transcript")
         first_mapping = result["sourceMappings"][0]

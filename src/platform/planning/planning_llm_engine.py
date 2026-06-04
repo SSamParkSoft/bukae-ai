@@ -1770,7 +1770,7 @@ def _build_fast_product_promotion_finalize_updates(state: dict[str, Any]) -> dic
     }
     brief_review = {
         "confirmed_summary": "PT1/PT2 입력이 충분해 추가 질문 없이 최종 기획안 생성이 가능합니다.",
-        "proposed_summary": f"{product_name}을 {story_direction} 구조로 전개하고, {cta_goal}로 닫는 4씬 상품홍보 기획입니다.",
+        "proposed_summary": f"{product_name}을 {story_direction} 구조로 전개하고, {cta_goal}로 닫는 4씬 숏폼 기획입니다.",
         "pending_summary": "",
         "final_angle": str(winning_angle["title"]),
         "hook_line": hook_line_candidates[0],
