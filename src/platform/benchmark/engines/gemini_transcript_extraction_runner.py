@@ -1,0 +1,820 @@
+from __future__ import annotations
+
+import time
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
+from typing import Any, Callable
+
+from google.genai import types
+
+from src.platform.benchmark.engines.base import BenchmarkAnalysisEngineContext
+from src.platform.benchmark.gemini_video_inputs import GeminiVideoInputCandidate, GeminiVideoPartFactory
+from src.platform.benchmark.prompts.gemini_transcript_extraction_prompt import (
+    GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_PROMPT,
+    GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_RESPONSE_SCHEMA,
+    build_gemini_benchmark_transcript_chunk_prompt,
+    build_gemini_benchmark_transcript_compact_retry_prompt,
+)
+from src.platform.benchmark.source_materializer import PreparedBenchmarkSource
+from src.platform.benchmark.speech_transcription import (
+    BenchmarkSpeechTranscriptionError,
+    is_faster_whisper_enabled,
+    transcribe_benchmark_speech_with_faster_whisper,
+)
+from src.platform.benchmark.transcript_chunk_inputs import TranscriptChunkInputBuilder
+from src.platform.benchmark.transcript_extraction import (
+    merge_benchmark_transcript_chunks,
+    merge_speech_transcript_with_screen_text,
+    normalize_benchmark_transcript_payload,
+)
+from src.platform.observability.ai_events import emit_gemini_observability_event_sync
+from src.utils.runtime_logger import logger
+from src.utils.settings import settings
+
+
+class GeminiBenchmarkTranscriptExtractionRunner:
+    def __init__(
+        self,
+        *,
+        create_client: Callable[[], Any],
+        close_client: Callable[[Any], None],
+        parse_response_payload: Callable[[Any], dict[str, Any]],
+        emit_progress: Callable[
+            [
+                BenchmarkAnalysisEngineContext,
+            ],
+            None,
+        ],
+        analysis_response_error_type: type[BaseException],
+    ) -> None:
+        self._create_client = create_client
+        self._close_client = close_client
+        self._parse_response_payload = parse_response_payload
+        self._emit_progress = emit_progress
+        self._analysis_response_error_type = analysis_response_error_type
+
+    def extract_with_timeout(
+        self,
+        *,
+        model_name: str,
+        video_part: Any,
+        context: BenchmarkAnalysisEngineContext,
+        video_input: GeminiVideoInputCandidate,
+        generation_started_at: float,
+        prepared_source: PreparedBenchmarkSource | None = None,
+        duration_sec: float | None = None,
+    ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+        transcript_model_name = benchmark_transcript_model_name(model_name)
+        transcript_started_at = time.perf_counter()
+        timeout_seconds = max(1.0, float(settings.benchmark_transcript_extraction_timeout_seconds or 45.0))
+        chunk_builder = TranscriptChunkInputBuilder()
+        chunk_ranges = chunk_builder.chunk_ranges(duration_sec)
+        self._emit_progress(
+            context,
+            stage="transcript_extraction_started",
+            stage_label="자막과 대사 흐름을 정밀 추출하고 있습니다.",
+            stage_index=7,
+            percent=78,
+        )
+        if len(chunk_ranges) > 1:
+            transcript_payload, transcript_trace = self._extract_chunked_transcript(
+                model_name=transcript_model_name,
+                context=context,
+                video_input=video_input,
+                prepared_source=prepared_source,
+                chunk_builder=chunk_builder,
+                started_at=transcript_started_at,
+                timeout_seconds=timeout_seconds,
+                duration_sec=duration_sec,
+                chunk_ranges=chunk_ranges,
+            )
+            self._emit_transcript_completed(context)
+            return transcript_payload, transcript_trace
+
+        executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="gemini-transcript")
+        future = executor.submit(
+            self._generate_transcript_extraction_response,
+            model_name=transcript_model_name,
+            video_part=video_part,
+            prompt_text=GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_PROMPT,
+        )
+        try:
+            transcript_response = future.result(timeout=timeout_seconds)
+            transcript_payload = normalize_benchmark_transcript_payload(
+                self._parse_response_payload(transcript_response)
+            )
+            transcript_trace = {
+                "enabled": True,
+                "status": "success",
+                "model": transcript_model_name,
+                "response_char_count": len(str(getattr(transcript_response, "text", "") or "")),
+                "finish_reason": finish_reason(transcript_response),
+                "latency_ms": int((time.perf_counter() - transcript_started_at) * 1000),
+                **usage_payload(transcript_response),
+            }
+            emit_gemini_observability_event_sync(
+                event_name="llm:call_complete",
+                model_name=transcript_model_name,
+                model_route="benchmark",
+                prompt_name="gemini_benchmark_transcript_extraction",
+                usage_metadata=getattr(transcript_response, "usage_metadata", None),
+                latency_ms=int(transcript_trace["latency_ms"]),
+                finish_reason=finish_reason(transcript_response),
+                validation_status="passed",
+                payload_summary={
+                    "mode": "gemini_benchmark_transcript_extraction",
+                    "project_id": context.project_id,
+                    "benchmark_submission_id": context.benchmark_submission_id,
+                    "source_platform": context.platform_type,
+                    "input_method": video_input.method,
+                    "segment_count": len(transcript_payload.get("segments") or []),
+                },
+            )
+            self._emit_transcript_completed(context)
+            return transcript_payload, transcript_trace
+        except FutureTimeoutError as exc:
+            future.cancel()
+            return None, self._record_transcript_extraction_failure(
+                exc,
+                context=context,
+                model_name=transcript_model_name,
+                video_input=video_input,
+                started_at=transcript_started_at,
+                status="timeout",
+                timeout_seconds=timeout_seconds,
+            )
+        except Exception as exc:
+            if self.is_compact_retry_eligible(exc):
+                compact_chunk = self._try_compact_transcript_chunk_retry(
+                    model_name=transcript_model_name,
+                    video_part=video_part,
+                    context=context,
+                    video_input=video_input,
+                    chunk_index=1,
+                    chunk_start=0.0,
+                    chunk_end=float(duration_sec or 0.0),
+                    timeout_seconds=timeout_seconds,
+                    failure_exc=exc,
+                )
+                if compact_chunk is not None:
+                    transcript_payload = compact_chunk["chunk"]["payload"]
+                    compact_trace = compact_chunk["trace"]
+                    self._emit_transcript_completed(context)
+                    return transcript_payload, {
+                        "enabled": True,
+                        "status": "success",
+                        "model": transcript_model_name,
+                        "chunked": False,
+                        "compact_retry": True,
+                        "segment_count": len(transcript_payload.get("segments") or []),
+                        "chunks": [compact_trace],
+                        "timeout_seconds": timeout_seconds,
+                        "latency_ms": int((time.perf_counter() - transcript_started_at) * 1000),
+                    }
+            return None, self._record_transcript_extraction_failure(
+                exc,
+                context=context,
+                model_name=transcript_model_name,
+                video_input=video_input,
+                started_at=transcript_started_at or generation_started_at,
+                status=transcript_failure_status(exc),
+                timeout_seconds=timeout_seconds,
+            )
+        finally:
+            executor.shutdown(wait=False, cancel_futures=True)
+
+    def replace_speech_transcript_with_faster_whisper(
+        self,
+        *,
+        transcript_payload: dict[str, Any] | None,
+        transcript_trace: dict[str, Any],
+        prepared_source: PreparedBenchmarkSource,
+        context: BenchmarkAnalysisEngineContext,
+    ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+        if not is_faster_whisper_enabled():
+            return transcript_payload, transcript_trace
+        if prepared_source.local_path is None:
+            return transcript_payload, {
+                **transcript_trace,
+                "speech_transcription": {
+                    "enabled": True,
+                    "provider": "faster_whisper",
+                    "status": "skipped",
+                    "reason": "local video source is unavailable",
+                },
+            }
+
+        self._emit_progress(
+            context,
+            stage="speech_transcription_started",
+            stage_label="실제 들리는 나레이션을 음성 인식으로 추출하고 있습니다.",
+            stage_index=7,
+            percent=86,
+        )
+        try:
+            speech_payload, speech_trace = transcribe_benchmark_speech_with_faster_whisper(prepared_source.local_path)
+            merged_payload = merge_speech_transcript_with_screen_text(
+                screen_text_payload=transcript_payload,
+                speech_payload=speech_payload,
+            )
+            self._emit_progress(
+                context,
+                stage="speech_transcription_completed",
+                stage_label="나레이션 음성 추출을 마무리했습니다.",
+                stage_index=7,
+                percent=88,
+            )
+            return merged_payload, {
+                **transcript_trace,
+                "speech_transcription": speech_trace,
+                "speech_source": "faster_whisper",
+            }
+        except BenchmarkSpeechTranscriptionError as exc:
+            logger.warning(
+                "[GeminiDirectBenchmarkAnalysisEngine] faster-whisper 음성 추출 실패, Gemini transcript 유지 "
+                f"project_id={context.project_id} "
+                f"benchmark_submission_id={context.benchmark_submission_id} "
+                f"type={type(exc).__name__} detail={exc}"
+            )
+            return transcript_payload, {
+                **transcript_trace,
+                "speech_transcription": {
+                    "enabled": True,
+                    "provider": "faster_whisper",
+                    "status": "failed",
+                    "reason": str(exc),
+                },
+            }
+
+    def is_compact_retry_eligible(self, exc: BaseException) -> bool:
+        if not isinstance(exc, self._analysis_response_error_type):
+            return False
+        return transcript_failure_status(exc) == "max_tokens"
+
+    def _extract_chunked_transcript(
+        self,
+        *,
+        model_name: str,
+        context: BenchmarkAnalysisEngineContext,
+        video_input: GeminiVideoInputCandidate,
+        prepared_source: PreparedBenchmarkSource | None,
+        chunk_builder: TranscriptChunkInputBuilder,
+        started_at: float,
+        timeout_seconds: float,
+        duration_sec: float | None,
+        chunk_ranges: list[tuple[float, float]],
+    ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+        chunks: list[dict[str, Any]] = []
+        failed_chunks: list[dict[str, Any]] = []
+        chunk_traces: list[dict[str, Any]] = []
+        retry_max_attempts = max(1, int(settings.benchmark_transcript_extraction_chunk_retry_max_attempts or 1))
+        chunk_input_plan = chunk_builder.build(
+            prepared_source=prepared_source,
+            fallback_video_input=video_input,
+            chunk_ranges=chunk_ranges,
+            duration_sec=duration_sec,
+            project_id=context.project_id,
+            benchmark_submission_id=context.benchmark_submission_id,
+        )
+        chunk_count = max(1, len(chunk_input_plan.inputs))
+
+        try:
+            for chunk_input in chunk_input_plan.inputs:
+                chunk_index = chunk_input.index
+                chunk_start = chunk_input.start_time_sec
+                chunk_end = chunk_input.end_time_sec
+                chunk_video_part = GeminiVideoPartFactory().build(video_input=chunk_input.video_input)
+                self._emit_progress(
+                    context,
+                    stage="transcript_chunk_extraction",
+                    stage_label=f"자막과 대사 흐름을 구간별로 추출하고 있습니다. ({chunk_index}/{chunk_count})",
+                    stage_index=7,
+                    percent=transcript_chunk_progress_percent(chunk_index - 1, chunk_count),
+                )
+                attempt = 1
+                while attempt <= retry_max_attempts:
+                    chunk_started_at = time.perf_counter()
+                    executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="gemini-transcript-chunk")
+                    future = executor.submit(
+                        self._generate_transcript_extraction_response,
+                        model_name=model_name,
+                        video_part=chunk_video_part,
+                        prompt_text=build_gemini_benchmark_transcript_chunk_prompt(
+                            start_time_sec=chunk_input.prompt_start_time_sec,
+                            end_time_sec=chunk_input.prompt_end_time_sec,
+                            local_clip=chunk_input.clipped,
+                            original_start_time_sec=chunk_start,
+                            original_end_time_sec=chunk_end,
+                        ),
+                    )
+                    try:
+                        transcript_response = future.result(timeout=timeout_seconds)
+                        raw_payload = self._parse_response_payload(transcript_response)
+                        transcript_payload = normalize_benchmark_transcript_payload(raw_payload)
+                        chunk_trace = {
+                            "chunk_index": chunk_index,
+                            "start_time_sec": round(chunk_start, 3),
+                            "end_time_sec": round(chunk_end, 3),
+                            "status": "success",
+                            "attempt": attempt,
+                            "input_method": chunk_input.video_input.method,
+                            "clipped": chunk_input.clipped,
+                            "segment_count": len(transcript_payload.get("segments") or []),
+                            "response_char_count": len(str(getattr(transcript_response, "text", "") or "")),
+                            "finish_reason": finish_reason(transcript_response),
+                            "latency_ms": int((time.perf_counter() - chunk_started_at) * 1000),
+                            **usage_payload(transcript_response),
+                        }
+                        chunks.append(
+                            {
+                                "chunk_index": chunk_index,
+                                "start_time_sec": chunk_start,
+                                "end_time_sec": chunk_end,
+                                "payload": transcript_payload,
+                                "input_method": chunk_input.video_input.method,
+                                "clipped": chunk_input.clipped,
+                            }
+                        )
+                        chunk_traces.append(chunk_trace)
+                        self._emit_chunk_observability(
+                            model_name=model_name,
+                            context=context,
+                            chunk_trace=chunk_trace,
+                            chunk_input=chunk_input,
+                            transcript_response=transcript_response,
+                        )
+                        self._emit_progress(
+                            context,
+                            stage="transcript_chunk_extracted",
+                            stage_label=f"자막과 대사 흐름 구간 추출을 완료했습니다. ({chunk_index}/{chunk_count})",
+                            stage_index=7,
+                            percent=transcript_chunk_progress_percent(chunk_index, chunk_count),
+                        )
+                        break
+                    except FutureTimeoutError as exc:
+                        future.cancel()
+                        chunk_trace = transcript_chunk_failure_trace(
+                            exc,
+                            chunk_index=chunk_index,
+                            chunk_start=chunk_start,
+                            chunk_end=chunk_end,
+                            attempt=attempt,
+                            status="timeout",
+                            started_at=chunk_started_at,
+                        )
+                        chunk_traces.append(chunk_trace)
+                        if attempt >= retry_max_attempts:
+                            failed_chunks.append(chunk_trace)
+                        else:
+                            logger.warning(
+                                "[GeminiDirectBenchmarkAnalysisEngine] transcript chunk timeout; retrying "
+                                f"project_id={context.project_id} benchmark_submission_id={context.benchmark_submission_id} "
+                                f"chunk_index={chunk_index} attempt={attempt}/{retry_max_attempts}"
+                            )
+                    except Exception as exc:
+                        chunk_trace = transcript_chunk_failure_trace(
+                            exc,
+                            chunk_index=chunk_index,
+                            chunk_start=chunk_start,
+                            chunk_end=chunk_end,
+                            attempt=attempt,
+                            status=transcript_failure_status(exc),
+                            started_at=chunk_started_at,
+                        )
+                        chunk_trace["input_method"] = chunk_input.video_input.method
+                        chunk_trace["clipped"] = chunk_input.clipped
+                        chunk_traces.append(chunk_trace)
+                        if attempt >= retry_max_attempts:
+                            if self.is_compact_retry_eligible(exc):
+                                compact_chunk = self._try_compact_transcript_chunk_retry(
+                                    model_name=model_name,
+                                    video_part=chunk_video_part,
+                                    context=context,
+                                    video_input=chunk_input.video_input,
+                                    chunk_index=chunk_index,
+                                    chunk_start=chunk_start,
+                                    chunk_end=chunk_end,
+                                    timeout_seconds=timeout_seconds,
+                                    failure_exc=exc,
+                                )
+                                if compact_chunk is not None:
+                                    chunks.append(compact_chunk["chunk"])
+                                    chunk_traces.append(compact_chunk["trace"])
+                                    break
+                            failed_chunks.append(chunk_trace)
+                            logger.warning(
+                                "[GeminiDirectBenchmarkAnalysisEngine] transcript chunk extraction failed; continuing "
+                                f"project_id={context.project_id} benchmark_submission_id={context.benchmark_submission_id} "
+                                f"chunk_index={chunk_index} status={chunk_trace['status']} type={type(exc).__name__} detail={exc}"
+                            )
+                        else:
+                            logger.warning(
+                                "[GeminiDirectBenchmarkAnalysisEngine] transcript chunk extraction failed; retrying "
+                                f"project_id={context.project_id} benchmark_submission_id={context.benchmark_submission_id} "
+                                f"chunk_index={chunk_index} attempt={attempt}/{retry_max_attempts} "
+                                f"type={type(exc).__name__} detail={exc}"
+                            )
+                    finally:
+                        executor.shutdown(wait=False, cancel_futures=True)
+                    attempt += 1
+        finally:
+            chunk_input_plan.cleanup()
+
+        if not chunks:
+            return None, {
+                "enabled": True,
+                "status": "failed",
+                "model": model_name,
+                "chunked": True,
+                "chunk_count": len(chunk_ranges),
+                "failed_chunk_count": len(failed_chunks),
+                "chunks": chunk_traces,
+                "timeout_seconds": timeout_seconds,
+                "latency_ms": int((time.perf_counter() - started_at) * 1000),
+            }
+
+        merged_payload = merge_benchmark_transcript_chunks(
+            chunks,
+            duration_sec=duration_sec,
+            failed_chunks=failed_chunks,
+        )
+        status = "partial_success" if failed_chunks else "success"
+        transcript_trace = {
+            "enabled": True,
+            "status": status,
+            "model": model_name,
+            "chunked": True,
+            "chunk_count": len(chunk_ranges),
+            "successful_chunk_count": len(chunks),
+            "failed_chunk_count": len(failed_chunks),
+            "clip_chunked": any(bool(chunk.get("clipped")) for chunk in chunks),
+            "segment_count": len(merged_payload.get("segments") or []),
+            "coverage_report": merged_payload.get("coverage_report") or {},
+            "chunks": chunk_traces,
+            "timeout_seconds": timeout_seconds,
+            "latency_ms": int((time.perf_counter() - started_at) * 1000),
+        }
+        logger.info(
+            "[GeminiDirectBenchmarkAnalysisEngine] transcript chunk extraction complete "
+            f"project_id={context.project_id} benchmark_submission_id={context.benchmark_submission_id} "
+            f"status={status} chunk_count={len(chunk_ranges)} "
+            f"successful_chunk_count={len(chunks)} failed_chunk_count={len(failed_chunks)} "
+            f"segment_count={transcript_trace['segment_count']}"
+        )
+        return merged_payload, transcript_trace
+
+    def _try_compact_transcript_chunk_retry(
+        self,
+        *,
+        model_name: str,
+        video_part: Any,
+        context: BenchmarkAnalysisEngineContext,
+        video_input: GeminiVideoInputCandidate,
+        chunk_index: int,
+        chunk_start: float,
+        chunk_end: float,
+        timeout_seconds: float,
+        failure_exc: BaseException,
+    ) -> dict[str, Any] | None:
+        self._emit_progress(
+            context,
+            stage="transcript_compact_retry",
+            stage_label="반복되는 자막과 대사를 정리해 더 정확한 분석을 준비하고 있습니다.",
+            stage_index=7,
+            percent=85,
+        )
+        compact_started_at = time.perf_counter()
+        executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="gemini-transcript-compact-retry")
+        future = executor.submit(
+            self._generate_transcript_extraction_response,
+            model_name=model_name,
+            video_part=video_part,
+            prompt_text=build_gemini_benchmark_transcript_compact_retry_prompt(
+                start_time_sec=chunk_start,
+                end_time_sec=chunk_end,
+                failure_excerpt=str(failure_exc),
+            ),
+        )
+        try:
+            transcript_response = future.result(timeout=timeout_seconds)
+            raw_payload = self._parse_response_payload(transcript_response)
+            transcript_payload = normalize_benchmark_transcript_payload(raw_payload)
+            chunk_trace = {
+                "chunk_index": chunk_index,
+                "start_time_sec": round(chunk_start, 3),
+                "end_time_sec": round(chunk_end, 3),
+                "status": "success",
+                "attempt": 1,
+                "retry_mode": "compact",
+                "segment_count": len(transcript_payload.get("segments") or []),
+                "response_char_count": len(str(getattr(transcript_response, "text", "") or "")),
+                "finish_reason": finish_reason(transcript_response),
+                "latency_ms": int((time.perf_counter() - compact_started_at) * 1000),
+                **usage_payload(transcript_response),
+            }
+            emit_gemini_observability_event_sync(
+                event_name="llm:call_complete",
+                model_name=model_name,
+                model_route="benchmark",
+                prompt_name="gemini_benchmark_transcript_extraction_chunk_compact_retry",
+                usage_metadata=getattr(transcript_response, "usage_metadata", None),
+                latency_ms=int(chunk_trace["latency_ms"]),
+                finish_reason=finish_reason(transcript_response),
+                validation_status="passed",
+                payload_summary={
+                    "mode": "gemini_benchmark_transcript_extraction_chunk_compact_retry",
+                    "project_id": context.project_id,
+                    "benchmark_submission_id": context.benchmark_submission_id,
+                    "source_platform": context.platform_type,
+                    "input_method": video_input.method,
+                    "chunk_index": chunk_index,
+                    "segment_count": chunk_trace["segment_count"],
+                },
+            )
+            logger.info(
+                "[GeminiDirectBenchmarkAnalysisEngine] transcript compact retry succeeded "
+                f"project_id={context.project_id} benchmark_submission_id={context.benchmark_submission_id} "
+                f"chunk_index={chunk_index} segment_count={chunk_trace['segment_count']}"
+            )
+            return {
+                "chunk": {
+                    "chunk_index": chunk_index,
+                    "start_time_sec": chunk_start,
+                    "end_time_sec": chunk_end,
+                    "payload": transcript_payload,
+                    "retry_mode": "compact",
+                },
+                "trace": chunk_trace,
+            }
+        except FutureTimeoutError:
+            future.cancel()
+            logger.warning(
+                "[GeminiDirectBenchmarkAnalysisEngine] transcript compact retry timeout "
+                f"project_id={context.project_id} benchmark_submission_id={context.benchmark_submission_id} "
+                f"chunk_index={chunk_index}"
+            )
+            return None
+        except Exception as exc:
+            logger.warning(
+                "[GeminiDirectBenchmarkAnalysisEngine] transcript compact retry failed "
+                f"project_id={context.project_id} benchmark_submission_id={context.benchmark_submission_id} "
+                f"chunk_index={chunk_index} type={type(exc).__name__} detail={exc}"
+            )
+            return None
+        finally:
+            executor.shutdown(wait=False, cancel_futures=True)
+
+    def _record_transcript_extraction_failure(
+        self,
+        exc: BaseException,
+        *,
+        context: BenchmarkAnalysisEngineContext,
+        model_name: str,
+        video_input: GeminiVideoInputCandidate,
+        started_at: float,
+        status: str,
+        timeout_seconds: float,
+    ) -> dict[str, Any]:
+        transcript_trace = {
+            "enabled": True,
+            "status": status,
+            "model": model_name,
+            "failure_category": type(exc).__name__,
+            "failure_reason": str(exc),
+            "timeout_seconds": timeout_seconds,
+            "latency_ms": int((time.perf_counter() - started_at) * 1000),
+        }
+        if status == "max_tokens":
+            transcript_trace["finish_reason"] = "MAX_TOKENS"
+        logger.warning(
+            "[GeminiDirectBenchmarkAnalysisEngine] transcript extraction failed; "
+            "continuing with benchmark transcript "
+            f"project_id={context.project_id} "
+            f"benchmark_submission_id={context.benchmark_submission_id} "
+            f"status={status} type={type(exc).__name__} detail={exc}"
+        )
+        emit_gemini_observability_event_sync(
+            event_name="llm:json_parse_failed",
+            model_name=model_name,
+            model_route="benchmark",
+            prompt_name="gemini_benchmark_transcript_extraction",
+            usage_metadata=None,
+            latency_ms=int(transcript_trace["latency_ms"]),
+            finish_reason="",
+            validation_status="failed",
+            failure_category=type(exc).__name__,
+            failure_reason=str(exc),
+            payload_summary={
+                "mode": "gemini_benchmark_transcript_extraction",
+                "project_id": context.project_id,
+                "benchmark_submission_id": context.benchmark_submission_id,
+                "source_platform": context.platform_type,
+                "input_method": video_input.method,
+                "status": status,
+            },
+        )
+        return transcript_trace
+
+    def _generate_transcript_extraction_response(
+        self,
+        *,
+        model_name: str,
+        video_part: Any,
+        prompt_text: str,
+    ) -> Any:
+        transcript_client = self._create_client()
+        try:
+            thinking_config, _ = benchmark_analysis_thinking_config(model_name)
+            contents = types.Content(
+                parts=[
+                    video_part,
+                    types.Part(text=prompt_text),
+                ]
+            )
+            config = types.GenerateContentConfig(
+                temperature=0.0,
+                max_output_tokens=benchmark_transcript_extraction_max_output_tokens(),
+                response_mime_type="application/json",
+                response_schema=GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_RESPONSE_SCHEMA,
+                thinking_config=thinking_config,
+            )
+            return transcript_client.models.generate_content(
+                model=model_name,
+                contents=contents,
+                config=config,
+            )
+        finally:
+            self._close_client(transcript_client)
+
+    def _emit_chunk_observability(
+        self,
+        *,
+        model_name: str,
+        context: BenchmarkAnalysisEngineContext,
+        chunk_trace: dict[str, Any],
+        chunk_input: Any,
+        transcript_response: Any,
+    ) -> None:
+        emit_gemini_observability_event_sync(
+            event_name="llm:call_complete",
+            model_name=model_name,
+            model_route="benchmark",
+            prompt_name="gemini_benchmark_transcript_extraction_chunk",
+            usage_metadata=getattr(transcript_response, "usage_metadata", None),
+            latency_ms=int(chunk_trace["latency_ms"]),
+            finish_reason=finish_reason(transcript_response),
+            validation_status="passed",
+            payload_summary={
+                "mode": "gemini_benchmark_transcript_extraction_chunk",
+                "project_id": context.project_id,
+                "benchmark_submission_id": context.benchmark_submission_id,
+                "source_platform": context.platform_type,
+                "input_method": chunk_input.video_input.method,
+                "chunk_index": chunk_input.index,
+                "clipped": chunk_input.clipped,
+                "segment_count": chunk_trace["segment_count"],
+            },
+        )
+
+    def _emit_transcript_completed(self, context: BenchmarkAnalysisEngineContext) -> None:
+        self._emit_progress(
+            context,
+            stage="transcript_extraction_completed",
+            stage_label="자막과 대사 흐름 추출을 마무리했습니다.",
+            stage_index=7,
+            percent=88,
+        )
+
+
+def usage_payload(response: Any) -> dict[str, Any]:
+    if response is None:
+        return {}
+    metadata = getattr(response, "usage_metadata", None)
+    if metadata is None:
+        return {}
+    return {
+        "prompt_token_count": getattr(metadata, "prompt_token_count", None),
+        "candidates_token_count": getattr(metadata, "candidates_token_count", None),
+        "thoughts_token_count": getattr(metadata, "thoughts_token_count", None),
+        "total_token_count": getattr(metadata, "total_token_count", None),
+    }
+
+
+def finish_reason(response: Any | None) -> str:
+    if response is None:
+        return ""
+    candidates = getattr(response, "candidates", None) or []
+    if not candidates:
+        return ""
+    first_candidate = candidates[0]
+    response_finish_reason = getattr(first_candidate, "finish_reason", "") or ""
+    return str(getattr(response_finish_reason, "name", response_finish_reason) or "")
+
+
+def benchmark_transcript_model_name(fallback_model_name: str) -> str:
+    return (
+        settings.benchmark_transcript_extraction_model_name
+        or fallback_model_name
+        or settings.benchmark_analysis_model_name
+        or settings.gemini_quality_model_name
+        or settings.gemini_model_name
+    )
+
+
+def benchmark_transcript_extraction_max_output_tokens() -> int:
+    return max(1024, int(settings.benchmark_transcript_extraction_max_output_tokens or 12000))
+
+
+def transcript_chunk_failure_trace(
+    exc: BaseException,
+    *,
+    chunk_index: int,
+    chunk_start: float,
+    chunk_end: float,
+    attempt: int,
+    status: str,
+    started_at: float,
+) -> dict[str, Any]:
+    trace = {
+        "chunk_index": chunk_index,
+        "start_time_sec": round(chunk_start, 3),
+        "end_time_sec": round(chunk_end, 3),
+        "status": status,
+        "attempt": attempt,
+        "failure_category": type(exc).__name__,
+        "failure_reason": str(exc),
+        "latency_ms": int((time.perf_counter() - started_at) * 1000),
+    }
+    if status == "max_tokens":
+        trace["finish_reason"] = "MAX_TOKENS"
+    return trace
+
+
+def transcript_chunk_progress_percent(completed_chunks: int, chunk_count: int) -> int:
+    total = max(1, int(chunk_count or 1))
+    completed = max(0, min(int(completed_chunks or 0), total))
+    progress_window = 6
+    percent = 78 + round((completed / total) * progress_window)
+    return max(78, min(84, int(percent)))
+
+
+def transcript_failure_status(exc: BaseException) -> str:
+    text = str(exc or "").lower()
+    if "max_tokens" in text or "finish_reason=max_tokens" in text:
+        return "max_tokens"
+    return "failed"
+
+
+def is_transcript_compact_retry_eligible(
+    exc: BaseException,
+    *,
+    analysis_response_error_type: type[BaseException],
+) -> bool:
+    if not isinstance(exc, analysis_response_error_type):
+        return False
+    return transcript_failure_status(exc) == "max_tokens"
+
+
+def benchmark_analysis_thinking_config(model_name: str) -> tuple[Any | None, dict[str, Any]]:
+    if _is_gemini_3_model(model_name):
+        level = _benchmark_analysis_thinking_level()
+        if not level:
+            return None, {"thinking_level": None, "thinking_budget": None}
+        return types.ThinkingConfig(thinking_level=level), {
+            "thinking_level": level,
+            "thinking_budget": None,
+        }
+
+    thinking_budget = _benchmark_analysis_thinking_budget()
+    return (
+        types.ThinkingConfig(thinking_budget=thinking_budget)
+        if thinking_budget is not None
+        else None,
+        {"thinking_level": None, "thinking_budget": thinking_budget},
+    )
+
+
+def _benchmark_analysis_thinking_budget() -> int | None:
+    value = int(settings.benchmark_analysis_thinking_budget or 0)
+    if value <= 0:
+        return None
+    return value
+
+
+def _benchmark_analysis_thinking_level() -> str | None:
+    value = str(getattr(settings, "benchmark_analysis_thinking_level", "") or "").strip().lower()
+    if not value:
+        return None
+    allowed = {"minimal", "low", "medium", "high"}
+    if value in allowed:
+        return value
+    logger.warning(
+        f"[GeminiDirectBenchmarkAnalysisEngine] invalid BENCHMARK_ANALYSIS_THINKING_LEVEL={value}; falling back to low"
+    )
+    return "low"
+
+
+def _is_gemini_3_model(model_name: str) -> bool:
+    normalized = str(model_name or "").strip().lower()
+    if normalized.startswith("models/"):
+        normalized = normalized.removeprefix("models/")
+    return normalized.startswith("gemini-3")

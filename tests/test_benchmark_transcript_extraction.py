@@ -10,6 +10,9 @@ from src.platform.benchmark.engines.gemini_direct_engine import (
     GeminiDirectBenchmarkAnalysisEngine,
     _is_transcript_compact_retry_eligible,
 )
+from src.platform.benchmark.engines.gemini_transcript_extraction_runner import (
+    GeminiBenchmarkTranscriptExtractionRunner,
+)
 from src.platform.benchmark.gemini_video_inputs import GeminiVideoInputCandidate
 from src.platform.benchmark.prompts.gemini_transcript_extraction_prompt import (
     build_gemini_benchmark_transcript_chunk_prompt,
@@ -235,8 +238,15 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertFalse(_is_transcript_compact_retry_eligible(RuntimeError("finish_reason=MAX_TOKENS")))
 
     def test_compact_retry_emits_progress_and_returns_chunk_payload(self):
-        class FakeEngine(GeminiDirectBenchmarkAnalysisEngine):
+        class FakeRunner(GeminiBenchmarkTranscriptExtractionRunner):
             def __init__(self):
+                super().__init__(
+                    create_client=lambda: None,
+                    close_client=lambda _client: None,
+                    parse_response_payload=GeminiDirectBenchmarkAnalysisEngine._parse_response_payload,
+                    emit_progress=self._emit_progress,
+                    analysis_response_error_type=GeminiDirectAnalysisResponseError,
+                )
                 self.prompts = []
                 self.progress_events = []
 
@@ -276,7 +286,7 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
                     }
                 )
 
-        engine = FakeEngine()
+        runner = FakeRunner()
         context = BenchmarkAnalysisEngineContext(
             project_id="project-a",
             benchmark_submission_id="submission-a",
@@ -284,9 +294,9 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         )
 
         with patch(
-            "src.platform.benchmark.engines.gemini_direct_engine.emit_gemini_observability_event_sync"
+            "src.platform.benchmark.engines.gemini_transcript_extraction_runner.emit_gemini_observability_event_sync"
         ):
-            result = engine._try_compact_transcript_chunk_retry(
+            result = runner._try_compact_transcript_chunk_retry(
                 model_name="gemini-test",
                 video_part=object(),
                 context=context,
@@ -305,14 +315,14 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(result["chunk"]["retry_mode"], "compact")
         self.assertEqual(result["trace"]["retry_mode"], "compact")
         self.assertEqual(result["trace"]["status"], "success")
-        self.assertEqual(engine.progress_events[0]["stage"], "transcript_compact_retry")
-        self.assertEqual(engine.progress_events[0]["percent"], 85)
+        self.assertEqual(runner.progress_events[0]["stage"], "transcript_compact_retry")
+        self.assertEqual(runner.progress_events[0]["percent"], 85)
         self.assertEqual(
-            engine.progress_events[0]["stage_label"],
+            runner.progress_events[0]["stage_label"],
             "반복되는 자막과 대사를 정리해 더 정확한 분석을 준비하고 있습니다.",
         )
-        self.assertIn("Compact 출력 규칙", engine.prompts[0])
-        self.assertIn("하하하하하하하하하하", engine.prompts[0])
+        self.assertIn("Compact 출력 규칙", runner.prompts[0])
+        self.assertIn("하하하하하하하하하하", runner.prompts[0])
 
     def test_normalizes_transcript_segments_and_full_text(self):
         payload = normalize_benchmark_transcript_payload(
