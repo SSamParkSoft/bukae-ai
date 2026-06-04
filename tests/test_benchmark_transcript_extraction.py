@@ -423,7 +423,7 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         )
         self.assertEqual(payload["full_spoken_transcript"].count("로켓랩 두 배 ETF가 있더라고요"), 1)
 
-    def test_subtitle_source_scene_does_not_promote_reaction_audio_to_script(self):
+    def test_scene_display_script_uses_speech_even_when_global_source_is_subtitle(self):
         result = apply_transcript_payload_to_normalized_analysis(
             {
                 "normalized_analysis_tabs": {
@@ -470,9 +470,10 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
 
         scenes = result["benchmark_scene_transcripts"]["scenes"]
         self.assertEqual(scenes[0]["spoken_transcript"], "와 하하하")
-        self.assertEqual(scenes[0]["script_source"], "scene_context")
-        self.assertEqual(scenes[0]["script"], "")
-        self.assertEqual(scenes[0]["display_script"], "")
+        self.assertEqual(scenes[0]["script_source"], "narration")
+        self.assertEqual(scenes[0]["script"], "와 하하하")
+        self.assertEqual(scenes[0]["display_script"], "와 하하하")
+        self.assertEqual(scenes[0]["display_script_source"], "narration")
         self.assertEqual(scenes[1]["script_source"], "subtitle")
         self.assertEqual(scenes[1]["script"], "3초 만에 흡수되는 선크림")
 
@@ -626,11 +627,125 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(scenes[1]["scene_transcript"]["spoken_transcript"], "")
         self.assertEqual(scenes[1]["scene_transcript"]["on_screen_text"], ["전자레인지 1분"])
         self.assertEqual(scenes[1]["scene_transcript"]["display_script"], "전자레인지 1분")
+        self.assertEqual(scenes[1]["scene_transcript"]["display_script_source"], "subtitle")
         api_scenes = result["benchmark_scene_transcripts"]["scenes"]
         self.assertEqual(result["benchmark_scene_transcripts"]["source"], "gemini_transcript_extraction")
         self.assertEqual(len(api_scenes), 2)
         self.assertEqual(api_scenes[0]["spoken_transcript"], scenes[0]["scene_transcript"]["spoken_transcript"])
         self.assertEqual(api_scenes[1]["on_screen_text"], ["전자레인지 1분"])
+        self.assertEqual(api_scenes[1]["display_script"], "전자레인지 1분")
+        self.assertEqual(api_scenes[1]["display_script_source"], "subtitle")
+
+    def test_scene_display_script_prefers_narration_without_deduping_visible_text(self):
+        result = apply_transcript_payload_to_normalized_analysis(
+            {
+                "normalized_analysis_tabs": {
+                    "structure": {
+                        "scenes": [
+                            {
+                                "scene_number": 1,
+                                "start_time_sec": 0.0,
+                                "end_time_sec": 5.0,
+                                "scene_transcript": {
+                                    "spoken_transcript": "",
+                                    "on_screen_text": [],
+                                    "display_script": "",
+                                    "transcript_availability": "NO_SPEECH_OR_TEXT",
+                                    "confidence": "UNAVAILABLE",
+                                    "notes": "",
+                                },
+                            }
+                        ]
+                    }
+                }
+            },
+            {
+                "segments": [
+                    {
+                        "index": 1,
+                        "start_time_sec": 0.0,
+                        "end_time_sec": 2.0,
+                        "type": "SPEECH",
+                        "text": "지금 저장하세요",
+                        "confidence": "OBSERVED",
+                    },
+                    {
+                        "index": 2,
+                        "start_time_sec": 0.5,
+                        "end_time_sec": 2.5,
+                        "type": "ON_SCREEN_TEXT",
+                        "text": "지금 저장하세요",
+                        "confidence": "OBSERVED",
+                    },
+                ],
+            },
+        )
+
+        scene_transcript = result["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
+        self.assertEqual(scene_transcript["spoken_transcript"], "지금 저장하세요")
+        self.assertEqual(scene_transcript["on_screen_text"], ["지금 저장하세요"])
+        self.assertEqual(scene_transcript["display_script"], "지금 저장하세요")
+        self.assertEqual(scene_transcript["display_script_source"], "narration")
+
+        api_scene = result["benchmark_scene_transcripts"]["scenes"][0]
+        self.assertEqual(api_scene["spoken_transcript"], "지금 저장하세요")
+        self.assertEqual(api_scene["on_screen_text"], ["지금 저장하세요"])
+        self.assertEqual(api_scene["display_script"], "지금 저장하세요")
+        self.assertEqual(api_scene["display_script_source"], "narration")
+
+    def test_scene_display_script_marks_none_when_scene_has_no_assigned_text(self):
+        result = apply_transcript_payload_to_normalized_analysis(
+            {
+                "normalized_analysis_tabs": {
+                    "structure": {
+                        "scenes": [
+                            {
+                                "scene_number": 1,
+                                "start_time_sec": 0.0,
+                                "end_time_sec": 2.0,
+                                "scene_transcript": {
+                                    "spoken_transcript": "",
+                                    "on_screen_text": [],
+                                    "display_script": "",
+                                    "transcript_availability": "NO_SPEECH_OR_TEXT",
+                                    "confidence": "UNAVAILABLE",
+                                    "notes": "",
+                                },
+                            },
+                            {
+                                "scene_number": 2,
+                                "start_time_sec": 2.0,
+                                "end_time_sec": 5.0,
+                                "scene_transcript": {
+                                    "spoken_transcript": "",
+                                    "on_screen_text": [],
+                                    "display_script": "",
+                                    "transcript_availability": "NO_SPEECH_OR_TEXT",
+                                    "confidence": "UNAVAILABLE",
+                                    "notes": "",
+                                },
+                            },
+                        ]
+                    }
+                }
+            },
+            {
+                "segments": [
+                    {
+                        "index": 1,
+                        "start_time_sec": 0.0,
+                        "end_time_sec": 1.0,
+                        "type": "SPEECH",
+                        "text": "첫 장면 발화",
+                        "confidence": "OBSERVED",
+                    }
+                ],
+            },
+        )
+
+        empty_scene = result["normalized_analysis_tabs"]["structure"]["scenes"][1]["scene_transcript"]
+        self.assertEqual(empty_scene["display_script"], "")
+        self.assertEqual(empty_scene["display_script_source"], "none")
 
     def test_clips_scene_transcript_copy_but_keeps_canonical_transcript_full(self):
         normalized = {
@@ -677,7 +792,7 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(result["benchmark_transcript"]["full_spoken_transcript"], long_text)
         self.assertEqual(result["benchmark_scene_transcripts"]["scenes"][0]["spoken_transcript"], long_text)
 
-    def test_narrated_video_keeps_silent_visual_section_as_scene_context(self):
+    def test_narrated_video_uses_scene_level_subtitle_display_fallback(self):
         result = apply_transcript_payload_to_normalized_analysis(
             {
                 "normalized_analysis_tabs": {
@@ -725,8 +840,9 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         scenes = result["benchmark_scene_transcripts"]["scenes"]
         self.assertEqual(scenes[0]["script_source"], "narration")
         self.assertEqual(scenes[0]["script"], "왜 바르면 답답한 선크림만 있을까요")
-        self.assertEqual(scenes[1]["script_source"], "scene_context")
-        self.assertEqual(scenes[1]["script"], "")
+        self.assertEqual(scenes[1]["script_source"], "subtitle")
+        self.assertEqual(scenes[1]["display_script"], "끈적임 없이 산뜻하게")
+        self.assertEqual(scenes[1]["display_script_source"], "subtitle")
         self.assertIn("말 없이 보여주는 장면", scenes[1]["visual_summary"])
 
     def test_builds_api_transcript_scenes_from_transcript_segments_not_analysis_scene_count(self):
@@ -876,6 +992,92 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(payload["coverage_report"]["deduped_segment_count"], 2)
         self.assertEqual(payload["coverage_report"]["raw_segment_count"], 4)
         self.assertEqual(payload["coverage_report"]["merged_segment_count"], 2)
+
+    def test_overlap_dedupes_same_type_but_not_speech_against_on_screen_text(self):
+        payload = merge_benchmark_transcript_chunks(
+            [
+                {
+                    "chunk_index": 1,
+                    "start_time_sec": 0.0,
+                    "end_time_sec": 10.0,
+                    "payload": {
+                        "segments": [
+                            {
+                                "index": 1,
+                                "start_time_sec": 1.0,
+                                "end_time_sec": 3.0,
+                                "type": "SPEECH",
+                                "text": "지금 저장하세요",
+                                "confidence": "PARTIAL",
+                                "notes": "",
+                            },
+                            {
+                                "index": 2,
+                                "start_time_sec": 1.0,
+                                "end_time_sec": 3.0,
+                                "type": "ON_SCREEN_TEXT",
+                                "text": "지금 저장하세요",
+                                "confidence": "OBSERVED",
+                                "notes": "",
+                            },
+                        ],
+                    },
+                },
+                {
+                    "chunk_index": 2,
+                    "start_time_sec": 0.0,
+                    "end_time_sec": 10.0,
+                    "payload": {
+                        "segments": [
+                            {
+                                "index": 1,
+                                "start_time_sec": 1.1,
+                                "end_time_sec": 3.1,
+                                "type": "SPEECH",
+                                "text": "지금 저장하세요",
+                                "confidence": "OBSERVED",
+                                "notes": "",
+                            },
+                        ],
+                    },
+                },
+            ],
+            duration_sec=10.0,
+        )
+
+        self.assertEqual(len(payload["segments"]), 2)
+        self.assertEqual({segment["type"] for segment in payload["segments"]}, {"SPEECH", "ON_SCREEN_TEXT"})
+        self.assertEqual(payload["full_spoken_transcript"], "지금 저장하세요")
+        self.assertEqual(payload["full_on_screen_text"], ["지금 저장하세요"])
+        self.assertEqual(payload["coverage_report"]["deduped_segment_count"], 1)
+
+    def test_preserves_true_repeated_speech_lines_after_non_overlap_gap(self):
+        payload = normalize_benchmark_transcript_payload(
+            {
+                "segments": [
+                    {
+                        "index": 1,
+                        "start_time_sec": 0.0,
+                        "end_time_sec": 1.0,
+                        "type": "SPEECH",
+                        "text": "지금 저장하세요",
+                        "confidence": "OBSERVED",
+                    },
+                    {
+                        "index": 2,
+                        "start_time_sec": 3.0,
+                        "end_time_sec": 4.0,
+                        "type": "SPEECH",
+                        "text": "지금 저장하세요",
+                        "confidence": "OBSERVED",
+                    },
+                ],
+            }
+        )
+
+        self.assertEqual(payload["full_spoken_transcript"], "지금 저장하세요 지금 저장하세요")
+        self.assertEqual(payload["segments"][0]["text"], "지금 저장하세요")
+        self.assertEqual(payload["segments"][1]["text"], "지금 저장하세요")
 
     def test_merges_chunk_script_source_without_promoting_reaction_audio(self):
         payload = merge_benchmark_transcript_chunks(

@@ -40,7 +40,7 @@ def normalize_benchmark_transcript_payload(raw_payload: dict[str, Any] | None) -
     full_on_screen_text = _string_list(payload.get("full_on_screen_text")) or screen_texts
     clean_screen_texts = _dedupe_texts(full_on_screen_text)
     raw_full_spoken = _collapse_repeated_text(_string(payload.get("full_spoken_transcript")))
-    derived_full_spoken = _join_texts(spoken_texts, separator=" ")
+    derived_full_spoken = _join_texts_preserving_repeats(spoken_texts, separator=" ")
     script_source = _script_source(payload.get("script_source"))
     subtitle_script = _join_texts(clean_screen_texts, separator=", ")
     if script_source == "narration":
@@ -136,7 +136,7 @@ def apply_transcript_payload_to_normalized_analysis(
     tabs = dict(payload.get("normalized_analysis_tabs") or {})
     structure = dict(tabs.get("structure") or {})
     scenes = list(structure.get("scenes") or tabs.get("scenes") or [])
-    merged_scenes = [_merge_scene_transcript(scene, transcript["segments"]) for scene in scenes]
+    merged_scenes = _merge_analysis_scene_transcripts(scenes, transcript["segments"])
     if structure.get("scenes") or "structure" in tabs:
         structure["scenes"] = merged_scenes
         tabs["structure"] = structure
@@ -167,32 +167,13 @@ def _build_api_scene_transcripts(
             analysis_scenes,
             index=index,
         )
-        speech = _dedupe_texts(segment["text"] for segment in group if segment["type"] == "SPEECH")
-        screen_text = _dedupe_texts(segment["text"] for segment in group if segment["type"] == "ON_SCREEN_TEXT")
-        spoken_transcript = _join_texts(speech, separator=" ")
-        if transcript.get("script_source") == "narration":
-            script = spoken_transcript
-            script_source = "narration" if script else "scene_context"
-            script_source_reason = (
-                "scene has meaningful narration"
-                if script
-                else "narrated source video; this scene is visual or non-verbal"
-            )
-            display_script = script
-        elif transcript.get("script_source") == "subtitle":
-            script = _join_texts(screen_text, separator=", ")
-            script_source = "subtitle" if script else "scene_context"
-            script_source_reason = (
-                _string(transcript.get("script_source_reason"))
-                if script
-                else "subtitle source video; this scene has no script text"
-            )
-            display_script = script
-        else:
-            script = _join_texts(screen_text, separator=", ") or spoken_transcript
-            script_source = _string(transcript.get("script_source")) or ("subtitle" if script else "none")
-            script_source_reason = _string(transcript.get("script_source_reason"))
-            display_script = script
+        speech = [segment["text"] for segment in group if segment["type"] == "SPEECH"]
+        screen_text = [segment["text"] for segment in group if segment["type"] == "ON_SCREEN_TEXT"]
+        spoken_transcript = _join_texts_preserving_repeats(speech, separator=" ")
+        display_script, display_script_source = _display_script_parts(spoken_transcript, screen_text)
+        script = display_script
+        script_source = display_script_source
+        script_source_reason = _display_script_source_reason(display_script_source, transcript.get("script_source_reason"))
         api_scenes.append(
             {
                 "scene_number": index,
@@ -208,6 +189,7 @@ def _build_api_scene_transcripts(
                 "script_source": script_source,
                 "script_source_reason": script_source_reason,
                 "display_script": display_script,
+                "display_script_source": display_script_source,
                 "transcript_availability": "PRESENT" if display_script else "NO_SPEECH_OR_TEXT",
                 "confidence": _merged_confidence(group),
                 "notes": "",
@@ -326,6 +308,67 @@ def _scene_context_by_index(analysis_scenes: list[Any], *, index: int) -> dict[s
     return scene if isinstance(scene, dict) else {}
 
 
+def _merge_analysis_scene_transcripts(
+    scenes: list[Any],
+    segments: list[dict[str, Any]],
+) -> list[Any]:
+    assigned_segments = _assign_segments_to_best_analysis_scene(scenes, segments)
+    return [
+        _merge_scene_transcript(scene, assigned_segments.get(index, []))
+        for index, scene in enumerate(scenes)
+    ]
+
+
+def _assign_segments_to_best_analysis_scene(
+    scenes: list[Any],
+    segments: list[dict[str, Any]],
+) -> dict[int, list[dict[str, Any]]]:
+    timed_scenes: list[tuple[int, float, float]] = []
+    for index, scene in enumerate(scenes):
+        if not isinstance(scene, dict):
+            continue
+        start = _number(scene.get("start_time_sec"))
+        end = _number(scene.get("end_time_sec"))
+        if start is None or end is None or end <= start:
+            continue
+        timed_scenes.append((index, start, end))
+
+    assigned: dict[int, list[dict[str, Any]]] = {}
+    if not timed_scenes:
+        return assigned
+
+    for segment in segments:
+        segment_start = _number(segment.get("start_time_sec"))
+        segment_end = _number(segment.get("end_time_sec"))
+        if segment_start is None or segment_end is None:
+            continue
+        if segment_end <= segment_start:
+            segment_end = segment_start + 0.1
+        segment_duration = max(0.1, segment_end - segment_start)
+        segment_center = (segment_start + segment_end) / 2
+        best_index: int | None = None
+        best_score: tuple[float, int, float, float, int] | None = None
+        for scene_index, scene_start, scene_end in timed_scenes:
+            overlap = max(0.0, min(segment_end, scene_end) - max(segment_start, scene_start))
+            center_in_scene = scene_start <= segment_center < scene_end
+            if overlap <= 0 and not center_in_scene:
+                continue
+            scene_center = (scene_start + scene_end) / 2
+            score = (
+                overlap / segment_duration,
+                1 if center_in_scene else 0,
+                overlap,
+                -abs(segment_center - scene_center),
+                -scene_index,
+            )
+            if best_score is None or score > best_score:
+                best_score = score
+                best_index = scene_index
+        if best_index is not None:
+            assigned.setdefault(best_index, []).append(segment)
+    return assigned
+
+
 def _merge_scene_transcript(scene: Any, segments: list[dict[str, Any]]) -> Any:
     if not isinstance(scene, dict):
         return scene
@@ -334,20 +377,30 @@ def _merge_scene_transcript(scene: Any, segments: list[dict[str, Any]]) -> Any:
     start = _number(result.get("start_time_sec"))
     end = _number(result.get("end_time_sec"))
     matched = _segments_for_range(segments, start=start, end=end)
-    speech = _dedupe_texts(segment["text"] for segment in matched if segment["type"] == "SPEECH")
-    screen_text = _dedupe_texts(segment["text"] for segment in matched if segment["type"] == "ON_SCREEN_TEXT")
+    speech = [segment["text"] for segment in matched if segment["type"] == "SPEECH"]
+    screen_text = [segment["text"] for segment in matched if segment["type"] == "ON_SCREEN_TEXT"]
 
     if not speech and not screen_text:
+        if existing:
+            display_script, display_script_source = _display_script_parts(
+                _string(existing.get("spoken_transcript")),
+                _string_list(existing.get("on_screen_text")),
+            )
+            existing["display_script"] = display_script
+            existing["display_script_source"] = display_script_source
+            result["scene_transcript"] = existing
         return result
 
-    spoken_transcript = _clip_text(_join_texts(speech, separator=" "), _SCENE_TRANSCRIPT_TEXT_LIMIT)
+    spoken_transcript = _clip_text(_join_texts_preserving_repeats(speech, separator=" "), _SCENE_TRANSCRIPT_TEXT_LIMIT)
     on_screen_text = [_clip_text(text, _SCENE_TRANSCRIPT_TEXT_LIMIT) for text in screen_text[:_SCENE_TRANSCRIPT_TEXT_ITEM_LIMIT]]
+    display_script, display_script_source = _display_script_parts(spoken_transcript, on_screen_text)
 
     transcript = {
         **existing,
         "spoken_transcript": spoken_transcript,
         "on_screen_text": on_screen_text,
-        "display_script": spoken_transcript or _join_texts(on_screen_text, separator=", "),
+        "display_script": display_script,
+        "display_script_source": display_script_source,
         "transcript_availability": "PRESENT" if (spoken_transcript or on_screen_text) else "NO_SPEECH_OR_TEXT",
         "confidence": _merged_confidence(matched),
         "notes": _string(existing.get("notes")),
@@ -375,6 +428,24 @@ def _segments_for_range(
         if max(start, segment_start) < min(end, segment_end) or start <= segment_start < end:
             result.append(segment)
     return result
+
+
+def _display_script_parts(spoken_transcript: Any, on_screen_text: Any) -> tuple[str, str]:
+    spoken = _string(spoken_transcript)
+    screen = _string_list(on_screen_text)
+    if spoken:
+        return spoken, "narration"
+    if screen:
+        return _join_texts_preserving_repeats(screen, separator=", "), "subtitle"
+    return "", "none"
+
+
+def _display_script_source_reason(source: str, fallback_reason: Any = None) -> str:
+    if source == "narration":
+        return "scene has meaningful narration"
+    if source == "subtitle":
+        return _string(fallback_reason) or "scene has visible on-screen text"
+    return "scene has no speech or on-screen text"
 
 
 def _normalize_segment(value: Any, fallback_index: int) -> dict[str, Any]:
@@ -1025,6 +1096,10 @@ def _dedupe_texts(values: Any) -> list[str]:
 
 def _join_texts(values: Any, *, separator: str) -> str:
     return separator.join(_dedupe_texts(values)).strip()
+
+
+def _join_texts_preserving_repeats(values: Any, *, separator: str) -> str:
+    return separator.join(_string(value) for value in values if _string(value)).strip()
 
 
 def _format_time_range(start: float, end: float) -> str:
