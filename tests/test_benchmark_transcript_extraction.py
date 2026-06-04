@@ -158,6 +158,65 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
             self.assertEqual([commands[0][commands[0].index("-ss") + 1], commands[1][commands[1].index("-ss") + 1]], ["0.000", "16.000"])
             self.assertTrue(all(chunk_input.video_input.local_path.exists() for chunk_input in chunk_inputs))
 
+    def test_local_clip_inputs_start_at_configured_duration_threshold(self):
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source_path = root / "source.mp4"
+            source_path.write_bytes(b"fake video")
+            fallback_video_input = GeminiVideoInputCandidate(
+                method="inline_data",
+                local_path=source_path,
+                mime_type="video/mp4",
+            )
+            prepared_source = PreparedBenchmarkSource(
+                mode="downloaded-video",
+                file_uri=str(source_path),
+                mime_type="video/mp4",
+                local_path=source_path,
+                cleanup_dir=root,
+                duration_sec=40.0,
+            )
+            commands = []
+
+            def fake_run(command, **_kwargs):
+                commands.append(command)
+                Path(command[-1]).write_bytes(b"fake clip")
+                return SimpleNamespace(returncode=0)
+
+            with patch(
+                "src.platform.benchmark.transcript_chunk_inputs.settings.benchmark_transcript_extraction_clip_min_duration_seconds",
+                40.0,
+            ):
+                short_input_plan = TranscriptChunkInputBuilder().build(
+                    prepared_source=prepared_source,
+                    fallback_video_input=fallback_video_input,
+                    chunk_ranges=[(0.0, 20.0)],
+                    duration_sec=39.9,
+                    project_id="project-a",
+                    benchmark_submission_id="submission-a",
+                )
+                with patch(
+                    "src.platform.benchmark.transcript_chunk_inputs.subprocess.run",
+                    side_effect=fake_run,
+                ):
+                    threshold_input_plan = TranscriptChunkInputBuilder().build(
+                        prepared_source=prepared_source,
+                        fallback_video_input=fallback_video_input,
+                        chunk_ranges=[(0.0, 20.0), (16.0, 40.0)],
+                        duration_sec=40.0,
+                        project_id="project-a",
+                        benchmark_submission_id="submission-a",
+                    )
+
+            self.assertFalse(short_input_plan.inputs[0].clipped)
+            self.assertIsNone(short_input_plan.cleanup_dir)
+            self.assertTrue(all(chunk_input.clipped for chunk_input in threshold_input_plan.inputs))
+            self.assertEqual(
+                [chunk_input.video_input.method for chunk_input in threshold_input_plan.inputs],
+                ["inline_clip_data", "inline_clip_data"],
+            )
+            self.assertEqual([command[0] for command in commands], ["ffmpeg", "ffmpeg"])
+
     def test_compact_retry_is_only_eligible_for_max_tokens_parse_failures(self):
         self.assertTrue(
             _is_transcript_compact_retry_eligible(
