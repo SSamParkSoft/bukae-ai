@@ -176,3 +176,25 @@ def dedupe_candidate_angles(candidates: list[dict[str, Any]]) -> list[dict[str, 
         normalized.setdefault("recommended", False)
         deduped.append(normalized)
     return deduped
+
+
+def state_filled_slots(state: dict[str, Any]) -> dict[str, Any]:
+    canonical_slot_state = dict(state.get("canonical_slot_state") or {})
+    return {
+        **dict(canonical_slot_state.get("filled_slots") or {}),
+        **dict(state.get("filled_slots") or {}),
+    }
+
+
+def llm_context(state: dict[str, Any]) -> dict[str, Any]:
+    return dict(state.get("planning_llm_context") or {})
+
+
+def first_non_empty_payload(primary: Any, fallback: Any) -> Any:
+    if isinstance(primary, dict) and primary:
+        return primary
+    if isinstance(primary, list) and primary:
+        return primary
+    if primary not in (None, "", [], {}):
+        return primary
+    return fallback
