@@ -241,6 +241,90 @@ class GeminiDirectEngineRepairLoopTest(unittest.TestCase):
         )
         self.assertIn("editingDirections", client.models.last_prompt)
 
+    def test_splits_repaired_scenes_when_only_scene_count_validation_remains(self):
+        initial_payload = _sample_payload()
+        initial_payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 116.766667
+        initial_payload["normalized_analysis_tabs"]["structure"]["scenes"] = _timeline_scenes(
+            end_time_sec=75,
+            scene_count=6,
+        )
+        repaired_payload = _sample_payload()
+        repaired_payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 116.766667
+        repaired_payload["normalized_analysis_tabs"]["structure"]["scenes"] = _timeline_scenes(
+            end_time_sec=116.766667,
+            scene_count=6,
+        )
+        client = _FakeClient(repaired_payload)
+        context = BenchmarkAnalysisEngineContext(
+            project_id="project-1",
+            benchmark_submission_id="submission-1",
+            source_url="https://www.tiktok.com/@demo/video/1",
+            platform_type="TIKTOK",
+        )
+
+        result = GeminiDirectBenchmarkAnalysisEngine()._repair_analysis_payload_if_needed(
+            client=client,
+            model_name="gemini-test",
+            video_part=types.Part(text="video"),
+            config=None,
+            parsed_payload=initial_payload,
+            context=context,
+            source_duration_sec=116.766667,
+            stage_timings=[],
+        )
+
+        scenes = result["normalized_analysis_tabs"]["structure"]["scenes"]
+        self.assertEqual(len(scenes), 8)
+        self.assertAlmostEqual(scenes[-1]["end_time_sec"], 116.766667, places=3)
+        self.assertEqual([scene["scene_number"] for scene in scenes], list(range(1, 9)))
+        self.assertEqual(client.models.call_count, 1)
+        self.assertIn("coverage_end", client.models.last_prompt)
+
+    def test_retries_repair_when_hard_timeline_validation_still_fails(self):
+        initial_payload = _sample_payload()
+        initial_payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 70
+        initial_payload["normalized_analysis_tabs"]["structure"]["scenes"] = _timeline_scenes(
+            end_time_sec=30,
+            scene_count=2,
+        )
+        first_repair_payload = _sample_payload()
+        first_repair_payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 70
+        first_repair_payload["normalized_analysis_tabs"]["structure"]["scenes"] = _timeline_scenes(
+            end_time_sec=40,
+            scene_count=4,
+        )
+        second_repair_payload = _sample_payload()
+        second_repair_payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 70
+        second_repair_payload["normalized_analysis_tabs"]["structure"]["scenes"] = _timeline_scenes(
+            end_time_sec=70,
+            scene_count=8,
+        )
+        client = _FakeClient([first_repair_payload, second_repair_payload])
+        context = BenchmarkAnalysisEngineContext(
+            project_id="project-1",
+            benchmark_submission_id="submission-1",
+            source_url="https://www.tiktok.com/@demo/video/1",
+            platform_type="TIKTOK",
+        )
+
+        result = GeminiDirectBenchmarkAnalysisEngine()._repair_analysis_payload_if_needed(
+            client=client,
+            model_name="gemini-test",
+            video_part=types.Part(text="video"),
+            config=None,
+            parsed_payload=initial_payload,
+            context=context,
+            source_duration_sec=70,
+            stage_timings=[],
+        )
+
+        self.assertEqual(
+            result["normalized_analysis_tabs"]["structure"]["scenes"],
+            second_repair_payload["normalized_analysis_tabs"]["structure"]["scenes"],
+        )
+        self.assertEqual(client.models.call_count, 2)
+        self.assertIn("coverage_end", client.models.last_prompt)
+
 
 class _FakeClient:
     def __init__(self, payload):
@@ -249,14 +333,16 @@ class _FakeClient:
 
 class _FakeModels:
     def __init__(self, payload):
-        self._payload = payload
+        self._payloads = list(payload) if isinstance(payload, list) else [payload]
         self.call_count = 0
         self.last_prompt = ""
 
     def generate_content(self, *, model, contents, config):
+        payload_index = min(self.call_count, len(self._payloads) - 1)
+        payload = self._payloads[payload_index]
         self.call_count += 1
         self.last_prompt = str(contents.parts[-1].text)
-        return SimpleNamespace(parsed=self._payload, text="{}")
+        return SimpleNamespace(parsed=payload, text="{}")
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from copy import deepcopy
 from json import JSONDecodeError
@@ -61,7 +62,7 @@ class GeminiDirectAnalysisResponseError(RuntimeError):
     """Raised when Gemini direct benchmark analysis returns unusable JSON."""
 
 
-_BENCHMARK_ANALYSIS_REPAIR_MAX_ATTEMPTS = 1
+_BENCHMARK_ANALYSIS_REPAIR_MAX_ATTEMPTS = 2
 
 
 class GeminiDirectBenchmarkAnalysisEngine:
@@ -542,6 +543,16 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 source_url=context.source_url,
                 source_duration_sec=source_duration_sec,
             )
+            if _has_only_scene_count_issues(validation):
+                candidate_payload = _expand_repaired_scenes_for_minimum_count(
+                    payload=candidate_payload,
+                    validation=validation,
+                )
+                validation = validate_gemini_frontend_analysis_scene_contract(
+                    candidate_payload,
+                    source_url=context.source_url,
+                    source_duration_sec=source_duration_sec,
+                )
             stage_timings.append(
                 _stage_timing(
                     name="gemini_analysis_repair",
@@ -841,6 +852,178 @@ def _merge_repaired_scenes(
         return candidate_payload
     structure["scenes"] = candidate_scenes
     return merged_payload
+
+
+def _has_only_scene_count_issues(validation: BenchmarkSceneValidationResult) -> bool:
+    return bool(validation.issues) and all(issue.kind == "scene_count" for issue in validation.issues)
+
+
+def _expand_repaired_scenes_for_minimum_count(
+    *,
+    payload: dict[str, Any],
+    validation: BenchmarkSceneValidationResult,
+) -> dict[str, Any]:
+    required_count = _minimum_repair_scene_count(validation.duration_sec)
+    scenes = _analysis_scenes(payload)
+    if len(scenes) >= required_count:
+        return payload
+
+    expanded_scenes = [deepcopy(scene) for scene in scenes]
+    while len(expanded_scenes) < required_count:
+        split_index = _longest_splittable_scene_index(expanded_scenes)
+        if split_index is None:
+            break
+        scene = expanded_scenes.pop(split_index)
+        first_scene, second_scene = _split_repaired_scene(scene)
+        expanded_scenes.insert(split_index, second_scene)
+        expanded_scenes.insert(split_index, first_scene)
+
+    expanded_scenes = _renumber_repaired_scenes(expanded_scenes)
+    expanded_payload = deepcopy(payload)
+    tabs = expanded_payload.setdefault("normalized_analysis_tabs", {})
+    structure = tabs.setdefault("structure", {}) if isinstance(tabs, dict) else {}
+    if not isinstance(structure, dict):
+        return payload
+    structure["scenes"] = expanded_scenes
+    return expanded_payload
+
+
+def _minimum_repair_scene_count(duration_sec: float) -> int:
+    duration = float(duration_sec or 0.0)
+    if duration >= 60.0:
+        return 8
+    if duration >= 40.0:
+        return 6
+    if duration >= 30.0:
+        return 4
+    if duration >= 20.0:
+        return 3
+    return 2
+
+
+def _longest_splittable_scene_index(scenes: list[dict[str, Any]]) -> int | None:
+    best_index: int | None = None
+    best_duration = 0.0
+    for index, scene in enumerate(scenes):
+        duration = _scene_duration_sec(scene)
+        if duration > best_duration and duration >= 2.0:
+            best_index = index
+            best_duration = duration
+    return best_index
+
+
+def _split_repaired_scene(scene: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    first_scene = deepcopy(scene)
+    second_scene = deepcopy(scene)
+    start_time_sec = _float_value(scene.get("start_time_sec"))
+    end_time_sec = _float_value(scene.get("end_time_sec"))
+    if end_time_sec <= start_time_sec:
+        duration_sec = max(0.0, _float_value(scene.get("duration_sec")))
+        end_time_sec = start_time_sec + duration_sec
+    midpoint_sec = round(start_time_sec + ((end_time_sec - start_time_sec) / 2.0), 3)
+    first_scene.update(
+        {
+            "end_time_sec": midpoint_sec,
+            "duration_sec": round(max(0.0, midpoint_sec - start_time_sec), 3),
+            "time_range": _format_repair_time_range(start_time_sec, midpoint_sec),
+        }
+    )
+    second_scene.update(
+        {
+            "start_time_sec": midpoint_sec,
+            "duration_sec": round(max(0.0, end_time_sec - midpoint_sec), 3),
+            "time_range": _format_repair_time_range(midpoint_sec, end_time_sec),
+        }
+    )
+    _split_repaired_scene_transcript(first_scene, second_scene)
+    return first_scene, second_scene
+
+
+def _split_repaired_scene_transcript(first_scene: dict[str, Any], second_scene: dict[str, Any]) -> None:
+    first_transcript = dict(first_scene.get("scene_transcript") or {})
+    second_transcript = dict(second_scene.get("scene_transcript") or {})
+    spoken_first, spoken_second = _split_repair_text(str(first_transcript.get("spoken_transcript") or ""))
+    display_first, display_second = _split_repair_text(str(first_transcript.get("display_script") or ""))
+    on_screen_first, on_screen_second = _split_repair_items(list(first_transcript.get("on_screen_text") or []))
+    first_transcript["spoken_transcript"] = spoken_first
+    second_transcript["spoken_transcript"] = spoken_second
+    first_transcript["display_script"] = display_first or spoken_first
+    second_transcript["display_script"] = display_second or spoken_second
+    first_transcript["on_screen_text"] = on_screen_first
+    second_transcript["on_screen_text"] = on_screen_second
+    _downgrade_empty_repair_transcript(first_transcript)
+    _downgrade_empty_repair_transcript(second_transcript)
+    first_scene["scene_transcript"] = first_transcript
+    second_scene["scene_transcript"] = second_transcript
+
+
+def _downgrade_empty_repair_transcript(transcript: dict[str, Any]) -> None:
+    has_text = bool(
+        str(transcript.get("spoken_transcript") or "").strip()
+        or str(transcript.get("display_script") or "").strip()
+        or list(transcript.get("on_screen_text") or [])
+    )
+    if has_text:
+        return
+    transcript["transcript_availability"] = "UNCLEAR"
+    transcript["confidence"] = "PARTIAL"
+
+
+def _split_repair_text(value: str) -> tuple[str, str]:
+    text = str(value or "").strip()
+    if not text:
+        return "", ""
+    parts = [part.strip() for part in re.split(r"(?<=[.!?。！？…])\s+|\n+", text) if part.strip()]
+    if len(parts) <= 1:
+        return text, ""
+    midpoint = max(1, len(parts) // 2)
+    return " ".join(parts[:midpoint]).strip(), " ".join(parts[midpoint:]).strip()
+
+
+def _split_repair_items(items: list[Any]) -> tuple[list[Any], list[Any]]:
+    cleaned = [item for item in items if item]
+    if len(cleaned) <= 1:
+        return cleaned, []
+    midpoint = max(1, len(cleaned) // 2)
+    return cleaned[:midpoint], cleaned[midpoint:]
+
+
+def _renumber_repaired_scenes(scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    ordered = sorted(
+        scenes,
+        key=lambda scene: (
+            _float_value(scene.get("start_time_sec")),
+            _float_value(scene.get("end_time_sec")),
+        ),
+    )
+    for index, scene in enumerate(ordered, start=1):
+        scene["scene_number"] = index
+    return ordered
+
+
+def _scene_duration_sec(scene: dict[str, Any]) -> float:
+    start_time_sec = _float_value(scene.get("start_time_sec"))
+    end_time_sec = _float_value(scene.get("end_time_sec"))
+    if end_time_sec > start_time_sec:
+        return end_time_sec - start_time_sec
+    return _float_value(scene.get("duration_sec"))
+
+
+def _float_value(value: Any) -> float:
+    try:
+        return float(value or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _format_repair_time_range(start_time_sec: float, end_time_sec: float) -> str:
+    return f"{_format_repair_timestamp(start_time_sec)} - {_format_repair_timestamp(end_time_sec)}"
+
+
+def _format_repair_timestamp(value: float) -> str:
+    seconds = max(0, int(round(value)))
+    minutes, remainder = divmod(seconds, 60)
+    return f"{minutes:02d}:{remainder:02d}"
 
 
 def _validation_issue_summary(validation: BenchmarkSceneValidationResult) -> list[dict[str, Any]]:
