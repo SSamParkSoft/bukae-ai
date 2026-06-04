@@ -202,63 +202,102 @@ def _build_api_scene_transcripts(
     transcript: dict[str, Any],
 ) -> dict[str, Any]:
     segments = list(transcript.get("segments") or [])
-    groups = _group_segments_for_api_scenes(segments, analysis_scenes)
     api_scenes = []
-    previous_end: float | None = None
-    for index, group in enumerate(groups, 1):
-        raw_start = min(float(segment["start_time_sec"]) for segment in group)
-        end = max(float(segment["end_time_sec"]) for segment in group)
-        start = max(raw_start, previous_end) if previous_end is not None else raw_start
-        if end <= start:
-            end = start + 0.1
-        previous_end = end
-        context_scene = _scene_context_for_range(analysis_scenes, start=start, end=end) or _scene_context_by_index(
-            analysis_scenes,
-            index=index,
-        )
-        speech = [segment["text"] for segment in group if segment["type"] == "SPEECH"]
-        screen_text = [segment["text"] for segment in group if segment["type"] == "ON_SCREEN_TEXT"]
-        spoken_transcript = _join_texts_preserving_repeats(speech, separator=" ")
-        display_script, display_script_source = _display_script_parts(
-            spoken_transcript,
-            screen_text,
-            script_source=transcript.get("script_source"),
-        )
-        script, script_source, script_source_reason = _legacy_script_parts(
-            transcript.get("script_source"),
-            spoken_transcript,
-            screen_text,
-            transcript.get("script_source_reason"),
-            display_script,
-            display_script_source,
-        )
-        api_scenes.append(
-            {
-                "scene_number": index,
-                "scene_role": _string(context_scene.get("scene_role")) if context_scene else "",
-                "time_range": _format_time_range(start, end),
-                "start_time_sec": round(start, 3),
-                "end_time_sec": round(end, 3),
-                "duration_sec": round(end - start, 3),
-                "visual_summary": _string(context_scene.get("visual_summary")) if context_scene else "",
-                "spoken_transcript": spoken_transcript,
-                "on_screen_text": screen_text,
-                "script": script,
-                "script_source": script_source,
-                "script_source_reason": script_source_reason,
-                "display_script": display_script,
-                "display_script_source": display_script_source,
-                "transcript_availability": "PRESENT" if display_script else "NO_SPEECH_OR_TEXT",
-                "confidence": _merged_confidence(group),
-                "notes": "",
-            }
-        )
+    if not _has_timed_analysis_scenes(analysis_scenes):
+        groups = _group_segments_for_api_scenes(segments, analysis_scenes)
+        previous_end: float | None = None
+        for index, group in enumerate(groups, 1):
+            raw_start = min(float(segment["start_time_sec"]) for segment in group)
+            end = max(float(segment["end_time_sec"]) for segment in group)
+            start = max(raw_start, previous_end) if previous_end is not None else raw_start
+            if end <= start:
+                end = start + 0.1
+            previous_end = end
+            context_scene = _scene_context_for_range(analysis_scenes, start=start, end=end) or _scene_context_by_index(
+                analysis_scenes,
+                index=index,
+            )
+            api_scenes.append(_build_api_scene_transcript(index, start, end, context_scene, group, transcript))
+        return {
+            "version": "benchmark_scene_transcripts.v2",
+            "language": _string(transcript.get("language")) or "ko",
+            "source": "gemini_transcript_extraction",
+            "scene_count": len(api_scenes),
+            "scenes": api_scenes,
+        }
+
+    assigned_segments = _assign_segments_to_best_analysis_scene(analysis_scenes, segments)
+    for index, context_scene in enumerate(analysis_scenes, 1):
+        if not isinstance(context_scene, dict):
+            continue
+        start = _number(context_scene.get("start_time_sec"))
+        end = _number(context_scene.get("end_time_sec"))
+        if start is None or end is None or end <= start:
+            continue
+        group = _segments_for_range(assigned_segments.get(index - 1, []), start=start, end=end)
+        api_scenes.append(_build_api_scene_transcript(index, start, end, context_scene, group, transcript))
     return {
         "version": "benchmark_scene_transcripts.v2",
         "language": _string(transcript.get("language")) or "ko",
         "source": "gemini_transcript_extraction",
         "scene_count": len(api_scenes),
         "scenes": api_scenes,
+    }
+
+
+def _has_timed_analysis_scenes(analysis_scenes: list[Any]) -> bool:
+    for scene in analysis_scenes:
+        if not isinstance(scene, dict):
+            continue
+        start = _number(scene.get("start_time_sec"))
+        end = _number(scene.get("end_time_sec"))
+        if start is not None and end is not None and end > start:
+            return True
+    return False
+
+
+def _build_api_scene_transcript(
+    index: int,
+    start: float,
+    end: float,
+    context_scene: dict[str, Any],
+    group: list[dict[str, Any]],
+    transcript: dict[str, Any],
+) -> dict[str, Any]:
+    speech = [segment["text"] for segment in group if segment["type"] == "SPEECH"]
+    screen_text = [segment["text"] for segment in group if segment["type"] == "ON_SCREEN_TEXT"]
+    spoken_transcript = _join_texts_preserving_repeats(speech, separator=" ")
+    display_script, display_script_source = _display_script_parts(
+        spoken_transcript,
+        screen_text,
+        script_source=transcript.get("script_source"),
+    )
+    script, script_source, script_source_reason = _legacy_script_parts(
+        transcript.get("script_source"),
+        spoken_transcript,
+        screen_text,
+        transcript.get("script_source_reason"),
+        display_script,
+        display_script_source,
+    )
+    return {
+        "scene_number": index,
+        "scene_role": _string(context_scene.get("scene_role")),
+        "time_range": _format_time_range(start, end),
+        "start_time_sec": round(start, 3),
+        "end_time_sec": round(end, 3),
+        "duration_sec": round(end - start, 3),
+        "visual_summary": _string(context_scene.get("visual_summary")),
+        "spoken_transcript": spoken_transcript,
+        "on_screen_text": screen_text,
+        "script": script,
+        "script_source": script_source,
+        "script_source_reason": script_source_reason,
+        "display_script": display_script,
+        "display_script_source": display_script_source,
+        "transcript_availability": "PRESENT" if display_script else "NO_SPEECH_OR_TEXT",
+        "confidence": _merged_confidence(group),
+        "notes": "",
     }
 
 

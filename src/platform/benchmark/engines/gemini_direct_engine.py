@@ -4,11 +4,8 @@ import asyncio
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
-from dataclasses import dataclass
 from json import JSONDecodeError
-from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
 
 from google import genai
 from google.genai import types
@@ -28,7 +25,14 @@ from src.platform.benchmark.prompts.gemini_direct_analysis_prompt import (
 from src.platform.benchmark.prompts.gemini_transcript_extraction_prompt import (
     GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_PROMPT,
     GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_RESPONSE_SCHEMA,
+    build_gemini_benchmark_transcript_chunk_prompt,
     build_gemini_benchmark_transcript_compact_retry_prompt,
+)
+from src.platform.benchmark.gemini_video_inputs import (
+    GeminiVideoInputCandidate,
+    GeminiVideoInputCandidateBuilder,
+    GeminiVideoPartFactory,
+    is_retryable_gemini_video_input_error,
 )
 from src.platform.benchmark.source_materializer import (
     PreparedBenchmarkSource,
@@ -46,6 +50,7 @@ from src.platform.benchmark.transcript_extraction import (
     merge_speech_transcript_with_screen_text,
     normalize_benchmark_transcript_payload,
 )
+from src.platform.benchmark.transcript_chunk_inputs import TranscriptChunkInputBuilder
 from src.platform.benchmark.source_video_assets import (
     attach_source_video_asset_to_analysis_raw_payload,
     create_benchmark_source_video_asset,
@@ -62,14 +67,6 @@ from src.utils.settings import settings
 
 class GeminiDirectAnalysisResponseError(RuntimeError):
     """Raised when Gemini direct benchmark analysis returns unusable JSON."""
-
-
-@dataclass(frozen=True)
-class _GeminiVideoInputCandidate:
-    method: str
-    file_uri: str = ""
-    mime_type: str = ""
-    local_path: Path | None = None
 
 
 class GeminiDirectBenchmarkAnalysisEngine:
@@ -227,8 +224,9 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 response_schema=GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA,
                 thinking_config=thinking_config,
             )
-            input_candidates = _build_gemini_video_input_candidates(
-                context=context,
+            input_candidates = GeminiVideoInputCandidateBuilder().build(
+                source_url=context.source_url,
+                platform_type=context.platform_type,
                 prepared_source=prepared_source,
                 source_video_asset=source_video_asset,
             )
@@ -242,7 +240,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
             for input_index, video_input in enumerate(input_candidates):
                 is_last_input = input_index >= len(input_candidates) - 1
                 try:
-                    video_part = self._prepare_video_part_for_candidate(video_input=video_input)
+                    video_part = GeminiVideoPartFactory().build(video_input=video_input)
                     self._emit_progress(
                         context,
                         stage="gemini_token_count",
@@ -304,6 +302,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                             video_part=video_part,
                             context=context,
                             video_input=video_input,
+                            prepared_source=prepared_source,
                             generation_started_at=generation_started_at,
                             duration_sec=prepared_source.duration_sec,
                         )
@@ -316,7 +315,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                     selected_input_method = video_input.method
                     break
                 except Exception as exc:
-                    if is_last_input or not _is_retryable_gemini_video_input_error(exc):
+                    if is_last_input or not is_retryable_gemini_video_input_error(exc):
                         raise
                     logger.warning(
                         "[GeminiDirectBenchmarkAnalysisEngine] Gemini 영상 입력 경로 실패, 다음 후보로 전환 "
@@ -514,20 +513,6 @@ class GeminiDirectBenchmarkAnalysisEngine:
             }
         )
 
-    def _prepare_video_part_for_candidate(
-        self,
-        *,
-        video_input: _GeminiVideoInputCandidate,
-    ) -> Any:
-        if video_input.method == "inline_data":
-            if video_input.local_path is None:
-                raise RuntimeError("Gemini inline input requires local_path")
-            return _inline_video_part(local_path=video_input.local_path, mime_type=video_input.mime_type)
-
-        if not video_input.file_uri:
-            raise RuntimeError(f"Gemini video input candidate has no file_uri: {video_input.method}")
-        return _file_data_video_part(file_uri=video_input.file_uri, mime_type=video_input.mime_type)
-
     def _generate_benchmark_response_with_retry(
         self,
         *,
@@ -536,7 +521,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
         contents: Any,
         config: Any,
         context: BenchmarkAnalysisEngineContext,
-        video_input: _GeminiVideoInputCandidate,
+        video_input: GeminiVideoInputCandidate,
     ) -> Any:
         max_attempts = max(1, int(settings.benchmark_analysis_generate_max_attempts or 1))
         retry_delay_seconds = max(0.0, float(settings.benchmark_analysis_generate_retry_delay_seconds or 0.0))
@@ -548,7 +533,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                     config=config,
                 )
             except Exception as exc:
-                retryable = _is_retryable_gemini_video_input_error(exc)
+                retryable = is_retryable_gemini_video_input_error(exc)
                 if attempt >= max_attempts or not retryable:
                     raise
                 logger.warning(
@@ -571,7 +556,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
         model_name: str,
         contents: Any,
         context: BenchmarkAnalysisEngineContext,
-        video_input: _GeminiVideoInputCandidate,
+        video_input: GeminiVideoInputCandidate,
     ) -> Any:
         max_attempts = max(1, int(settings.benchmark_analysis_generate_max_attempts or 1))
         retry_delay_seconds = max(0.0, float(settings.benchmark_analysis_generate_retry_delay_seconds or 0.0))
@@ -579,7 +564,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
             try:
                 return client.models.count_tokens(model=model_name, contents=contents)
             except Exception as exc:
-                retryable = _is_retryable_gemini_video_input_error(exc)
+                retryable = is_retryable_gemini_video_input_error(exc)
                 if attempt >= max_attempts or not retryable:
                     raise
                 logger.warning(
@@ -601,14 +586,16 @@ class GeminiDirectBenchmarkAnalysisEngine:
         model_name: str,
         video_part: Any,
         context: BenchmarkAnalysisEngineContext,
-        video_input: _GeminiVideoInputCandidate,
+        video_input: GeminiVideoInputCandidate,
         generation_started_at: float,
+        prepared_source: PreparedBenchmarkSource | None = None,
         duration_sec: float | None = None,
     ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
         transcript_model_name = _benchmark_transcript_model_name(model_name)
         transcript_started_at = time.perf_counter()
         timeout_seconds = max(1.0, float(settings.benchmark_transcript_extraction_timeout_seconds or 45.0))
-        chunk_ranges = _benchmark_transcript_chunk_ranges(duration_sec)
+        chunk_builder = TranscriptChunkInputBuilder()
+        chunk_ranges = chunk_builder.chunk_ranges(duration_sec)
         self._emit_progress(
             context,
             stage="transcript_extraction_started",
@@ -622,6 +609,8 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 video_part=video_part,
                 context=context,
                 video_input=video_input,
+                prepared_source=prepared_source,
+                chunk_builder=chunk_builder,
                 started_at=transcript_started_at,
                 timeout_seconds=timeout_seconds,
                 duration_sec=duration_sec,
@@ -745,7 +734,9 @@ class GeminiDirectBenchmarkAnalysisEngine:
         model_name: str,
         video_part: Any,
         context: BenchmarkAnalysisEngineContext,
-        video_input: _GeminiVideoInputCandidate,
+        video_input: GeminiVideoInputCandidate,
+        prepared_source: PreparedBenchmarkSource | None,
+        chunk_builder: TranscriptChunkInputBuilder,
         started_at: float,
         timeout_seconds: float,
         duration_sec: float | None,
@@ -755,142 +746,170 @@ class GeminiDirectBenchmarkAnalysisEngine:
         failed_chunks: list[dict[str, Any]] = []
         chunk_traces: list[dict[str, Any]] = []
         retry_max_attempts = max(1, int(settings.benchmark_transcript_extraction_chunk_retry_max_attempts or 1))
-        chunk_count = max(1, len(chunk_ranges))
+        chunk_input_plan = chunk_builder.build(
+            prepared_source=prepared_source,
+            fallback_video_input=video_input,
+            chunk_ranges=chunk_ranges,
+            duration_sec=duration_sec,
+            project_id=context.project_id,
+            benchmark_submission_id=context.benchmark_submission_id,
+        )
+        chunk_count = max(1, len(chunk_input_plan.inputs))
 
-        for chunk_index, (chunk_start, chunk_end) in enumerate(chunk_ranges, 1):
-            self._emit_progress(
-                context,
-                stage="transcript_chunk_extraction",
-                stage_label=f"자막과 대사 흐름을 구간별로 추출하고 있습니다. ({chunk_index}/{chunk_count})",
-                stage_index=7,
-                percent=_transcript_chunk_progress_percent(chunk_index - 1, chunk_count),
-            )
-            attempt = 1
-            while attempt <= retry_max_attempts:
-                chunk_started_at = time.perf_counter()
-                executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="gemini-transcript-chunk")
-                future = executor.submit(
-                    self._generate_transcript_extraction_response,
-                    model_name=model_name,
-                    video_part=video_part,
-                    prompt_text=_transcript_chunk_prompt(chunk_start, chunk_end),
+        try:
+            for chunk_input in chunk_input_plan.inputs:
+                chunk_index = chunk_input.index
+                chunk_start = chunk_input.start_time_sec
+                chunk_end = chunk_input.end_time_sec
+                chunk_video_part = GeminiVideoPartFactory().build(video_input=chunk_input.video_input)
+                self._emit_progress(
+                    context,
+                    stage="transcript_chunk_extraction",
+                    stage_label=f"자막과 대사 흐름을 구간별로 추출하고 있습니다. ({chunk_index}/{chunk_count})",
+                    stage_index=7,
+                    percent=_transcript_chunk_progress_percent(chunk_index - 1, chunk_count),
                 )
-                try:
-                    transcript_response = future.result(timeout=timeout_seconds)
-                    raw_payload = self._parse_response_payload(transcript_response)
-                    transcript_payload = normalize_benchmark_transcript_payload(raw_payload)
-                    chunk_trace = {
-                        "chunk_index": chunk_index,
-                        "start_time_sec": round(chunk_start, 3),
-                        "end_time_sec": round(chunk_end, 3),
-                        "status": "success",
-                        "attempt": attempt,
-                        "segment_count": len(transcript_payload.get("segments") or []),
-                        "response_char_count": len(str(getattr(transcript_response, "text", "") or "")),
-                        "finish_reason": _finish_reason(transcript_response),
-                        "latency_ms": int((time.perf_counter() - chunk_started_at) * 1000),
-                        **_usage_payload(transcript_response),
-                    }
-                    chunks.append(
-                        {
-                            "chunk_index": chunk_index,
-                            "start_time_sec": chunk_start,
-                            "end_time_sec": chunk_end,
-                            "payload": transcript_payload,
-                        }
-                    )
-                    chunk_traces.append(chunk_trace)
-                    emit_gemini_observability_event_sync(
-                        event_name="llm:call_complete",
+                attempt = 1
+                while attempt <= retry_max_attempts:
+                    chunk_started_at = time.perf_counter()
+                    executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="gemini-transcript-chunk")
+                    future = executor.submit(
+                        self._generate_transcript_extraction_response,
                         model_name=model_name,
-                        model_route="benchmark",
-                        prompt_name="gemini_benchmark_transcript_extraction_chunk",
-                        usage_metadata=getattr(transcript_response, "usage_metadata", None),
-                        latency_ms=int(chunk_trace["latency_ms"]),
-                        finish_reason=_finish_reason(transcript_response),
-                        validation_status="passed",
-                        payload_summary={
-                            "mode": "gemini_benchmark_transcript_extraction_chunk",
-                            "project_id": context.project_id,
-                            "benchmark_submission_id": context.benchmark_submission_id,
-                            "source_platform": context.platform_type,
-                            "input_method": video_input.method,
+                        video_part=chunk_video_part,
+                        prompt_text=build_gemini_benchmark_transcript_chunk_prompt(
+                            start_time_sec=chunk_input.prompt_start_time_sec,
+                            end_time_sec=chunk_input.prompt_end_time_sec,
+                            local_clip=chunk_input.clipped,
+                            original_start_time_sec=chunk_start,
+                            original_end_time_sec=chunk_end,
+                        ),
+                    )
+                    try:
+                        transcript_response = future.result(timeout=timeout_seconds)
+                        raw_payload = self._parse_response_payload(transcript_response)
+                        transcript_payload = normalize_benchmark_transcript_payload(raw_payload)
+                        chunk_trace = {
                             "chunk_index": chunk_index,
-                            "segment_count": chunk_trace["segment_count"],
-                        },
-                    )
-                    self._emit_progress(
-                        context,
-                        stage="transcript_chunk_extracted",
-                        stage_label=f"자막과 대사 흐름 구간 추출을 완료했습니다. ({chunk_index}/{chunk_count})",
-                        stage_index=7,
-                        percent=_transcript_chunk_progress_percent(chunk_index, chunk_count),
-                    )
-                    break
-                except FutureTimeoutError as exc:
-                    future.cancel()
-                    chunk_trace = _transcript_chunk_failure_trace(
-                        exc,
-                        chunk_index=chunk_index,
-                        chunk_start=chunk_start,
-                        chunk_end=chunk_end,
-                        attempt=attempt,
-                        status="timeout",
-                        started_at=chunk_started_at,
-                    )
-                    chunk_traces.append(chunk_trace)
-                    if attempt >= retry_max_attempts:
-                        failed_chunks.append(chunk_trace)
-                    else:
-                        logger.warning(
-                            "[GeminiDirectBenchmarkAnalysisEngine] transcript chunk timeout; retrying "
-                            f"project_id={context.project_id} benchmark_submission_id={context.benchmark_submission_id} "
-                            f"chunk_index={chunk_index} attempt={attempt}/{retry_max_attempts}"
+                            "start_time_sec": round(chunk_start, 3),
+                            "end_time_sec": round(chunk_end, 3),
+                            "status": "success",
+                            "attempt": attempt,
+                            "input_method": chunk_input.video_input.method,
+                            "clipped": chunk_input.clipped,
+                            "segment_count": len(transcript_payload.get("segments") or []),
+                            "response_char_count": len(str(getattr(transcript_response, "text", "") or "")),
+                            "finish_reason": _finish_reason(transcript_response),
+                            "latency_ms": int((time.perf_counter() - chunk_started_at) * 1000),
+                            **_usage_payload(transcript_response),
+                        }
+                        chunks.append(
+                            {
+                                "chunk_index": chunk_index,
+                                "start_time_sec": chunk_start,
+                                "end_time_sec": chunk_end,
+                                "payload": transcript_payload,
+                                "input_method": chunk_input.video_input.method,
+                                "clipped": chunk_input.clipped,
+                            }
                         )
-                except Exception as exc:
-                    chunk_trace = _transcript_chunk_failure_trace(
-                        exc,
-                        chunk_index=chunk_index,
-                        chunk_start=chunk_start,
-                        chunk_end=chunk_end,
-                        attempt=attempt,
-                        status=_transcript_failure_status(exc),
-                        started_at=chunk_started_at,
-                    )
-                    chunk_traces.append(chunk_trace)
-                    if attempt >= retry_max_attempts:
-                        if _is_transcript_compact_retry_eligible(exc):
-                            compact_chunk = self._try_compact_transcript_chunk_retry(
-                                model_name=model_name,
-                                video_part=video_part,
-                                context=context,
-                                video_input=video_input,
-                                chunk_index=chunk_index,
-                                chunk_start=chunk_start,
-                                chunk_end=chunk_end,
-                                timeout_seconds=timeout_seconds,
-                                failure_exc=exc,
+                        chunk_traces.append(chunk_trace)
+                        emit_gemini_observability_event_sync(
+                            event_name="llm:call_complete",
+                            model_name=model_name,
+                            model_route="benchmark",
+                            prompt_name="gemini_benchmark_transcript_extraction_chunk",
+                            usage_metadata=getattr(transcript_response, "usage_metadata", None),
+                            latency_ms=int(chunk_trace["latency_ms"]),
+                            finish_reason=_finish_reason(transcript_response),
+                            validation_status="passed",
+                            payload_summary={
+                                "mode": "gemini_benchmark_transcript_extraction_chunk",
+                                "project_id": context.project_id,
+                                "benchmark_submission_id": context.benchmark_submission_id,
+                                "source_platform": context.platform_type,
+                                "input_method": chunk_input.video_input.method,
+                                "chunk_index": chunk_index,
+                                "clipped": chunk_input.clipped,
+                                "segment_count": chunk_trace["segment_count"],
+                            },
+                        )
+                        self._emit_progress(
+                            context,
+                            stage="transcript_chunk_extracted",
+                            stage_label=f"자막과 대사 흐름 구간 추출을 완료했습니다. ({chunk_index}/{chunk_count})",
+                            stage_index=7,
+                            percent=_transcript_chunk_progress_percent(chunk_index, chunk_count),
+                        )
+                        break
+                    except FutureTimeoutError as exc:
+                        future.cancel()
+                        chunk_trace = _transcript_chunk_failure_trace(
+                            exc,
+                            chunk_index=chunk_index,
+                            chunk_start=chunk_start,
+                            chunk_end=chunk_end,
+                            attempt=attempt,
+                            status="timeout",
+                            started_at=chunk_started_at,
+                        )
+                        chunk_traces.append(chunk_trace)
+                        if attempt >= retry_max_attempts:
+                            failed_chunks.append(chunk_trace)
+                        else:
+                            logger.warning(
+                                "[GeminiDirectBenchmarkAnalysisEngine] transcript chunk timeout; retrying "
+                                f"project_id={context.project_id} benchmark_submission_id={context.benchmark_submission_id} "
+                                f"chunk_index={chunk_index} attempt={attempt}/{retry_max_attempts}"
                             )
-                            if compact_chunk is not None:
-                                chunks.append(compact_chunk["chunk"])
-                                chunk_traces.append(compact_chunk["trace"])
-                                break
-                        failed_chunks.append(chunk_trace)
-                        logger.warning(
-                            "[GeminiDirectBenchmarkAnalysisEngine] transcript chunk extraction failed; continuing "
-                            f"project_id={context.project_id} benchmark_submission_id={context.benchmark_submission_id} "
-                            f"chunk_index={chunk_index} status={chunk_trace['status']} type={type(exc).__name__} detail={exc}"
+                    except Exception as exc:
+                        chunk_trace = _transcript_chunk_failure_trace(
+                            exc,
+                            chunk_index=chunk_index,
+                            chunk_start=chunk_start,
+                            chunk_end=chunk_end,
+                            attempt=attempt,
+                            status=_transcript_failure_status(exc),
+                            started_at=chunk_started_at,
                         )
-                    else:
-                        logger.warning(
-                            "[GeminiDirectBenchmarkAnalysisEngine] transcript chunk extraction failed; retrying "
-                            f"project_id={context.project_id} benchmark_submission_id={context.benchmark_submission_id} "
-                            f"chunk_index={chunk_index} attempt={attempt}/{retry_max_attempts} "
-                            f"type={type(exc).__name__} detail={exc}"
-                        )
-                finally:
-                    executor.shutdown(wait=False, cancel_futures=True)
-                attempt += 1
+                        chunk_trace["input_method"] = chunk_input.video_input.method
+                        chunk_trace["clipped"] = chunk_input.clipped
+                        chunk_traces.append(chunk_trace)
+                        if attempt >= retry_max_attempts:
+                            if _is_transcript_compact_retry_eligible(exc):
+                                compact_chunk = self._try_compact_transcript_chunk_retry(
+                                    model_name=model_name,
+                                    video_part=chunk_video_part,
+                                    context=context,
+                                    video_input=chunk_input.video_input,
+                                    chunk_index=chunk_index,
+                                    chunk_start=chunk_start,
+                                    chunk_end=chunk_end,
+                                    timeout_seconds=timeout_seconds,
+                                    failure_exc=exc,
+                                )
+                                if compact_chunk is not None:
+                                    chunks.append(compact_chunk["chunk"])
+                                    chunk_traces.append(compact_chunk["trace"])
+                                    break
+                            failed_chunks.append(chunk_trace)
+                            logger.warning(
+                                "[GeminiDirectBenchmarkAnalysisEngine] transcript chunk extraction failed; continuing "
+                                f"project_id={context.project_id} benchmark_submission_id={context.benchmark_submission_id} "
+                                f"chunk_index={chunk_index} status={chunk_trace['status']} type={type(exc).__name__} detail={exc}"
+                            )
+                        else:
+                            logger.warning(
+                                "[GeminiDirectBenchmarkAnalysisEngine] transcript chunk extraction failed; retrying "
+                                f"project_id={context.project_id} benchmark_submission_id={context.benchmark_submission_id} "
+                                f"chunk_index={chunk_index} attempt={attempt}/{retry_max_attempts} "
+                                f"type={type(exc).__name__} detail={exc}"
+                            )
+                    finally:
+                        executor.shutdown(wait=False, cancel_futures=True)
+                    attempt += 1
+        finally:
+            chunk_input_plan.cleanup()
 
         if not chunks:
             return None, {
@@ -919,6 +938,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
             "chunk_count": len(chunk_ranges),
             "successful_chunk_count": len(chunks),
             "failed_chunk_count": len(failed_chunks),
+            "clip_chunked": any(bool(chunk.get("clipped")) for chunk in chunks),
             "segment_count": len(merged_payload.get("segments") or []),
             "coverage_report": merged_payload.get("coverage_report") or {},
             "chunks": chunk_traces,
@@ -940,7 +960,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
         model_name: str,
         video_part: Any,
         context: BenchmarkAnalysisEngineContext,
-        video_input: _GeminiVideoInputCandidate,
+        video_input: GeminiVideoInputCandidate,
         chunk_index: int,
         chunk_start: float,
         chunk_end: float,
@@ -1041,7 +1061,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
         *,
         context: BenchmarkAnalysisEngineContext,
         model_name: str,
-        video_input: _GeminiVideoInputCandidate,
+        video_input: GeminiVideoInputCandidate,
         started_at: float,
         status: str,
         timeout_seconds: float,
@@ -1220,39 +1240,6 @@ def _benchmark_transcript_extraction_max_output_tokens() -> int:
     return max(1024, int(settings.benchmark_transcript_extraction_max_output_tokens or 12000))
 
 
-def _benchmark_transcript_chunk_ranges(duration_sec: float | None) -> list[tuple[float, float]]:
-    if not bool(settings.benchmark_transcript_extraction_chunked_enabled):
-        return [(0.0, float(duration_sec or 0.0))]
-    duration = float(duration_sec or 0.0)
-    chunk_seconds = max(5.0, float(settings.benchmark_transcript_extraction_chunk_seconds or 20.0))
-    overlap_seconds = max(0.0, float(settings.benchmark_transcript_extraction_chunk_overlap_seconds or 0.0))
-    overlap_seconds = min(overlap_seconds, chunk_seconds / 2)
-    if duration <= 0 or duration <= chunk_seconds:
-        return [(0.0, duration)]
-
-    ranges: list[tuple[float, float]] = []
-    step = max(1.0, chunk_seconds - overlap_seconds)
-    start = 0.0
-    while start < duration:
-        end = min(duration, start + chunk_seconds)
-        ranges.append((round(start, 3), round(end, 3)))
-        if end >= duration:
-            break
-        start += step
-    return ranges
-
-
-def _transcript_chunk_prompt(start_time_sec: float, end_time_sec: float) -> str:
-    return (
-        f"{GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_PROMPT}\n\n"
-        "추가 범위 제한:\n"
-        f"- 이번 호출에서는 영상 전체가 아니라 {start_time_sec:.1f}초부터 {end_time_sec:.1f}초까지의 구간만 전사합니다.\n"
-        "- start_time_sec와 end_time_sec는 반드시 전체 영상 기준 절대 시간으로 작성합니다.\n"
-        "- 지정 구간 밖에서만 등장하는 발화/화면 텍스트는 포함하지 않습니다.\n"
-        "- 구간 경계에 걸친 문장은 들리는 만큼만 포함하고 confidence를 PARTIAL로 둡니다.\n"
-    )
-
-
 def _transcript_chunk_failure_trace(
     exc: BaseException,
     *,
@@ -1366,132 +1353,6 @@ def _json_log_payload(payload: dict[str, Any]) -> str:
     if not payload:
         return "{}"
     return json.dumps(payload, ensure_ascii=False, sort_keys=True)
-
-
-def _file_size_bytes(path: Path) -> int:
-    try:
-        return int(Path(path).stat().st_size)
-    except OSError:
-        return 0
-
-
-def _build_gemini_video_input_candidates(
-    *,
-    context: BenchmarkAnalysisEngineContext,
-    prepared_source: PreparedBenchmarkSource,
-    source_video_asset: Any,
-) -> list[_GeminiVideoInputCandidate]:
-    candidates: list[_GeminiVideoInputCandidate] = []
-    seen: set[tuple[str, str]] = set()
-
-    def add(candidate: _GeminiVideoInputCandidate) -> None:
-        key = (candidate.method, candidate.file_uri or str(candidate.local_path or ""))
-        if key in seen:
-            return
-        seen.add(key)
-        candidates.append(candidate)
-
-    if bool(settings.gemini_youtube_url_input_enabled) and _is_youtube_source(
-        source_url=context.source_url,
-        platform_type=context.platform_type,
-    ):
-        add(_GeminiVideoInputCandidate(method="youtube_url", file_uri=str(context.source_url or "").strip()))
-
-    if prepared_source.local_path is not None and bool(settings.gemini_inline_video_input_enabled):
-        max_inline_bytes = max(0, int(settings.gemini_inline_video_max_bytes or 0))
-        if max_inline_bytes > 0 and _file_size_bytes(prepared_source.local_path) <= max_inline_bytes:
-            add(
-                _GeminiVideoInputCandidate(
-                    method="inline_data",
-                    mime_type=prepared_source.mime_type,
-                    local_path=prepared_source.local_path,
-                )
-            )
-
-    public_url = str(getattr(source_video_asset, "public_url", "") or "").strip()
-    if bool(settings.gemini_signed_url_input_enabled) and public_url and prepared_source.local_path is None:
-        add(
-            _GeminiVideoInputCandidate(
-                method="supabase_signed_url",
-                file_uri=public_url,
-                mime_type=str(getattr(source_video_asset, "content_type", "") or prepared_source.mime_type),
-            )
-        )
-
-    if prepared_source.local_path is None and prepared_source.file_uri:
-        add(
-            _GeminiVideoInputCandidate(
-                method=prepared_source.mode or "direct_url",
-                file_uri=prepared_source.file_uri,
-                mime_type=prepared_source.mime_type,
-            )
-        )
-
-    if not candidates:
-        raise RuntimeError("No Gemini benchmark video input candidates are available")
-    return candidates
-
-
-def _file_data_video_part(*, file_uri: str, mime_type: str) -> Any:
-    file_uri = str(file_uri or "").strip()
-    mime_type = str(mime_type or "").strip()
-    file_data = (
-        types.FileData(file_uri=file_uri, mime_type=mime_type)
-        if mime_type
-        else types.FileData(file_uri=file_uri)
-    )
-    return types.Part(
-        file_data=file_data,
-        video_metadata=types.VideoMetadata(fps=1.0),
-    )
-
-
-def _inline_video_part(*, local_path: Path, mime_type: str) -> Any:
-    return types.Part(
-        inline_data=types.Blob(
-            data=Path(local_path).read_bytes(),
-            mime_type=str(mime_type or "video/mp4"),
-        ),
-        video_metadata=types.VideoMetadata(fps=1.0),
-    )
-
-
-def _is_youtube_source(*, source_url: str, platform_type: str) -> bool:
-    platform = str(platform_type or "").strip().upper()
-    host = urlparse(str(source_url or "").strip()).netloc.lower()
-    return platform == "YOUTUBE" or "youtube.com" in host or "youtu.be" in host
-
-
-def _is_retryable_gemini_video_input_error(exc: BaseException) -> bool:
-    status_code = int(getattr(exc, "status_code", 0) or getattr(exc, "code", 0) or 0)
-    text = str(exc or "").lower()
-    retryable_status = status_code in {408, 409, 425, 429, 500, 502, 503, 504}
-    retryable_text = any(
-        marker in text
-        for marker in (
-            "cannot fetch content",
-            "bad gateway",
-            "502",
-            "503",
-            "504",
-            "invalid or unsupported file uri",
-            "file uri",
-            "file not found",
-            "not found",
-            "permission denied",
-            "forbidden",
-            "service unavailable",
-            "temporarily unavailable",
-            "unavailable",
-            "deadline exceeded",
-            "timed out",
-            "timeout",
-            "connection reset",
-            "connection aborted",
-            "broken pipe",
-        )
-    )
-    return retryable_status or retryable_text
 
 
 def _stage_timing(

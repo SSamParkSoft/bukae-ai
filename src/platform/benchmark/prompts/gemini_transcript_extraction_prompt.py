@@ -93,6 +93,37 @@ def build_gemini_benchmark_transcript_compact_retry_prompt(
     )
 
 
+def build_gemini_benchmark_transcript_chunk_prompt(
+    *,
+    start_time_sec: float,
+    end_time_sec: float,
+    local_clip: bool = False,
+    original_start_time_sec: float | None = None,
+    original_end_time_sec: float | None = None,
+) -> str:
+    if local_clip:
+        original_start = float(original_start_time_sec or 0.0)
+        original_end = float(original_end_time_sec or original_start)
+        return (
+            f"{GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_PROMPT}\n\n"
+            "추가 범위 제한:\n"
+            f"- 이번 호출 영상은 원본 영상의 {original_start:.1f}초부터 {original_end:.1f}초까지를 실제로 잘라낸 clip입니다.\n"
+            f"- 이 clip 안에서만 보이고 들리는 내용을 {start_time_sec:.1f}초부터 {end_time_sec:.1f}초까지 전사합니다.\n"
+            "- start_time_sec와 end_time_sec는 반드시 clip 내부 0초 기준 상대 시간으로 작성합니다.\n"
+            "- 원본 전체 영상 기준 시간이 아니라 clip 기준 시간을 씁니다. 서버가 원본 시간으로 보정합니다.\n"
+            "- clip 밖에서 등장하는 발화/화면 텍스트는 추정하거나 포함하지 않습니다.\n"
+            "- 구간 경계에 걸친 문장은 들리는 만큼만 포함하고 confidence를 PARTIAL로 둡니다.\n"
+        )
+    return (
+        f"{GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_PROMPT}\n\n"
+        "추가 범위 제한:\n"
+        f"- 이번 호출에서는 영상 전체가 아니라 {start_time_sec:.1f}초부터 {end_time_sec:.1f}초까지의 구간만 전사합니다.\n"
+        "- start_time_sec와 end_time_sec는 반드시 전체 영상 기준 절대 시간으로 작성합니다.\n"
+        "- 지정 구간 밖에서만 등장하는 발화/화면 텍스트는 포함하지 않습니다.\n"
+        "- 구간 경계에 걸친 문장은 들리는 만큼만 포함하고 confidence를 PARTIAL로 둡니다.\n"
+    )
+
+
 def _clip_prompt_text(value: Any, limit: int) -> str:
     text = " ".join(str(value or "").split())
     if len(text) <= limit:

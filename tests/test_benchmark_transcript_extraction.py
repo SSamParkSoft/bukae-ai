@@ -1,4 +1,6 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -8,9 +10,13 @@ from src.platform.benchmark.engines.gemini_direct_engine import (
     GeminiDirectBenchmarkAnalysisEngine,
     _is_transcript_compact_retry_eligible,
 )
+from src.platform.benchmark.gemini_video_inputs import GeminiVideoInputCandidate
 from src.platform.benchmark.prompts.gemini_transcript_extraction_prompt import (
+    build_gemini_benchmark_transcript_chunk_prompt,
     build_gemini_benchmark_transcript_compact_retry_prompt,
 )
+from src.platform.benchmark.source_materializer import PreparedBenchmarkSource
+from src.platform.benchmark.transcript_chunk_inputs import TranscriptChunkInputBuilder
 from src.platform.benchmark.transcript_extraction import (
     apply_transcript_payload_to_normalized_analysis,
     merge_benchmark_transcript_chunks,
@@ -83,6 +89,74 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertIn("같은 한 글자가 10회 이상 반복", prompt)
         self.assertIn("긴 표, 숫자, 종목, 댓글, 목록", prompt)
         self.assertIn("JSON을 반드시 끝까지 닫습니다", prompt)
+
+    def test_local_clip_prompt_uses_clip_relative_times(self):
+        prompt = build_gemini_benchmark_transcript_chunk_prompt(
+            start_time_sec=0.0,
+            end_time_sec=20.0,
+            local_clip=True,
+            original_start_time_sec=48.0,
+            original_end_time_sec=68.0,
+        )
+
+        self.assertIn("48.0초부터 68.0초까지를 실제로 잘라낸 clip", prompt)
+        self.assertIn("clip 내부 0초 기준 상대 시간", prompt)
+        self.assertIn("서버가 원본 시간으로 보정", prompt)
+        self.assertIn("clip 밖에서 등장하는 발화/화면 텍스트는 추정하거나 포함하지 않습니다", prompt)
+
+    def test_builds_local_clip_inputs_for_long_local_transcript_chunks(self):
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source_path = root / "source.mp4"
+            source_path.write_bytes(b"fake video")
+            prepared_source = PreparedBenchmarkSource(
+                mode="downloaded-video",
+                file_uri=str(source_path),
+                mime_type="video/mp4",
+                local_path=source_path,
+                cleanup_dir=root,
+                duration_sec=56.0,
+            )
+            context = BenchmarkAnalysisEngineContext(
+                project_id="project-a",
+                benchmark_submission_id="submission-a",
+                source_url="https://example.test/video",
+            )
+            commands = []
+
+            def fake_run(command, **_kwargs):
+                commands.append(command)
+                Path(command[-1]).write_bytes(b"fake clip")
+                return SimpleNamespace(returncode=0)
+
+            with patch(
+                "src.platform.benchmark.transcript_chunk_inputs.subprocess.run",
+                side_effect=fake_run,
+            ):
+                chunk_input_plan = TranscriptChunkInputBuilder().build(
+                    prepared_source=prepared_source,
+                    fallback_video_input=GeminiVideoInputCandidate(
+                        method="inline_data",
+                        local_path=source_path,
+                        mime_type="video/mp4",
+                    ),
+                    chunk_ranges=[(0.0, 20.0), (16.0, 36.0), (32.0, 56.0)],
+                    duration_sec=56.0,
+                    project_id=context.project_id,
+                    benchmark_submission_id=context.benchmark_submission_id,
+                )
+
+            chunk_inputs = chunk_input_plan.inputs
+            clip_dir = chunk_input_plan.cleanup_dir
+            self.assertIsNotNone(clip_dir)
+            self.assertEqual(len(chunk_inputs), 3)
+            self.assertTrue(all(chunk_input.clipped for chunk_input in chunk_inputs))
+            self.assertEqual([chunk_input.video_input.method for chunk_input in chunk_inputs], ["inline_clip_data"] * 3)
+            self.assertEqual([chunk_input.prompt_start_time_sec for chunk_input in chunk_inputs], [0.0, 0.0, 0.0])
+            self.assertEqual([chunk_input.prompt_end_time_sec for chunk_input in chunk_inputs], [20.0, 20.0, 24.0])
+            self.assertEqual([command[0] for command in commands], ["ffmpeg", "ffmpeg", "ffmpeg"])
+            self.assertEqual([commands[0][commands[0].index("-ss") + 1], commands[1][commands[1].index("-ss") + 1]], ["0.000", "16.000"])
+            self.assertTrue(all(chunk_input.video_input.local_path.exists() for chunk_input in chunk_inputs))
 
     def test_compact_retry_is_only_eligible_for_max_tokens_parse_failures(self):
         self.assertTrue(
@@ -938,7 +1012,7 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(scene["display_script_source"], "subtitle")
         self.assertEqual(scene["script_source"], "subtitle")
 
-    def test_builds_api_transcript_scenes_from_transcript_segments_not_analysis_scene_count(self):
+    def test_builds_api_transcript_scenes_from_analysis_scene_count(self):
         normalized = {
             "analysisVersion": "temporal.benchmark.v3",
             "normalized_analysis_tabs": {
@@ -1008,14 +1082,15 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         result = apply_transcript_payload_to_normalized_analysis(normalized, transcript)
         api_scenes = result["benchmark_scene_transcripts"]["scenes"]
 
-        self.assertGreater(len(api_scenes), len(normalized["normalized_analysis_tabs"]["structure"]["scenes"]))
-        self.assertTrue(all(scene["duration_sec"] <= 8.0 for scene in api_scenes))
-        for previous, current in zip(api_scenes, api_scenes[1:]):
-            self.assertLessEqual(previous["end_time_sec"], current["start_time_sec"])
+        self.assertEqual(len(api_scenes), len(normalized["normalized_analysis_tabs"]["structure"]["scenes"]))
+        self.assertEqual(api_scenes[0]["time_range"], "00:00 - 00:03")
+        self.assertEqual(api_scenes[1]["time_range"], "00:03 - 00:38")
+        self.assertEqual(api_scenes[1]["duration_sec"], 35.0)
         self.assertEqual(api_scenes[0]["scene_role"], "hook")
         self.assertEqual(api_scenes[1]["scene_role"], "proof_or_demo")
         self.assertEqual(api_scenes[1]["visual_summary"], "레시피 시연 전체")
         self.assertIn("레시피 소개", api_scenes[1]["spoken_transcript"])
+        self.assertIn("완성 CTA", api_scenes[1]["spoken_transcript"])
 
     def test_merges_overlapping_chunks_with_full_text_preferred(self):
         payload = merge_benchmark_transcript_chunks(
