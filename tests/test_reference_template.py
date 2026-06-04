@@ -757,7 +757,7 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
         }
 
         with patch(
-            "src.platform.generation.generation_runtime.llm_client.generate_json_structured_async",
+            "src.platform.generation.reference_template_filming_guide_builder.llm_client.generate_json_structured_async",
             new=AsyncMock(return_value=response),
         ) as generate_json:
             result = await render_generation_result_async(
@@ -798,7 +798,7 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
         slot_id = preparation["slots"][0]["slotId"]
 
         with patch(
-            "src.platform.generation.generation_runtime.llm_client.generate_json_structured_async",
+            "src.platform.generation.reference_template_filming_guide_builder.llm_client.generate_json_structured_async",
             new=AsyncMock(side_effect=RuntimeError("director comment timeout")),
         ):
             result = await render_generation_result_async(
