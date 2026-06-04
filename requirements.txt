@@ -14,6 +14,7 @@ gallery-dl>=1.27.0
 # LLM & workflow runtime
 google-genai>=0.4.0
 temporalio>=1.8.0
+faster-whisper>=1.1.1
 
 # ==========================================
 # --- Implicitly Used & Missing Core Libraries ---

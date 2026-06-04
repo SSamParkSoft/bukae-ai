@@ -35,9 +35,15 @@ from src.platform.benchmark.source_materializer import (
     cleanup_prepared_benchmark_source,
     prepare_benchmark_source,
 )
+from src.platform.benchmark.speech_transcription import (
+    BenchmarkSpeechTranscriptionError,
+    is_faster_whisper_enabled,
+    transcribe_benchmark_speech_with_faster_whisper,
+)
 from src.platform.benchmark.transcript_extraction import (
     apply_transcript_payload_to_normalized_analysis,
     merge_benchmark_transcript_chunks,
+    merge_speech_transcript_with_screen_text,
     normalize_benchmark_transcript_payload,
 )
 from src.platform.benchmark.source_video_assets import (
@@ -301,6 +307,12 @@ class GeminiDirectBenchmarkAnalysisEngine:
                             generation_started_at=generation_started_at,
                             duration_sec=prepared_source.duration_sec,
                         )
+                        transcript_payload, transcript_trace = self._replace_speech_transcript_with_faster_whisper(
+                            transcript_payload=transcript_payload,
+                            transcript_trace=transcript_trace,
+                            prepared_source=prepared_source,
+                            context=context,
+                        )
                     selected_input_method = video_input.method
                     break
                 except Exception as exc:
@@ -416,6 +428,69 @@ class GeminiDirectBenchmarkAnalysisEngine:
             "transcript_extraction": transcript_trace,
             **_usage_payload(response),
         }
+
+    def _replace_speech_transcript_with_faster_whisper(
+        self,
+        *,
+        transcript_payload: dict[str, Any] | None,
+        transcript_trace: dict[str, Any],
+        prepared_source: PreparedBenchmarkSource,
+        context: BenchmarkAnalysisEngineContext,
+    ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+        if not is_faster_whisper_enabled():
+            return transcript_payload, transcript_trace
+        if prepared_source.local_path is None:
+            return transcript_payload, {
+                **transcript_trace,
+                "speech_transcription": {
+                    "enabled": True,
+                    "provider": "faster_whisper",
+                    "status": "skipped",
+                    "reason": "local video source is unavailable",
+                },
+            }
+
+        self._emit_progress(
+            context,
+            stage="speech_transcription_started",
+            stage_label="실제 들리는 나레이션을 음성 인식으로 추출하고 있습니다.",
+            stage_index=7,
+            percent=86,
+        )
+        try:
+            speech_payload, speech_trace = transcribe_benchmark_speech_with_faster_whisper(prepared_source.local_path)
+            merged_payload = merge_speech_transcript_with_screen_text(
+                screen_text_payload=transcript_payload,
+                speech_payload=speech_payload,
+            )
+            self._emit_progress(
+                context,
+                stage="speech_transcription_completed",
+                stage_label="나레이션 음성 추출을 마무리했습니다.",
+                stage_index=7,
+                percent=88,
+            )
+            return merged_payload, {
+                **transcript_trace,
+                "speech_transcription": speech_trace,
+                "speech_source": "faster_whisper",
+            }
+        except BenchmarkSpeechTranscriptionError as exc:
+            logger.warning(
+                "[GeminiDirectBenchmarkAnalysisEngine] faster-whisper 음성 추출 실패, Gemini transcript 유지 "
+                f"project_id={context.project_id} "
+                f"benchmark_submission_id={context.benchmark_submission_id} "
+                f"type={type(exc).__name__} detail={exc}"
+            )
+            return transcript_payload, {
+                **transcript_trace,
+                "speech_transcription": {
+                    "enabled": True,
+                    "provider": "faster_whisper",
+                    "status": "failed",
+                    "reason": str(exc),
+                },
+            }
 
     @staticmethod
     def _emit_progress(

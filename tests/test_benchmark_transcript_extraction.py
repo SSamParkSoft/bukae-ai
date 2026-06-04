@@ -14,11 +14,59 @@ from src.platform.benchmark.prompts.gemini_transcript_extraction_prompt import (
 from src.platform.benchmark.transcript_extraction import (
     apply_transcript_payload_to_normalized_analysis,
     merge_benchmark_transcript_chunks,
+    merge_speech_transcript_with_screen_text,
     normalize_benchmark_transcript_payload,
 )
 
 
 class BenchmarkTranscriptExtractionTest(unittest.TestCase):
+    def test_faster_whisper_speech_replaces_gemini_speech_but_keeps_screen_text(self):
+        payload = merge_speech_transcript_with_screen_text(
+            screen_text_payload={
+                "language": "ko",
+                "script_source": "narration",
+                "segments": [
+                    {
+                        "type": "SPEECH",
+                        "start_time_sec": 18,
+                        "end_time_sec": 25,
+                        "text": "저는 요 두 가지 컬러 강추합니다 곧 업로드 예정",
+                        "confidence": "OBSERVED",
+                    },
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 18,
+                        "end_time_sec": 25,
+                        "text": "곧 업로드할 예정!!",
+                        "confidence": "OBSERVED",
+                    },
+                ],
+            },
+            speech_payload={
+                "language": "ko",
+                "script_source": "narration",
+                "segments": [
+                    {
+                        "type": "SPEECH",
+                        "start_time_sec": 18.2,
+                        "end_time_sec": 24.7,
+                        "text": "저는 요 두 가지 컬러 강추합니다",
+                        "confidence": "OBSERVED",
+                    }
+                ],
+            },
+        )
+
+        self.assertEqual(payload["full_spoken_transcript"], "저는 요 두 가지 컬러 강추합니다")
+        self.assertEqual(payload["full_on_screen_text"], ["곧 업로드할 예정!!"])
+        self.assertEqual(
+            {(segment["type"], segment["text"]) for segment in payload["segments"]},
+            {
+                ("SPEECH", "저는 요 두 가지 컬러 강추합니다"),
+                ("ON_SCREEN_TEXT", "곧 업로드할 예정!!"),
+            },
+        )
+
     def test_compact_retry_prompt_includes_failure_hint_and_hard_limits(self):
         prompt = build_gemini_benchmark_transcript_compact_retry_prompt(
             start_time_sec=10.0,

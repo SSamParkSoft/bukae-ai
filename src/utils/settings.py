@@ -65,6 +65,13 @@ class Settings(BaseSettings):
     benchmark_transcript_extraction_chunk_seconds: float = 20.0
     benchmark_transcript_extraction_chunk_overlap_seconds: float = 4.0
     benchmark_transcript_extraction_chunk_retry_max_attempts: int = 2
+    benchmark_speech_transcription_provider: str = ""
+    benchmark_faster_whisper_model_name: str = "large-v3"
+    benchmark_faster_whisper_device: str = "cuda"
+    benchmark_faster_whisper_compute_type: str = "float16"
+    benchmark_faster_whisper_beam_size: int = 5
+    benchmark_faster_whisper_batch_size: int = 8
+    benchmark_faster_whisper_vad_filter: bool = True
     benchmark_source_max_duration_seconds: float = 180.0
     benchmark_source_duration_limit_tolerance_seconds: float = 1.0
     benchmark_source_duration_probe_timeout_seconds: float = 30.0
