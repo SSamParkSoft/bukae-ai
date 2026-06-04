@@ -26,6 +26,8 @@ _TRANSCRIPT_AVAILABILITY_ALIASES = {
 _SCENE_MIN_COUNT_RULES_BY_DURATION_SEC: tuple[tuple[float, int], ...] = (
     (60.0, 8),
     (40.0, 6),
+    (30.0, 4),
+    (20.0, 3),
 )
 _SCENE_COVERAGE_TOLERANCE_SEC = 2.0
 _DENSE_SCENE_MIN_DURATION_SEC = 12.0

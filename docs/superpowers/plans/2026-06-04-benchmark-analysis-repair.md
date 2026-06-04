@@ -18,7 +18,8 @@
 
 - [ ] Add a public validation helper that checks source duration coverage with a 2 second tolerance.
 - [ ] Add a density check that flags one scene carrying too many sentence-like transcript fragments.
-- [ ] Keep short 2-scene videos valid.
+- [ ] Keep truly short/simple 2-scene videos valid, but reject 20초+ over-compressed timelines.
+- [ ] Treat middle timeline gaps as a separate repair issue from tail coverage gaps.
 
 ### Task 2: Gemini Repair Loop
 

@@ -21,7 +21,8 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
         self.assertEqual(scenes_schema["minItems"], 2)
         self.assertIn("scenes 배열은 반드시 최소 2개 이상", GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT)
         self.assertIn("영상 0초부터 마지막 초까지 빠짐없이 시간 순서대로 전체 타임라인", GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT)
-        self.assertIn("40초 이상 영상은 2개 안팎의 큰 구간으로 뭉치지 않습니다", GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT)
+        self.assertIn("20초 이상 영상은 2개 안팎의 큰 구간으로 뭉치지 않습니다", GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT)
+        self.assertIn("30초 이상 영상은 최소 4개", GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT)
         self.assertNotIn("story scene은 2~6개 의미 단위로 압축합니다", GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT)
 
     def test_normalizes_gemini_payload_to_existing_frontend_contract_values(self):
@@ -259,12 +260,30 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
 
         self.assertEqual(len(normalized["normalized_analysis_tabs"]["structure"]["scenes"]), 8)
 
+    def test_rejects_shorter_video_when_scene_count_is_over_compressed(self):
+        payload = _sample_payload()
+        payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 39
+        payload["normalized_analysis_tabs"]["structure"]["scenes"] = _timeline_scenes(
+            end_time_sec=39,
+            scene_count=2,
+        )
+
+        validation = validate_gemini_frontend_analysis_scene_contract(
+            payload,
+            source_url="https://www.tiktok.com/@demo/video/1",
+        )
+
+        self.assertFalse(validation.passed)
+        self.assertIn("scene_count", [issue.kind for issue in validation.issues])
+        with self.assertRaisesRegex(GeminiFrontendAnalysisNormalizationError, "requires at least 4 items"):
+            normalize_gemini_frontend_analysis(payload, source_url="https://www.tiktok.com/@demo/video/1")
+
     def test_rejects_scene_timeline_with_middle_gap_over_tolerance(self):
         payload = _sample_payload()
-        payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 20
+        payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 19
         payload["normalized_analysis_tabs"]["structure"]["scenes"] = [
             _scene_fixture(scene_number=1, start_time_sec=0, end_time_sec=5, duration_sec=5),
-            _scene_fixture(scene_number=2, start_time_sec=10, end_time_sec=20, duration_sec=10),
+            _scene_fixture(scene_number=2, start_time_sec=10, end_time_sec=19, duration_sec=9),
         ]
 
         validation = validate_gemini_frontend_analysis_scene_contract(
@@ -279,15 +298,15 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
 
     def test_rejects_scene_with_packed_narration_and_subtitle_sentences(self):
         payload = _sample_payload()
-        payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 24
+        payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 19
         packed_scene = _sample_payload()["normalized_analysis_tabs"]["structure"]["scenes"][0]
         packed_scene.update(
             {
                 "scene_number": 1,
-                "time_range": "00:00-00:24",
+                "time_range": "00:00-00:19",
                 "start_time_sec": 0,
-                "end_time_sec": 24,
-                "duration_sec": 24,
+                "end_time_sec": 19,
+                "duration_sec": 19,
             }
         )
         packed_scene["scene_transcript"] = {
@@ -300,7 +319,7 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
         }
         payload["normalized_analysis_tabs"]["structure"]["scenes"] = [
             packed_scene,
-            _scene_fixture(scene_number=2, start_time_sec=24, end_time_sec=24, duration_sec=0),
+            _scene_fixture(scene_number=2, start_time_sec=19, end_time_sec=19, duration_sec=0),
         ]
 
         validation = validate_gemini_frontend_analysis_scene_contract(

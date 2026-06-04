@@ -762,7 +762,7 @@ def _build_benchmark_analysis_repair_prompt(
         "- dense_scene 실패가 있으면 해당 scene 안에 몰린 자막/나레이션/행동 단계를 시간 순서대로 여러 scene으로 분리하세요.\n"
         "- 앞에 이미 나온 문장을 이유 없이 뒤로 회귀시키지 마세요. 단, 영상 뒤에서 실제로 다시 나온 문장은 해당 뒤 구간에 유지하세요.\n"
         "- scene start_time_sec/end_time_sec는 0초부터 원본 영상 마지막 초까지 2초 이내 오차로 이어져야 합니다.\n"
-        "- 40초 이상 영상은 최소 6개, 60초 이상 영상은 최소 8개 scene으로 전체 흐름을 따라가야 합니다.\n"
+        "- 20초 이상 영상은 최소 3개, 30초 이상 영상은 최소 4개, 40초 이상 영상은 최소 6개, 60초 이상 영상은 최소 8개 scene으로 전체 흐름을 따라가야 합니다.\n"
         "- 관찰하지 않은 장면, 자막, 나레이션을 만들지 마세요.\n\n"
         "현재 scenes 요약:\n"
         f"{json.dumps(_compact_scenes_for_repair(scenes), ensure_ascii=False)}\n\n"

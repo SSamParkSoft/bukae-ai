@@ -148,6 +148,43 @@ class GeminiDirectEngineRepairLoopTest(unittest.TestCase):
         self.assertIn("끝 누락으로 처리하지 말고", client.models.last_prompt)
         self.assertIn("빠진 중간 구간", client.models.last_prompt)
 
+    def test_requests_repair_when_sub_forty_second_video_is_over_compressed(self):
+        initial_payload = _sample_payload()
+        initial_payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 39
+        initial_payload["normalized_analysis_tabs"]["structure"]["scenes"] = _timeline_scenes(
+            end_time_sec=39,
+            scene_count=2,
+        )
+        repaired_payload = _sample_payload()
+        repaired_payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 39
+        repaired_payload["normalized_analysis_tabs"]["structure"]["scenes"] = _timeline_scenes(
+            end_time_sec=39,
+            scene_count=4,
+        )
+        client = _FakeClient(repaired_payload)
+        context = BenchmarkAnalysisEngineContext(
+            project_id="project-1",
+            benchmark_submission_id="submission-1",
+            source_url="https://www.tiktok.com/@demo/video/1",
+            platform_type="TIKTOK",
+        )
+
+        result = GeminiDirectBenchmarkAnalysisEngine()._repair_analysis_payload_if_needed(
+            client=client,
+            model_name="gemini-test",
+            video_part=types.Part(text="video"),
+            config=None,
+            parsed_payload=initial_payload,
+            context=context,
+            source_duration_sec=39,
+            stage_timings=[],
+        )
+
+        self.assertIs(result, repaired_payload)
+        self.assertEqual(client.models.call_count, 1)
+        self.assertIn("scene_count", client.models.last_prompt)
+        self.assertIn("30초 이상 영상은 최소 4개", client.models.last_prompt)
+
 
 class _FakeClient:
     def __init__(self, payload):
