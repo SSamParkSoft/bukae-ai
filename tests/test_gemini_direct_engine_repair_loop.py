@@ -1,0 +1,170 @@
+import unittest
+from types import SimpleNamespace
+
+from google.genai import types
+
+from src.platform.benchmark.engines.base import BenchmarkAnalysisEngineContext
+from src.platform.benchmark.engines.gemini_direct_engine import GeminiDirectBenchmarkAnalysisEngine
+from tests.test_gemini_frontend_analysis_normalizer import _sample_payload, _timeline_scenes
+
+
+class GeminiDirectEngineRepairLoopTest(unittest.TestCase):
+    def test_requests_continuation_repair_when_timeline_coverage_is_short(self):
+        initial_payload = _sample_payload()
+        initial_payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 60
+        initial_payload["normalized_analysis_tabs"]["structure"]["scenes"] = _timeline_scenes(
+            end_time_sec=30,
+            scene_count=2,
+        )
+        repaired_payload = _sample_payload()
+        repaired_payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 60
+        repaired_payload["normalized_analysis_tabs"]["structure"]["scenes"] = _timeline_scenes(
+            end_time_sec=60,
+            scene_count=8,
+        )
+        client = _FakeClient(repaired_payload)
+        context = BenchmarkAnalysisEngineContext(
+            project_id="project-1",
+            benchmark_submission_id="submission-1",
+            source_url="https://www.tiktok.com/@demo/video/1",
+            platform_type="TIKTOK",
+        )
+
+        result = GeminiDirectBenchmarkAnalysisEngine()._repair_analysis_payload_if_needed(
+            client=client,
+            model_name="gemini-test",
+            video_part=types.Part(text="video"),
+            config=None,
+            parsed_payload=initial_payload,
+            context=context,
+            source_duration_sec=60,
+            stage_timings=[],
+        )
+
+        self.assertIs(result, repaired_payload)
+        self.assertEqual(client.models.call_count, 1)
+        self.assertIn("coverage_end", client.models.last_prompt)
+        self.assertIn("현재 마지막으로 분석된 시점 이후", client.models.last_prompt)
+
+    def test_returns_only_repaired_payload_after_dense_scene_validation_failure(self):
+        initial_payload = _sample_payload()
+        initial_payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 24
+        packed_scene = _sample_payload()["normalized_analysis_tabs"]["structure"]["scenes"][0]
+        packed_scene.update(
+            {
+                "scene_number": 1,
+                "time_range": "00:00-00:24",
+                "start_time_sec": 0,
+                "end_time_sec": 24,
+                "duration_sec": 24,
+            }
+        )
+        packed_scene["scene_transcript"] = {
+            "spoken_transcript": "첫 문장입니다. 두 번째 문장입니다. 세 번째 문장입니다. 네 번째 문장입니다.",
+            "on_screen_text": ["첫 자막", "두 번째 자막", "세 번째 자막"],
+            "display_script": "",
+            "transcript_availability": "PRESENT",
+            "confidence": "OBSERVED",
+            "notes": "",
+        }
+        initial_payload["normalized_analysis_tabs"]["structure"]["scenes"] = [
+            packed_scene,
+            _timeline_scenes(end_time_sec=24, scene_count=2)[1],
+        ]
+        repaired_payload = _sample_payload()
+        repaired_payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 24
+        repaired_payload["normalized_analysis_tabs"]["structure"]["scenes"] = _timeline_scenes(
+            end_time_sec=24,
+            scene_count=4,
+        )
+        client = _FakeClient(repaired_payload)
+        context = BenchmarkAnalysisEngineContext(
+            project_id="project-1",
+            benchmark_submission_id="submission-1",
+            source_url="https://www.tiktok.com/@demo/video/1",
+            platform_type="TIKTOK",
+        )
+
+        result = GeminiDirectBenchmarkAnalysisEngine()._repair_analysis_payload_if_needed(
+            client=client,
+            model_name="gemini-test",
+            video_part=types.Part(text="video"),
+            config=None,
+            parsed_payload=initial_payload,
+            context=context,
+            source_duration_sec=24,
+            stage_timings=[],
+        )
+
+        scenes = result["normalized_analysis_tabs"]["structure"]["scenes"]
+        self.assertEqual(len(scenes), 4)
+        self.assertIn("dense_scene", client.models.last_prompt)
+        self.assertIn("여러 scene으로 분리", client.models.last_prompt)
+
+    def test_requests_middle_timeline_gap_repair_without_treating_it_as_tail_continuation(self):
+        initial_payload = _sample_payload()
+        initial_payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 70
+        first_scene = _timeline_scenes(end_time_sec=25, scene_count=1)[0]
+        last_scene = _timeline_scenes(end_time_sec=70, scene_count=1)[0]
+        last_scene.update(
+            {
+                "scene_number": 2,
+                "time_range": "00:56-01:10",
+                "start_time_sec": 56,
+                "end_time_sec": 70,
+                "duration_sec": 14,
+            }
+        )
+        initial_payload["normalized_analysis_tabs"]["structure"]["scenes"] = [first_scene, last_scene]
+
+        repaired_payload = _sample_payload()
+        repaired_payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 70
+        repaired_payload["normalized_analysis_tabs"]["structure"]["scenes"] = _timeline_scenes(
+            end_time_sec=70,
+            scene_count=8,
+        )
+        client = _FakeClient(repaired_payload)
+        context = BenchmarkAnalysisEngineContext(
+            project_id="project-1",
+            benchmark_submission_id="submission-1",
+            source_url="https://www.tiktok.com/@demo/video/1",
+            platform_type="TIKTOK",
+        )
+
+        result = GeminiDirectBenchmarkAnalysisEngine()._repair_analysis_payload_if_needed(
+            client=client,
+            model_name="gemini-test",
+            video_part=types.Part(text="video"),
+            config=None,
+            parsed_payload=initial_payload,
+            context=context,
+            source_duration_sec=70,
+            stage_timings=[],
+        )
+
+        self.assertIs(result, repaired_payload)
+        self.assertEqual(client.models.call_count, 1)
+        self.assertIn("timeline_gap", client.models.last_prompt)
+        self.assertIn("끝 누락으로 처리하지 말고", client.models.last_prompt)
+        self.assertIn("빠진 중간 구간", client.models.last_prompt)
+
+
+class _FakeClient:
+    def __init__(self, payload):
+        self.models = _FakeModels(payload)
+
+
+class _FakeModels:
+    def __init__(self, payload):
+        self._payload = payload
+        self.call_count = 0
+        self.last_prompt = ""
+
+    def generate_content(self, *, model, contents, config):
+        self.call_count += 1
+        self.last_prompt = str(contents.parts[-1].text)
+        return SimpleNamespace(parsed=self._payload, text="{}")
+
+
+if __name__ == "__main__":
+    unittest.main()

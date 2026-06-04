@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from copy import deepcopy
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse
 
@@ -22,6 +23,37 @@ _TRANSCRIPT_AVAILABILITY_ALIASES = {
     "UNAVAILABLE": "UNCLEAR",
     "AMBIGUOUS": "UNCLEAR",
 }
+_SCENE_MIN_COUNT_RULES_BY_DURATION_SEC: tuple[tuple[float, int], ...] = (
+    (60.0, 8),
+    (40.0, 6),
+)
+_SCENE_COVERAGE_TOLERANCE_SEC = 2.0
+_DENSE_SCENE_MIN_DURATION_SEC = 12.0
+_DENSE_SCENE_FRAGMENT_THRESHOLD = 6
+_DENSE_LONG_SCENE_MIN_DURATION_SEC = 20.0
+_DENSE_LONG_SCENE_FRAGMENT_THRESHOLD = 4
+_DENSE_SCENE_TEXT_CHAR_THRESHOLD = 220
+
+
+@dataclass(frozen=True)
+class BenchmarkSceneValidationIssue:
+    kind: str
+    message: str
+    scene_number: int | None = None
+    start_time_sec: float | None = None
+    end_time_sec: float | None = None
+    expected_time_sec: float | None = None
+    fragment_count: int | None = None
+
+
+@dataclass(frozen=True)
+class BenchmarkSceneValidationResult:
+    passed: bool
+    duration_sec: float
+    first_start_time_sec: float
+    last_end_time_sec: float
+    issues: tuple[BenchmarkSceneValidationIssue, ...]
+
 
 _KOREAN_COLOR_HEX_ALIASES = {
     "검은색": "#111111",
@@ -77,6 +109,7 @@ def normalize_gemini_frontend_analysis(
     raw_payload: dict[str, Any],
     *,
     source_url: str,
+    source_duration_sec: float | None = None,
 ) -> dict[str, Any]:
     """Normalize Gemini structured analysis into the existing benchmark-analysis DTO.
 
@@ -88,6 +121,8 @@ def normalize_gemini_frontend_analysis(
     tabs = _required_dict(payload, "normalized_analysis_tabs")
     tabs["version"] = "benchmark_analysis_tabs.v1"
     payload["analysisVersion"] = "temporal.benchmark.v3"
+    if source_duration_sec is not None:
+        _set_source_duration(tabs, source_duration_sec)
 
     _normalize_source(tabs, source_url=source_url)
     _normalize_hook(tabs)
@@ -99,6 +134,23 @@ def normalize_gemini_frontend_analysis(
 
     payload["normalized_analysis_tabs"] = tabs
     return payload
+
+
+def validate_gemini_frontend_analysis_scene_contract(
+    raw_payload: dict[str, Any],
+    *,
+    source_url: str,
+    source_duration_sec: float | None = None,
+) -> BenchmarkSceneValidationResult:
+    payload = deepcopy(raw_payload or {})
+    tabs = _required_dict(payload, "normalized_analysis_tabs")
+    tabs["version"] = "benchmark_analysis_tabs.v1"
+    if source_duration_sec is not None:
+        _set_source_duration(tabs, source_duration_sec)
+    _normalize_source(tabs, source_url=source_url)
+    _normalize_structure(tabs, validate_scene_contract=False)
+    scenes = list((tabs.get("structure") or {}).get("scenes") or [])
+    return _validate_normalized_scene_contract(tabs, scenes)
 
 
 def build_gemini_direct_analysis_raw_payload(
@@ -200,6 +252,14 @@ def _normalize_source(tabs: dict[str, Any], *, source_url: str) -> None:
     tabs["source"] = source
 
 
+def _set_source_duration(tabs: dict[str, Any], duration_sec: float) -> None:
+    source = dict(tabs.get("source") or {})
+    metadata = dict(source.get("metadata") or {})
+    metadata["duration_sec"] = float(duration_sec or 0.0)
+    source["metadata"] = metadata
+    tabs["source"] = source
+
+
 def _normalize_hook(tabs: dict[str, Any]) -> None:
     hook = _required_dict(tabs, "hook")
     core_card = _required_dict(hook, "coreCard")
@@ -236,7 +296,7 @@ def _normalize_thumbnail(tabs: dict[str, Any]) -> None:
     tabs["thumbnail"] = thumbnail
 
 
-def _normalize_structure(tabs: dict[str, Any]) -> None:
+def _normalize_structure(tabs: dict[str, Any], *, validate_scene_contract: bool = True) -> None:
     structure = _required_dict(tabs, "structure")
     structure["overview"] = _required_text(
         structure.get("overview"),
@@ -269,6 +329,10 @@ def _normalize_structure(tabs: dict[str, Any]) -> None:
         raise GeminiFrontendAnalysisNormalizationError(
             "normalized_analysis_tabs.structure.scenes requires at least 2 items"
         )
+    if validate_scene_contract:
+        validation = _validate_normalized_scene_contract(tabs, structure["scenes"])
+        if not validation.passed:
+            raise GeminiFrontendAnalysisNormalizationError(validation.issues[0].message)
     tabs["structure"] = structure
 
 
@@ -398,6 +462,154 @@ def _normalize_scene_transcript_enum(value: Any, allowed: set[str], key: str) ->
     return normalized
 
 
+def _validate_normalized_scene_contract(
+    tabs: dict[str, Any],
+    scenes: list[dict[str, Any]],
+) -> BenchmarkSceneValidationResult:
+    duration_sec = _analysis_duration_sec(tabs, scenes)
+    first_start_time_sec = min((_number(scene.get("start_time_sec")) for scene in scenes), default=0.0)
+    last_end_time_sec = max((_number(scene.get("end_time_sec")) for scene in scenes), default=0.0)
+    issues: list[BenchmarkSceneValidationIssue] = []
+
+    required_count = _minimum_scene_count_for_duration(duration_sec)
+    if len(scenes) < required_count:
+        issues.append(
+            BenchmarkSceneValidationIssue(
+                kind="scene_count",
+                message=(
+                    "normalized_analysis_tabs.structure.scenes requires at least "
+                    f"{required_count} items for {round(duration_sec, 3)}s source"
+                ),
+                expected_time_sec=duration_sec,
+            )
+        )
+
+    if duration_sec > 0 and first_start_time_sec > _SCENE_COVERAGE_TOLERANCE_SEC:
+        issues.append(
+            BenchmarkSceneValidationIssue(
+                kind="coverage_start",
+                message=(
+                    "normalized_analysis_tabs.structure.scenes must start within "
+                    f"{_SCENE_COVERAGE_TOLERANCE_SEC}s of source start; "
+                    f"first_start_time_sec={round(first_start_time_sec, 3)}"
+                ),
+                start_time_sec=first_start_time_sec,
+                expected_time_sec=0.0,
+            )
+        )
+
+    if duration_sec > 0 and duration_sec - last_end_time_sec > _SCENE_COVERAGE_TOLERANCE_SEC:
+        issues.append(
+            BenchmarkSceneValidationIssue(
+                kind="coverage_end",
+                message=(
+                    "normalized_analysis_tabs.structure.scenes must cover source duration within "
+                    f"{_SCENE_COVERAGE_TOLERANCE_SEC}s; "
+                    f"duration_sec={round(duration_sec, 3)} last_end_time_sec={round(last_end_time_sec, 3)}"
+                ),
+                end_time_sec=last_end_time_sec,
+                expected_time_sec=duration_sec,
+            )
+        )
+
+    scenes_by_time = _scenes_by_time(scenes)
+    for previous_scene, current_scene in zip(scenes_by_time, scenes_by_time[1:]):
+        previous_end_time_sec = _number(previous_scene.get("end_time_sec"))
+        current_start_time_sec = _number(current_scene.get("start_time_sec"))
+        if current_start_time_sec - previous_end_time_sec > _SCENE_COVERAGE_TOLERANCE_SEC:
+            issues.append(
+                BenchmarkSceneValidationIssue(
+                    kind="timeline_gap",
+                    message=(
+                        "normalized_analysis_tabs.structure.scenes has an uncovered timeline gap greater than "
+                        f"{_SCENE_COVERAGE_TOLERANCE_SEC}s; "
+                        f"previous_end_time_sec={round(previous_end_time_sec, 3)} "
+                        f"current_start_time_sec={round(current_start_time_sec, 3)}"
+                    ),
+                    scene_number=int(_number(current_scene.get("scene_number")) or 0) or None,
+                    start_time_sec=current_start_time_sec,
+                    end_time_sec=previous_end_time_sec,
+                )
+            )
+
+    for scene in scenes:
+        density_issue = _dense_scene_issue(scene)
+        if density_issue is not None:
+            issues.append(density_issue)
+
+    return BenchmarkSceneValidationResult(
+        passed=not issues,
+        duration_sec=round(duration_sec, 3),
+        first_start_time_sec=round(first_start_time_sec, 3),
+        last_end_time_sec=round(last_end_time_sec, 3),
+        issues=tuple(issues),
+    )
+
+
+def _minimum_scene_count_for_duration(duration_sec: float) -> int:
+    for threshold_sec, scene_count in _SCENE_MIN_COUNT_RULES_BY_DURATION_SEC:
+        if duration_sec >= threshold_sec:
+            return scene_count
+    return 2
+
+
+def _analysis_duration_sec(tabs: dict[str, Any], scenes: list[dict[str, Any]]) -> float:
+    source_metadata = dict((tabs.get("source") or {}).get("metadata") or {})
+    duration_sec = _number(source_metadata.get("duration_sec"))
+    if duration_sec <= 0 and scenes:
+        duration_sec = max(_number(scene.get("end_time_sec")) for scene in scenes)
+    if duration_sec <= 0 and scenes:
+        duration_sec = sum(_number(scene.get("duration_sec")) for scene in scenes)
+    return duration_sec
+
+
+def _scenes_by_time(scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return sorted(scenes, key=lambda scene: (_number(scene.get("start_time_sec")), _number(scene.get("scene_number"))))
+
+
+def _dense_scene_issue(scene: dict[str, Any]) -> BenchmarkSceneValidationIssue | None:
+    duration_sec = _number(scene.get("duration_sec"))
+    transcript = dict(scene.get("scene_transcript") or {})
+    spoken_transcript = _string(transcript.get("spoken_transcript"))
+    on_screen_text = _string_list(transcript.get("on_screen_text"))
+    display_script = _string(transcript.get("display_script"))
+    combined_text = " ".join([spoken_transcript, display_script, *on_screen_text]).strip()
+    fragment_count = _scene_text_fragment_count(spoken_transcript) + len(on_screen_text)
+    scene_number = int(_number(scene.get("scene_number")) or 0) or None
+    is_dense = duration_sec >= _DENSE_SCENE_MIN_DURATION_SEC and (
+        fragment_count >= _DENSE_SCENE_FRAGMENT_THRESHOLD
+        or len(combined_text) >= _DENSE_SCENE_TEXT_CHAR_THRESHOLD
+    )
+    is_dense_long_scene = (
+        duration_sec >= _DENSE_LONG_SCENE_MIN_DURATION_SEC
+        and fragment_count >= _DENSE_LONG_SCENE_FRAGMENT_THRESHOLD
+    )
+    if not is_dense and not is_dense_long_scene:
+        return None
+    return BenchmarkSceneValidationIssue(
+        kind="dense_scene",
+        message=(
+            "normalized_analysis_tabs.structure.scenes has a packed scene that must be split; "
+            f"scene_number={scene_number} duration_sec={round(duration_sec, 3)} "
+            f"fragment_count={fragment_count}"
+        ),
+        scene_number=scene_number,
+        start_time_sec=_number(scene.get("start_time_sec")),
+        end_time_sec=_number(scene.get("end_time_sec")),
+        fragment_count=fragment_count,
+    )
+
+
+def _scene_text_fragment_count(value: str) -> int:
+    text = _string(value)
+    if not text:
+        return 0
+    fragments = [fragment.strip() for fragment in re.split(r"[.!?。！？…]+|\n+", text) if fragment.strip()]
+    if fragments:
+        return len(fragments)
+    return 1
+
+
 def _build_benchmark_scene_transcripts(scenes: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "version": "benchmark_scene_transcripts.v1",
@@ -522,17 +734,11 @@ def _inject_hook_pacing_evidence(tabs: dict[str, Any]) -> None:
 
 
 def _derive_scene_pacing_metrics(tabs: dict[str, Any]) -> dict[str, Any]:
-    source_metadata = dict((tabs.get("source") or {}).get("metadata") or {})
     structure = dict(tabs.get("structure") or {})
     scenes = list(structure.get("scenes") or [])
     story_segments = list(structure.get("storySegments") or [])
 
-    duration_sec = _number(source_metadata.get("duration_sec"))
-    if duration_sec <= 0 and scenes:
-        duration_sec = max(_number(scene.get("end_time_sec")) for scene in scenes)
-    if duration_sec <= 0 and scenes:
-        duration_sec = sum(_number(scene.get("duration_sec")) for scene in scenes)
-
+    duration_sec = _analysis_duration_sec(tabs, scenes)
     segment_cut_count = sum(int(_number(segment.get("sceneCount"))) for segment in story_segments if isinstance(segment, dict))
     cut_count = segment_cut_count if segment_cut_count > 0 else len(scenes)
     basis = "story_segments" if segment_cut_count > 0 else "scenes"

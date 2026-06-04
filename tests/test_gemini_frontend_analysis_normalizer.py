@@ -4,6 +4,7 @@ from src.platform.benchmark.normalizers.gemini_frontend_analysis import (
     GeminiFrontendAnalysisNormalizationError,
     build_gemini_direct_analysis_raw_payload,
     normalize_gemini_frontend_analysis,
+    validate_gemini_frontend_analysis_scene_contract,
 )
 from src.platform.benchmark.prompts.gemini_direct_analysis_prompt import (
     GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT,
@@ -197,6 +198,9 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
         payload["normalized_analysis_tabs"]["structure"]["scenes"] = payload["normalized_analysis_tabs"]["structure"][
             "scenes"
         ][:2]
+        payload["normalized_analysis_tabs"]["structure"]["scenes"][1]["time_range"] = "00:01-00:13"
+        payload["normalized_analysis_tabs"]["structure"]["scenes"][1]["end_time_sec"] = 13
+        payload["normalized_analysis_tabs"]["structure"]["scenes"][1]["duration_sec"] = 12
 
         normalized = normalize_gemini_frontend_analysis(
             payload,
@@ -221,6 +225,93 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
                 payload,
                 source_url="https://www.tiktok.com/@demo/video/1",
             )
+
+    def test_rejects_scene_timeline_that_ends_more_than_two_seconds_before_source_duration(self):
+        payload = _sample_payload()
+        payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 60
+        payload["normalized_analysis_tabs"]["structure"]["scenes"] = _timeline_scenes(
+            end_time_sec=57.8,
+            scene_count=8,
+        )
+
+        validation = validate_gemini_frontend_analysis_scene_contract(
+            payload,
+            source_url="https://www.tiktok.com/@demo/video/1",
+        )
+
+        self.assertFalse(validation.passed)
+        self.assertIn("coverage_end", [issue.kind for issue in validation.issues])
+        with self.assertRaisesRegex(GeminiFrontendAnalysisNormalizationError, "must cover source duration"):
+            normalize_gemini_frontend_analysis(payload, source_url="https://www.tiktok.com/@demo/video/1")
+
+    def test_allows_scene_timeline_that_ends_within_source_duration_tolerance(self):
+        payload = _sample_payload()
+        payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 60
+        payload["normalized_analysis_tabs"]["structure"]["scenes"] = _timeline_scenes(
+            end_time_sec=58.8,
+            scene_count=8,
+        )
+
+        normalized = normalize_gemini_frontend_analysis(
+            payload,
+            source_url="https://www.tiktok.com/@demo/video/1",
+        )
+
+        self.assertEqual(len(normalized["normalized_analysis_tabs"]["structure"]["scenes"]), 8)
+
+    def test_rejects_scene_timeline_with_middle_gap_over_tolerance(self):
+        payload = _sample_payload()
+        payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 20
+        payload["normalized_analysis_tabs"]["structure"]["scenes"] = [
+            _scene_fixture(scene_number=1, start_time_sec=0, end_time_sec=5, duration_sec=5),
+            _scene_fixture(scene_number=2, start_time_sec=10, end_time_sec=20, duration_sec=10),
+        ]
+
+        validation = validate_gemini_frontend_analysis_scene_contract(
+            payload,
+            source_url="https://www.tiktok.com/@demo/video/1",
+        )
+
+        self.assertFalse(validation.passed)
+        self.assertIn("timeline_gap", [issue.kind for issue in validation.issues])
+        with self.assertRaisesRegex(GeminiFrontendAnalysisNormalizationError, "uncovered timeline gap"):
+            normalize_gemini_frontend_analysis(payload, source_url="https://www.tiktok.com/@demo/video/1")
+
+    def test_rejects_scene_with_packed_narration_and_subtitle_sentences(self):
+        payload = _sample_payload()
+        payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 24
+        packed_scene = _sample_payload()["normalized_analysis_tabs"]["structure"]["scenes"][0]
+        packed_scene.update(
+            {
+                "scene_number": 1,
+                "time_range": "00:00-00:24",
+                "start_time_sec": 0,
+                "end_time_sec": 24,
+                "duration_sec": 24,
+            }
+        )
+        packed_scene["scene_transcript"] = {
+            "spoken_transcript": "첫 문장입니다. 두 번째 문장입니다. 세 번째 문장입니다. 네 번째 문장입니다.",
+            "on_screen_text": ["첫 자막", "두 번째 자막", "세 번째 자막"],
+            "display_script": "",
+            "transcript_availability": "PRESENT",
+            "confidence": "OBSERVED",
+            "notes": "",
+        }
+        payload["normalized_analysis_tabs"]["structure"]["scenes"] = [
+            packed_scene,
+            _scene_fixture(scene_number=2, start_time_sec=24, end_time_sec=24, duration_sec=0),
+        ]
+
+        validation = validate_gemini_frontend_analysis_scene_contract(
+            payload,
+            source_url="https://www.tiktok.com/@demo/video/1",
+        )
+
+        self.assertFalse(validation.passed)
+        self.assertIn("dense_scene", [issue.kind for issue in validation.issues])
+        with self.assertRaisesRegex(GeminiFrontendAnalysisNormalizationError, "packed scene"):
+            normalize_gemini_frontend_analysis(payload, source_url="https://www.tiktok.com/@demo/video/1")
 
     def test_allows_overview_as_concise_summary_without_visible_evidence(self):
         payload = _sample_payload()
@@ -384,6 +475,55 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
         self.assertEqual(tabs["thumbnail"]["facePresence"], "없음")
         self.assertEqual(tabs["hook"]["coreCard"]["openingType"], "결과 선공개형")
         self.assertEqual(tabs["hook"]["coreCard"]["emotionTrigger"], "식욕 자극")
+
+
+def _timeline_scenes(*, end_time_sec: float, scene_count: int) -> list[dict]:
+    scenes = []
+    start_time_sec = 0.0
+    step = end_time_sec / scene_count
+    for index in range(scene_count):
+        scene_end_time_sec = end_time_sec if index == scene_count - 1 else round(start_time_sec + step, 3)
+        scenes.append(
+            _scene_fixture(
+                scene_number=index + 1,
+                start_time_sec=round(start_time_sec, 3),
+                end_time_sec=round(scene_end_time_sec, 3),
+                duration_sec=round(scene_end_time_sec - start_time_sec, 3),
+            )
+        )
+        start_time_sec = scene_end_time_sec
+    return scenes
+
+
+def _scene_fixture(
+    *,
+    scene_number: int,
+    start_time_sec: float,
+    end_time_sec: float,
+    duration_sec: float,
+) -> dict:
+    return {
+        "scene_number": scene_number,
+        "scene_role": "proof_or_demo" if scene_number > 1 else "hook",
+        "time_range": f"00:{int(start_time_sec):02d}-00:{int(end_time_sec):02d}",
+        "scene_point": f"{scene_number}번 장면의 관찰 가능한 전개를 설명합니다.",
+        "why_it_works": f"{scene_number}번 장면은 이전 장면 다음의 정보 단계를 보여줍니다.",
+        "transfer_note": f"{scene_number}번 장면의 전개 방식을 새 콘텐츠에 적용합니다.",
+        "duration_sec": duration_sec,
+        "start_time_sec": start_time_sec,
+        "end_time_sec": end_time_sec,
+        "visual_summary": f"{scene_number}번 장면",
+        "narration_excerpt": f"{scene_number}번 설명",
+        "editing_takeaway": "시간 순서 컷 전환",
+        "scene_transcript": {
+            "spoken_transcript": f"{scene_number}번 설명",
+            "on_screen_text": [f"{scene_number}번 자막"],
+            "display_script": f"{scene_number}번 설명",
+            "transcript_availability": "PRESENT",
+            "confidence": "OBSERVED",
+            "notes": "",
+        },
+    }
 
 
 def _sample_payload():

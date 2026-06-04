@@ -14,8 +14,11 @@ from src.platform.benchmark.engines.base import (
     BenchmarkAnalysisEngineResult,
 )
 from src.platform.benchmark.normalizers.gemini_frontend_analysis import (
+    BenchmarkSceneValidationResult,
+    GeminiFrontendAnalysisNormalizationError,
     build_gemini_direct_analysis_raw_payload,
     normalize_gemini_frontend_analysis,
+    validate_gemini_frontend_analysis_scene_contract,
 )
 from src.platform.benchmark.prompts.gemini_direct_analysis_prompt import (
     GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT,
@@ -57,6 +60,9 @@ class GeminiDirectAnalysisResponseError(RuntimeError):
     """Raised when Gemini direct benchmark analysis returns unusable JSON."""
 
 
+_BENCHMARK_ANALYSIS_REPAIR_MAX_ATTEMPTS = 1
+
+
 class GeminiDirectBenchmarkAnalysisEngine:
     async def analyze(self, context: BenchmarkAnalysisEngineContext) -> BenchmarkAnalysisEngineResult:
         started_at = time.perf_counter()
@@ -74,6 +80,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
         normalized_payload = normalize_gemini_frontend_analysis(
             raw_payload,
             source_url=context.source_url,
+            source_duration_sec=_optional_float(token_probe.get("source_duration_sec")),
         )
         if isinstance(transcript_payload, dict):
             normalized_payload = apply_transcript_payload_to_normalized_analysis(
@@ -224,6 +231,8 @@ class GeminiDirectBenchmarkAnalysisEngine:
             transcript_payload: dict[str, Any] | None = None
             transcript_trace: dict[str, Any] = {"enabled": bool(settings.benchmark_transcript_extraction_enabled)}
             selected_input_method = ""
+            selected_video_part: Any | None = None
+            parsed_payload: dict[str, Any] | None = None
 
             for input_index, video_input in enumerate(input_candidates):
                 is_last_input = input_index >= len(input_candidates) - 1
@@ -304,6 +313,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                             )
                         )
                     selected_input_method = video_input.method
+                    selected_video_part = video_part
                     break
                 except Exception as exc:
                     if is_last_input or not is_retryable_gemini_video_input_error(exc):
@@ -344,6 +354,26 @@ class GeminiDirectBenchmarkAnalysisEngine:
                     },
                 )
             )
+            parsed_payload = self._parse_and_emit_benchmark_response(
+                response=response,
+                model_name=model_name,
+                generation_started_at=generation_started_at,
+                max_output_tokens=max_output_tokens,
+                thinking_trace=thinking_trace,
+                context=context,
+            )
+            if selected_video_part is None:
+                raise RuntimeError("Gemini benchmark analysis did not retain selected video input")
+            parsed_payload = self._repair_analysis_payload_if_needed(
+                client=client,
+                model_name=model_name,
+                video_part=selected_video_part,
+                config=config,
+                parsed_payload=parsed_payload,
+                context=context,
+                source_duration_sec=prepared_source.duration_sec,
+                stage_timings=stage_timings,
+            )
         finally:
             if prepared_source is not None:
                 cleanup_prepared_benchmark_source(prepared_source)
@@ -355,6 +385,37 @@ class GeminiDirectBenchmarkAnalysisEngine:
             stage_index=8,
             percent=90,
         )
+        if parsed_payload is None:
+            raise RuntimeError("Gemini benchmark analysis did not produce a parsed payload")
+        return parsed_payload, {
+            "mode": prepared_source.mode if prepared_source is not None else "unknown",
+            "model": model_name,
+            "source_platform": context.platform_type,
+            "input_token_count": int(getattr(token_result, "total_tokens", 0) or 0),
+            "source_duration_sec": prepared_source.duration_sec if prepared_source is not None else None,
+            "gemini_input_method": selected_input_method,
+            "response_char_count": len(str(getattr(response, "text", "") or "")),
+            "finish_reason": _finish_reason(response),
+            "max_output_tokens": max_output_tokens,
+            **thinking_trace,
+            "stage_timings": stage_timings,
+            "thumbnail_asset": thumbnail_asset,
+            "source_video_asset": source_video_asset,
+            "benchmark_transcript": transcript_payload,
+            "transcript_extraction": transcript_trace,
+            **_usage_payload(response),
+        }
+
+    def _parse_and_emit_benchmark_response(
+        self,
+        *,
+        response: Any,
+        model_name: str,
+        generation_started_at: float,
+        max_output_tokens: int,
+        thinking_trace: dict[str, Any],
+        context: BenchmarkAnalysisEngineContext,
+    ) -> dict[str, Any]:
         try:
             parsed_payload = self._parse_response_payload(response)
         except Exception as exc:
@@ -400,24 +461,89 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 **thinking_trace,
             },
         )
-        return parsed_payload, {
-            "mode": prepared_source.mode if prepared_source is not None else "unknown",
-            "model": model_name,
-            "source_platform": context.platform_type,
-            "input_token_count": int(getattr(token_result, "total_tokens", 0) or 0),
-            "source_duration_sec": prepared_source.duration_sec if prepared_source is not None else None,
-            "gemini_input_method": selected_input_method,
-            "response_char_count": len(str(getattr(response, "text", "") or "")),
-            "finish_reason": _finish_reason(response),
-            "max_output_tokens": max_output_tokens,
-            **thinking_trace,
-            "stage_timings": stage_timings,
-            "thumbnail_asset": thumbnail_asset,
-            "source_video_asset": source_video_asset,
-            "benchmark_transcript": transcript_payload,
-            "transcript_extraction": transcript_trace,
-            **_usage_payload(response),
-        }
+        return parsed_payload
+
+    def _repair_analysis_payload_if_needed(
+        self,
+        *,
+        client: Any,
+        model_name: str,
+        video_part: Any,
+        config: Any,
+        parsed_payload: dict[str, Any],
+        context: BenchmarkAnalysisEngineContext,
+        source_duration_sec: float | None,
+        stage_timings: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        if not isinstance(parsed_payload.get("normalized_analysis_tabs"), dict):
+            return parsed_payload
+
+        validation = validate_gemini_frontend_analysis_scene_contract(
+            parsed_payload,
+            source_url=context.source_url,
+            source_duration_sec=source_duration_sec,
+        )
+        if validation.passed:
+            return parsed_payload
+
+        repaired_payload = parsed_payload
+        for attempt in range(1, _BENCHMARK_ANALYSIS_REPAIR_MAX_ATTEMPTS + 1):
+            repair_started_at = time.perf_counter()
+            repair_prompt = _build_benchmark_analysis_repair_prompt(
+                payload=repaired_payload,
+                validation=validation,
+                source_duration_sec=source_duration_sec,
+            )
+            logger.warning(
+                "[GeminiDirectBenchmarkAnalysisEngine] benchmark 분석 보정 요청 "
+                f"project_id={context.project_id} benchmark_submission_id={context.benchmark_submission_id} "
+                f"attempt={attempt}/{_BENCHMARK_ANALYSIS_REPAIR_MAX_ATTEMPTS} "
+                f"issues={_validation_issue_summary(validation)}"
+            )
+            response = client.models.generate_content(
+                model=model_name,
+                contents=types.Content(
+                    parts=[
+                        video_part,
+                        types.Part(text=repair_prompt),
+                    ]
+                ),
+                config=config,
+            )
+            candidate_payload = self._parse_response_payload(response)
+            validation = validate_gemini_frontend_analysis_scene_contract(
+                candidate_payload,
+                source_url=context.source_url,
+                source_duration_sec=source_duration_sec,
+            )
+            stage_timings.append(
+                _stage_timing(
+                    name="gemini_analysis_repair",
+                    display_name="Gemini analysis repair",
+                    started_at=repair_started_at,
+                    metadata={
+                        "attempt": attempt,
+                        "response_char_count": len(str(getattr(response, "text", "") or "")),
+                        "finish_reason": _finish_reason(response),
+                        "validation_passed": validation.passed,
+                        "issues": _validation_issue_summary(validation),
+                        **_usage_payload(response),
+                    },
+                )
+            )
+            if validation.passed:
+                logger.info(
+                    "[GeminiDirectBenchmarkAnalysisEngine] benchmark 분석 보정 완료 "
+                    f"project_id={context.project_id} benchmark_submission_id={context.benchmark_submission_id} "
+                    f"attempt={attempt} scene_count={len(_analysis_scenes(candidate_payload))}"
+                )
+                return candidate_payload
+            repaired_payload = candidate_payload
+
+        raise GeminiFrontendAnalysisNormalizationError(
+            "Gemini benchmark analysis repair failed validation: "
+            f"{_validation_issue_summary(validation)}"
+        )
 
     def _transcript_extraction_runner(self) -> GeminiBenchmarkTranscriptExtractionRunner:
         return GeminiBenchmarkTranscriptExtractionRunner(
@@ -606,6 +732,92 @@ def _benchmark_analysis_max_output_tokens() -> int:
     return max(1024, int(settings.benchmark_analysis_max_output_tokens or 16000))
 
 
+def _build_benchmark_analysis_repair_prompt(
+    *,
+    payload: dict[str, Any],
+    validation: BenchmarkSceneValidationResult,
+    source_duration_sec: float | None,
+) -> str:
+    scenes = _analysis_scenes(payload)
+    issue_lines = [
+        f"- kind={issue.kind}, scene_number={issue.scene_number}, "
+        f"start={issue.start_time_sec}, end={issue.end_time_sec}, "
+        f"expected={issue.expected_time_sec}, fragments={issue.fragment_count}: {issue.message}"
+        for issue in validation.issues
+    ]
+    return (
+        "아래 JSON은 숏폼 벤치마크 영상 분석 결과입니다. 서버 검증에서 실패했습니다.\n"
+        "같은 영상을 다시 보고, 기존 JSON 전체 구조를 유지한 채 normalized_analysis_tabs.structure.scenes를 보정한 전체 JSON만 반환하세요.\n"
+        "다른 설명, markdown, 코드블록은 쓰지 마세요.\n\n"
+        f"원본 영상 길이: {round(float(source_duration_sec or validation.duration_sec or 0.0), 3)}초\n"
+        f"현재 분석 마지막 end_time_sec: {validation.last_end_time_sec}초\n"
+        "검증 실패 사유:\n"
+        + "\n".join(issue_lines)
+        + "\n\n"
+        "보정 규칙:\n"
+        "- coverage_end 실패가 있으면 현재 마지막으로 분석된 시점 이후부터 영상 끝까지 누락된 scene을 이어서 작성하세요.\n"
+        "- coverage_start 실패가 있으면 영상 시작부 누락 scene을 앞에 추가하세요.\n"
+        "- timeline_gap 실패가 있으면 끝 누락으로 처리하지 말고, 기존 앞/뒤 scene 사이에 빠진 중간 구간만 다시 관찰해서 scene을 삽입하세요.\n"
+        "- timeline_gap 보정 시 기존 뒤쪽 scene을 앞으로 당겨 덮어쓰지 말고, 비어 있는 start/end 사이에 실제로 보이는 장면과 자막만 채우세요.\n"
+        "- dense_scene 실패가 있으면 해당 scene 안에 몰린 자막/나레이션/행동 단계를 시간 순서대로 여러 scene으로 분리하세요.\n"
+        "- 앞에 이미 나온 문장을 이유 없이 뒤로 회귀시키지 마세요. 단, 영상 뒤에서 실제로 다시 나온 문장은 해당 뒤 구간에 유지하세요.\n"
+        "- scene start_time_sec/end_time_sec는 0초부터 원본 영상 마지막 초까지 2초 이내 오차로 이어져야 합니다.\n"
+        "- 40초 이상 영상은 최소 6개, 60초 이상 영상은 최소 8개 scene으로 전체 흐름을 따라가야 합니다.\n"
+        "- 관찰하지 않은 장면, 자막, 나레이션을 만들지 마세요.\n\n"
+        "현재 scenes 요약:\n"
+        f"{json.dumps(_compact_scenes_for_repair(scenes), ensure_ascii=False)}\n\n"
+        "기존 전체 JSON:\n"
+        f"{json.dumps(payload, ensure_ascii=False)}"
+    )
+
+
+def _compact_scenes_for_repair(scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    compacted: list[dict[str, Any]] = []
+    for scene in scenes:
+        transcript = dict(scene.get("scene_transcript") or {})
+        compacted.append(
+            {
+                "scene_number": scene.get("scene_number"),
+                "start_time_sec": scene.get("start_time_sec"),
+                "end_time_sec": scene.get("end_time_sec"),
+                "duration_sec": scene.get("duration_sec"),
+                "scene_point": _preview_text(scene.get("scene_point"), limit=180),
+                "spoken_transcript": _preview_text(transcript.get("spoken_transcript"), limit=180),
+                "on_screen_text": list(transcript.get("on_screen_text") or [])[:8],
+            }
+        )
+    return compacted
+
+
+def _analysis_scenes(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    tabs = dict(payload.get("normalized_analysis_tabs") or {})
+    structure = dict(tabs.get("structure") or {})
+    return [scene for scene in list(structure.get("scenes") or []) if isinstance(scene, dict)]
+
+
+def _validation_issue_summary(validation: BenchmarkSceneValidationResult) -> list[dict[str, Any]]:
+    return [
+        {
+            "kind": issue.kind,
+            "scene_number": issue.scene_number,
+            "start_time_sec": issue.start_time_sec,
+            "end_time_sec": issue.end_time_sec,
+            "expected_time_sec": issue.expected_time_sec,
+            "fragment_count": issue.fragment_count,
+        }
+        for issue in validation.issues
+    ]
+
+
+def _optional_float(value: Any) -> float | None:
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def _is_transcript_compact_retry_eligible(exc: BaseException) -> bool:
     return is_transcript_compact_retry_eligible(
         exc,
@@ -672,8 +884,8 @@ def _json_error_diagnostics(raw_text: str, error: JSONDecodeError) -> dict[str, 
     }
 
 
-def _preview_text(text: str) -> str:
-    return str(text or "").replace("\n", "\\n").replace("\r", "\\r")[:500]
+def _preview_text(text: Any, *, limit: int = 500) -> str:
+    return str(text or "").replace("\n", "\\n").replace("\r", "\\r")[:limit]
 
 
 def _json_log_payload(payload: dict[str, Any]) -> str:
