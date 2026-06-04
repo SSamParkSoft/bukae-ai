@@ -136,7 +136,11 @@ def apply_transcript_payload_to_normalized_analysis(
     tabs = dict(payload.get("normalized_analysis_tabs") or {})
     structure = dict(tabs.get("structure") or {})
     scenes = list(structure.get("scenes") or tabs.get("scenes") or [])
-    merged_scenes = _merge_analysis_scene_transcripts(scenes, transcript["segments"])
+    merged_scenes = _merge_analysis_scene_transcripts(
+        scenes,
+        transcript["segments"],
+        script_source=transcript.get("script_source"),
+    )
     if structure.get("scenes") or "structure" in tabs:
         structure["scenes"] = merged_scenes
         tabs["structure"] = structure
@@ -170,10 +174,19 @@ def _build_api_scene_transcripts(
         speech = [segment["text"] for segment in group if segment["type"] == "SPEECH"]
         screen_text = [segment["text"] for segment in group if segment["type"] == "ON_SCREEN_TEXT"]
         spoken_transcript = _join_texts_preserving_repeats(speech, separator=" ")
-        display_script, display_script_source = _display_script_parts(spoken_transcript, screen_text)
-        script = display_script
-        script_source = display_script_source
-        script_source_reason = _display_script_source_reason(display_script_source, transcript.get("script_source_reason"))
+        display_script, display_script_source = _display_script_parts(
+            spoken_transcript,
+            screen_text,
+            script_source=transcript.get("script_source"),
+        )
+        script, script_source, script_source_reason = _legacy_script_parts(
+            transcript.get("script_source"),
+            spoken_transcript,
+            screen_text,
+            transcript.get("script_source_reason"),
+            display_script,
+            display_script_source,
+        )
         api_scenes.append(
             {
                 "scene_number": index,
@@ -311,10 +324,12 @@ def _scene_context_by_index(analysis_scenes: list[Any], *, index: int) -> dict[s
 def _merge_analysis_scene_transcripts(
     scenes: list[Any],
     segments: list[dict[str, Any]],
+    *,
+    script_source: Any = None,
 ) -> list[Any]:
     assigned_segments = _assign_segments_to_best_analysis_scene(scenes, segments)
     return [
-        _merge_scene_transcript(scene, assigned_segments.get(index, []))
+        _merge_scene_transcript(scene, assigned_segments.get(index, []), script_source=script_source)
         for index, scene in enumerate(scenes)
     ]
 
@@ -369,7 +384,7 @@ def _assign_segments_to_best_analysis_scene(
     return assigned
 
 
-def _merge_scene_transcript(scene: Any, segments: list[dict[str, Any]]) -> Any:
+def _merge_scene_transcript(scene: Any, segments: list[dict[str, Any]], *, script_source: Any = None) -> Any:
     if not isinstance(scene, dict):
         return scene
     result = dict(scene)
@@ -385,6 +400,7 @@ def _merge_scene_transcript(scene: Any, segments: list[dict[str, Any]]) -> Any:
             display_script, display_script_source = _display_script_parts(
                 _string(existing.get("spoken_transcript")),
                 _string_list(existing.get("on_screen_text")),
+                script_source=script_source,
             )
             existing["display_script"] = display_script
             existing["display_script_source"] = display_script_source
@@ -393,7 +409,11 @@ def _merge_scene_transcript(scene: Any, segments: list[dict[str, Any]]) -> Any:
 
     spoken_transcript = _clip_text(_join_texts_preserving_repeats(speech, separator=" "), _SCENE_TRANSCRIPT_TEXT_LIMIT)
     on_screen_text = [_clip_text(text, _SCENE_TRANSCRIPT_TEXT_LIMIT) for text in screen_text[:_SCENE_TRANSCRIPT_TEXT_ITEM_LIMIT]]
-    display_script, display_script_source = _display_script_parts(spoken_transcript, on_screen_text)
+    display_script, display_script_source = _display_script_parts(
+        spoken_transcript,
+        on_screen_text,
+        script_source=script_source,
+    )
 
     transcript = {
         **existing,
@@ -430,14 +450,45 @@ def _segments_for_range(
     return result
 
 
-def _display_script_parts(spoken_transcript: Any, on_screen_text: Any) -> tuple[str, str]:
+def _display_script_parts(spoken_transcript: Any, on_screen_text: Any, *, script_source: Any = None) -> tuple[str, str]:
     spoken = _string(spoken_transcript)
     screen = _string_list(on_screen_text)
+    if _script_source(script_source) == "subtitle" and screen:
+        return _join_texts_preserving_repeats(screen, separator=", "), "subtitle"
     if spoken:
         return spoken, "narration"
     if screen:
         return _join_texts_preserving_repeats(screen, separator=", "), "subtitle"
     return "", "none"
+
+
+def _legacy_script_parts(
+    source: Any,
+    spoken_transcript: str,
+    on_screen_text: list[str],
+    fallback_reason: Any,
+    display_script: str,
+    display_script_source: str,
+) -> tuple[str, str, str]:
+    source_value = _script_source(source)
+    if source_value == "narration":
+        return (
+            spoken_transcript,
+            "narration" if spoken_transcript else "scene_context",
+            _display_script_source_reason("narration" if spoken_transcript else "none", fallback_reason),
+        )
+    if source_value == "subtitle":
+        script = _join_texts_preserving_repeats(on_screen_text, separator=", ")
+        return (
+            script,
+            "subtitle" if script else "scene_context",
+            _display_script_source_reason("subtitle" if script else "none", fallback_reason),
+        )
+    return (
+        display_script,
+        display_script_source,
+        _display_script_source_reason(display_script_source, fallback_reason),
+    )
 
 
 def _display_script_source_reason(source: str, fallback_reason: Any = None) -> str:
@@ -780,7 +831,7 @@ def _merge_adjacent_repeated_segments(segments: list[dict[str, Any]]) -> list[di
         if (
             previous["type"] == segment["type"]
             and previous["text"] == segment["text"]
-            and 0 <= gap <= 1.5
+            and 0 <= gap <= 0.25
         ):
             previous["end_time_sec"] = max(float(previous["end_time_sec"]), float(segment["end_time_sec"]))
             previous["confidence"] = _merged_confidence([previous, segment])

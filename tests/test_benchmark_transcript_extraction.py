@@ -470,8 +470,8 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
 
         scenes = result["benchmark_scene_transcripts"]["scenes"]
         self.assertEqual(scenes[0]["spoken_transcript"], "와 하하하")
-        self.assertEqual(scenes[0]["script_source"], "narration")
-        self.assertEqual(scenes[0]["script"], "와 하하하")
+        self.assertEqual(scenes[0]["script_source"], "scene_context")
+        self.assertEqual(scenes[0]["script"], "")
         self.assertEqual(scenes[0]["display_script"], "와 하하하")
         self.assertEqual(scenes[0]["display_script_source"], "narration")
         self.assertEqual(scenes[1]["script_source"], "subtitle")
@@ -840,10 +840,55 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         scenes = result["benchmark_scene_transcripts"]["scenes"]
         self.assertEqual(scenes[0]["script_source"], "narration")
         self.assertEqual(scenes[0]["script"], "왜 바르면 답답한 선크림만 있을까요")
-        self.assertEqual(scenes[1]["script_source"], "subtitle")
+        self.assertEqual(scenes[1]["script_source"], "scene_context")
+        self.assertEqual(scenes[1]["script"], "")
         self.assertEqual(scenes[1]["display_script"], "끈적임 없이 산뜻하게")
         self.assertEqual(scenes[1]["display_script_source"], "subtitle")
         self.assertIn("말 없이 보여주는 장면", scenes[1]["visual_summary"])
+
+    def test_subtitle_source_reaction_speech_does_not_become_display_narration(self):
+        result = apply_transcript_payload_to_normalized_analysis(
+            {
+                "normalized_analysis_tabs": {
+                    "scenes": [
+                        {
+                            "scene_number": 1,
+                            "scene_role": "hook",
+                            "start_time_sec": 0,
+                            "end_time_sec": 3,
+                            "visual_summary": "반응음과 화면 자막이 함께 나오는 장면",
+                        }
+                    ]
+                }
+            },
+            {
+                "script_source": "subtitle",
+                "script_source_confidence": "high",
+                "script_source_reason": "no meaningful narration; using on-screen text",
+                "segments": [
+                    {
+                        "type": "SPEECH",
+                        "start_time_sec": 0,
+                        "end_time_sec": 1,
+                        "text": "와 하하하",
+                        "confidence": "OBSERVED",
+                    },
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 0,
+                        "end_time_sec": 3,
+                        "text": "3초 만에 흡수되는 선크림",
+                        "confidence": "OBSERVED",
+                    },
+                ],
+            },
+        )
+
+        scene = result["benchmark_scene_transcripts"]["scenes"][0]
+        self.assertEqual(scene["spoken_transcript"], "와 하하하")
+        self.assertEqual(scene["display_script"], "3초 만에 흡수되는 선크림")
+        self.assertEqual(scene["display_script_source"], "subtitle")
+        self.assertEqual(scene["script_source"], "subtitle")
 
     def test_builds_api_transcript_scenes_from_transcript_segments_not_analysis_scene_count(self):
         normalized = {
@@ -1065,8 +1110,8 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
                     },
                     {
                         "index": 2,
-                        "start_time_sec": 3.0,
-                        "end_time_sec": 4.0,
+                        "start_time_sec": 2.4,
+                        "end_time_sec": 3.4,
                         "type": "SPEECH",
                         "text": "지금 저장하세요",
                         "confidence": "OBSERVED",
