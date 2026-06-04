@@ -84,6 +84,7 @@ def merge_benchmark_transcript_chunks(
 ) -> dict[str, Any]:
     """Merge overlapping transcript extraction chunks without asking the LLM to rewrite text."""
     normalized_chunks = [_normalize_chunk(chunk, fallback_index) for fallback_index, chunk in enumerate(chunks, 1)]
+    normalized_chunks, replayed_non_owned_segment_count = _filter_non_owned_replayed_chunk_segments(normalized_chunks)
     raw_segments: list[dict[str, Any]] = []
     for chunk in normalized_chunks:
         raw_segments.extend(chunk["segments"])
@@ -118,6 +119,7 @@ def merge_benchmark_transcript_chunks(
                 merge_stats=merge_stats,
                 failed_chunks=failed_chunks or [],
                 duration_sec=duration_sec,
+                replayed_non_owned_segment_count=replayed_non_owned_segment_count,
             ),
         }
     )
@@ -234,7 +236,7 @@ def _build_api_scene_transcripts(
         end = _number(context_scene.get("end_time_sec"))
         if start is None or end is None or end <= start:
             continue
-        group = _segments_for_range(assigned_segments.get(index - 1, []), start=start, end=end)
+        group = list(assigned_segments.get(index - 1, []))
         api_scenes.append(_build_api_scene_transcript(index, start, end, context_scene, group, transcript))
     return {
         "version": "benchmark_scene_transcripts.v2",
@@ -264,8 +266,9 @@ def _build_api_scene_transcript(
     group: list[dict[str, Any]],
     transcript: dict[str, Any],
 ) -> dict[str, Any]:
-    speech = [segment["text"] for segment in group if segment["type"] == "SPEECH"]
-    screen_text = [segment["text"] for segment in group if segment["type"] == "ON_SCREEN_TEXT"]
+    ordered_group = _order_segments_for_display(group)
+    speech = [segment["text"] for segment in ordered_group if segment["type"] == "SPEECH"]
+    screen_text = [segment["text"] for segment in ordered_group if segment["type"] == "ON_SCREEN_TEXT"]
     spoken_transcript = _join_texts_preserving_repeats(speech, separator=" ")
     display_script, display_script_source = _display_script_parts(
         spoken_transcript,
@@ -296,7 +299,7 @@ def _build_api_scene_transcript(
         "display_script": display_script,
         "display_script_source": display_script_source,
         "transcript_availability": "PRESENT" if display_script else "NO_SPEECH_OR_TEXT",
-        "confidence": _merged_confidence(group),
+        "confidence": _merged_confidence(ordered_group),
         "notes": "",
     }
 
@@ -475,7 +478,8 @@ def _merge_scene_transcript(scene: Any, segments: list[dict[str, Any]], *, scrip
     existing = dict(result.get("scene_transcript") or {})
     start = _number(result.get("start_time_sec"))
     end = _number(result.get("end_time_sec"))
-    matched = _segments_for_range(segments, start=start, end=end)
+    matched = list(segments) if start is not None and end is not None and end > start else []
+    matched = _order_segments_for_display(matched)
     speech = [segment["text"] for segment in matched if segment["type"] == "SPEECH"]
     screen_text = [segment["text"] for segment in matched if segment["type"] == "ON_SCREEN_TEXT"]
 
@@ -532,6 +536,18 @@ def _segments_for_range(
         if max(start, segment_start) < min(end, segment_end) or start <= segment_start < end:
             result.append(segment)
     return result
+
+
+def _order_segments_for_display(segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return sorted(
+        segments,
+        key=lambda segment: (
+            int(_number(segment.get("chunk_index")) or 0),
+            float(_number(segment.get("start_time_sec")) or 0.0),
+            int(_number(segment.get("index")) or 0),
+            float(_number(segment.get("end_time_sec")) or 0.0),
+        ),
+    )
 
 
 def _display_script_parts(spoken_transcript: Any, on_screen_text: Any, *, script_source: Any = None) -> tuple[str, str]:
@@ -638,6 +654,7 @@ def _normalize_chunk(chunk: dict[str, Any], fallback_index: int) -> dict[str, An
             )
             normalized_segment["chunk_start_sec"] = float(chunk_start)
             normalized_segment["chunk_end_sec"] = float(chunk_end)
+        normalized_segment["clipped"] = clipped
         normalized_segment["chunk_index"] = chunk_index
         segments.append(normalized_segment)
     return {
@@ -651,6 +668,52 @@ def _normalize_chunk(chunk: dict[str, Any], fallback_index: int) -> dict[str, An
         "script_source_reason": payload.get("script_source_reason"),
         "segments": segments,
     }
+
+
+def _filter_non_owned_replayed_chunk_segments(
+    chunks: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], int]:
+    ordered_chunks = sorted(chunks, key=_chunk_sort_key)
+    filtered_chunks: list[dict[str, Any]] = []
+    previous_covered_end: float | None = None
+    dropped_count = 0
+
+    for chunk in ordered_chunks:
+        chunk_end = _number(chunk.get("chunk_end_sec"))
+        kept_segments = []
+        for segment in chunk.get("segments") or []:
+            if _is_non_owned_replayed_chunk_segment(segment, previous_covered_end=previous_covered_end):
+                dropped_count += 1
+                continue
+            kept_segments.append(segment)
+        filtered_chunk = dict(chunk)
+        filtered_chunk["segments"] = kept_segments
+        filtered_chunks.append(filtered_chunk)
+        if chunk_end is not None:
+            previous_covered_end = max(previous_covered_end, chunk_end) if previous_covered_end is not None else chunk_end
+
+    return filtered_chunks, dropped_count
+
+
+def _is_non_owned_replayed_chunk_segment(
+    segment: dict[str, Any],
+    *,
+    previous_covered_end: float | None,
+) -> bool:
+    if not bool(segment.get("clipped")):
+        return False
+    if previous_covered_end is None:
+        return False
+    segment_end = _number(segment.get("end_time_sec"))
+    if segment_end is None:
+        return False
+    return segment_end <= previous_covered_end + 0.05
+
+
+def _chunk_sort_key(chunk: dict[str, Any]) -> tuple[float, int]:
+    chunk_start = _number(chunk.get("chunk_start_sec"))
+    chunk_index = int(_number(chunk.get("chunk_index")) or 0)
+    return (float(chunk_start if chunk_start is not None else chunk_index), chunk_index)
 
 
 def _merged_script_source_payload(chunks: list[dict[str, Any]]) -> dict[str, str]:
@@ -827,6 +890,7 @@ def _build_coverage_report(
     merge_stats: dict[str, int],
     failed_chunks: list[dict[str, Any]],
     duration_sec: float | None,
+    replayed_non_owned_segment_count: int = 0,
 ) -> dict[str, Any]:
     return {
         "chunk_count": len(normalized_chunks) + len(failed_chunks),
@@ -836,6 +900,7 @@ def _build_coverage_report(
         "merged_segment_count": merged_segment_count,
         "deduped_segment_count": int(merge_stats.get("deduped_segment_count") or 0),
         "boundary_merge_count": int(merge_stats.get("boundary_merge_count") or 0),
+        "replayed_non_owned_segment_count": replayed_non_owned_segment_count,
         "low_confidence_count": sum(
             1
             for chunk in normalized_chunks

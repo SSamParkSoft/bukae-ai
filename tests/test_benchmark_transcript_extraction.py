@@ -1443,6 +1443,111 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(payload["segments"][0]["start_time_sec"], 28.0)
         self.assertEqual(payload["segments"][0]["end_time_sec"], 29.0)
 
+    def test_drops_later_chunk_replay_from_previous_overlap_window(self):
+        payload = merge_benchmark_transcript_chunks(
+            [
+                {
+                    "chunk_index": 1,
+                    "start_time_sec": 0.0,
+                    "end_time_sec": 20.0,
+                    "clipped": True,
+                    "payload": {
+                        "segments": [
+                            {
+                                "index": 1,
+                                "start_time_sec": 18.0,
+                                "end_time_sec": 19.5,
+                                "type": "ON_SCREEN_TEXT",
+                                "text": "경계에 걸린 자막",
+                                "confidence": "OBSERVED",
+                                "notes": "",
+                            },
+                        ],
+                    },
+                },
+                {
+                    "chunk_index": 2,
+                    "start_time_sec": 16.0,
+                    "end_time_sec": 36.0,
+                    "clipped": True,
+                    "payload": {
+                        "segments": [
+                            {
+                                "index": 1,
+                                "start_time_sec": 2.1,
+                                "end_time_sec": 3.6,
+                                "type": "ON_SCREEN_TEXT",
+                                "text": "경계에 걸린 자막",
+                                "confidence": "OBSERVED",
+                                "notes": "",
+                            },
+                            {
+                                "index": 2,
+                                "start_time_sec": 5.0,
+                                "end_time_sec": 6.0,
+                                "type": "ON_SCREEN_TEXT",
+                                "text": "뒤 청크 고유 자막",
+                                "confidence": "OBSERVED",
+                                "notes": "",
+                            },
+                        ],
+                    },
+                },
+            ],
+            duration_sec=36.0,
+        )
+
+        self.assertEqual([segment["text"] for segment in payload["segments"]], ["경계에 걸린 자막", "뒤 청크 고유 자막"])
+        self.assertEqual(payload["coverage_report"]["replayed_non_owned_segment_count"], 1)
+
+    def test_keeps_same_text_when_later_chunk_owns_later_time_range(self):
+        payload = merge_benchmark_transcript_chunks(
+            [
+                {
+                    "chunk_index": 1,
+                    "start_time_sec": 0.0,
+                    "end_time_sec": 20.0,
+                    "clipped": True,
+                    "payload": {
+                        "segments": [
+                            {
+                                "index": 1,
+                                "start_time_sec": 18.0,
+                                "end_time_sec": 19.0,
+                                "type": "SPEECH",
+                                "text": "다시 보여드릴게요",
+                                "confidence": "OBSERVED",
+                                "notes": "",
+                            },
+                        ],
+                    },
+                },
+                {
+                    "chunk_index": 2,
+                    "start_time_sec": 16.0,
+                    "end_time_sec": 36.0,
+                    "clipped": True,
+                    "payload": {
+                        "segments": [
+                            {
+                                "index": 1,
+                                "start_time_sec": 8.0,
+                                "end_time_sec": 9.0,
+                                "type": "SPEECH",
+                                "text": "다시 보여드릴게요",
+                                "confidence": "OBSERVED",
+                                "notes": "",
+                            },
+                        ],
+                    },
+                },
+            ],
+            duration_sec=36.0,
+        )
+
+        self.assertEqual([segment["text"] for segment in payload["segments"]], ["다시 보여드릴게요", "다시 보여드릴게요"])
+        self.assertEqual(payload["coverage_report"]["replayed_non_owned_segment_count"], 0)
+
     def test_keeps_ambiguous_overlap_segments_instead_of_merging(self):
         payload = merge_benchmark_transcript_chunks(
             [
