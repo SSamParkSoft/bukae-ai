@@ -50,6 +50,20 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
         )
         self.assertEqual(len(tabs["structure"]["viralPointCards"]), 4)
 
+    def test_normalizes_common_gemini_scene_role_aliases(self):
+        payload = _sample_payload()
+        payload["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_role"] = "context"
+        payload["normalized_analysis_tabs"]["structure"]["scenes"][1]["scene_role"] = "explanation"
+
+        normalized = normalize_gemini_frontend_analysis(
+            payload,
+            source_url="https://www.youtube.com/shorts/ayRk_P7BMnM",
+        )
+
+        scenes = normalized["normalized_analysis_tabs"]["structure"]["scenes"]
+        self.assertEqual(scenes[0]["scene_role"], "problem_setup")
+        self.assertEqual(scenes[1]["scene_role"], "proof_or_demo")
+
     def test_builds_analysis_raw_payload_with_runtime_compatibility_keys(self):
         normalized = normalize_gemini_frontend_analysis(
             _sample_payload(),
