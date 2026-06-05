@@ -601,6 +601,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
         stage_label: str,
         stage_index: int,
         percent: int,
+        metadata: dict[str, Any] | None = None,
     ) -> None:
         if context.progress_callback is None:
             return

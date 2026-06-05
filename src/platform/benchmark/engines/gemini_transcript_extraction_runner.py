@@ -600,7 +600,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
                         f"({retry_range.subchunk_index}/{len(retry_ranges)})"
                     ),
                     stage_index=7,
-                    percent=76,
+                    percent=74,
                     metadata={
                         "parent_chunk_index": chunk_index,
                         "subchunk_index": retry_range.subchunk_index,
@@ -813,7 +813,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
             stage="transcript_compact_retry",
             stage_label="반복되는 자막과 대사를 정리해 더 정확한 분석을 준비하고 있습니다.",
             stage_index=7,
-            percent=76,
+            percent=74,
         )
         compact_started_at = time.perf_counter()
         executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="gemini-transcript-compact-retry")

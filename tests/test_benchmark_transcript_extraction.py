@@ -40,6 +40,29 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
             analysis_response_error_type=GeminiDirectAnalysisResponseError,
         )
 
+    def test_direct_engine_progress_accepts_optional_metadata_without_payload_contract_change(self):
+        events = []
+        context = BenchmarkAnalysisEngineContext(
+            project_id="project-a",
+            benchmark_submission_id="submission-a",
+            source_url="https://example.test/video",
+            progress_callback=events.append,
+        )
+
+        GeminiDirectBenchmarkAnalysisEngine._emit_progress(
+            context,
+            stage="transcript_subrange_retry",
+            stage_label="부분 구간을 다시 추출하고 있습니다.",
+            stage_index=7,
+            percent=76,
+            metadata={"parent_chunk_index": 1, "subchunk_index": 2},
+        )
+
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["stage"], "transcript_subrange_retry")
+        self.assertEqual(events[0]["percent"], 76)
+        self.assertNotIn("metadata", events[0])
+
     def test_transcript_chunk_progress_leaves_room_for_analysis_refinement(self):
         self.assertEqual(transcript_chunk_progress_percent(0, 3), 64)
         self.assertEqual(transcript_chunk_progress_percent(3, 3), 76)
@@ -449,7 +472,7 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(result["trace"]["retry_mode"], "compact")
         self.assertEqual(result["trace"]["status"], "success")
         self.assertEqual(runner.progress_events[0]["stage"], "transcript_compact_retry")
-        self.assertEqual(runner.progress_events[0]["percent"], 76)
+        self.assertEqual(runner.progress_events[0]["percent"], 74)
         self.assertEqual(
             runner.progress_events[0]["stage_label"],
             "반복되는 자막과 대사를 정리해 더 정확한 분석을 준비하고 있습니다.",
