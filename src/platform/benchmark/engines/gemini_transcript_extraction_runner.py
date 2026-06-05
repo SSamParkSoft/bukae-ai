@@ -192,15 +192,43 @@ class GeminiBenchmarkTranscriptExtractionRunner:
     ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
         if not is_faster_whisper_enabled():
             return transcript_payload, transcript_trace
+        duration_sec = _duration_sec(prepared_source.duration_sec)
+        max_duration_sec = max(0.0, float(settings.benchmark_short_video_speech_transcription_max_seconds or 0.0))
+        if max_duration_sec <= 0.0:
+            return transcript_payload, {
+                **transcript_trace,
+                "speech_transcription": _faster_whisper_skip_trace(
+                    reason="short video speech transcription is disabled",
+                    duration_sec=duration_sec,
+                    max_duration_sec=max_duration_sec,
+                ),
+            }
+        if duration_sec is None:
+            return transcript_payload, {
+                **transcript_trace,
+                "speech_transcription": _faster_whisper_skip_trace(
+                    reason="source duration is unavailable",
+                    duration_sec=duration_sec,
+                    max_duration_sec=max_duration_sec,
+                ),
+            }
+        if duration_sec > max_duration_sec:
+            return transcript_payload, {
+                **transcript_trace,
+                "speech_transcription": _faster_whisper_skip_trace(
+                    reason="source duration exceeds short video speech transcription limit",
+                    duration_sec=duration_sec,
+                    max_duration_sec=max_duration_sec,
+                ),
+            }
         if prepared_source.local_path is None:
             return transcript_payload, {
                 **transcript_trace,
-                "speech_transcription": {
-                    "enabled": True,
-                    "provider": "faster_whisper",
-                    "status": "skipped",
-                    "reason": "local video source is unavailable",
-                },
+                "speech_transcription": _faster_whisper_skip_trace(
+                    reason="local video source is unavailable",
+                    duration_sec=duration_sec,
+                    max_duration_sec=max_duration_sec,
+                ),
             }
 
         self._emit_progress(
@@ -225,7 +253,11 @@ class GeminiBenchmarkTranscriptExtractionRunner:
             )
             return merged_payload, {
                 **transcript_trace,
-                "speech_transcription": speech_trace,
+                "speech_transcription": {
+                    **speech_trace,
+                    "duration_sec": duration_sec,
+                    "max_duration_sec": max_duration_sec,
+                },
                 "speech_source": "faster_whisper",
             }
         except BenchmarkSpeechTranscriptionError as exc:
@@ -755,6 +787,30 @@ def transcript_chunk_progress_percent(completed_chunks: int, chunk_count: int) -
     progress_window = 12
     percent = 64 + round((completed / total) * progress_window)
     return max(64, min(76, int(percent)))
+
+
+def _duration_sec(value: Any) -> float | None:
+    try:
+        result = float(value)
+    except (TypeError, ValueError):
+        return None
+    return result if result > 0.0 else None
+
+
+def _faster_whisper_skip_trace(
+    *,
+    reason: str,
+    duration_sec: float | None,
+    max_duration_sec: float,
+) -> dict[str, Any]:
+    return {
+        "enabled": True,
+        "provider": "faster_whisper",
+        "status": "skipped",
+        "reason": reason,
+        "duration_sec": duration_sec,
+        "max_duration_sec": max_duration_sec,
+    }
 
 
 def transcript_failure_status(exc: BaseException) -> str:

@@ -30,6 +30,15 @@ from src.platform.benchmark.transcript_extraction import (
 
 
 class BenchmarkTranscriptExtractionTest(unittest.TestCase):
+    def _transcript_runner(self):
+        return GeminiBenchmarkTranscriptExtractionRunner(
+            create_client=lambda: None,
+            close_client=lambda _client: None,
+            parse_response_payload=GeminiDirectBenchmarkAnalysisEngine._parse_response_payload,
+            emit_progress=lambda *_args, **_kwargs: None,
+            analysis_response_error_type=GeminiDirectAnalysisResponseError,
+        )
+
     def test_transcript_chunk_progress_leaves_room_for_analysis_refinement(self):
         self.assertEqual(transcript_chunk_progress_percent(0, 3), 64)
         self.assertEqual(transcript_chunk_progress_percent(3, 3), 76)
@@ -79,6 +88,124 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
                 ("SPEECH", "저는 요 두 가지 컬러 강추합니다"),
                 ("ON_SCREEN_TEXT", "곧 업로드할 예정!!"),
             },
+        )
+
+    def test_short_video_faster_whisper_runs_and_keeps_gemini_screen_text(self):
+        runner = self._transcript_runner()
+        prepared_source = PreparedBenchmarkSource(
+            mode="local_file",
+            file_uri="file:///tmp/source.mp4",
+            mime_type="video/mp4",
+            local_path=Path("/tmp/source.mp4"),
+            duration_sec=4.0,
+        )
+        transcript_payload = {
+            "language": "ko",
+            "script_source": "narration",
+            "segments": [
+                {
+                    "type": "SPEECH",
+                    "start_time_sec": 2.4,
+                    "end_time_sec": 3.8,
+                    "text": "어 맞아 정답",
+                    "confidence": "OBSERVED",
+                },
+                {
+                    "type": "ON_SCREEN_TEXT",
+                    "start_time_sec": 0.0,
+                    "end_time_sec": 4.0,
+                    "text": "하고싶은거 30분째 못 맞추다가 맞혔을 때",
+                    "confidence": "OBSERVED",
+                },
+            ],
+        }
+        speech_payload = {
+            "language": "ko",
+            "script_source": "narration",
+            "segments": [
+                {
+                    "type": "SPEECH",
+                    "start_time_sec": 0.2,
+                    "end_time_sec": 1.2,
+                    "text": "안한게 뭐가 있지?",
+                    "confidence": "OBSERVED",
+                },
+                {
+                    "type": "SPEECH",
+                    "start_time_sec": 1.4,
+                    "end_time_sec": 2.1,
+                    "text": "커플링",
+                    "confidence": "OBSERVED",
+                },
+                {
+                    "type": "SPEECH",
+                    "start_time_sec": 2.5,
+                    "end_time_sec": 3.7,
+                    "text": "어 맞아 정답",
+                    "confidence": "OBSERVED",
+                },
+            ],
+        }
+
+        with patch("src.platform.benchmark.speech_transcription.settings.benchmark_speech_transcription_provider", "faster_whisper"), \
+             patch("src.platform.benchmark.engines.gemini_transcript_extraction_runner.settings.benchmark_short_video_speech_transcription_max_seconds", 10.0), \
+             patch(
+                 "src.platform.benchmark.engines.gemini_transcript_extraction_runner.transcribe_benchmark_speech_with_faster_whisper",
+                 return_value=(normalize_benchmark_transcript_payload(speech_payload), {"status": "success"}),
+             ) as transcribe:
+            merged_payload, trace = runner.replace_speech_transcript_with_faster_whisper(
+                transcript_payload=transcript_payload,
+                transcript_trace={"enabled": True, "status": "success"},
+                prepared_source=prepared_source,
+                context=BenchmarkAnalysisEngineContext(
+                    project_id="project-1",
+                    user_id="user-1",
+                    benchmark_submission_id="submission-1",
+                    source_url="https://example.com/reel",
+                    platform_type="INSTAGRAM",
+                ),
+            )
+
+        transcribe.assert_called_once_with(Path("/tmp/source.mp4"))
+        self.assertEqual(merged_payload["full_spoken_transcript"], "안한게 뭐가 있지? 커플링 어 맞아 정답")
+        self.assertEqual(merged_payload["full_on_screen_text"], ["하고싶은거 30분째 못 맞추다가 맞혔을 때"])
+        self.assertEqual(trace["speech_transcription"]["status"], "success")
+        self.assertEqual(trace["speech_transcription"]["duration_sec"], 4.0)
+
+    def test_faster_whisper_is_skipped_when_source_exceeds_short_video_limit(self):
+        runner = self._transcript_runner()
+        prepared_source = PreparedBenchmarkSource(
+            mode="local_file",
+            file_uri="file:///tmp/source.mp4",
+            mime_type="video/mp4",
+            local_path=Path("/tmp/source.mp4"),
+            duration_sec=10.1,
+        )
+
+        with patch("src.platform.benchmark.speech_transcription.settings.benchmark_speech_transcription_provider", "faster_whisper"), \
+             patch("src.platform.benchmark.engines.gemini_transcript_extraction_runner.settings.benchmark_short_video_speech_transcription_max_seconds", 10.0), \
+             patch(
+                 "src.platform.benchmark.engines.gemini_transcript_extraction_runner.transcribe_benchmark_speech_with_faster_whisper",
+             ) as transcribe:
+            payload, trace = runner.replace_speech_transcript_with_faster_whisper(
+                transcript_payload={"segments": []},
+                transcript_trace={"enabled": True, "status": "success"},
+                prepared_source=prepared_source,
+                context=BenchmarkAnalysisEngineContext(
+                    project_id="project-1",
+                    user_id="user-1",
+                    benchmark_submission_id="submission-1",
+                    source_url="https://example.com/reel",
+                    platform_type="INSTAGRAM",
+                ),
+            )
+
+        transcribe.assert_not_called()
+        self.assertEqual(payload, {"segments": []})
+        self.assertEqual(trace["speech_transcription"]["status"], "skipped")
+        self.assertEqual(
+            trace["speech_transcription"]["reason"],
+            "source duration exceeds short video speech transcription limit",
         )
 
     def test_compact_retry_prompt_includes_failure_hint_and_hard_limits(self):
