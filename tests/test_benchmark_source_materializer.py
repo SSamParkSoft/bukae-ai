@@ -25,6 +25,7 @@ from src.platform.benchmark.source_materializer import (
     build_yt_dlp_download_command,
     prepare_benchmark_source,
     requires_local_video_upload,
+    _validate_single_content_url,
 )
 from src.platform.benchmark.source_video_assets import BenchmarkSourceVideoAsset
 from src.platform.benchmark.apify_instagram_source import (
@@ -99,6 +100,19 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
                 )
 
         run.assert_not_called()
+
+    def test_instagram_reels_url_is_accepted_as_single_content_url(self):
+        _validate_single_content_url(
+            "https://www.instagram.com/reels/DZKc-i7xxw8/",
+            platform_type="INSTAGRAM",
+        )
+
+    def test_instagram_profile_reels_tab_is_rejected_as_channel_url(self):
+        with self.assertRaisesRegex(BenchmarkSourceUnsupportedUrlError, "benchmark_source_invalid_url_type"):
+            _validate_single_content_url(
+                "https://www.instagram.com/iowe.uu/reels/",
+                platform_type="INSTAGRAM",
+            )
 
     def test_build_gallery_dl_command_includes_platform_cookie_file(self):
         with patch(

@@ -539,7 +539,7 @@ def _has_instagram_content_id(parsed) -> bool:
     if not _host_matches(host, "instagram.com"):
         return False
     segments = _path_segments(parsed.path)
-    return len(segments) >= 2 and segments[0].lower() in {"reel", "p", "tv"} and bool(segments[1])
+    return len(segments) >= 2 and segments[0].lower() in {"reel", "reels", "p", "tv"} and bool(segments[1])
 
 
 def _has_tiktok_content_id(parsed) -> bool:
