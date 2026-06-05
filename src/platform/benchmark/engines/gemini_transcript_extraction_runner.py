@@ -191,45 +191,65 @@ class GeminiBenchmarkTranscriptExtractionRunner:
         context: BenchmarkAnalysisEngineContext,
     ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
         if not is_faster_whisper_enabled():
+            logger.info(
+                "[GeminiDirectBenchmarkAnalysisEngine] faster-whisper 음성 추출 스킵 "
+                f"project_id={context.project_id} "
+                f"benchmark_submission_id={context.benchmark_submission_id} "
+                f"reason=speech transcription provider is not faster_whisper "
+                f"provider={settings.benchmark_speech_transcription_provider!r}"
+            )
             return transcript_payload, transcript_trace
         duration_sec = _duration_sec(prepared_source.duration_sec)
         max_duration_sec = max(0.0, float(settings.benchmark_short_video_speech_transcription_max_seconds or 0.0))
+        local_path_present = prepared_source.local_path is not None
+        logger.info(
+            "[GeminiDirectBenchmarkAnalysisEngine] faster-whisper 짧은 영상 음성 보정 조건 확인 "
+            f"project_id={context.project_id} "
+            f"benchmark_submission_id={context.benchmark_submission_id} "
+            f"duration_sec={duration_sec} "
+            f"max_duration_sec={max_duration_sec} "
+            f"local_path_present={local_path_present}"
+        )
         if max_duration_sec <= 0.0:
-            return transcript_payload, {
-                **transcript_trace,
-                "speech_transcription": _faster_whisper_skip_trace(
-                    reason="short video speech transcription is disabled",
-                    duration_sec=duration_sec,
-                    max_duration_sec=max_duration_sec,
-                ),
-            }
+            return _skip_faster_whisper(
+                transcript_payload=transcript_payload,
+                transcript_trace=transcript_trace,
+                context=context,
+                reason="short video speech transcription is disabled",
+                duration_sec=duration_sec,
+                max_duration_sec=max_duration_sec,
+                local_path_present=local_path_present,
+            )
         if duration_sec is None:
-            return transcript_payload, {
-                **transcript_trace,
-                "speech_transcription": _faster_whisper_skip_trace(
-                    reason="source duration is unavailable",
-                    duration_sec=duration_sec,
-                    max_duration_sec=max_duration_sec,
-                ),
-            }
+            return _skip_faster_whisper(
+                transcript_payload=transcript_payload,
+                transcript_trace=transcript_trace,
+                context=context,
+                reason="source duration is unavailable",
+                duration_sec=duration_sec,
+                max_duration_sec=max_duration_sec,
+                local_path_present=local_path_present,
+            )
         if duration_sec > max_duration_sec:
-            return transcript_payload, {
-                **transcript_trace,
-                "speech_transcription": _faster_whisper_skip_trace(
-                    reason="source duration exceeds short video speech transcription limit",
-                    duration_sec=duration_sec,
-                    max_duration_sec=max_duration_sec,
-                ),
-            }
+            return _skip_faster_whisper(
+                transcript_payload=transcript_payload,
+                transcript_trace=transcript_trace,
+                context=context,
+                reason="source duration exceeds short video speech transcription limit",
+                duration_sec=duration_sec,
+                max_duration_sec=max_duration_sec,
+                local_path_present=local_path_present,
+            )
         if prepared_source.local_path is None:
-            return transcript_payload, {
-                **transcript_trace,
-                "speech_transcription": _faster_whisper_skip_trace(
-                    reason="local video source is unavailable",
-                    duration_sec=duration_sec,
-                    max_duration_sec=max_duration_sec,
-                ),
-            }
+            return _skip_faster_whisper(
+                transcript_payload=transcript_payload,
+                transcript_trace=transcript_trace,
+                context=context,
+                reason="local video source is unavailable",
+                duration_sec=duration_sec,
+                max_duration_sec=max_duration_sec,
+                local_path_present=local_path_present,
+            )
 
         self._emit_progress(
             context,
@@ -239,6 +259,13 @@ class GeminiBenchmarkTranscriptExtractionRunner:
             percent=76,
         )
         try:
+            logger.info(
+                "[GeminiDirectBenchmarkAnalysisEngine] faster-whisper 음성 추출 시작 "
+                f"project_id={context.project_id} "
+                f"benchmark_submission_id={context.benchmark_submission_id} "
+                f"duration_sec={duration_sec} "
+                f"local_path={prepared_source.local_path}"
+            )
             speech_payload, speech_trace = transcribe_benchmark_speech_with_faster_whisper(prepared_source.local_path)
             merged_payload = merge_speech_transcript_with_screen_text(
                 screen_text_payload=transcript_payload,
@@ -795,6 +822,35 @@ def _duration_sec(value: Any) -> float | None:
     except (TypeError, ValueError):
         return None
     return result if result > 0.0 else None
+
+
+def _skip_faster_whisper(
+    *,
+    transcript_payload: dict[str, Any] | None,
+    transcript_trace: dict[str, Any],
+    context: BenchmarkAnalysisEngineContext,
+    reason: str,
+    duration_sec: float | None,
+    max_duration_sec: float,
+    local_path_present: bool,
+) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    logger.info(
+        "[GeminiDirectBenchmarkAnalysisEngine] faster-whisper 음성 추출 스킵 "
+        f"project_id={context.project_id} "
+        f"benchmark_submission_id={context.benchmark_submission_id} "
+        f"reason={reason} "
+        f"duration_sec={duration_sec} "
+        f"max_duration_sec={max_duration_sec} "
+        f"local_path_present={local_path_present}"
+    )
+    return transcript_payload, {
+        **transcript_trace,
+        "speech_transcription": _faster_whisper_skip_trace(
+            reason=reason,
+            duration_sec=duration_sec,
+            max_duration_sec=max_duration_sec,
+        ),
+    }
 
 
 def _faster_whisper_skip_trace(
