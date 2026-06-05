@@ -1,4 +1,5 @@
 import unittest
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -13,6 +14,7 @@ from src.platform.benchmark.engines.gemini_direct_engine import (
 from src.platform.benchmark.engines.gemini_transcript_extraction_runner import (
     GeminiBenchmarkTranscriptExtractionRunner,
     transcript_chunk_progress_percent,
+    transcript_chunk_retry_progress_percent,
 )
 from src.platform.benchmark.gemini_video_inputs import GeminiVideoInputCandidate
 from src.platform.benchmark.prompts.gemini_transcript_extraction_prompt import (
@@ -66,6 +68,12 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
     def test_transcript_chunk_progress_leaves_room_for_analysis_refinement(self):
         self.assertEqual(transcript_chunk_progress_percent(0, 3), 64)
         self.assertEqual(transcript_chunk_progress_percent(3, 3), 76)
+
+    def test_transcript_chunk_retry_progress_stays_inside_current_chunk_window(self):
+        self.assertEqual(transcript_chunk_retry_progress_percent(1, 2, subchunk_index=1, subchunk_count=3), 66)
+        self.assertEqual(transcript_chunk_retry_progress_percent(1, 2, subchunk_index=3, subchunk_count=3), 68)
+        self.assertEqual(transcript_chunk_retry_progress_percent(2, 2, subchunk_index=1, subchunk_count=3), 72)
+        self.assertEqual(transcript_chunk_retry_progress_percent(2, 2, subchunk_index=3, subchunk_count=3), 74)
 
     def test_faster_whisper_speech_replaces_gemini_speech_but_keeps_screen_text(self):
         payload = merge_speech_transcript_with_screen_text(
@@ -558,6 +566,7 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
                     mime_type="video/mp4",
                 ),
                 chunk_index=2,
+                chunk_count=2,
                 chunk_start=10.0,
                 chunk_end=25.0,
                 duration_sec=30.0,
@@ -577,6 +586,110 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(result["traces"][0]["retry_depth"], 1)
         self.assertEqual([event["stage"] for event in runner.progress_events], ["transcript_subrange_retry"] * 2)
         self.assertEqual([event["metadata"]["subchunk_index"] for event in runner.progress_events], [1, 2])
+        self.assertEqual([event["percent"] for event in runner.progress_events], [72, 74])
+
+    def test_max_token_chunk_failure_skips_full_chunk_retry_and_uses_subranges(self):
+        class FakeRunner(GeminiBenchmarkTranscriptExtractionRunner):
+            def __init__(self):
+                super().__init__(
+                    create_client=lambda: None,
+                    close_client=lambda _client: None,
+                    parse_response_payload=GeminiDirectBenchmarkAnalysisEngine._parse_response_payload,
+                    emit_progress=self._emit_progress,
+                    analysis_response_error_type=GeminiDirectAnalysisResponseError,
+                )
+                self.call_count = 0
+                self.progress_events = []
+
+            def _generate_transcript_extraction_response(self, **kwargs):
+                self.call_count += 1
+                if self.call_count == 1:
+                    raise GeminiDirectAnalysisResponseError("finish_reason=MAX_TOKENS tail=하하하하하하")
+                if self.call_count == 2:
+                    start, end, text = 0.0, 4.0, "첫 번째 부분 발화"
+                else:
+                    start, end, text = 8.0, 12.0, "두 번째 부분 발화"
+                return SimpleNamespace(
+                    parsed={
+                        "version": "benchmark_transcript.v2",
+                        "language": "ko",
+                        "full_spoken_transcript": text,
+                        "full_on_screen_text": [],
+                        "script_source": "narration",
+                        "segments": [
+                            {
+                                "index": 1,
+                                "start_time_sec": start,
+                                "end_time_sec": end,
+                                "type": "SPEECH",
+                                "text": text,
+                                "confidence": "OBSERVED",
+                                "notes": "",
+                            }
+                        ],
+                    },
+                    text='{"segments":[]}',
+                    candidates=[SimpleNamespace(finish_reason=SimpleNamespace(name="STOP"))],
+                    usage_metadata=None,
+                )
+
+            def _emit_progress(self, context, *, stage, stage_label, stage_index, percent, metadata=None):
+                self.progress_events.append(
+                    {
+                        "stage": stage,
+                        "stage_label": stage_label,
+                        "stage_index": stage_index,
+                        "percent": percent,
+                        "metadata": metadata or {},
+                    }
+                )
+
+        runner = FakeRunner()
+        context = BenchmarkAnalysisEngineContext(
+            project_id="project-a",
+            benchmark_submission_id="submission-a",
+            source_url="https://example.test/video",
+        )
+
+        with (
+            patch.object(settings, "benchmark_transcript_extraction_subrange_retry_seconds", 8.0),
+            patch.object(settings, "benchmark_transcript_extraction_chunk_retry_max_attempts", 2),
+            patch(
+                "src.platform.benchmark.engines.gemini_transcript_extraction_runner.emit_gemini_observability_event_sync"
+            ),
+        ):
+            payload, trace = runner._extract_chunked_transcript(
+                model_name="gemini-test",
+                context=context,
+                video_input=GeminiVideoInputCandidate(
+                    method="direct_url",
+                    file_uri="https://example.test/video.mp4",
+                    mime_type="video/mp4",
+                ),
+                prepared_source=None,
+                chunk_builder=TranscriptChunkInputBuilder(),
+                started_at=time.perf_counter(),
+                timeout_seconds=1.0,
+                duration_sec=16.0,
+                chunk_ranges=[(0.0, 16.0)],
+            )
+
+        self.assertIsNotNone(payload)
+        self.assertEqual(trace["status"], "success")
+        self.assertEqual(runner.call_count, 3)
+        self.assertEqual([chunk["retry_mode"] for chunk in trace["chunks"][1:]], ["subrange", "subrange"])
+        self.assertEqual(
+            [
+                chunk.get("attempt")
+                for chunk in trace["chunks"]
+                if chunk.get("chunk_index") == 1 and "retry_mode" not in chunk
+            ],
+            [1],
+        )
+        self.assertEqual(
+            [event["stage"] for event in runner.progress_events],
+            ["transcript_chunk_extraction", "transcript_subrange_retry", "transcript_subrange_retry"],
+        )
 
     def test_normalizes_transcript_segments_and_full_text(self):
         payload = normalize_benchmark_transcript_payload(

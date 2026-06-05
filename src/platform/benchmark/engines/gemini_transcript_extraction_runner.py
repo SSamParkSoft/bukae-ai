@@ -447,41 +447,50 @@ class GeminiBenchmarkTranscriptExtractionRunner:
                         chunk_trace["input_method"] = chunk_input.video_input.method
                         chunk_trace["clipped"] = chunk_input.clipped
                         chunk_traces.append(chunk_trace)
+                        if self.is_compact_retry_eligible(exc):
+                            subrange_retry = self._try_subrange_transcript_chunk_retry(
+                                model_name=model_name,
+                                chunk_builder=chunk_builder,
+                                prepared_source=prepared_source,
+                                context=context,
+                                fallback_video_input=video_input,
+                                chunk_index=chunk_index,
+                                chunk_count=chunk_count,
+                                chunk_start=chunk_start,
+                                chunk_end=chunk_end,
+                                duration_sec=duration_sec,
+                                timeout_seconds=timeout_seconds,
+                                failure_exc=exc,
+                            )
+                            if subrange_retry is not None:
+                                chunks.extend(subrange_retry["chunks"])
+                                chunk_traces.extend(subrange_retry["traces"])
+                                failed_chunks.extend(subrange_retry["failed_chunks"])
+                                break
+                            compact_chunk = self._try_compact_transcript_chunk_retry(
+                                model_name=model_name,
+                                video_part=chunk_video_part,
+                                context=context,
+                                video_input=chunk_input.video_input,
+                                chunk_index=chunk_index,
+                                chunk_start=chunk_start,
+                                chunk_end=chunk_end,
+                                timeout_seconds=timeout_seconds,
+                                failure_exc=exc,
+                                progress_percent=transcript_chunk_retry_progress_percent(chunk_index, chunk_count),
+                            )
+                            if compact_chunk is not None:
+                                chunks.append(compact_chunk["chunk"])
+                                chunk_traces.append(compact_chunk["trace"])
+                                break
+                            failed_chunks.append(chunk_trace)
+                            logger.warning(
+                                "[GeminiDirectBenchmarkAnalysisEngine] transcript chunk max_tokens retry failed; continuing "
+                                f"project_id={context.project_id} benchmark_submission_id={context.benchmark_submission_id} "
+                                f"chunk_index={chunk_index} status={chunk_trace['status']} type={type(exc).__name__} detail={exc}"
+                            )
+                            break
                         if attempt >= retry_max_attempts:
-                            if self.is_compact_retry_eligible(exc):
-                                subrange_retry = self._try_subrange_transcript_chunk_retry(
-                                    model_name=model_name,
-                                    chunk_builder=chunk_builder,
-                                    prepared_source=prepared_source,
-                                    context=context,
-                                    fallback_video_input=video_input,
-                                    chunk_index=chunk_index,
-                                    chunk_start=chunk_start,
-                                    chunk_end=chunk_end,
-                                    duration_sec=duration_sec,
-                                    timeout_seconds=timeout_seconds,
-                                    failure_exc=exc,
-                                )
-                                if subrange_retry is not None:
-                                    chunks.extend(subrange_retry["chunks"])
-                                    chunk_traces.extend(subrange_retry["traces"])
-                                    failed_chunks.extend(subrange_retry["failed_chunks"])
-                                    break
-                                compact_chunk = self._try_compact_transcript_chunk_retry(
-                                    model_name=model_name,
-                                    video_part=chunk_video_part,
-                                    context=context,
-                                    video_input=chunk_input.video_input,
-                                    chunk_index=chunk_index,
-                                    chunk_start=chunk_start,
-                                    chunk_end=chunk_end,
-                                    timeout_seconds=timeout_seconds,
-                                    failure_exc=exc,
-                                )
-                                if compact_chunk is not None:
-                                    chunks.append(compact_chunk["chunk"])
-                                    chunk_traces.append(compact_chunk["trace"])
-                                    break
                             failed_chunks.append(chunk_trace)
                             logger.warning(
                                 "[GeminiDirectBenchmarkAnalysisEngine] transcript chunk extraction failed; continuing "
@@ -553,6 +562,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
         context: BenchmarkAnalysisEngineContext,
         fallback_video_input: GeminiVideoInputCandidate,
         chunk_index: int,
+        chunk_count: int,
         chunk_start: float,
         chunk_end: float,
         duration_sec: float | None,
@@ -592,6 +602,12 @@ class GeminiBenchmarkTranscriptExtractionRunner:
         failed_subranges: list[dict[str, Any]] = []
         try:
             for retry_range, subrange_input in zip(retry_ranges, subrange_input_plan.inputs, strict=True):
+                progress_percent = transcript_chunk_retry_progress_percent(
+                    chunk_index,
+                    chunk_count,
+                    subchunk_index=retry_range.subchunk_index,
+                    subchunk_count=len(retry_ranges),
+                )
                 self._emit_progress(
                     context,
                     stage="transcript_subrange_retry",
@@ -600,7 +616,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
                         f"({retry_range.subchunk_index}/{len(retry_ranges)})"
                     ),
                     stage_index=7,
-                    percent=74,
+                    percent=progress_percent,
                     metadata={
                         "parent_chunk_index": chunk_index,
                         "subchunk_index": retry_range.subchunk_index,
@@ -640,6 +656,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
                     retry_depth=retry_range.retry_depth,
                     parent_start_time_sec=retry_range.parent_start_time_sec,
                     parent_end_time_sec=retry_range.parent_end_time_sec,
+                    progress_percent=progress_percent,
                 )
                 if compact_chunk is not None:
                     subrange_chunks.append(compact_chunk["chunk"])
@@ -807,13 +824,14 @@ class GeminiBenchmarkTranscriptExtractionRunner:
         retry_depth: int | None = None,
         parent_start_time_sec: float | None = None,
         parent_end_time_sec: float | None = None,
+        progress_percent: int = 74,
     ) -> dict[str, Any] | None:
         self._emit_progress(
             context,
             stage="transcript_compact_retry",
             stage_label="반복되는 자막과 대사를 정리해 더 정확한 분석을 준비하고 있습니다.",
             stage_index=7,
-            percent=74,
+            percent=progress_percent,
         )
         compact_started_at = time.perf_counter()
         executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="gemini-transcript-compact-retry")
@@ -1117,6 +1135,23 @@ def transcript_chunk_progress_percent(completed_chunks: int, chunk_count: int) -
     progress_window = 12
     percent = 64 + round((completed / total) * progress_window)
     return max(64, min(76, int(percent)))
+
+
+def transcript_chunk_retry_progress_percent(
+    chunk_index: int,
+    chunk_count: int,
+    *,
+    subchunk_index: int = 1,
+    subchunk_count: int = 1,
+) -> int:
+    base = transcript_chunk_progress_percent(max(0, int(chunk_index) - 1), chunk_count)
+    chunk_done = transcript_chunk_progress_percent(int(chunk_index), chunk_count)
+    if chunk_done <= base:
+        return base
+    subchunk_total = max(1, int(subchunk_count or 1))
+    subchunk_done = max(1, min(int(subchunk_index or 1), subchunk_total))
+    step = round(((chunk_done - base) * subchunk_done) / (subchunk_total + 1))
+    return max(base, min(chunk_done - 1, base + max(1, step)))
 
 
 def _duration_sec(value: Any) -> float | None:
