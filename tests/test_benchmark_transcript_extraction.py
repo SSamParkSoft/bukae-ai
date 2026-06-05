@@ -1460,6 +1460,69 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(payload["coverage_report"]["raw_segment_count"], 4)
         self.assertEqual(payload["coverage_report"]["merged_segment_count"], 2)
 
+    def test_merge_orders_subrange_retry_chunks_by_timeline_and_preserves_order_metadata(self):
+        payload = merge_benchmark_transcript_chunks(
+            [
+                {
+                    "chunk_index": 2,
+                    "parent_chunk_index": 2,
+                    "subchunk_index": 2,
+                    "retry_depth": 1,
+                    "start_time_sec": 18.0,
+                    "end_time_sec": 25.0,
+                    "parent_start_time_sec": 10.0,
+                    "parent_end_time_sec": 25.0,
+                    "payload": {
+                        "script_source": "narration",
+                        "segments": [
+                            {
+                                "index": 1,
+                                "start_time_sec": 18.0,
+                                "end_time_sec": 20.0,
+                                "type": "SPEECH",
+                                "text": "두 번째 합성 발화",
+                                "confidence": "OBSERVED",
+                                "notes": "",
+                            }
+                        ],
+                    },
+                },
+                {
+                    "chunk_index": 2,
+                    "parent_chunk_index": 2,
+                    "subchunk_index": 1,
+                    "retry_depth": 1,
+                    "start_time_sec": 10.0,
+                    "end_time_sec": 18.0,
+                    "parent_start_time_sec": 10.0,
+                    "parent_end_time_sec": 25.0,
+                    "payload": {
+                        "script_source": "narration",
+                        "segments": [
+                            {
+                                "index": 1,
+                                "start_time_sec": 10.0,
+                                "end_time_sec": 12.0,
+                                "type": "SPEECH",
+                                "text": "첫 번째 합성 발화",
+                                "confidence": "OBSERVED",
+                                "notes": "",
+                            }
+                        ],
+                    },
+                },
+            ],
+            duration_sec=30.0,
+        )
+
+        self.assertEqual(
+            [segment["text"] for segment in payload["segments"]],
+            ["첫 번째 합성 발화", "두 번째 합성 발화"],
+        )
+        self.assertEqual([segment["subchunk_index"] for segment in payload["segments"]], [1, 2])
+        self.assertEqual([segment["parent_chunk_index"] for segment in payload["segments"]], [2, 2])
+        self.assertEqual(payload["full_spoken_transcript"], "첫 번째 합성 발화 두 번째 합성 발화")
+
     def test_overlap_dedupes_same_type_but_not_speech_against_on_screen_text(self):
         payload = merge_benchmark_transcript_chunks(
             [
