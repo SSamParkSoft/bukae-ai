@@ -537,6 +537,7 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
                 chunk_index=2,
                 chunk_start=10.0,
                 chunk_end=25.0,
+                duration_sec=30.0,
                 timeout_seconds=1.0,
                 failure_exc=GeminiDirectAnalysisResponseError("finish_reason=MAX_TOKENS"),
             )

@@ -458,6 +458,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
                                     chunk_index=chunk_index,
                                     chunk_start=chunk_start,
                                     chunk_end=chunk_end,
+                                    duration_sec=duration_sec,
                                     timeout_seconds=timeout_seconds,
                                     failure_exc=exc,
                                 )
@@ -554,6 +555,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
         chunk_index: int,
         chunk_start: float,
         chunk_end: float,
+        duration_sec: float | None,
         timeout_seconds: float,
         failure_exc: BaseException,
     ) -> dict[str, Any] | None:
@@ -581,7 +583,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
             prepared_source=prepared_source,
             fallback_video_input=fallback_video_input,
             chunk_ranges=[(item.start_time_sec, item.end_time_sec) for item in retry_ranges],
-            duration_sec=chunk_end,
+            duration_sec=duration_sec,
             project_id=context.project_id,
             benchmark_submission_id=context.benchmark_submission_id,
         )
