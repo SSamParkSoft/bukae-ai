@@ -147,7 +147,7 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
             ],
         }
 
-        with patch("src.platform.benchmark.speech_transcription.settings.benchmark_speech_transcription_provider", "faster_whisper"), \
+        with patch("src.platform.benchmark.speech_transcription.settings.benchmark_speech_transcription_provider", "faster-whisper"), \
              patch("src.platform.benchmark.engines.gemini_transcript_extraction_runner.settings.benchmark_short_video_speech_transcription_max_seconds", 10.0), \
              patch(
                  "src.platform.benchmark.engines.gemini_transcript_extraction_runner.transcribe_benchmark_speech_with_faster_whisper",

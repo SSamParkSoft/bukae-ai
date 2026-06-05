@@ -14,7 +14,8 @@ class BenchmarkSpeechTranscriptionError(RuntimeError):
 
 
 def is_faster_whisper_enabled() -> bool:
-    return str(settings.benchmark_speech_transcription_provider or "").strip().lower() == "faster_whisper"
+    provider = str(settings.benchmark_speech_transcription_provider or "").strip().lower().replace("-", "_")
+    return provider == "faster_whisper"
 
 
 def transcribe_benchmark_speech_with_faster_whisper(video_path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
