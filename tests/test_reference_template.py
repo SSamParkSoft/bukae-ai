@@ -690,6 +690,109 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("남친", " ".join(scene["must_show"]))
         self.assertNotIn("남친", scene["director_note"])
 
+    def test_generation_runtime_uses_latest_frontend_reference_template_payload(self):
+        preparation = build_reference_template_preparation(
+            {
+                "referenceTemplateCandidates": [
+                    _candidate(1, "재킷", "제품명"),
+                    _candidate(2, "팬츠", "제품명"),
+                    _candidate(2, "맛집", "핵심 상황"),
+                    _candidate(2, "3일", "핵심 상황"),
+                ],
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [
+                            {
+                                "sceneNumber": 1,
+                                "timeRange": "0.0s - 4.0s",
+                                "spokenTranscript": "첫 번째는 재킷. 특가까지 확인하세요.",
+                                "onScreenText": "첫 번째는 재킷. 특가까지 확인하세요.",
+                                "visualSummary": "재킷 이미지를 화면 중앙에 보여주는 장면",
+                            },
+                            {
+                                "sceneNumber": 2,
+                                "timeRange": "4.0s - 8.0s",
+                                "spokenTranscript": "두 번째는 팬츠. 지금부터 딱 맛집 안에 3일.",
+                                "onScreenText": "두 번째는 팬츠. 지금부터 딱 맛집 안에 3일.",
+                                "visualSummary": "팬츠 이미지를 화면 중앙에 보여주는 장면",
+                            },
+                        ]
+                    }
+                },
+            }
+        )
+        slot_ids = {slot["originalText"]: slot["slotId"] for slot in preparation["slots"]}
+
+        result = render_generation_result(
+            {
+                "selectedCreationMode": "reference_template",
+                "referenceTemplate": preparation,
+                "referenceTemplatePayload": {
+                    "displayFramework": [
+                        {
+                            "blockId": "reference_scene_1",
+                            "title": "proof_or_demo",
+                            "body": "첫 번째는 [제품명]. 특가까지 확인하세요.",
+                            "slotIds": [slot_ids["재킷"]],
+                        },
+                        {
+                            "blockId": "reference_scene_2",
+                            "title": "proof_or_demo",
+                            "body": "두 번째는 [제품명]. 지금부터 딱 [핵심 상황] 안에 [핵심 상황].",
+                            "slotIds": [
+                                slot_ids["팬츠"],
+                                slot_ids["맛집"],
+                                slot_ids["3일"],
+                            ],
+                        },
+                    ],
+                    "finalScriptScenes": [
+                        {
+                            "sceneId": "reference_scene_1",
+                            "title": "proof_or_demo",
+                            "script": "첫 번째는 가방. 특가까지 확인하세요.",
+                        },
+                        {
+                            "sceneId": "reference_scene_2",
+                            "title": "proof_or_demo",
+                            "script": "두 번째는 반지. 지금부터 딱 선물 맛집 안에 3일.",
+                        },
+                    ],
+                    "slotValues": {
+                        slot_ids["재킷"]: "가방",
+                        slot_ids["팬츠"]: "반지",
+                        slot_ids["맛집"]: "선물 맛집",
+                    },
+                    "replacementDirectives": [
+                        {
+                            "slotId": slot_ids["팬츠"],
+                            "label": "제품명",
+                            "originalText": "팬츠",
+                            "replacementText": "반지",
+                            "source": "ai",
+                            "applyTo": ["script", "visualGuide", "directorComment"],
+                        },
+                        {
+                            "slotId": slot_ids["맛집"],
+                            "label": "핵심 상황",
+                            "originalText": "맛집",
+                            "replacementText": "선물 맛집",
+                            "source": "ai",
+                            "applyTo": ["script", "visualGuide", "directorComment"],
+                        },
+                    ],
+                },
+            }
+        )
+
+        scene = result["guideContent"]["filming_guide"]["scenes"][1]
+        self.assertEqual(scene["narration"], "두 번째는 반지. 지금부터 딱 선물 맛집 안에 3일.")
+        self.assertEqual(scene["subtitle_text"], "두 번째는 반지. 지금부터 딱 선물 맛집 안에 3일.")
+        self.assertNotIn("팬츠", scene["narration"])
+        self.assertNotIn("맛집 안에 맛집", scene["narration"])
+        self.assertNotIn("팬츠 이미지", scene["subject"])
+        self.assertNotIn("팬츠 이미지", " ".join(scene["must_show"]))
+
     def test_generation_runtime_flattens_multi_item_stringified_subtitle_lists(self):
         preparation = build_reference_template_preparation(
             {

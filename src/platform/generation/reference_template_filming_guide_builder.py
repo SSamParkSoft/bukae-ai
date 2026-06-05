@@ -204,7 +204,11 @@ def _apply_replacement_directives_to_text(text: str, directives: list[dict[str, 
         original_text = directive.get("originalText") or ""
         replacement_text = directive.get("replacementText") or ""
         if original_text and replacement_text:
-            result = result.replace(original_text, replacement_text)
+            result = _replace_literal_outside_existing_replacement(
+                result,
+                original_text=original_text,
+                replacement_text=replacement_text,
+            )
     return result
 
 
@@ -251,7 +255,35 @@ def _apply_template_slot_values(text: str, *, scene_slot_ids: list[Any], slots: 
         if label:
             result = result.replace(f"[{label}]", value)
         if original_text:
-            result = result.replace(original_text, value)
+            result = _replace_literal_outside_existing_replacement(
+                result,
+                original_text=original_text,
+                replacement_text=value,
+            )
+    return result
+
+
+def _replace_literal_outside_existing_replacement(
+    text: str,
+    *,
+    original_text: str,
+    replacement_text: str,
+) -> str:
+    if not original_text or not replacement_text:
+        return text
+    if original_text not in replacement_text:
+        return text.replace(original_text, replacement_text)
+
+    protected: list[str] = []
+
+    def protect(match: re.Match[str]) -> str:
+        protected.append(match.group(0))
+        return f"__BUKAE_REPLACEMENT_{len(protected) - 1}__"
+
+    result = re.sub(re.escape(replacement_text), protect, text)
+    result = result.replace(original_text, replacement_text)
+    for index, value in enumerate(protected):
+        result = result.replace(f"__BUKAE_REPLACEMENT_{index}__", value)
     return result
 
 

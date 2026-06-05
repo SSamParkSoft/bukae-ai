@@ -295,21 +295,103 @@ def _reference_template_payload(context: dict[str, Any]) -> dict[str, Any]:
 
     user_payload = context.get("referenceTemplatePayload") or context.get("reference_template_payload")
     if isinstance(user_payload, dict):
-        for key in (
-            "displayFramework",
-            "display_framework",
-            "generationContext",
-            "generation_context",
-            "replacementDirectives",
-            "replacement_directives",
-        ):
-            if key in user_payload and key not in payload:
-                payload[key] = user_payload[key]
-        payload_slots = list(payload.get("slots") or [])
-        custom_slots = list(user_payload.get("customSlots") or user_payload.get("custom_slots") or [])
-        if custom_slots:
-            payload["slots"] = payload_slots + custom_slots
+        payload = _merge_reference_template_payload_overrides(payload, user_payload)
     return payload
+
+
+def _merge_reference_template_payload_overrides(
+    payload: dict[str, Any],
+    user_payload: dict[str, Any],
+) -> dict[str, Any]:
+    merged = dict(payload)
+    user_display_framework = user_payload.get("displayFramework") or user_payload.get("display_framework")
+    final_script_scenes = user_payload.get("finalScriptScenes") or user_payload.get("final_script_scenes")
+    if user_display_framework is not None:
+        merged["displayFramework"] = _coerce_user_display_framework(
+            user_display_framework,
+            base_display_framework=payload.get("displayFramework") or payload.get("display_framework"),
+            final_script_scenes=final_script_scenes,
+        )
+
+    for key in (
+        "generationContext",
+        "generation_context",
+        "replacementDirectives",
+        "replacement_directives",
+    ):
+        if key in user_payload:
+            merged[key] = user_payload[key]
+    payload_slots = list(merged.get("slots") or [])
+    custom_slots = list(user_payload.get("customSlots") or user_payload.get("custom_slots") or [])
+    if custom_slots:
+        merged["slots"] = payload_slots + custom_slots
+    return merged
+
+
+def _coerce_user_display_framework(
+    value: Any,
+    *,
+    base_display_framework: Any,
+    final_script_scenes: Any,
+) -> dict[str, Any]:
+    base = dict(base_display_framework) if isinstance(base_display_framework, dict) else {}
+    base_scenes = list(base.get("scenes") or []) if isinstance(base.get("scenes"), list) else []
+    base_by_id = {
+        _string_value(scene.get("sceneId") or scene.get("scene_id"), ""): dict(scene)
+        for scene in base_scenes
+        if isinstance(scene, dict)
+    }
+    final_scripts_by_scene_id = {
+        _string_value(scene.get("sceneId") or scene.get("scene_id"), ""): _string_value(scene.get("script"), "")
+        for scene in list(final_script_scenes or [])
+        if isinstance(scene, dict)
+    }
+    raw_scenes = list(value.get("scenes") or []) if isinstance(value, dict) else list(value or []) if isinstance(value, list) else []
+    scenes: list[dict[str, Any]] = []
+    for index, raw_scene in enumerate(raw_scenes, start=1):
+        if not isinstance(raw_scene, dict):
+            continue
+        scene_id = _string_value(
+            raw_scene.get("sceneId") or raw_scene.get("scene_id") or raw_scene.get("blockId") or raw_scene.get("block_id"),
+            f"reference_scene_{index}",
+        )
+        base_scene = dict(base_by_id.get(scene_id) or {})
+        body = _string_value(
+            final_scripts_by_scene_id.get(scene_id)
+            or raw_scene.get("body")
+            or raw_scene.get("subtitle")
+            or raw_scene.get("spokenTranscript")
+            or raw_scene.get("spoken_transcript"),
+            "",
+        )
+        scene_number = _positive_int(
+            raw_scene.get("sceneNumber") or raw_scene.get("scene_number") or base_scene.get("sceneNumber"),
+            _scene_number_from_scene_id(scene_id, index),
+        )
+        scenes.append(
+            {
+                **base_scene,
+                "sceneId": scene_id,
+                "sceneNumber": scene_number,
+                "timeRange": _string_value(raw_scene.get("timeRange") or raw_scene.get("time_range") or base_scene.get("timeRange"), ""),
+                "role": _string_value(raw_scene.get("role") or raw_scene.get("title") or base_scene.get("role"), ""),
+                "subtitle": body,
+                "spokenTranscript": body,
+                "visualSummary": _string_value(raw_scene.get("visualSummary") or raw_scene.get("visual_summary"), ""),
+                "transition": raw_scene.get("transition") or base_scene.get("transition") or {},
+                "slotIds": list(raw_scene.get("slotIds") or raw_scene.get("slot_ids") or base_scene.get("slotIds") or []),
+            }
+        )
+    return {
+        "version": _string_value(base.get("version"), "reference_template.display_framework.v1"),
+        "summary": _string_value(base.get("summary"), ""),
+        "scenes": scenes,
+    }
+
+
+def _scene_number_from_scene_id(scene_id: str, fallback: int) -> int:
+    match = re.search(r"(\d+)$", scene_id)
+    return int(match.group(1)) if match else fallback
 
 
 def _slot_values(context: dict[str, Any]) -> dict[str, Any]:
