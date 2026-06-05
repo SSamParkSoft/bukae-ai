@@ -27,6 +27,7 @@ from src.platform.benchmark.transcript_extraction import (
     merge_speech_transcript_with_screen_text,
     normalize_benchmark_transcript_payload,
 )
+from src.utils.settings import settings
 
 
 class BenchmarkTranscriptExtractionTest(unittest.TestCase):
@@ -455,6 +456,104 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         )
         self.assertIn("Compact 출력 규칙", runner.prompts[0])
         self.assertIn("하하하하하하하하하하", runner.prompts[0])
+
+    def test_subrange_retry_splits_max_token_failed_chunk_and_preserves_order_keys(self):
+        class FakeRunner(GeminiBenchmarkTranscriptExtractionRunner):
+            def __init__(self):
+                super().__init__(
+                    create_client=lambda: None,
+                    close_client=lambda _client: None,
+                    parse_response_payload=GeminiDirectBenchmarkAnalysisEngine._parse_response_payload,
+                    emit_progress=self._emit_progress,
+                    analysis_response_error_type=GeminiDirectAnalysisResponseError,
+                )
+                self.call_count = 0
+                self.progress_events = []
+
+            def _generate_transcript_extraction_response(self, **_kwargs):
+                self.call_count += 1
+                if self.call_count == 1:
+                    start, end, text = 10.0, 12.0, "첫 번째 합성 발화"
+                else:
+                    start, end, text = 18.0, 20.0, "두 번째 합성 발화"
+                return SimpleNamespace(
+                    parsed={
+                        "version": "benchmark_transcript.v2",
+                        "language": "ko",
+                        "full_spoken_transcript": text,
+                        "full_on_screen_text": [],
+                        "script_source": "narration",
+                        "segments": [
+                            {
+                                "index": 1,
+                                "start_time_sec": start,
+                                "end_time_sec": end,
+                                "type": "SPEECH",
+                                "text": text,
+                                "confidence": "OBSERVED",
+                                "notes": "",
+                            }
+                        ],
+                    },
+                    text='{"segments":[]}',
+                    candidates=[SimpleNamespace(finish_reason=SimpleNamespace(name="STOP"))],
+                    usage_metadata=None,
+                )
+
+            def _emit_progress(self, context, *, stage, stage_label, stage_index, percent, metadata=None):
+                self.progress_events.append(
+                    {
+                        "stage": stage,
+                        "stage_label": stage_label,
+                        "stage_index": stage_index,
+                        "percent": percent,
+                        "metadata": metadata or {},
+                    }
+                )
+
+        runner = FakeRunner()
+        context = BenchmarkAnalysisEngineContext(
+            project_id="project-a",
+            benchmark_submission_id="submission-a",
+            source_url="https://example.test/video",
+        )
+
+        with (
+            patch.object(settings, "benchmark_transcript_extraction_subrange_retry_seconds", 8.0),
+            patch(
+                "src.platform.benchmark.engines.gemini_transcript_extraction_runner.emit_gemini_observability_event_sync"
+            ),
+        ):
+            result = runner._try_subrange_transcript_chunk_retry(
+                model_name="gemini-test",
+                chunk_builder=TranscriptChunkInputBuilder(),
+                prepared_source=None,
+                context=context,
+                fallback_video_input=GeminiVideoInputCandidate(
+                    method="direct_url",
+                    file_uri="https://example.test/video.mp4",
+                    mime_type="video/mp4",
+                ),
+                chunk_index=2,
+                chunk_start=10.0,
+                chunk_end=25.0,
+                duration_sec=30.0,
+                timeout_seconds=1.0,
+                failure_exc=GeminiDirectAnalysisResponseError("finish_reason=MAX_TOKENS"),
+            )
+
+        self.assertIsNotNone(result)
+        self.assertEqual(runner.call_count, 2)
+        self.assertEqual(len(result["chunks"]), 2)
+        self.assertEqual([chunk["subchunk_index"] for chunk in result["chunks"]], [1, 2])
+        self.assertEqual([chunk["start_time_sec"] for chunk in result["chunks"]], [10.0, 18.0])
+        self.assertEqual([chunk["end_time_sec"] for chunk in result["chunks"]], [18.0, 25.0])
+        self.assertEqual(result["failed_chunks"], [])
+        self.assertEqual(result["traces"][0]["retry_mode"], "subrange")
+        self.assertEqual(result["traces"][0]["parent_chunk_index"], 2)
+        self.assertEqual(result["traces"][0]["retry_depth"], 1)
+        self.assertEqual([event["stage"] for event in runner.progress_events], ["transcript_subrange_retry"] * 2)
+        self.assertEqual([event["metadata"]["subchunk_index"] for event in runner.progress_events], [1, 2])
 
     def test_normalizes_transcript_segments_and_full_text(self):
         payload = normalize_benchmark_transcript_payload(
@@ -1361,6 +1460,69 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(payload["coverage_report"]["deduped_segment_count"], 2)
         self.assertEqual(payload["coverage_report"]["raw_segment_count"], 4)
         self.assertEqual(payload["coverage_report"]["merged_segment_count"], 2)
+
+    def test_merge_orders_subrange_retry_chunks_by_timeline_and_preserves_order_metadata(self):
+        payload = merge_benchmark_transcript_chunks(
+            [
+                {
+                    "chunk_index": 2,
+                    "parent_chunk_index": 2,
+                    "subchunk_index": 2,
+                    "retry_depth": 1,
+                    "start_time_sec": 18.0,
+                    "end_time_sec": 25.0,
+                    "parent_start_time_sec": 10.0,
+                    "parent_end_time_sec": 25.0,
+                    "payload": {
+                        "script_source": "narration",
+                        "segments": [
+                            {
+                                "index": 1,
+                                "start_time_sec": 18.0,
+                                "end_time_sec": 20.0,
+                                "type": "SPEECH",
+                                "text": "두 번째 합성 발화",
+                                "confidence": "OBSERVED",
+                                "notes": "",
+                            }
+                        ],
+                    },
+                },
+                {
+                    "chunk_index": 2,
+                    "parent_chunk_index": 2,
+                    "subchunk_index": 1,
+                    "retry_depth": 1,
+                    "start_time_sec": 10.0,
+                    "end_time_sec": 18.0,
+                    "parent_start_time_sec": 10.0,
+                    "parent_end_time_sec": 25.0,
+                    "payload": {
+                        "script_source": "narration",
+                        "segments": [
+                            {
+                                "index": 1,
+                                "start_time_sec": 10.0,
+                                "end_time_sec": 12.0,
+                                "type": "SPEECH",
+                                "text": "첫 번째 합성 발화",
+                                "confidence": "OBSERVED",
+                                "notes": "",
+                            }
+                        ],
+                    },
+                },
+            ],
+            duration_sec=30.0,
+        )
+
+        self.assertEqual(
+            [segment["text"] for segment in payload["segments"]],
+            ["첫 번째 합성 발화", "두 번째 합성 발화"],
+        )
+        self.assertEqual([segment["subchunk_index"] for segment in payload["segments"]], [1, 2])
+        self.assertEqual([segment["parent_chunk_index"] for segment in payload["segments"]], [2, 2])
+        self.assertEqual(payload["full_spoken_transcript"], "첫 번째 합성 발화 두 번째 합성 발화")
 
     def test_overlap_dedupes_same_type_but_not_speech_against_on_screen_text(self):
         payload = merge_benchmark_transcript_chunks(

@@ -26,6 +26,11 @@ from src.platform.benchmark.transcript_extraction import (
     merge_speech_transcript_with_screen_text,
     normalize_benchmark_transcript_payload,
 )
+from src.platform.benchmark.transcript_resume_planner import (
+    TranscriptRetryRange,
+    build_retry_subranges,
+    order_retry_ranges,
+)
 from src.platform.observability.ai_events import emit_gemini_observability_event_sync
 from src.utils.runtime_logger import logger
 from src.utils.settings import settings
@@ -444,6 +449,24 @@ class GeminiBenchmarkTranscriptExtractionRunner:
                         chunk_traces.append(chunk_trace)
                         if attempt >= retry_max_attempts:
                             if self.is_compact_retry_eligible(exc):
+                                subrange_retry = self._try_subrange_transcript_chunk_retry(
+                                    model_name=model_name,
+                                    chunk_builder=chunk_builder,
+                                    prepared_source=prepared_source,
+                                    context=context,
+                                    fallback_video_input=video_input,
+                                    chunk_index=chunk_index,
+                                    chunk_start=chunk_start,
+                                    chunk_end=chunk_end,
+                                    duration_sec=duration_sec,
+                                    timeout_seconds=timeout_seconds,
+                                    failure_exc=exc,
+                                )
+                                if subrange_retry is not None:
+                                    chunks.extend(subrange_retry["chunks"])
+                                    chunk_traces.extend(subrange_retry["traces"])
+                                    failed_chunks.extend(subrange_retry["failed_chunks"])
+                                    break
                                 compact_chunk = self._try_compact_transcript_chunk_retry(
                                     model_name=model_name,
                                     video_part=chunk_video_part,
@@ -521,6 +544,252 @@ class GeminiBenchmarkTranscriptExtractionRunner:
         )
         return merged_payload, transcript_trace
 
+    def _try_subrange_transcript_chunk_retry(
+        self,
+        *,
+        model_name: str,
+        chunk_builder: TranscriptChunkInputBuilder,
+        prepared_source: PreparedBenchmarkSource | None,
+        context: BenchmarkAnalysisEngineContext,
+        fallback_video_input: GeminiVideoInputCandidate,
+        chunk_index: int,
+        chunk_start: float,
+        chunk_end: float,
+        duration_sec: float | None,
+        timeout_seconds: float,
+        failure_exc: BaseException,
+    ) -> dict[str, Any] | None:
+        retry_ranges = order_retry_ranges(
+            build_retry_subranges(
+                parent_chunk_index=chunk_index,
+                start_time_sec=chunk_start,
+                end_time_sec=chunk_end,
+                retry_depth=1,
+                target_subrange_seconds=max(
+                    1.0,
+                    float(settings.benchmark_transcript_extraction_subrange_retry_seconds or 8.0),
+                ),
+            )
+        )
+        if len(retry_ranges) <= 1:
+            logger.info(
+                "[GeminiDirectBenchmarkAnalysisEngine] transcript subrange retry skipped "
+                f"project_id={context.project_id} benchmark_submission_id={context.benchmark_submission_id} "
+                f"chunk_index={chunk_index} reason=range_too_small"
+            )
+            return None
+
+        subrange_input_plan = chunk_builder.build(
+            prepared_source=prepared_source,
+            fallback_video_input=fallback_video_input,
+            chunk_ranges=[(item.start_time_sec, item.end_time_sec) for item in retry_ranges],
+            duration_sec=duration_sec,
+            project_id=context.project_id,
+            benchmark_submission_id=context.benchmark_submission_id,
+        )
+        subrange_chunks: list[dict[str, Any]] = []
+        subrange_traces: list[dict[str, Any]] = []
+        failed_subranges: list[dict[str, Any]] = []
+        try:
+            for retry_range, subrange_input in zip(retry_ranges, subrange_input_plan.inputs, strict=True):
+                self._emit_progress(
+                    context,
+                    stage="transcript_subrange_retry",
+                    stage_label=(
+                        "문제가 생긴 구간만 나누어 다시 추출하고 있습니다. "
+                        f"({retry_range.subchunk_index}/{len(retry_ranges)})"
+                    ),
+                    stage_index=7,
+                    percent=76,
+                    metadata={
+                        "parent_chunk_index": chunk_index,
+                        "subchunk_index": retry_range.subchunk_index,
+                        "retry_depth": retry_range.retry_depth,
+                    },
+                )
+                subrange_video_part = GeminiVideoPartFactory().build(video_input=subrange_input.video_input)
+                subrange_result = self._try_single_transcript_subrange(
+                    model_name=model_name,
+                    video_part=subrange_video_part,
+                    context=context,
+                    video_input=subrange_input.video_input,
+                    retry_range=retry_range,
+                    prompt_start_time_sec=subrange_input.prompt_start_time_sec,
+                    prompt_end_time_sec=subrange_input.prompt_end_time_sec,
+                    original_start_time_sec=subrange_input.start_time_sec,
+                    original_end_time_sec=subrange_input.end_time_sec,
+                    timeout_seconds=timeout_seconds,
+                )
+                if subrange_result is not None:
+                    subrange_chunks.append(subrange_result["chunk"])
+                    subrange_traces.append(subrange_result["trace"])
+                    continue
+
+                compact_chunk = self._try_compact_transcript_chunk_retry(
+                    model_name=model_name,
+                    video_part=subrange_video_part,
+                    context=context,
+                    video_input=subrange_input.video_input,
+                    chunk_index=chunk_index,
+                    chunk_start=retry_range.start_time_sec,
+                    chunk_end=retry_range.end_time_sec,
+                    timeout_seconds=timeout_seconds,
+                    failure_exc=failure_exc,
+                    parent_chunk_index=retry_range.parent_chunk_index,
+                    subchunk_index=retry_range.subchunk_index,
+                    retry_depth=retry_range.retry_depth,
+                    parent_start_time_sec=retry_range.parent_start_time_sec,
+                    parent_end_time_sec=retry_range.parent_end_time_sec,
+                )
+                if compact_chunk is not None:
+                    subrange_chunks.append(compact_chunk["chunk"])
+                    subrange_traces.append(compact_chunk["trace"])
+                    continue
+
+                failed_trace = {
+                    "chunk_index": chunk_index,
+                    "parent_chunk_index": retry_range.parent_chunk_index,
+                    "subchunk_index": retry_range.subchunk_index,
+                    "retry_depth": retry_range.retry_depth,
+                    "start_time_sec": retry_range.start_time_sec,
+                    "end_time_sec": retry_range.end_time_sec,
+                    "parent_start_time_sec": retry_range.parent_start_time_sec,
+                    "parent_end_time_sec": retry_range.parent_end_time_sec,
+                    "status": "max_tokens",
+                    "retry_mode": "subrange",
+                    "reason": str(failure_exc)[:240],
+                }
+                failed_subranges.append(failed_trace)
+                subrange_traces.append(failed_trace)
+        finally:
+            subrange_input_plan.cleanup()
+
+        if not subrange_chunks:
+            return None
+
+        logger.info(
+            "[GeminiDirectBenchmarkAnalysisEngine] transcript subrange retry complete "
+            f"project_id={context.project_id} benchmark_submission_id={context.benchmark_submission_id} "
+            f"chunk_index={chunk_index} successful_subrange_count={len(subrange_chunks)} "
+            f"failed_subrange_count={len(failed_subranges)}"
+        )
+        return {
+            "chunks": subrange_chunks,
+            "traces": subrange_traces,
+            "failed_chunks": failed_subranges,
+        }
+
+    def _try_single_transcript_subrange(
+        self,
+        *,
+        model_name: str,
+        video_part: Any,
+        context: BenchmarkAnalysisEngineContext,
+        video_input: GeminiVideoInputCandidate,
+        retry_range: TranscriptRetryRange,
+        prompt_start_time_sec: float,
+        prompt_end_time_sec: float,
+        original_start_time_sec: float,
+        original_end_time_sec: float,
+        timeout_seconds: float,
+    ) -> dict[str, Any] | None:
+        subrange_started_at = time.perf_counter()
+        executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="gemini-transcript-subrange-retry")
+        future = executor.submit(
+            self._generate_transcript_extraction_response,
+            model_name=model_name,
+            video_part=video_part,
+            prompt_text=build_gemini_benchmark_transcript_chunk_prompt(
+                start_time_sec=prompt_start_time_sec,
+                end_time_sec=prompt_end_time_sec,
+                local_clip=video_input.method == "inline_clip_data",
+                original_start_time_sec=original_start_time_sec,
+                original_end_time_sec=original_end_time_sec,
+            ),
+        )
+        try:
+            transcript_response = future.result(timeout=timeout_seconds)
+            raw_payload = self._parse_response_payload(transcript_response)
+            transcript_payload = normalize_benchmark_transcript_payload(raw_payload)
+            chunk_trace = {
+                "chunk_index": retry_range.parent_chunk_index,
+                "parent_chunk_index": retry_range.parent_chunk_index,
+                "subchunk_index": retry_range.subchunk_index,
+                "retry_depth": retry_range.retry_depth,
+                "start_time_sec": round(retry_range.start_time_sec, 3),
+                "end_time_sec": round(retry_range.end_time_sec, 3),
+                "parent_start_time_sec": round(retry_range.parent_start_time_sec, 3),
+                "parent_end_time_sec": round(retry_range.parent_end_time_sec, 3),
+                "status": "success",
+                "attempt": 1,
+                "retry_mode": "subrange",
+                "input_method": video_input.method,
+                "clipped": video_input.method == "inline_clip_data",
+                "segment_count": len(transcript_payload.get("segments") or []),
+                "response_char_count": len(str(getattr(transcript_response, "text", "") or "")),
+                "finish_reason": finish_reason(transcript_response),
+                "latency_ms": int((time.perf_counter() - subrange_started_at) * 1000),
+                **usage_payload(transcript_response),
+            }
+            emit_gemini_observability_event_sync(
+                event_name="llm:call_complete",
+                model_name=model_name,
+                model_route="benchmark",
+                prompt_name="gemini_benchmark_transcript_extraction_chunk_subrange_retry",
+                usage_metadata=getattr(transcript_response, "usage_metadata", None),
+                latency_ms=int(chunk_trace["latency_ms"]),
+                finish_reason=finish_reason(transcript_response),
+                validation_status="passed",
+                payload_summary={
+                    "mode": "gemini_benchmark_transcript_extraction_chunk_subrange_retry",
+                    "project_id": context.project_id,
+                    "benchmark_submission_id": context.benchmark_submission_id,
+                    "source_platform": context.platform_type,
+                    "input_method": video_input.method,
+                    "parent_chunk_index": retry_range.parent_chunk_index,
+                    "subchunk_index": retry_range.subchunk_index,
+                    "retry_depth": retry_range.retry_depth,
+                    "start_time_sec": retry_range.start_time_sec,
+                    "end_time_sec": retry_range.end_time_sec,
+                    "segment_count": chunk_trace["segment_count"],
+                },
+            )
+            return {
+                "chunk": {
+                    "chunk_index": retry_range.parent_chunk_index,
+                    "parent_chunk_index": retry_range.parent_chunk_index,
+                    "subchunk_index": retry_range.subchunk_index,
+                    "retry_depth": retry_range.retry_depth,
+                    "start_time_sec": retry_range.start_time_sec,
+                    "end_time_sec": retry_range.end_time_sec,
+                    "parent_start_time_sec": retry_range.parent_start_time_sec,
+                    "parent_end_time_sec": retry_range.parent_end_time_sec,
+                    "payload": transcript_payload,
+                    "input_method": video_input.method,
+                    "clipped": video_input.method == "inline_clip_data",
+                    "retry_mode": "subrange",
+                },
+                "trace": chunk_trace,
+            }
+        except FutureTimeoutError:
+            future.cancel()
+            logger.warning(
+                "[GeminiDirectBenchmarkAnalysisEngine] transcript subrange retry timeout "
+                f"project_id={context.project_id} benchmark_submission_id={context.benchmark_submission_id} "
+                f"chunk_index={retry_range.parent_chunk_index} subchunk_index={retry_range.subchunk_index}"
+            )
+            return None
+        except Exception as exc:
+            logger.warning(
+                "[GeminiDirectBenchmarkAnalysisEngine] transcript subrange retry failed "
+                f"project_id={context.project_id} benchmark_submission_id={context.benchmark_submission_id} "
+                f"chunk_index={retry_range.parent_chunk_index} subchunk_index={retry_range.subchunk_index} "
+                f"type={type(exc).__name__} detail={exc}"
+            )
+            return None
+        finally:
+            executor.shutdown(wait=False, cancel_futures=True)
+
     def _try_compact_transcript_chunk_retry(
         self,
         *,
@@ -533,6 +802,11 @@ class GeminiBenchmarkTranscriptExtractionRunner:
         chunk_end: float,
         timeout_seconds: float,
         failure_exc: BaseException,
+        parent_chunk_index: int | None = None,
+        subchunk_index: int | None = None,
+        retry_depth: int | None = None,
+        parent_start_time_sec: float | None = None,
+        parent_end_time_sec: float | None = None,
     ) -> dict[str, Any] | None:
         self._emit_progress(
             context,
@@ -559,8 +833,21 @@ class GeminiBenchmarkTranscriptExtractionRunner:
             transcript_payload = normalize_benchmark_transcript_payload(raw_payload)
             chunk_trace = {
                 "chunk_index": chunk_index,
+                **({"parent_chunk_index": parent_chunk_index} if parent_chunk_index is not None else {}),
+                **({"subchunk_index": subchunk_index} if subchunk_index is not None else {}),
+                **({"retry_depth": retry_depth} if retry_depth is not None else {}),
                 "start_time_sec": round(chunk_start, 3),
                 "end_time_sec": round(chunk_end, 3),
+                **(
+                    {"parent_start_time_sec": round(parent_start_time_sec, 3)}
+                    if parent_start_time_sec is not None
+                    else {}
+                ),
+                **(
+                    {"parent_end_time_sec": round(parent_end_time_sec, 3)}
+                    if parent_end_time_sec is not None
+                    else {}
+                ),
                 "status": "success",
                 "attempt": 1,
                 "retry_mode": "compact",
@@ -586,6 +873,9 @@ class GeminiBenchmarkTranscriptExtractionRunner:
                     "source_platform": context.platform_type,
                     "input_method": video_input.method,
                     "chunk_index": chunk_index,
+                    **({"parent_chunk_index": parent_chunk_index} if parent_chunk_index is not None else {}),
+                    **({"subchunk_index": subchunk_index} if subchunk_index is not None else {}),
+                    **({"retry_depth": retry_depth} if retry_depth is not None else {}),
                     "segment_count": chunk_trace["segment_count"],
                 },
             )
@@ -597,8 +887,21 @@ class GeminiBenchmarkTranscriptExtractionRunner:
             return {
                 "chunk": {
                     "chunk_index": chunk_index,
+                    **({"parent_chunk_index": parent_chunk_index} if parent_chunk_index is not None else {}),
+                    **({"subchunk_index": subchunk_index} if subchunk_index is not None else {}),
+                    **({"retry_depth": retry_depth} if retry_depth is not None else {}),
                     "start_time_sec": chunk_start,
                     "end_time_sec": chunk_end,
+                    **(
+                        {"parent_start_time_sec": parent_start_time_sec}
+                        if parent_start_time_sec is not None
+                        else {}
+                    ),
+                    **(
+                        {"parent_end_time_sec": parent_end_time_sec}
+                        if parent_end_time_sec is not None
+                        else {}
+                    ),
                     "payload": transcript_payload,
                     "retry_mode": "compact",
                 },

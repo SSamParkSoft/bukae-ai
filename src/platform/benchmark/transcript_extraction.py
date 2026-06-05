@@ -93,6 +93,8 @@ def merge_benchmark_transcript_chunks(
         key=lambda item: (
             float(item["start_time_sec"]),
             float(item["end_time_sec"]),
+            int(item.get("parent_chunk_index") or item.get("chunk_index") or 0),
+            int(item.get("subchunk_index") or 0),
             int(item.get("chunk_index") or 0),
             int(item.get("index") or 0),
         )
@@ -542,10 +544,12 @@ def _order_segments_for_display(segments: list[dict[str, Any]]) -> list[dict[str
     return sorted(
         segments,
         key=lambda segment: (
-            int(_number(segment.get("chunk_index")) or 0),
             float(_number(segment.get("start_time_sec")) or 0.0),
-            int(_number(segment.get("index")) or 0),
             float(_number(segment.get("end_time_sec")) or 0.0),
+            int(_number(segment.get("parent_chunk_index")) or _number(segment.get("chunk_index")) or 0),
+            int(_number(segment.get("subchunk_index")) or 0),
+            int(_number(segment.get("chunk_index")) or 0),
+            int(_number(segment.get("index")) or 0),
         ),
     )
 
@@ -626,10 +630,23 @@ def _normalize_segment(value: Any, fallback_index: int) -> dict[str, Any]:
         "confidence": confidence,
         "notes": notes,
     }
-    for key in ("chunk_index", "chunk_start_sec", "chunk_end_sec"):
+    for key in (
+        "chunk_index",
+        "chunk_start_sec",
+        "chunk_end_sec",
+        "parent_chunk_index",
+        "subchunk_index",
+        "retry_depth",
+        "parent_start_time_sec",
+        "parent_end_time_sec",
+    ):
         number = _number(source.get(key))
         if number is not None:
-            result[key] = int(number) if key == "chunk_index" else float(number)
+            result[key] = (
+                int(number)
+                if key in {"chunk_index", "parent_chunk_index", "subchunk_index", "retry_depth"}
+                else float(number)
+            )
     return result
 
 
@@ -637,6 +654,11 @@ def _normalize_chunk(chunk: dict[str, Any], fallback_index: int) -> dict[str, An
     source = dict(chunk or {})
     raw_payload = source.get("payload") if isinstance(source.get("payload"), dict) else source
     chunk_index = int(_first_number(source.get("chunk_index"), raw_payload.get("chunk_index")) or fallback_index)
+    parent_chunk_index = _first_number(source.get("parent_chunk_index"), raw_payload.get("parent_chunk_index"))
+    subchunk_index = _first_number(source.get("subchunk_index"), raw_payload.get("subchunk_index"))
+    retry_depth = _first_number(source.get("retry_depth"), raw_payload.get("retry_depth"))
+    parent_start = _first_number(source.get("parent_start_time_sec"), raw_payload.get("parent_start_time_sec"))
+    parent_end = _first_number(source.get("parent_end_time_sec"), raw_payload.get("parent_end_time_sec"))
     chunk_start = _first_number(source.get("start_time_sec"), source.get("chunk_start_sec"), raw_payload.get("chunk_start_sec"))
     chunk_end = _first_number(source.get("end_time_sec"), source.get("chunk_end_sec"), raw_payload.get("chunk_end_sec"))
     clipped = bool(source.get("clipped") or raw_payload.get("clipped"))
@@ -656,11 +678,26 @@ def _normalize_chunk(chunk: dict[str, Any], fallback_index: int) -> dict[str, An
             normalized_segment["chunk_end_sec"] = float(chunk_end)
         normalized_segment["clipped"] = clipped
         normalized_segment["chunk_index"] = chunk_index
+        if parent_chunk_index is not None:
+            normalized_segment["parent_chunk_index"] = int(parent_chunk_index)
+        if subchunk_index is not None:
+            normalized_segment["subchunk_index"] = int(subchunk_index)
+        if retry_depth is not None:
+            normalized_segment["retry_depth"] = int(retry_depth)
+        if parent_start is not None:
+            normalized_segment["parent_start_time_sec"] = float(parent_start)
+        if parent_end is not None:
+            normalized_segment["parent_end_time_sec"] = float(parent_end)
         segments.append(normalized_segment)
     return {
         "chunk_index": chunk_index,
+        **({"parent_chunk_index": int(parent_chunk_index)} if parent_chunk_index is not None else {}),
+        **({"subchunk_index": int(subchunk_index)} if subchunk_index is not None else {}),
+        **({"retry_depth": int(retry_depth)} if retry_depth is not None else {}),
         "chunk_start_sec": chunk_start,
         "chunk_end_sec": chunk_end,
+        **({"parent_start_time_sec": float(parent_start)} if parent_start is not None else {}),
+        **({"parent_end_time_sec": float(parent_end)} if parent_end is not None else {}),
         "language": payload.get("language"),
         "full_on_screen_text": payload.get("full_on_screen_text") or [],
         "script_source": payload.get("script_source"),
@@ -710,10 +747,12 @@ def _is_non_owned_replayed_chunk_segment(
     return segment_end <= previous_covered_end + 0.05
 
 
-def _chunk_sort_key(chunk: dict[str, Any]) -> tuple[float, int]:
+def _chunk_sort_key(chunk: dict[str, Any]) -> tuple[float, int, int, int]:
     chunk_start = _number(chunk.get("chunk_start_sec"))
     chunk_index = int(_number(chunk.get("chunk_index")) or 0)
-    return (float(chunk_start if chunk_start is not None else chunk_index), chunk_index)
+    parent_chunk_index = int(_number(chunk.get("parent_chunk_index")) or chunk_index)
+    subchunk_index = int(_number(chunk.get("subchunk_index")) or 0)
+    return (float(chunk_start if chunk_start is not None else chunk_index), parent_chunk_index, subchunk_index, chunk_index)
 
 
 def _merged_script_source_payload(chunks: list[dict[str, Any]]) -> dict[str, str]:

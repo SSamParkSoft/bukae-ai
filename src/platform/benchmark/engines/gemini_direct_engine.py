@@ -41,6 +41,7 @@ from src.platform.benchmark.source_materializer import (
     cleanup_prepared_benchmark_source,
     prepare_benchmark_source,
 )
+from src.platform.benchmark.scene_transcript_sanitizer import sanitize_scene_transcript_repetition
 from src.platform.benchmark.transcript_extraction import (
     apply_transcript_payload_to_normalized_analysis,
 )
@@ -89,6 +90,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 normalized_payload,
                 transcript_payload,
             )
+        normalized_payload = sanitize_scene_transcript_repetition(normalized_payload)
         public_token_probe = {
             key: value
             for key, value in token_probe.items()
