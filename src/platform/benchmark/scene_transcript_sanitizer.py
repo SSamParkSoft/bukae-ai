@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import math
 import re
 from typing import Any
 
@@ -10,6 +11,9 @@ _WORD_PUNCT_RE = re.compile(r"^[^\w가-힣]+|[^\w가-힣]+$")
 _COMPARE_RE = re.compile(r"[^0-9A-Za-z가-힣]+")
 _TRAILING_NOTE = "인접 scene 중복 문구 정리"
 _INTERNAL_NOTE = "scene 내부 반복 문구 정리"
+_PERSISTENT_OVERLAY_NOTE = "고정 화면 텍스트 제외"
+_PERSISTENT_OVERLAY_SCENE_RATIO = 0.7
+_PERSISTENT_OVERLAY_MIN_NORMALIZED_LENGTH = 10
 
 
 def sanitize_scene_transcript_repetition(payload: dict[str, Any]) -> dict[str, Any]:
@@ -34,6 +38,11 @@ def sanitize_scene_transcript_repetition(payload: dict[str, Any]) -> dict[str, A
 
 def _sanitize_scenes(scenes: list[Any]) -> list[Any]:
     sanitized = [_sanitize_intra_scene(scene) for scene in scenes]
+    persistent_overlay_candidates = _persistent_overlay_candidates(sanitized)
+    if persistent_overlay_candidates:
+        sanitized = [
+            _remove_persistent_overlay_from_scene(scene, persistent_overlay_candidates) for scene in sanitized
+        ]
     return _sanitize_inter_scene_tail_duplication(sanitized)
 
 
@@ -101,7 +110,7 @@ def _remove_candidates_from_scene(scene: dict[str, Any], candidates: list[str]) 
     transcript = _transcript_dict(result)
     changed = False
 
-    for key in ("spoken_transcript", "display_script"):
+    for key in ("spoken_transcript", "display_script", "script"):
         original = _string(transcript.get(key))
         cleaned = original
         for candidate in candidates:
@@ -110,31 +119,113 @@ def _remove_candidates_from_scene(scene: dict[str, Any], candidates: list[str]) 
             transcript[key] = cleaned
             changed = True
 
-    on_screen_text = transcript.get("on_screen_text")
-    if isinstance(on_screen_text, list):
-        cleaned_items: list[Any] = []
-        for item in on_screen_text:
-            if not isinstance(item, str):
-                cleaned_items.append(item)
-                continue
-            cleaned = item
-            for candidate in candidates:
-                if _normalized_compare_text(cleaned) == _normalized_compare_text(candidate):
-                    cleaned = ""
-                    break
-                cleaned = _remove_duplicate_phrase(cleaned, candidate)
-            if cleaned:
-                cleaned_items.append(cleaned)
-        if cleaned_items != on_screen_text:
-            transcript["on_screen_text"] = cleaned_items
-            changed = True
-
     if changed:
         transcript["notes"] = _append_note(transcript.get("notes"), _TRAILING_NOTE)
+        _refresh_display_source_after_script_cleanup(transcript)
         result = _with_transcript(result, transcript)
         if _string(transcript.get("spoken_transcript")):
             result["narration_excerpt"] = _string(transcript.get("spoken_transcript"))
     return result, changed
+
+
+def _persistent_overlay_candidates(scenes: list[Any]) -> list[str]:
+    dict_scenes = [_dict(scene) for scene in scenes if _dict(scene)]
+    if len(dict_scenes) < 2:
+        return []
+
+    counts: dict[str, int] = {}
+    representatives: dict[str, str] = {}
+    for scene in dict_scenes:
+        transcript = _transcript_dict(scene)
+        scene_candidates: set[str] = set()
+        for item in _string_list(transcript.get("on_screen_text")):
+            normalized = _normalized_compare_text(item)
+            if len(normalized) < _PERSISTENT_OVERLAY_MIN_NORMALIZED_LENGTH:
+                continue
+            scene_candidates.add(normalized)
+            representatives.setdefault(normalized, item)
+        for normalized in scene_candidates:
+            counts[normalized] = counts.get(normalized, 0) + 1
+
+    required_scene_count = max(2, math.ceil(len(dict_scenes) * _PERSISTENT_OVERLAY_SCENE_RATIO))
+    return [
+        representatives[normalized]
+        for normalized, count in counts.items()
+        if count >= required_scene_count
+    ]
+
+
+def _remove_persistent_overlay_from_scene(scene: Any, candidates: list[str]) -> Any:
+    if not isinstance(scene, dict):
+        return scene
+
+    result = dict(scene)
+    transcript = _transcript_dict(result)
+    changed = False
+
+    for key in ("spoken_transcript", "display_script", "script"):
+        original = _string(transcript.get(key))
+        cleaned = original
+        for candidate in candidates:
+            cleaned = _remove_overlay_phrase(cleaned, candidate)
+        if cleaned != original:
+            transcript[key] = cleaned
+            changed = True
+
+    original_excerpt = _string(result.get("narration_excerpt"))
+    cleaned_excerpt = original_excerpt
+    for candidate in candidates:
+        cleaned_excerpt = _remove_overlay_phrase(cleaned_excerpt, candidate)
+    if cleaned_excerpt != original_excerpt:
+        result["narration_excerpt"] = cleaned_excerpt
+        changed = True
+
+    if not changed:
+        return result
+
+    transcript["notes"] = _append_note(transcript.get("notes"), _PERSISTENT_OVERLAY_NOTE)
+    _refresh_display_source_after_script_cleanup(transcript)
+    result = _with_transcript(result, transcript)
+    if _string(transcript.get("spoken_transcript")):
+        result["narration_excerpt"] = _string(transcript.get("spoken_transcript"))
+    return result
+
+
+def _remove_overlay_phrase(text: str, candidate: str) -> str:
+    if not text or not candidate:
+        return text
+
+    normalized_text = _normalized_compare_text(text)
+    normalized_candidate = _normalized_compare_text(candidate)
+    if len(normalized_candidate) < _PERSISTENT_OVERLAY_MIN_NORMALIZED_LENGTH:
+        return text
+    if normalized_text == normalized_candidate:
+        return ""
+    if normalized_candidate not in normalized_text:
+        return text
+
+    cleaned = _remove_duplicate_phrase(text, candidate)
+    if cleaned != text:
+        return cleaned
+
+    escaped = re.escape(candidate.strip())
+    cleaned = re.sub(rf"{escaped}", " ", text, count=1).strip()
+    return _clean_spacing(cleaned)
+
+
+def _refresh_display_source_after_script_cleanup(transcript: dict[str, Any]) -> None:
+    spoken = _string(transcript.get("spoken_transcript"))
+    display = _string(transcript.get("display_script"))
+    if display:
+        if not spoken and transcript.get("display_script_source") in {"narration", "mixed"}:
+            transcript["display_script_source"] = "subtitle"
+        return
+    if spoken:
+        transcript["display_script"] = spoken
+        transcript["display_script_source"] = "narration"
+        return
+    transcript["display_script"] = ""
+    transcript["display_script_source"] = "none"
 
 
 def _sanitize_text_repetition(value: str) -> str:
@@ -214,7 +305,6 @@ def _tail_candidates(scene: dict[str, Any]) -> list[str]:
     values: list[str] = [
         _string(transcript.get("spoken_transcript")),
         _string(transcript.get("display_script")),
-        *_string_list(transcript.get("on_screen_text")),
     ]
     candidates: list[str] = []
     for value in values:
@@ -236,6 +326,7 @@ def _transcript_dict(scene: dict[str, Any]) -> dict[str, Any]:
             "spoken_transcript",
             "on_screen_text",
             "display_script",
+            "script",
             "display_script_source",
             "transcript_availability",
             "confidence",

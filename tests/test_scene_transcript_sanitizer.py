@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import unittest
 
 from src.platform.benchmark.scene_transcript_sanitizer import sanitize_scene_transcript_repetition
@@ -79,6 +81,58 @@ class SceneTranscriptSanitizerTest(unittest.TestCase):
         self.assertEqual(api_scene["spoken_transcript"], "항목을 하나 선택합니다.")
         self.assertEqual(api_scene["display_script"], "항목을 하나 선택합니다.")
 
+    def test_removes_persistent_overlay_from_script_fields_seen_in_seventy_percent_of_scenes(self):
+        persistent_overlay = "매일 보이는 고정 영상 제목"
+        scenes = [
+            _scene(
+                index,
+                float(index * 10),
+                float(index * 10 + 5),
+                f"{persistent_overlay} {index}번 장면의 실제 나레이션입니다.",
+                on_screen_text=[persistent_overlay, f"{index}번 장면 자막"],
+            )
+            for index in range(1, 8)
+        ]
+        scenes.extend(
+            [
+                _scene(8, 80.0, 85.0, "8번 장면의 실제 나레이션입니다.", on_screen_text=["8번 장면 자막"]),
+                _scene(9, 90.0, 95.0, "9번 장면의 실제 나레이션입니다.", on_screen_text=["9번 장면 자막"]),
+                _scene(10, 100.0, 105.0, "10번 장면의 실제 나레이션입니다.", on_screen_text=["10번 장면 자막"]),
+            ]
+        )
+        payload = _payload(scenes, include_api_scenes=True)
+
+        sanitized = sanitize_scene_transcript_repetition(payload)
+
+        structure_scene = sanitized["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
+        self.assertEqual(structure_scene["spoken_transcript"], "1번 장면의 실제 나레이션입니다.")
+        self.assertEqual(structure_scene["display_script"], "1번 장면의 실제 나레이션입니다.")
+        self.assertEqual(structure_scene["on_screen_text"][0], persistent_overlay)
+        self.assertIn("고정 화면 텍스트 제외", structure_scene["notes"])
+
+        api_scene = sanitized["benchmark_scene_transcripts"]["scenes"][6]
+        self.assertEqual(api_scene["spoken_transcript"], "7번 장면의 실제 나레이션입니다.")
+        self.assertEqual(api_scene["display_script"], "7번 장면의 실제 나레이션입니다.")
+        self.assertEqual(api_scene["on_screen_text"][0], persistent_overlay)
+
+    def test_preserves_overlay_below_seventy_percent_threshold(self):
+        repeated_text = "두 장면에만 보이는 반복 자막"
+        payload = _payload(
+            [
+                _scene(1, 0.0, 5.0, f"{repeated_text} 첫 장면입니다.", on_screen_text=[repeated_text]),
+                _scene(2, 10.0, 15.0, f"{repeated_text} 두 번째 장면입니다.", on_screen_text=[repeated_text]),
+                _scene(3, 20.0, 25.0, "세 번째 장면입니다.", on_screen_text=["다른 화면 자막"]),
+            ]
+        )
+
+        sanitized = sanitize_scene_transcript_repetition(payload)
+
+        scene = sanitized["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
+        self.assertEqual(scene["spoken_transcript"], f"{repeated_text} 첫 장면입니다.")
+        self.assertEqual(scene["display_script"], f"{repeated_text} 첫 장면입니다.")
+        self.assertEqual(scene["on_screen_text"], [repeated_text])
+        self.assertNotIn("고정 화면 텍스트 제외", scene["notes"])
+
 
 def _payload(scenes: list[dict], *, include_api_scenes: bool = False) -> dict:
     payload = {
@@ -96,7 +150,14 @@ def _payload(scenes: list[dict], *, include_api_scenes: bool = False) -> dict:
     return payload
 
 
-def _scene(scene_number: int, start_time_sec: float, end_time_sec: float, spoken_transcript: str) -> dict:
+def _scene(
+    scene_number: int,
+    start_time_sec: float,
+    end_time_sec: float,
+    spoken_transcript: str,
+    *,
+    on_screen_text: list[str] | None = None,
+) -> dict:
     return {
         "scene_number": scene_number,
         "scene_role": "hook" if scene_number == 1 else "proof_or_demo",
@@ -107,7 +168,7 @@ def _scene(scene_number: int, start_time_sec: float, end_time_sec: float, spoken
         "narration_excerpt": spoken_transcript,
         "scene_transcript": {
             "spoken_transcript": spoken_transcript,
-            "on_screen_text": [],
+            "on_screen_text": list(on_screen_text or []),
             "display_script": spoken_transcript,
             "display_script_source": "narration",
             "transcript_availability": "PRESENT",
