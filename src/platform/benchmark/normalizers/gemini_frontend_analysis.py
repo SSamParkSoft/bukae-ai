@@ -36,6 +36,7 @@ _DENSE_SCENE_FRAGMENT_THRESHOLD = 6
 _DENSE_LONG_SCENE_MIN_DURATION_SEC = 20.0
 _DENSE_LONG_SCENE_FRAGMENT_THRESHOLD = 4
 _DENSE_SCENE_TEXT_CHAR_THRESHOLD = 220
+_SCENE_MAX_DURATION_SEC = 15.0
 
 
 @dataclass(frozen=True)
@@ -563,6 +564,9 @@ def _validate_normalized_scene_contract(
             )
 
     for scene in scenes:
+        max_duration_issue = _max_duration_scene_issue(scene)
+        if max_duration_issue is not None:
+            issues.append(max_duration_issue)
         density_issue = _dense_scene_issue(scene)
         if density_issue is not None:
             issues.append(density_issue)
@@ -595,6 +599,25 @@ def _analysis_duration_sec(tabs: dict[str, Any], scenes: list[dict[str, Any]]) -
 
 def _scenes_by_time(scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return sorted(scenes, key=lambda scene: (_number(scene.get("start_time_sec")), _number(scene.get("scene_number"))))
+
+
+def _max_duration_scene_issue(scene: dict[str, Any]) -> BenchmarkSceneValidationIssue | None:
+    duration_sec = _number(scene.get("duration_sec"))
+    if duration_sec <= _SCENE_MAX_DURATION_SEC:
+        return None
+    scene_number = int(_number(scene.get("scene_number")) or 0) or None
+    return BenchmarkSceneValidationIssue(
+        kind="scene_duration",
+        message=(
+            "normalized_analysis_tabs.structure.scenes has a scene longer than the maximum allowed duration; "
+            f"scene_number={scene_number} duration_sec={round(duration_sec, 3)} "
+            f"max_duration_sec={_SCENE_MAX_DURATION_SEC}"
+        ),
+        scene_number=scene_number,
+        start_time_sec=_number(scene.get("start_time_sec")),
+        end_time_sec=_number(scene.get("end_time_sec")),
+        expected_time_sec=_SCENE_MAX_DURATION_SEC,
+    )
 
 
 def _dense_scene_issue(scene: dict[str, Any]) -> BenchmarkSceneValidationIssue | None:

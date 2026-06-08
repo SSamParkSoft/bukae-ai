@@ -38,13 +38,11 @@ def validate_scene_script_resolution(
             raise SceneScriptResolutionValidationError(f"scene {scene_number} source none has display_script")
         if source != "none" and not display_script:
             raise SceneScriptResolutionValidationError(f"scene {scene_number} source {source} has empty display_script")
-        if source == "narration" and not scene_evidence.get("speech_candidates"):
+        if source == "narration" and not _has_speech_evidence(scene_evidence):
             raise SceneScriptResolutionValidationError(f"scene {scene_number} narration source has no speech evidence")
-        if source == "subtitle" and not scene_evidence.get("subtitle_candidates"):
+        if source == "subtitle" and not _has_subtitle_evidence(scene_evidence):
             raise SceneScriptResolutionValidationError(f"scene {scene_number} subtitle source has no subtitle evidence")
-        if source == "mixed" and (
-            not scene_evidence.get("speech_candidates") or not scene_evidence.get("subtitle_candidates")
-        ):
+        if source == "mixed" and (not _has_speech_evidence(scene_evidence) or not _has_subtitle_evidence(scene_evidence)):
             raise SceneScriptResolutionValidationError(f"scene {scene_number} mixed source lacks evidence")
         if _contains_persistent_overlay(display_script, scene_evidence):
             raise SceneScriptResolutionValidationError(f"scene {scene_number} display_script contains persistent overlay")
@@ -59,6 +57,14 @@ def validate_scene_script_resolution(
             "confidence": _confidence(scene.get("confidence")),
         }
     return result
+
+
+def _has_speech_evidence(scene_evidence: dict[str, Any]) -> bool:
+    return bool(_string(scene_evidence.get("speech_full_text")) or scene_evidence.get("speech_candidates"))
+
+
+def _has_subtitle_evidence(scene_evidence: dict[str, Any]) -> bool:
+    return bool(_string(scene_evidence.get("subtitle_full_text")) or scene_evidence.get("subtitle_candidates"))
 
 
 def _contains_persistent_overlay(display_script: str, scene_evidence: dict[str, Any]) -> bool:

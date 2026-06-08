@@ -343,7 +343,27 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
 
         self.assertFalse(validation.passed)
         self.assertIn("dense_scene", [issue.kind for issue in validation.issues])
-        with self.assertRaisesRegex(GeminiFrontendAnalysisNormalizationError, "packed scene"):
+        with self.assertRaisesRegex(GeminiFrontendAnalysisNormalizationError, "maximum allowed duration"):
+            normalize_gemini_frontend_analysis(payload, source_url="https://www.tiktok.com/@demo/video/1")
+
+    def test_rejects_scene_longer_than_fifteen_seconds(self):
+        payload = _sample_payload()
+        payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 31
+        payload["normalized_analysis_tabs"]["structure"]["scenes"] = [
+            _scene_fixture(scene_number=1, start_time_sec=0, end_time_sec=15, duration_sec=15),
+            _scene_fixture(scene_number=2, start_time_sec=15, end_time_sec=31, duration_sec=16),
+            _scene_fixture(scene_number=3, start_time_sec=31, end_time_sec=31, duration_sec=0),
+            _scene_fixture(scene_number=4, start_time_sec=31, end_time_sec=31, duration_sec=0),
+        ]
+
+        validation = validate_gemini_frontend_analysis_scene_contract(
+            payload,
+            source_url="https://www.tiktok.com/@demo/video/1",
+        )
+
+        self.assertFalse(validation.passed)
+        self.assertIn("scene_duration", [issue.kind for issue in validation.issues])
+        with self.assertRaisesRegex(GeminiFrontendAnalysisNormalizationError, "longer than the maximum"):
             normalize_gemini_frontend_analysis(payload, source_url="https://www.tiktok.com/@demo/video/1")
 
     def test_allows_overview_as_concise_summary_without_visible_evidence(self):

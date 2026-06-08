@@ -12,6 +12,7 @@ _PERSISTENT_OVERLAY_SCENE_RATIO = 0.7
 _PERSISTENT_OVERLAY_MIN_NORMALIZED_LENGTH = 10
 _MAX_CANDIDATES_PER_KIND = 8
 _MAX_TEXT_LENGTH = 180
+_MAX_FULL_TEXT_LENGTH = 1200
 
 
 def build_scene_script_resolution_evidence(
@@ -76,6 +77,8 @@ def _build_scene_evidence(scene: dict[str, Any], segments: list[dict[str, Any]])
         for segment in ordered_segments
         if segment.get("type") == "ON_SCREEN_TEXT"
     ][: _MAX_CANDIDATES_PER_KIND]
+    speech_full_text = _joined_segment_text(ordered_segments, segment_type="SPEECH")
+    subtitle_full_text = _joined_segment_text(ordered_segments, segment_type="ON_SCREEN_TEXT")
     return {
         "scene_number": int(_number(scene.get("scene_number")) or 0),
         "scene_role": _string(scene.get("scene_role")),
@@ -83,7 +86,11 @@ def _build_scene_evidence(scene: dict[str, Any], segments: list[dict[str, Any]])
         "start_time_sec": _number(scene.get("start_time_sec")),
         "end_time_sec": _number(scene.get("end_time_sec")),
         "visual_summary": _string(scene.get("visual_summary")),
+        "speech_full_text": speech_full_text,
+        "speech_full_text_normalized": _normalize_for_compare(speech_full_text),
         "speech_candidates": speech_candidates,
+        "subtitle_full_text": subtitle_full_text,
+        "subtitle_full_text_normalized": _normalize_for_compare(subtitle_full_text),
         "subtitle_candidates": subtitle_candidates,
         "persistent_overlay_candidates": [],
     }
@@ -114,6 +121,15 @@ def _segments_for_scene(scene: dict[str, Any], segments: list[dict[str, Any]]) -
         if max(start, segment_start) < min(end, segment_end) or start <= segment_start < end:
             matched.append(segment)
     return matched
+
+
+def _joined_segment_text(segments: list[dict[str, Any]], *, segment_type: str) -> str:
+    text = " ".join(
+        _string(segment.get("text"))
+        for segment in segments
+        if segment.get("type") == segment_type and _string(segment.get("text"))
+    )
+    return _clip_text(text, _MAX_FULL_TEXT_LENGTH)
 
 
 def _persistent_overlay_texts(scenes: list[dict[str, Any]]) -> list[str]:

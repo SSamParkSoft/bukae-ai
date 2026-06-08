@@ -126,6 +126,43 @@ class SceneScriptResolutionTest(unittest.TestCase):
         scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
         self.assertEqual(scene_transcript["display_script"], "1번 기존 문장")
 
+    def test_uses_full_speech_text_beyond_candidate_limit(self):
+        normalized_payload = _normalized_payload([_scene(1, 0.0, 18.0, "기존 문장")], include_api=True)
+        segments = [
+            _segment(index, "SPEECH", float(index), float(index + 0.5), f"{index}번째 나레이션")
+            for index in range(1, 11)
+        ]
+        transcript_payload = _transcript_payload(segments)
+
+        def _resolve(evidence):
+            scene = evidence["scenes"][0]
+            self.assertEqual(len(scene["speech_candidates"]), 8)
+            self.assertIn("9번째 나레이션", scene["speech_full_text"])
+            self.assertIn("10번째 나레이션", scene["speech_full_text"])
+            return {
+                "version": "scene_script_resolution.v1",
+                "scenes": [
+                    {
+                        "scene_number": 1,
+                        "spoken_transcript": scene["speech_full_text"],
+                        "display_script": scene["speech_full_text"],
+                        "display_script_source": "narration",
+                        "reason": "전체 speech_full_text 기반",
+                        "confidence": "OBSERVED",
+                    }
+                ],
+            }
+
+        resolved = resolve_scene_display_scripts_from_transcript_evidence(
+            normalized_payload=normalized_payload,
+            transcript_payload=transcript_payload,
+            model_name="gemini-test",
+            generate_resolution=_resolve,
+        )
+
+        scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
+        self.assertIn("10번째 나레이션", scene_transcript["display_script"])
+
 
 def _normalized_payload(scenes: list[dict], *, include_api: bool = False) -> dict:
     payload = {"normalized_analysis_tabs": {"structure": {"scenes": scenes}}}
