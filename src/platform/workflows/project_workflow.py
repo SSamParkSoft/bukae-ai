@@ -435,6 +435,10 @@ class ProjectWorkflow:
                         "preparationId": payload.preparation_id,
                     },
                 )
+                preparation_context = {
+                    **dict(preparation_context or {}),
+                    "scriptSourceChoice": payload.script_source_choice,
+                }
                 preparation_result = await self._execute_ai_activity(
                     "handle_reference_template_preparation",
                     handle_reference_template_preparation,

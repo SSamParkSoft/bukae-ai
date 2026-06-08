@@ -91,3 +91,4 @@ class RequestReferenceTemplatePreparationSignalInput(WorkflowPayloadModel):
     project_id: str = Field(alias="projectId")
     preparation_id: str = Field(alias="preparationId")
     benchmark_analysis_id: str = Field(alias="benchmarkAnalysisId")
+    script_source_choice: str = Field(default="narration", alias="scriptSourceChoice")

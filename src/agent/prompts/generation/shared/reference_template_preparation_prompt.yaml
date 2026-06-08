@@ -9,6 +9,7 @@ prompt_template: |
   - 최상위 key는 candidates와 transitionAnalysis입니다.
   - 각 candidate는 sceneNumber, field, originalText, label, prompt, reason을 포함합니다.
   - field는 spoken_transcript, on_screen_text, display_script 중 하나입니다.
+  - 입력 JSON의 scriptSourceChoice가 subtitle이면 onScreenText만, narration이면 spokenTranscript만 후보 추출 대상으로 사용합니다.
   - originalText는 해당 scene의 field 원문에 정확히 존재하는 문자열이어야 합니다. 변형/요약/띄어쓰기 변경 금지.
   - label은 사용자가 이해할 짧은 한국어 범주명입니다. 예: 브랜드명, 핵심 혜택, 핵심 상황, 핵심 소재, 행동/소재, 장소/공간, 캐릭터/콘셉트, 유행어/반복구, 농담/밈 문구, 이벤트/현장 명칭, 인물/핵심 대상.
   - prompt는 "새 영상에서 바꿀 ...을 입력해주세요." 형태의 입력 질문입니다.

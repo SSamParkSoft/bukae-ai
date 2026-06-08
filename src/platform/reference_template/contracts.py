@@ -75,6 +75,7 @@ def compact_reference_template_for_generation(payload: dict[str, Any]) -> dict[s
                     "role": _clip(scene.get("role"), 80),
                     "subtitle": _clip(scene.get("subtitle"), 160),
                     "spokenTranscript": _clip(scene.get("spokenTranscript"), 180),
+                    "scriptSource": _script_source_choice(scene),
                     "visualSummary": _clip(scene.get("visualSummary"), 180),
                     "transition": _normalize_transition(scene.get("transition")),
                     "slotIds": list(scene.get("slotIds") or [])[:8],
@@ -129,6 +130,7 @@ def _normalize_display_scene(scene: Any, index: int) -> dict[str, Any]:
         "role": _clip(scene.get("role"), 80),
         "subtitle": _clip(_pick(scene, "subtitle", "onScreenText", "on_screen_text"), 320),
         "spokenTranscript": _clip(_pick(scene, "spokenTranscript", "spoken_transcript"), 420),
+        "scriptSource": _script_source_choice(scene),
         "visualSummary": _clip(_pick(scene, "visualSummary", "visual_summary"), 320),
         "transition": _normalize_transition(scene.get("transition")),
         "slotIds": _string_list(_pick(scene, "slotIds", "slot_ids"))[:8],
@@ -152,6 +154,11 @@ def _normalize_transition(value: Any) -> dict[str, Any]:
         "evidence": _clip(_pick(value, "evidence", "reason"), 240),
         "confidence": _bounded_float(value.get("confidence")),
     }
+
+
+def _script_source_choice(value: dict[str, Any]) -> str:
+    raw = _string_value(_pick(value, "scriptSource", "script_source", "scriptSourceChoice", "script_source_choice"), "")
+    return "subtitle" if raw.strip().lower() == "subtitle" else "narration"
 
 
 def _transition_label(transition_type: str) -> str:

@@ -91,6 +91,92 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("sceneOutline", result["generationContext"])
         self.assertNotIn("analysisRawPayload", result["generationContext"])
 
+    def test_preparation_uses_selected_subtitle_source_for_slots(self):
+        result = build_reference_template_preparation(
+            {
+                "scriptSourceChoice": "subtitle",
+                "referenceTemplateCandidates": [
+                    _candidate(1, "화면 자막 훅", "자막 훅", field="on_screen_text"),
+                    _candidate(1, "나레이션 훅", "나레이션 훅", field="spoken_transcript"),
+                ],
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [
+                            {
+                                "sceneNumber": 1,
+                                "spokenTranscript": "나레이션 훅으로 시작합니다.",
+                                "onScreenText": "화면 자막 훅",
+                            }
+                        ]
+                    }
+                },
+            }
+        )
+
+        scene = result["displayFramework"]["scenes"][0]
+        self.assertEqual(scene["scriptSource"], "subtitle")
+        self.assertIn("[자막 훅]", scene["subtitle"])
+        self.assertEqual(scene["spokenTranscript"], "")
+        self.assertEqual([slot["originalText"] for slot in result["slots"]], ["화면 자막 훅"])
+        self.assertEqual(result["sourceMappings"][0]["field"], "on_screen_text")
+
+    def test_preparation_uses_selected_narration_source_for_slots(self):
+        result = build_reference_template_preparation(
+            {
+                "scriptSourceChoice": "narration",
+                "referenceTemplateCandidates": [
+                    _candidate(1, "화면 자막 훅", "자막 훅", field="on_screen_text"),
+                    _candidate(1, "나레이션 훅", "나레이션 훅", field="spoken_transcript"),
+                ],
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [
+                            {
+                                "sceneNumber": 1,
+                                "spokenTranscript": "나레이션 훅으로 시작합니다.",
+                                "onScreenText": "화면 자막 훅",
+                            }
+                        ]
+                    }
+                },
+            }
+        )
+
+        scene = result["displayFramework"]["scenes"][0]
+        self.assertEqual(scene["scriptSource"], "narration")
+        self.assertIn("[나레이션 훅]", scene["subtitle"])
+        self.assertIn("[나레이션 훅]", scene["spokenTranscript"])
+        self.assertEqual([slot["originalText"] for slot in result["slots"]], ["나레이션 훅"])
+        self.assertEqual(result["sourceMappings"][0]["field"], "spoken_transcript")
+
+    async def test_async_preparation_prompt_limits_candidates_to_selected_source(self):
+        response = {"candidates": [_candidate(1, "화면 자막 훅", "자막 훅", field="on_screen_text")]}
+        with patch(
+            "src.platform.reference_template.runtime.llm_client.generate_json_structured_async",
+            new=AsyncMock(return_value=response),
+        ) as generate_json:
+            await build_reference_template_preparation_async(
+                {
+                    "scriptSourceChoice": "subtitle",
+                    "analysisRawPayload": {
+                        "benchmark_scene_transcripts": {
+                            "scenes": [
+                                {
+                                    "sceneNumber": 1,
+                                    "spokenTranscript": "나레이션 훅으로 시작합니다.",
+                                    "onScreenText": "화면 자막 훅",
+                                }
+                            ]
+                        }
+                    },
+                }
+            )
+
+        prompt = generate_json.await_args.kwargs["prompt"]
+        self.assertIn('"scriptSourceChoice": "subtitle"', prompt)
+        self.assertIn("화면 자막 훅", prompt)
+        self.assertNotIn("나레이션 훅", prompt)
+
     def test_reference_template_preparation_preserves_scene_transition_analysis(self):
         result = build_reference_template_preparation(
             {
