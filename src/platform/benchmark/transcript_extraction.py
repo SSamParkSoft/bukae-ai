@@ -25,6 +25,20 @@ _ADJACENT_TEXT_OVERLAP_MIN_WORDS = 4
 _ADJACENT_TEXT_OVERLAP_MIN_SIMILARITY = 0.72
 _SCENE_TRANSCRIPT_TEXT_LIMIT = 260
 _SCENE_TRANSCRIPT_TEXT_ITEM_LIMIT = 6
+_WEAK_SPEECH_MAX_CHARS = 6
+_WEAK_SPEECH_PATTERNS = (
+    "아",
+    "어",
+    "오",
+    "와",
+    "야",
+    "음",
+    "응",
+    "헐",
+    "뭐야",
+    "잠깐",
+    "아니",
+)
 
 
 def normalize_benchmark_transcript_payload(raw_payload: dict[str, Any] | None) -> dict[str, Any]:
@@ -562,13 +576,25 @@ def _display_script_parts(spoken_transcript: Any, on_screen_text: Any, *, script
     screen = _string_list(on_screen_text)
     if _script_source(script_source) == "mixed" and spoken and screen:
         return _join_texts([spoken, _join_texts_preserving_repeats(screen, separator=", ")], separator=" "), "mixed"
-    if _script_source(script_source) == "subtitle" and screen:
-        return _join_texts_preserving_repeats(screen, separator=", "), "subtitle"
+    if spoken and screen and _is_weak_speech(spoken):
+        return _join_texts_preserving_repeats([spoken, *screen], separator=", "), "mixed"
     if spoken:
         return spoken, "narration"
     if screen:
         return _join_texts_preserving_repeats(screen, separator=", "), "subtitle"
     return "", "none"
+
+
+def _is_weak_speech(value: Any) -> bool:
+    text = _string(value)
+    if not text:
+        return False
+    normalized = re.sub(r"[\s!?.,~…ㅋㅎㅠㅜ]+", "", text)
+    if not normalized:
+        return True
+    if len(normalized) >= _WEAK_SPEECH_MAX_CHARS:
+        return False
+    return any(normalized == pattern or normalized.startswith(pattern) for pattern in _WEAK_SPEECH_PATTERNS)
 
 
 def _legacy_script_parts(

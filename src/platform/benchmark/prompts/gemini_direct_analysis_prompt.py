@@ -78,6 +78,10 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT = """
 - scenes의 editing_takeaway는 컷 전환, 자막 처리, 사운드, 카메라 움직임 중 관찰 가능한 연출 포인트를 씁니다.
 - scenes의 scene_transcript는 해당 장면에서 실제로 들리거나 화면에 보이는 대본만 씁니다. 분석 요약, 장면 의도, 추정 멘트를 넣지 않습니다. 음성이나 자막이 없으면 transcript_availability는 NO_SPEECH_OR_TEXT, 불명확하면 UNCLEAR로 두고 빈 문자열을 유지합니다.
 - scene_transcript.display_script_source는 display_script의 실제 출처입니다. 음성 기반이면 "narration", 화면 자막 기반이면 "subtitle", display_script에 음성 발화와 화면 자막/문구가 모두 의미 구성 요소로 섞였으면 "mixed", 표시할 텍스트가 없으면 "none"입니다. spoken_transcript와 on_screen_text가 둘 다 있다는 이유만으로 "mixed"를 쓰지 않습니다.
+- scene_transcript에서 하단 primary caption zone의 텍스트는 발화 보정과 대표 display_script 선택의 우선 근거입니다. 하단만 보라는 뜻은 아니며, 상단/중앙 제목, 인물 라벨, 계정명, UI 텍스트도 on_screen_text에 보존합니다.
+- 음성이 불명확하고 하단 primary caption zone의 자막이 같은 발화를 표기하는 것으로 보이면, 하단 자막을 우선 근거로 spoken_transcript의 오청취, 맞춤법, 띄어쓰기를 보정합니다.
+- 의미 있는 spoken_transcript가 있으면 display_script는 spoken_transcript를 우선합니다. spoken_transcript가 없으면 하단 primary caption zone의 화면 텍스트를 우선하고, 하단이 부적절할 때만 다른 화면 텍스트를 보조 근거로 사용합니다.
+- 짧은 감탄/호응/호출/추임새 수준의 spoken_transcript와 의미를 전달하는 화면 텍스트가 함께 있으면, display_script는 두 근거를 함께 반영합니다.
 - editingDirections는 최소 5개를 작성합니다. 컷 리듬, 자막/그래픽, 카메라/구도, 음성/BGM/효과음, 색/배경/공간 전환 관찰을 각각 보이는 summary 안에 흡수합니다.
 - editingDirections.summary는 각각 50자 이상으로 씁니다. “빠른 컷 편집”처럼 제목 반복으로 끝내지 말고 어떤 순간에 어떻게 작동하는지 적습니다.
 - viralPointCards는 최소 4개를 작성하고, summary 안에 작동 원리와 실제 관찰 근거를 모두 포함합니다.

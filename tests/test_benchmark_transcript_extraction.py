@@ -75,6 +75,16 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(transcript_chunk_retry_progress_percent(2, 2, subchunk_index=1, subchunk_count=3), 72)
         self.assertEqual(transcript_chunk_retry_progress_percent(2, 2, subchunk_index=3, subchunk_count=3), 74)
 
+    def test_transcript_prompt_prioritizes_primary_caption_zone_without_ignoring_other_text(self):
+        prompt = build_gemini_benchmark_transcript_chunk_prompt(
+            start_time_sec=0,
+            end_time_sec=8,
+        )
+
+        self.assertIn("하단 primary caption zone", prompt)
+        self.assertIn("하단만 보라는 뜻은 아니며", prompt)
+        self.assertIn("full_on_screen_text에 보존", prompt)
+
     def test_faster_whisper_speech_replaces_gemini_speech_but_keeps_screen_text(self):
         payload = merge_speech_transcript_with_screen_text(
             screen_text_payload={
@@ -1458,7 +1468,7 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(scenes[1]["display_script_source"], "subtitle")
         self.assertIn("말 없이 보여주는 장면", scenes[1]["visual_summary"])
 
-    def test_subtitle_source_reaction_speech_does_not_become_display_narration(self):
+    def test_subtitle_source_weak_reaction_speech_with_screen_text_becomes_mixed(self):
         result = apply_transcript_payload_to_normalized_analysis(
             {
                 "normalized_analysis_tabs": {
@@ -1498,8 +1508,60 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
 
         scene = result["benchmark_scene_transcripts"]["scenes"][0]
         self.assertEqual(scene["spoken_transcript"], "와 하하하")
-        self.assertEqual(scene["display_script"], "3초 만에 흡수되는 선크림")
-        self.assertEqual(scene["display_script_source"], "subtitle")
+        self.assertEqual(scene["display_script"], "와 하하하, 3초 만에 흡수되는 선크림")
+        self.assertEqual(scene["display_script_source"], "mixed")
+        self.assertEqual(scene["script_source"], "subtitle")
+
+    def test_subtitle_source_meaningful_scene_speech_still_becomes_display_narration(self):
+        result = apply_transcript_payload_to_normalized_analysis(
+            {
+                "normalized_analysis_tabs": {
+                    "scenes": [
+                        {
+                            "scene_number": 1,
+                            "scene_role": "hook",
+                            "start_time_sec": 0,
+                            "end_time_sec": 3,
+                            "visual_summary": "하단 자막과 인물 라벨이 함께 나오는 장면",
+                        }
+                    ]
+                }
+            },
+            {
+                "script_source": "subtitle",
+                "script_source_confidence": "high",
+                "script_source_reason": "no meaningful narration; using on-screen text",
+                "segments": [
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 0,
+                        "end_time_sec": 3,
+                        "text": "IXTJ",
+                        "confidence": "OBSERVED",
+                    },
+                    {
+                        "type": "SPEECH",
+                        "start_time_sec": 0,
+                        "end_time_sec": 2,
+                        "text": "이거 백퍼 도믿걸이네",
+                        "confidence": "OBSERVED",
+                    },
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 0,
+                        "end_time_sec": 2,
+                        "text": "이거 백퍼 도믿걸이네",
+                        "confidence": "OBSERVED",
+                    },
+                ],
+            },
+        )
+
+        scene = result["benchmark_scene_transcripts"]["scenes"][0]
+        self.assertEqual(scene["spoken_transcript"], "이거 백퍼 도믿걸이네")
+        self.assertEqual(set(scene["on_screen_text"]), {"IXTJ", "이거 백퍼 도믿걸이네"})
+        self.assertEqual(scene["display_script"], "이거 백퍼 도믿걸이네")
+        self.assertEqual(scene["display_script_source"], "narration")
         self.assertEqual(scene["script_source"], "subtitle")
 
     def test_builds_api_transcript_scenes_from_analysis_scene_count(self):
