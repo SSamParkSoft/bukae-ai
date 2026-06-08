@@ -796,6 +796,42 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("팬츠 이미지", " ".join(scene["must_show"]))
         self.assertNotIn("레퍼런스 2번 장면", scene["subject"])
 
+    def test_generation_runtime_reinterprets_reference_visuals_with_slot_context(self):
+        preparation = build_reference_template_preparation(
+            {
+                "referenceTemplateCandidates": [_candidate(1, "버스정류장", "장소")],
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [
+                            {
+                                "sceneNumber": 1,
+                                "timeRange": "0.0s - 3.0s",
+                                "spokenTranscript": "버스정류장에서 기다리는 장면입니다.",
+                                "onScreenText": "버스정류장에서 기다리는 장면입니다.",
+                                "visualSummary": "버스 정류장 앞에서 인물이 휴대폰을 들고 서 있는 모습",
+                            }
+                        ]
+                    }
+                },
+            }
+        )
+        slot_id = preparation["slots"][0]["slotId"]
+
+        result = render_generation_result(
+            {
+                "selectedCreationMode": "reference_template",
+                "referenceTemplate": preparation,
+                "referenceTemplateSlotValues": {slot_id: "지하철역"},
+            }
+        )
+
+        scene = result["guideContent"]["filming_guide"]["scenes"][0]
+        self.assertIn("지하철역", scene["subject"])
+        self.assertIn("지하철역", " ".join(scene["must_show"]))
+        self.assertIn("새 비주얼 맥락: 지하철역", scene["director_note"])
+        self.assertNotIn("버스 정류장", scene["subject"])
+        self.assertNotIn("버스정류장", scene["director_note"])
+
     def test_generation_runtime_flattens_multi_item_stringified_subtitle_lists(self):
         preparation = build_reference_template_preparation(
             {
@@ -881,6 +917,11 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(scene["reference_mapping"], response["scenes"][0]["referenceMapping"])
         self.assertEqual(scene["emotion_target"], response["scenes"][0]["emotionTarget"])
         self.assertEqual(scene["subtitle_text"], "크리에이터 준비만 1년 했는데 이걸 이제야 발견함.")
+        prompt = generate_json.await_args.kwargs["prompt"]
+        self.assertIn("contextTransformRules", prompt)
+        self.assertIn("원본 레퍼런스의 비주얼 역할", prompt)
+        self.assertIn("취업준비", prompt)
+        self.assertIn("크리에이터 준비", prompt)
 
     async def test_async_generation_keeps_reference_template_fallback_when_director_comment_llm_fails(self):
         preparation = build_reference_template_preparation(
