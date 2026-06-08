@@ -1,0 +1,198 @@
+from __future__ import annotations
+
+import unittest
+
+from src.platform.benchmark.scene_script_resolution import (
+    resolve_scene_display_scripts_from_transcript_evidence,
+)
+
+
+class SceneScriptResolutionTest(unittest.TestCase):
+    def test_applies_llm_resolution_to_structure_and_api_scene_transcripts(self):
+        normalized_payload = _normalized_payload(
+            [
+                _scene(1, 0.0, 8.0, "첫 문장 두 번째 문장 첫 문장 두 번째 문장"),
+                _scene(2, 8.0, 14.0, "다음 장면 문장"),
+            ],
+            include_api=True,
+        )
+        transcript_payload = _transcript_payload(
+            [
+                _segment(1, "SPEECH", 0.0, 4.0, "첫 문장 두 번째 문장"),
+                _segment(2, "ON_SCREEN_TEXT", 0.0, 4.0, "첫 문장"),
+                _segment(3, "ON_SCREEN_TEXT", 4.0, 8.0, "두 번째 문장"),
+                _segment(4, "SPEECH", 8.0, 14.0, "다음 장면 문장"),
+            ]
+        )
+
+        resolved = resolve_scene_display_scripts_from_transcript_evidence(
+            normalized_payload=normalized_payload,
+            transcript_payload=transcript_payload,
+            model_name="gemini-test",
+            generate_resolution=lambda evidence: {
+                "version": "scene_script_resolution.v1",
+                "scenes": [
+                    {
+                        "scene_number": 1,
+                        "spoken_transcript": "첫 문장 두 번째 문장",
+                        "display_script": "첫 문장 두 번째 문장",
+                        "display_script_source": "narration",
+                        "reason": "나레이션과 자막이 같은 의미라 나레이션만 사용",
+                        "confidence": "OBSERVED",
+                    },
+                    {
+                        "scene_number": 2,
+                        "spoken_transcript": "다음 장면 문장",
+                        "display_script": "다음 장면 문장",
+                        "display_script_source": "narration",
+                        "reason": "나레이션 중심 장면",
+                        "confidence": "OBSERVED",
+                    },
+                ],
+            },
+        )
+
+        scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
+        self.assertEqual(scene_transcript["display_script"], "첫 문장 두 번째 문장")
+        self.assertEqual(scene_transcript["display_script_source"], "narration")
+        self.assertEqual(scene_transcript["spoken_transcript"], "첫 문장 두 번째 문장")
+        self.assertIn("나레이션/자막 evidence 기반 문장 정리", scene_transcript["notes"])
+
+        api_scene = resolved["benchmark_scene_transcripts"]["scenes"][0]
+        self.assertEqual(api_scene["display_script"], "첫 문장 두 번째 문장")
+        self.assertEqual(api_scene["display_script_source"], "narration")
+
+    def test_falls_back_when_resolution_violates_source_contract(self):
+        normalized_payload = _normalized_payload([_scene(1, 0.0, 6.0, "기존 문장")], include_api=True)
+        transcript_payload = _transcript_payload(
+            [_segment(1, "ON_SCREEN_TEXT", 0.0, 6.0, "화면 자막만 있는 장면")]
+        )
+
+        resolved = resolve_scene_display_scripts_from_transcript_evidence(
+            normalized_payload=normalized_payload,
+            transcript_payload=transcript_payload,
+            model_name="gemini-test",
+            generate_resolution=lambda evidence: {
+                "version": "scene_script_resolution.v1",
+                "scenes": [
+                    {
+                        "scene_number": 1,
+                        "spoken_transcript": "없는 나레이션",
+                        "display_script": "없는 나레이션",
+                        "display_script_source": "narration",
+                        "reason": "잘못된 source",
+                        "confidence": "PARTIAL",
+                    }
+                ],
+            },
+        )
+
+        scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
+        self.assertEqual(scene_transcript["display_script"], "기존 문장")
+        self.assertEqual(scene_transcript["display_script_source"], "narration")
+
+    def test_falls_back_when_resolution_uses_persistent_overlay(self):
+        persistent = "항상 보이는 고정 영상 제목"
+        scenes = [
+            _scene(index, float(index * 10), float(index * 10 + 5), f"{index}번 기존 문장")
+            for index in range(1, 11)
+        ]
+        normalized_payload = _normalized_payload(scenes, include_api=True)
+        segments = [
+            _segment(index, "ON_SCREEN_TEXT", float(index * 10), float(index * 10 + 5), persistent)
+            for index in range(1, 8)
+        ]
+        transcript_payload = _transcript_payload(segments)
+
+        resolved = resolve_scene_display_scripts_from_transcript_evidence(
+            normalized_payload=normalized_payload,
+            transcript_payload=transcript_payload,
+            model_name="gemini-test",
+            generate_resolution=lambda evidence: {
+                "version": "scene_script_resolution.v1",
+                "scenes": [
+                    {
+                        "scene_number": 1,
+                        "spoken_transcript": "",
+                        "display_script": persistent,
+                        "display_script_source": "subtitle",
+                        "reason": "고정 오버레이를 잘못 사용",
+                        "confidence": "PARTIAL",
+                    }
+                ],
+            },
+        )
+
+        scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
+        self.assertEqual(scene_transcript["display_script"], "1번 기존 문장")
+
+
+def _normalized_payload(scenes: list[dict], *, include_api: bool = False) -> dict:
+    payload = {"normalized_analysis_tabs": {"structure": {"scenes": scenes}}}
+    if include_api:
+        payload["benchmark_scene_transcripts"] = {
+            "version": "benchmark_scene_transcripts.v2",
+            "language": "ko",
+            "scene_count": len(scenes),
+            "scenes": [_api_scene(scene) for scene in scenes],
+        }
+    return payload
+
+
+def _scene(scene_number: int, start: float, end: float, display_script: str) -> dict:
+    return {
+        "scene_number": scene_number,
+        "scene_role": "hook" if scene_number == 1 else "proof_or_demo",
+        "time_range": f"{start:.0f}-{end:.0f}",
+        "start_time_sec": start,
+        "end_time_sec": end,
+        "duration_sec": end - start,
+        "visual_summary": f"{scene_number}번 합성 장면",
+        "narration_excerpt": display_script,
+        "scene_transcript": {
+            "spoken_transcript": display_script,
+            "on_screen_text": [],
+            "display_script": display_script,
+            "display_script_source": "narration",
+            "transcript_availability": "PRESENT",
+            "confidence": "OBSERVED",
+            "notes": "",
+        },
+    }
+
+
+def _api_scene(scene: dict) -> dict:
+    transcript = dict(scene["scene_transcript"])
+    return {
+        "scene_number": scene["scene_number"],
+        "scene_role": scene["scene_role"],
+        "time_range": scene["time_range"],
+        "start_time_sec": scene["start_time_sec"],
+        "end_time_sec": scene["end_time_sec"],
+        "duration_sec": scene["duration_sec"],
+        "visual_summary": scene["visual_summary"],
+        **transcript,
+    }
+
+
+def _transcript_payload(segments: list[dict]) -> dict:
+    return {
+        "version": "benchmark_transcript.v2",
+        "language": "ko",
+        "segments": segments,
+    }
+
+
+def _segment(index: int, segment_type: str, start: float, end: float, text: str) -> dict:
+    return {
+        "index": index,
+        "type": segment_type,
+        "start_time_sec": start,
+        "end_time_sec": end,
+        "text": text,
+        "confidence": "OBSERVED",
+    }
+
+
+if __name__ == "__main__":
+    unittest.main()

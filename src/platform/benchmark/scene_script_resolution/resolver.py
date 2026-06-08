@@ -1,0 +1,190 @@
+from __future__ import annotations
+
+from copy import deepcopy
+import json
+import re
+from typing import Any, Callable
+
+from src.platform.benchmark.scene_script_resolution.evidence import (
+    build_scene_script_resolution_evidence,
+)
+from src.platform.benchmark.scene_script_resolution.prompt import build_scene_script_resolution_prompt
+from src.platform.benchmark.scene_script_resolution.schema import SCENE_SCRIPT_RESOLUTION_RESPONSE_SCHEMA
+from src.platform.benchmark.scene_script_resolution.validator import (
+    SceneScriptResolutionValidationError,
+    validate_scene_script_resolution,
+)
+
+SceneScriptResolutionGenerator = Callable[[dict[str, Any]], dict[str, Any]]
+
+
+def resolve_scene_display_scripts_from_transcript_evidence(
+    *,
+    normalized_payload: dict[str, Any],
+    transcript_payload: dict[str, Any] | None,
+    model_name: str,
+    create_client: Callable[[], Any] | None = None,
+    close_client: Callable[[Any], None] | None = None,
+    generate_resolution: SceneScriptResolutionGenerator | None = None,
+    project_id: str = "",
+    benchmark_submission_id: str = "",
+) -> dict[str, Any]:
+    evidence = build_scene_script_resolution_evidence(
+        normalized_payload=normalized_payload,
+        transcript_payload=transcript_payload,
+    )
+    if not evidence.get("scenes"):
+        return normalized_payload
+
+    try:
+        response_payload = _generate_resolution_payload(
+            evidence=evidence,
+            model_name=model_name,
+            create_client=create_client,
+            close_client=close_client,
+            generate_resolution=generate_resolution,
+        )
+        resolutions = validate_scene_script_resolution(
+            response_payload=response_payload,
+            evidence=evidence,
+        )
+    except (SceneScriptResolutionValidationError, RuntimeError, json.JSONDecodeError, TypeError, ValueError) as exc:
+        _log_resolution_skip(
+            project_id=project_id,
+            benchmark_submission_id=benchmark_submission_id,
+            exc=exc,
+        )
+        return normalized_payload
+
+    return _apply_resolutions(normalized_payload, resolutions)
+
+
+def _generate_resolution_payload(
+    *,
+    evidence: dict[str, Any],
+    model_name: str,
+    create_client: Callable[[], Any] | None,
+    close_client: Callable[[Any], None] | None,
+    generate_resolution: SceneScriptResolutionGenerator | None,
+) -> dict[str, Any]:
+    if generate_resolution is not None:
+        return dict(generate_resolution(evidence))
+    if create_client is None:
+        raise RuntimeError("scene script resolution client is not configured")
+
+    from google.genai import types
+
+    client = create_client()
+    try:
+        response = client.models.generate_content(
+            model=model_name,
+            contents=types.Content(
+                parts=[types.Part(text=build_scene_script_resolution_prompt(evidence))]
+            ),
+            config=types.GenerateContentConfig(
+                temperature=0.0,
+                max_output_tokens=4096,
+                response_mime_type="application/json",
+                response_schema=SCENE_SCRIPT_RESOLUTION_RESPONSE_SCHEMA,
+            ),
+        )
+        return _parse_json_payload(str(getattr(response, "text", "") or ""))
+    finally:
+        if close_client is not None:
+            close_client(client)
+
+
+def _apply_resolutions(normalized_payload: dict[str, Any], resolutions: dict[int, dict[str, Any]]) -> dict[str, Any]:
+    payload = deepcopy(normalized_payload or {})
+    tabs = dict(payload.get("normalized_analysis_tabs") or {})
+    structure = dict(tabs.get("structure") or {})
+    if isinstance(structure.get("scenes"), list):
+        structure["scenes"] = [_apply_resolution_to_scene(scene, resolutions) for scene in structure["scenes"]]
+        tabs["structure"] = structure
+    elif isinstance(tabs.get("scenes"), list):
+        tabs["scenes"] = [_apply_resolution_to_scene(scene, resolutions) for scene in tabs["scenes"]]
+    payload["normalized_analysis_tabs"] = tabs
+
+    transcript = dict(payload.get("benchmark_scene_transcripts") or {})
+    if isinstance(transcript.get("scenes"), list):
+        transcript["scenes"] = [_apply_resolution_to_api_scene(scene, resolutions) for scene in transcript["scenes"]]
+        payload["benchmark_scene_transcripts"] = transcript
+    return payload
+
+
+def _apply_resolution_to_scene(scene: Any, resolutions: dict[int, dict[str, Any]]) -> Any:
+    if not isinstance(scene, dict):
+        return scene
+    scene_number = int(float(scene.get("scene_number") or 0))
+    resolution = resolutions.get(scene_number)
+    if resolution is None:
+        return scene
+
+    result = dict(scene)
+    transcript = dict(result.get("scene_transcript") or {})
+    _apply_resolution_fields(transcript, resolution)
+    result["scene_transcript"] = transcript
+    if transcript.get("spoken_transcript"):
+        result["narration_excerpt"] = transcript["spoken_transcript"]
+    return result
+
+
+def _apply_resolution_to_api_scene(scene: Any, resolutions: dict[int, dict[str, Any]]) -> Any:
+    if not isinstance(scene, dict):
+        return scene
+    scene_number = int(float(scene.get("scene_number") or 0))
+    resolution = resolutions.get(scene_number)
+    if resolution is None:
+        return scene
+
+    result = dict(scene)
+    _apply_resolution_fields(result, resolution)
+    return result
+
+
+def _apply_resolution_fields(target: dict[str, Any], resolution: dict[str, Any]) -> None:
+    source = str(resolution.get("display_script_source") or "none").strip()
+    display_script = str(resolution.get("display_script") or "").strip()
+    spoken_transcript = str(resolution.get("spoken_transcript") or "").strip()
+    target["spoken_transcript"] = spoken_transcript
+    target["display_script"] = display_script
+    target["display_script_source"] = source
+    target["script"] = display_script
+    target["script_source"] = source
+    target["script_source_reason"] = str(resolution.get("reason") or "").strip()
+    target["confidence"] = str(resolution.get("confidence") or target.get("confidence") or "PARTIAL").strip()
+    target["transcript_availability"] = (
+        "PRESENT"
+        if display_script or spoken_transcript or target.get("on_screen_text")
+        else "NO_SPEECH_OR_TEXT"
+    )
+    note = "나레이션/자막 evidence 기반 문장 정리"
+    existing_notes = str(target.get("notes") or "").strip()
+    if note not in existing_notes:
+        target["notes"] = f"{existing_notes}; {note}" if existing_notes else note
+
+
+def _parse_json_payload(text: str) -> dict[str, Any]:
+    normalized = _strip_json_markdown(text)
+    return json.loads(normalized)
+
+
+def _strip_json_markdown(text: str) -> str:
+    stripped = str(text or "").strip()
+    match = re.search(r"```(?:json)?\s*(.*?)\s*```", stripped, flags=re.DOTALL)
+    if match:
+        return match.group(1).strip()
+    return stripped
+
+
+def _log_resolution_skip(*, project_id: str, benchmark_submission_id: str, exc: BaseException) -> None:
+    try:
+        from src.utils.runtime_logger import logger
+
+        logger.warning(
+            "[SceneScriptResolution] scene display script resolution skipped "
+            f"project_id={project_id} benchmark_submission_id={benchmark_submission_id} "
+            f"type={type(exc).__name__} detail={exc}"
+        )
+    except Exception:
+        return

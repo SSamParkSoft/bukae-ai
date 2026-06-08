@@ -1,0 +1,156 @@
+from __future__ import annotations
+
+from collections import Counter
+import math
+import re
+from typing import Any
+
+from src.platform.benchmark.transcript_extraction import normalize_benchmark_transcript_payload
+
+_COMPARE_RE = re.compile(r"[^0-9A-Za-z가-힣]+")
+_PERSISTENT_OVERLAY_SCENE_RATIO = 0.7
+_PERSISTENT_OVERLAY_MIN_NORMALIZED_LENGTH = 10
+_MAX_CANDIDATES_PER_KIND = 8
+_MAX_TEXT_LENGTH = 180
+
+
+def build_scene_script_resolution_evidence(
+    *,
+    normalized_payload: dict[str, Any],
+    transcript_payload: dict[str, Any] | None,
+) -> dict[str, Any]:
+    transcript = normalize_benchmark_transcript_payload(transcript_payload)
+    scenes = _analysis_scenes(normalized_payload)
+    if not scenes or not transcript.get("segments"):
+        return {"version": "scene_script_resolution_evidence.v1", "language": "ko", "scenes": []}
+
+    scene_evidence = [
+        _build_scene_evidence(scene=scene, segments=_segments_for_scene(scene, transcript["segments"]))
+        for scene in scenes
+        if isinstance(scene, dict)
+    ]
+    persistent_overlays = _persistent_overlay_texts(scene_evidence)
+    if persistent_overlays:
+        normalized_overlays = {_normalize_for_compare(text): text for text in persistent_overlays}
+        for scene in scene_evidence:
+            scene["persistent_overlay_candidates"] = [
+                text
+                for normalized, text in normalized_overlays.items()
+                if normalized in {_normalize_for_compare(item["text"]) for item in scene["subtitle_candidates"]}
+            ]
+    return {
+        "version": "scene_script_resolution_evidence.v1",
+        "language": _string(transcript.get("language")) or "ko",
+        "scenes": scene_evidence,
+    }
+
+
+def normalized_compare_text(value: Any) -> str:
+    return _normalize_for_compare(value)
+
+
+def _analysis_scenes(payload: dict[str, Any]) -> list[Any]:
+    tabs = dict(payload.get("normalized_analysis_tabs") or {})
+    structure = dict(tabs.get("structure") or {})
+    scenes = structure.get("scenes") or tabs.get("scenes") or []
+    return list(scenes) if isinstance(scenes, list) else []
+
+
+def _build_scene_evidence(scene: dict[str, Any], segments: list[dict[str, Any]]) -> dict[str, Any]:
+    ordered_segments = sorted(
+        segments,
+        key=lambda segment: (
+            float(segment.get("start_time_sec") or 0.0),
+            0 if segment.get("type") == "SPEECH" else 1,
+            float(segment.get("end_time_sec") or 0.0),
+            int(segment.get("index") or 0),
+        ),
+    )
+    speech_candidates = [
+        _candidate(segment)
+        for segment in ordered_segments
+        if segment.get("type") == "SPEECH"
+    ][: _MAX_CANDIDATES_PER_KIND]
+    subtitle_candidates = [
+        _candidate(segment)
+        for segment in ordered_segments
+        if segment.get("type") == "ON_SCREEN_TEXT"
+    ][: _MAX_CANDIDATES_PER_KIND]
+    return {
+        "scene_number": int(_number(scene.get("scene_number")) or 0),
+        "scene_role": _string(scene.get("scene_role")),
+        "time_range": _string(scene.get("time_range")),
+        "start_time_sec": _number(scene.get("start_time_sec")),
+        "end_time_sec": _number(scene.get("end_time_sec")),
+        "visual_summary": _string(scene.get("visual_summary")),
+        "speech_candidates": speech_candidates,
+        "subtitle_candidates": subtitle_candidates,
+        "persistent_overlay_candidates": [],
+    }
+
+
+def _candidate(segment: dict[str, Any]) -> dict[str, Any]:
+    text = _clip_text(_string(segment.get("text")), _MAX_TEXT_LENGTH)
+    return {
+        "start_time_sec": _number(segment.get("start_time_sec")),
+        "end_time_sec": _number(segment.get("end_time_sec")),
+        "text": text,
+        "normalized_text": _normalize_for_compare(text),
+        "confidence": _string(segment.get("confidence")) or "PARTIAL",
+    }
+
+
+def _segments_for_scene(scene: dict[str, Any], segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    start = _number(scene.get("start_time_sec"))
+    end = _number(scene.get("end_time_sec"))
+    if start is None or end is None or end <= start:
+        return []
+    matched = []
+    for segment in segments:
+        segment_start = _number(segment.get("start_time_sec"))
+        segment_end = _number(segment.get("end_time_sec"))
+        if segment_start is None or segment_end is None:
+            continue
+        if max(start, segment_start) < min(end, segment_end) or start <= segment_start < end:
+            matched.append(segment)
+    return matched
+
+
+def _persistent_overlay_texts(scenes: list[dict[str, Any]]) -> list[str]:
+    if len(scenes) < 2:
+        return []
+    counts: Counter[str] = Counter()
+    representatives: dict[str, str] = {}
+    for scene in scenes:
+        scene_texts = set()
+        for candidate in scene.get("subtitle_candidates") or []:
+            text = _string(candidate.get("text"))
+            normalized = _normalize_for_compare(text)
+            if len(normalized) < _PERSISTENT_OVERLAY_MIN_NORMALIZED_LENGTH:
+                continue
+            scene_texts.add(normalized)
+            representatives.setdefault(normalized, text)
+        counts.update(scene_texts)
+
+    required = max(2, math.ceil(len(scenes) * _PERSISTENT_OVERLAY_SCENE_RATIO))
+    return [representatives[normalized] for normalized, count in counts.items() if count >= required]
+
+
+def _normalize_for_compare(value: Any) -> str:
+    return _COMPARE_RE.sub("", _string(value)).lower()
+
+
+def _clip_text(value: str, limit: int) -> str:
+    text = _string(value)
+    return text if len(text) <= limit else text[: limit - 3].rstrip() + "..."
+
+
+def _string(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def _number(value: Any) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None

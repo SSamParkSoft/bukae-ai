@@ -42,6 +42,9 @@ from src.platform.benchmark.source_materializer import (
     prepare_benchmark_source,
 )
 from src.platform.benchmark.scene_transcript_sanitizer import sanitize_scene_transcript_repetition
+from src.platform.benchmark.scene_script_resolution import (
+    resolve_scene_display_scripts_from_transcript_evidence,
+)
 from src.platform.benchmark.transcript_extraction import (
     apply_transcript_payload_to_normalized_analysis,
 )
@@ -90,7 +93,24 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 normalized_payload,
                 transcript_payload,
             )
+            normalized_payload = await asyncio.to_thread(
+                resolve_scene_display_scripts_from_transcript_evidence,
+                normalized_payload=normalized_payload,
+                transcript_payload=transcript_payload,
+                model_name=model_name,
+                create_client=self._create_client,
+                close_client=self._close_client,
+                project_id=context.project_id,
+                benchmark_submission_id=context.benchmark_submission_id,
+            )
         normalized_payload = sanitize_scene_transcript_repetition(normalized_payload)
+        self._emit_progress(
+            context,
+            stage="analysis_normalization",
+            stage_label="분석 결과를 바로 활용할 수 있는 형태로 준비하고 있습니다.",
+            stage_index=8,
+            percent=94,
+        )
         public_token_probe = {
             key: value
             for key, value in token_probe.items()
@@ -382,13 +402,6 @@ class GeminiDirectBenchmarkAnalysisEngine:
             if prepared_source is not None:
                 cleanup_prepared_benchmark_source(prepared_source)
             self._close_client(client)
-        self._emit_progress(
-            context,
-            stage="analysis_normalization",
-            stage_label="분석 결과를 바로 활용할 수 있는 형태로 준비하고 있습니다.",
-            stage_index=8,
-            percent=94,
-        )
         if parsed_payload is None:
             raise RuntimeError("Gemini benchmark analysis did not produce a parsed payload")
         return parsed_payload, {
