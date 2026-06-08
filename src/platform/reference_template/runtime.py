@@ -377,7 +377,13 @@ def _coerce_user_display_framework(
                 "role": _string_value(raw_scene.get("role") or raw_scene.get("title") or base_scene.get("role"), ""),
                 "subtitle": body,
                 "spokenTranscript": body,
-                "visualSummary": _string_value(raw_scene.get("visualSummary") or raw_scene.get("visual_summary"), ""),
+                "visualSummary": _string_value(
+                    raw_scene.get("visualSummary")
+                    or raw_scene.get("visual_summary")
+                    or base_scene.get("visualSummary")
+                    or base_scene.get("visual_summary"),
+                    "",
+                ),
                 "transition": raw_scene.get("transition") or base_scene.get("transition") or {},
                 "slotIds": list(raw_scene.get("slotIds") or raw_scene.get("slot_ids") or base_scene.get("slotIds") or []),
             }

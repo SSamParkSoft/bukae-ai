@@ -790,8 +790,11 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(scene["subtitle_text"], "두 번째는 반지. 지금부터 딱 선물 맛집 안에 3일.")
         self.assertNotIn("팬츠", scene["narration"])
         self.assertNotIn("맛집 안에 맛집", scene["narration"])
+        self.assertIn("반지", scene["subject"])
+        self.assertIn("반지", " ".join(scene["must_show"]))
         self.assertNotIn("팬츠 이미지", scene["subject"])
         self.assertNotIn("팬츠 이미지", " ".join(scene["must_show"]))
+        self.assertNotIn("레퍼런스 2번 장면", scene["subject"])
 
     def test_generation_runtime_flattens_multi_item_stringified_subtitle_lists(self):
         preparation = build_reference_template_preparation(
