@@ -25,6 +25,10 @@ GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_PROMPT = """
 - 화면 텍스트가 여러 번 등장해도 의미가 다른 문구면 모두 포함합니다.
 - 의미 있는 사람 발화/나레이션이 있으면 script_source는 "narration"입니다.
 - script_source="narration"은 실제 음성으로 들리는 문장이 확인될 때만 사용합니다.
+- script_source="mixed"는 최종 display/script를 구성할 때 실제 음성 발화와 화면 자막/문구가 모두 의미 구성 요소로 사용된 경우에만 사용합니다.
+- 화면 자막/문구를 음성 판독 보조 단서로 참고했지만 최종 스크립트가 음성 기반이면 script_source는 "narration"입니다.
+- 음성을 화면 자막 판독 보조 단서로 참고했지만 최종 스크립트가 화면 자막 기반이면 script_source는 "subtitle"입니다.
+- SPEECH segment와 ON_SCREEN_TEXT segment가 모두 존재한다는 이유만으로 script_source="mixed"를 사용하지 않습니다.
 - BGM, 효과음, 환경음, 웃음, 짧은 감탄, 리듬성 반복만 있고 의미 있는 발화가 없으면 script_source는 "narration"이 아닙니다.
 - 의미 있는 발화가 없고 화면 자막/문구가 내용을 전달하면 script_source는 "subtitle"입니다.
 - 의미 있는 발화와 화면 텍스트가 모두 없으면 script_source는 "none"입니다.
@@ -44,7 +48,7 @@ GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_PROMPT = """
 - language: "ko"
 - full_spoken_transcript: 영상 전체에서 들리는 발화/나레이션을 순서대로 이어 쓴 문자열
 - full_on_screen_text: 영상 전체 화면 텍스트 배열
-- script_source: 원본 영상의 의미 전달 스크립트 출처. narration, subtitle, none, uncertain 중 하나
+- script_source: 원본 영상의 의미 전달 스크립트 출처. narration, subtitle, mixed, none, uncertain 중 하나
 - script_source_confidence: 출처 판단 확신도. high, medium, low 중 하나
 - script_source_reason: BGM/효과음/감탄과 의미 있는 발화를 구분한 짧은 판단 근거
 - segments: speech/text segment 배열
@@ -140,7 +144,7 @@ GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_RESPONSE_SCHEMA: dict[str, Any] = {
         "full_on_screen_text": {"type": "array", "items": {"type": "string"}},
         "script_source": {
             "type": "string",
-            "enum": ["narration", "subtitle", "none", "uncertain"],
+            "enum": ["narration", "subtitle", "mixed", "none", "uncertain"],
         },
         "script_source_confidence": {
             "type": "string",

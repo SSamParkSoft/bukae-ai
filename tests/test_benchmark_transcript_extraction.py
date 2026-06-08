@@ -1251,6 +1251,60 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(api_scene["display_script"], "지금 저장하세요")
         self.assertEqual(api_scene["display_script_source"], "narration")
 
+    def test_scene_display_script_uses_mixed_only_when_source_is_explicit(self):
+        result = apply_transcript_payload_to_normalized_analysis(
+            {
+                "normalized_analysis_tabs": {
+                    "structure": {
+                        "scenes": [
+                            {
+                                "scene_number": 1,
+                                "start_time_sec": 0.0,
+                                "end_time_sec": 5.0,
+                                "scene_transcript": {
+                                    "spoken_transcript": "",
+                                    "on_screen_text": [],
+                                    "display_script": "",
+                                    "transcript_availability": "NO_SPEECH_OR_TEXT",
+                                    "confidence": "UNAVAILABLE",
+                                    "notes": "",
+                                },
+                            }
+                        ]
+                    }
+                }
+            },
+            {
+                "script_source": "mixed",
+                "segments": [
+                    {
+                        "index": 1,
+                        "start_time_sec": 0.0,
+                        "end_time_sec": 2.0,
+                        "type": "SPEECH",
+                        "text": "오늘부터 시작합니다",
+                        "confidence": "OBSERVED",
+                    },
+                    {
+                        "index": 2,
+                        "start_time_sec": 2.0,
+                        "end_time_sec": 4.0,
+                        "type": "ON_SCREEN_TEXT",
+                        "text": "오늘만 할인",
+                        "confidence": "OBSERVED",
+                    },
+                ],
+            },
+        )
+
+        scene_transcript = result["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
+        self.assertEqual(scene_transcript["display_script"], "오늘부터 시작합니다 오늘만 할인")
+        self.assertEqual(scene_transcript["display_script_source"], "mixed")
+
+        api_scene = result["benchmark_scene_transcripts"]["scenes"][0]
+        self.assertEqual(api_scene["display_script"], "오늘부터 시작합니다 오늘만 할인")
+        self.assertEqual(api_scene["display_script_source"], "mixed")
+
     def test_scene_display_script_marks_none_when_scene_has_no_assigned_text(self):
         result = apply_transcript_payload_to_normalized_analysis(
             {

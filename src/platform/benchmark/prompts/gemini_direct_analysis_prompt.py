@@ -77,6 +77,7 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT = """
 - scenes의 visual_summary는 단순 명사구가 아니라 화면 속 행동과 구도를 구체적으로 씁니다.
 - scenes의 editing_takeaway는 컷 전환, 자막 처리, 사운드, 카메라 움직임 중 관찰 가능한 연출 포인트를 씁니다.
 - scenes의 scene_transcript는 해당 장면에서 실제로 들리거나 화면에 보이는 대본만 씁니다. 분석 요약, 장면 의도, 추정 멘트를 넣지 않습니다. 음성이나 자막이 없으면 transcript_availability는 NO_SPEECH_OR_TEXT, 불명확하면 UNCLEAR로 두고 빈 문자열을 유지합니다.
+- scene_transcript.display_script_source는 display_script의 실제 출처입니다. 음성 기반이면 "narration", 화면 자막 기반이면 "subtitle", display_script에 음성 발화와 화면 자막/문구가 모두 의미 구성 요소로 섞였으면 "mixed", 표시할 텍스트가 없으면 "none"입니다. spoken_transcript와 on_screen_text가 둘 다 있다는 이유만으로 "mixed"를 쓰지 않습니다.
 - editingDirections는 최소 5개를 작성합니다. 컷 리듬, 자막/그래픽, 카메라/구도, 음성/BGM/효과음, 색/배경/공간 전환 관찰을 각각 보이는 summary 안에 흡수합니다.
 - editingDirections.summary는 각각 50자 이상으로 씁니다. “빠른 컷 편집”처럼 제목 반복으로 끝내지 말고 어떤 순간에 어떻게 작동하는지 적습니다.
 - viralPointCards는 최소 4개를 작성하고, summary 안에 작동 원리와 실제 관찰 근거를 모두 포함합니다.
@@ -359,6 +360,10 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA: dict[str, Any] = {
                                             "spoken_transcript": {"type": "string"},
                                             "on_screen_text": {"type": "array", "items": {"type": "string"}},
                                             "display_script": {"type": "string"},
+                                            "display_script_source": {
+                                                "type": "string",
+                                                "enum": ["narration", "subtitle", "mixed", "none"],
+                                            },
                                             "transcript_availability": {
                                                 "type": "string",
                                                 "enum": ["PRESENT", "NO_SPEECH_OR_TEXT", "UNCLEAR"],
@@ -373,6 +378,7 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA: dict[str, Any] = {
                                             "spoken_transcript",
                                             "on_screen_text",
                                             "display_script",
+                                            "display_script_source",
                                             "transcript_availability",
                                             "confidence",
                                             "notes",

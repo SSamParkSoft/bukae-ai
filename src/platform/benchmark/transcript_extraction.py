@@ -14,7 +14,7 @@ _REPETITION_MARKER = "..."
 _REPETITION_MIN_REPEAT_COUNT = 3
 _REPETITION_KEEP_COUNT = 2
 _REPETITION_MAX_NGRAM_WORDS = 8
-_SCRIPT_SOURCE_VALUES = {"narration", "subtitle", "none", "uncertain"}
+_SCRIPT_SOURCE_VALUES = {"narration", "subtitle", "mixed", "none", "uncertain"}
 _OVERLAP_DUPLICATE_MIN_RATIO = 0.3
 _OVERLAP_DUPLICATE_START_TOLERANCE_SEC = 1.2
 _TEXT_SIMILARITY_THRESHOLD = 0.82
@@ -49,6 +49,9 @@ def normalize_benchmark_transcript_payload(raw_payload: dict[str, Any] | None) -
     elif script_source == "subtitle":
         script = subtitle_script
         script_source_reason = _string(payload.get("script_source_reason")) or "no meaningful narration; using on-screen text"
+    elif script_source == "mixed":
+        script = _join_texts([derived_full_spoken or raw_full_spoken, subtitle_script], separator=" ")
+        script_source_reason = _string(payload.get("script_source_reason")) or "meaningful narration and on-screen text are both used"
     elif script_source == "none":
         script = ""
         script_source_reason = _string(payload.get("script_source_reason")) or "no meaningful narration or on-screen text"
@@ -557,6 +560,8 @@ def _order_segments_for_display(segments: list[dict[str, Any]]) -> list[dict[str
 def _display_script_parts(spoken_transcript: Any, on_screen_text: Any, *, script_source: Any = None) -> tuple[str, str]:
     spoken = _string(spoken_transcript)
     screen = _string_list(on_screen_text)
+    if _script_source(script_source) == "mixed" and spoken and screen:
+        return _join_texts([spoken, _join_texts_preserving_repeats(screen, separator=", ")], separator=" "), "mixed"
     if _script_source(script_source) == "subtitle" and screen:
         return _join_texts_preserving_repeats(screen, separator=", "), "subtitle"
     if spoken:
@@ -588,6 +593,12 @@ def _legacy_script_parts(
             "subtitle" if script else "scene_context",
             _display_script_source_reason("subtitle" if script else "none", fallback_reason),
         )
+    if source_value == "mixed":
+        return (
+            display_script,
+            "mixed" if display_script else "scene_context",
+            _display_script_source_reason("mixed" if display_script else "none", fallback_reason),
+        )
     return (
         display_script,
         display_script_source,
@@ -600,6 +611,8 @@ def _display_script_source_reason(source: str, fallback_reason: Any = None) -> s
         return "scene has meaningful narration"
     if source == "subtitle":
         return _string(fallback_reason) or "scene has visible on-screen text"
+    if source == "mixed":
+        return _string(fallback_reason) or "scene display script combines narration and on-screen text"
     return "scene has no speech or on-screen text"
 
 
@@ -758,7 +771,9 @@ def _chunk_sort_key(chunk: dict[str, Any]) -> tuple[float, int, int, int]:
 def _merged_script_source_payload(chunks: list[dict[str, Any]]) -> dict[str, str]:
     sources = [_script_source(chunk.get("script_source")) for chunk in chunks]
     classified_sources = [source for source in sources if source != "uncertain"]
-    if "narration" in classified_sources:
+    if "mixed" in classified_sources:
+        source = "mixed"
+    elif "narration" in classified_sources:
         source = "narration"
     elif "subtitle" in classified_sources:
         source = "subtitle"
@@ -787,7 +802,7 @@ def _merged_script_source_confidence(chunks: list[dict[str, Any]], source: str) 
         return "medium"
     if "low" in confidences:
         return "low"
-    return "high" if source in {"narration", "subtitle"} else "low"
+    return "high" if source in {"narration", "subtitle", "mixed"} else "low"
 
 
 def _offset_local_chunk_segment_if_needed(
@@ -1290,7 +1305,7 @@ def _script_source_confidence(value: Any, script_source: str) -> str:
     normalized = _string(value).lower().replace("-", "_").replace(" ", "_")
     if normalized in {"high", "medium", "low"}:
         return normalized
-    return "high" if script_source in {"narration", "subtitle"} else "low"
+    return "high" if script_source in {"narration", "subtitle", "mixed"} else "low"
 
 
 def _segments_contain_repetition_marker(segments: list[dict[str, Any]]) -> bool:
