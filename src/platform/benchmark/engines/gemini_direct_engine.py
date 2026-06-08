@@ -385,7 +385,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
         self._emit_progress(
             context,
             stage="analysis_normalization",
-            stage_label="프론트 표시용 분석 결과를 정리하고 있습니다.",
+            stage_label="분석 결과를 바로 활용할 수 있는 형태로 준비하고 있습니다.",
             stage_index=8,
             percent=94,
         )
@@ -485,7 +485,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
         self._emit_progress(
             context,
             stage="analysis_refinement",
-            stage_label="분석 결과를 프론트 표시 기준에 맞게 다듬고 있습니다.",
+            stage_label="부캐AI가 레퍼런스가 주목받은 흐름을 정리하고 있습니다.",
             stage_index=8,
             percent=82,
         )
@@ -508,7 +508,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
             self._emit_progress(
                 context,
                 stage="analysis_refinement",
-                stage_label="누락된 장면 흐름을 보강하고 있습니다.",
+                stage_label="장면마다 참고할 만한 표현을 자연스럽게 다듬고 있습니다.",
                 stage_index=8,
                 percent=84,
             )
@@ -536,7 +536,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
             self._emit_progress(
                 context,
                 stage="analysis_refinement",
-                stage_label="보강된 분석 결과를 정리하고 있습니다.",
+                stage_label="레퍼런스의 강점이 잘 드러나도록 문장을 정리하고 있습니다.",
                 stage_index=8,
                 percent=88,
             )
