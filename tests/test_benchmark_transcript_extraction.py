@@ -168,7 +168,7 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
             [("ON_SCREEN_TEXT", "오늘만 50% 할인")],
         )
 
-    def test_faster_whisper_filters_unconfirmed_subtitle_echo_speech(self):
+    def test_faster_whisper_does_not_drop_gemini_speech_when_words_disagree(self):
         payload = merge_speech_transcript_with_screen_text(
             screen_text_payload={
                 "language": "ko",
@@ -203,11 +203,14 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
             },
         )
 
-        self.assertEqual(payload["full_spoken_transcript"], "")
+        self.assertEqual(payload["full_spoken_transcript"], "3초 만에 흡수되는 선크림")
         self.assertEqual(payload["full_on_screen_text"], ["3초 만에 흡수되는 선크림"])
         self.assertEqual(
-            [(segment["type"], segment["text"]) for segment in payload["segments"]],
-            [("ON_SCREEN_TEXT", "3초 만에 흡수되는 선크림")],
+            {(segment["type"], segment["text"]) for segment in payload["segments"]},
+            {
+                ("SPEECH", "3초 만에 흡수되는 선크림"),
+                ("ON_SCREEN_TEXT", "3초 만에 흡수되는 선크림"),
+            },
         )
 
     def test_faster_whisper_keeps_subtitle_matching_speech_when_confirmed(self):

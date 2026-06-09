@@ -93,6 +93,83 @@ class SceneScriptResolutionTest(unittest.TestCase):
         scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
         self.assertEqual(scene_transcript["display_script"], "기존 문장")
 
+    def test_allows_subtitle_text_as_spoken_when_speech_presence_is_confirmed(self):
+        normalized_payload = _normalized_payload([_scene(1, 20.0, 28.0, "기존 문장")], include_api=True)
+        transcript_payload = _transcript_payload(
+            [_segment(1, "ON_SCREEN_TEXT", 20.0, 28.0, "제가 입은 실물 핏은 다음 릴스에서 확인하세요")]
+        )
+        transcript_payload["speech_confirmation_segments"] = [
+            _segment(
+                1,
+                "SPEECH",
+                0.0,
+                28.0,
+                "유니클로 감사제 이 두 가지만 알면 손해 안 봅니다 제가 입은 실물 핏은 다음",
+            )
+        ]
+
+        def _resolve(evidence):
+            scene = evidence["scenes"][0]
+            signal = scene["speech_presence_signal"]
+            self.assertTrue(signal["present"])
+            self.assertEqual(signal["source"], "faster_whisper")
+            self.assertFalse(signal["wording_trusted"])
+            self.assertEqual(signal["scope"], "video_wide")
+            return {
+                "version": "scene_script_resolution.v1",
+                "scenes": [
+                    {
+                        "scene_number": 1,
+                        "spoken_transcript": "제가 입은 실물 핏은 다음 릴스에서 확인하세요",
+                        "display_script": "제가 입은 실물 핏은 다음 릴스에서 확인하세요",
+                        "reason": "FW는 발화 존재만 확인하고 문구는 화면 자막에서 사용",
+                        "confidence": "OBSERVED",
+                    }
+                ],
+            }
+
+        resolved = resolve_scene_display_scripts_from_transcript_evidence(
+            normalized_payload=normalized_payload,
+            transcript_payload=transcript_payload,
+            model_name="gemini-test",
+            generate_resolution=_resolve,
+        )
+
+        scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
+        self.assertEqual(scene_transcript["spoken_transcript"], "제가 입은 실물 핏은 다음 릴스에서 확인하세요")
+        self.assertEqual(scene_transcript["display_script"], "제가 입은 실물 핏은 다음 릴스에서 확인하세요")
+
+    def test_falls_back_when_spoken_transcript_uses_only_faster_whisper_words(self):
+        normalized_payload = _normalized_payload([_scene(1, 0.0, 6.0, "기존 문장")], include_api=True)
+        transcript_payload = _transcript_payload(
+            [_segment(1, "ON_SCREEN_TEXT", 0.0, 6.0, "화면에 보인 자막")]
+        )
+        transcript_payload["speech_confirmation_segments"] = [
+            _segment(1, "SPEECH", 0.0, 6.0, "위스퍼가 잘못 들은 문장")
+        ]
+
+        resolved = resolve_scene_display_scripts_from_transcript_evidence(
+            normalized_payload=normalized_payload,
+            transcript_payload=transcript_payload,
+            model_name="gemini-test",
+            generate_resolution=lambda evidence: {
+                "version": "scene_script_resolution.v1",
+                "scenes": [
+                    {
+                        "scene_number": 1,
+                        "spoken_transcript": "위스퍼가 잘못 들은 문장",
+                        "display_script": "화면에 보인 자막",
+                        "reason": "FW 단어를 그대로 사용",
+                        "confidence": "PARTIAL",
+                    }
+                ],
+            },
+        )
+
+        scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
+        self.assertEqual(scene_transcript["spoken_transcript"], "기존 문장")
+        self.assertEqual(scene_transcript["display_script"], "기존 문장")
+
     def test_falls_back_when_display_script_uses_speech_text_not_subtitle_text(self):
         normalized_payload = _normalized_payload([_scene(1, 0.0, 6.0, "기존 문장")], include_api=True)
         transcript_payload = _transcript_payload(

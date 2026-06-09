@@ -13,6 +13,9 @@ _PERSISTENT_OVERLAY_MIN_NORMALIZED_LENGTH = 10
 _MAX_CANDIDATES_PER_KIND = 8
 _MAX_TEXT_LENGTH = 180
 _MAX_FULL_TEXT_LENGTH = 1200
+_SPEECH_CONFIRMATION_BROAD_SEGMENT_MIN_DURATION_SEC = 12.0
+_SPEECH_CONFIRMATION_SCENE_MAX_SEGMENT_SEC = 12.0
+_SPEECH_CONFIRMATION_SCENE_MAX_DURATION_RATIO = 1.5
 
 
 def build_scene_script_resolution_evidence(
@@ -26,7 +29,14 @@ def build_scene_script_resolution_evidence(
         return {"version": "scene_script_resolution_evidence.v1", "language": "ko", "scenes": []}
 
     scene_evidence = [
-        _build_scene_evidence(scene=scene, segments=_segments_for_scene(scene, transcript["segments"]))
+        _build_scene_evidence(
+            scene=scene,
+            segments=_segments_for_scene(scene, transcript["segments"]),
+            speech_confirmation_segments=_speech_confirmation_segments_for_scene(
+                scene,
+                transcript.get("speech_confirmation_segments") or [],
+            ),
+        )
         for scene in scenes
         if isinstance(scene, dict)
     ]
@@ -57,7 +67,12 @@ def _analysis_scenes(payload: dict[str, Any]) -> list[Any]:
     return list(scenes) if isinstance(scenes, list) else []
 
 
-def _build_scene_evidence(scene: dict[str, Any], segments: list[dict[str, Any]]) -> dict[str, Any]:
+def _build_scene_evidence(
+    *,
+    scene: dict[str, Any],
+    segments: list[dict[str, Any]],
+    speech_confirmation_segments: list[dict[str, Any]],
+) -> dict[str, Any]:
     ordered_segments = sorted(
         segments,
         key=lambda segment: (
@@ -92,6 +107,7 @@ def _build_scene_evidence(scene: dict[str, Any], segments: list[dict[str, Any]])
         "subtitle_full_text": subtitle_full_text,
         "subtitle_full_text_normalized": _normalize_for_compare(subtitle_full_text),
         "subtitle_candidates": subtitle_candidates,
+        "speech_presence_signal": _speech_presence_signal(scene=scene, segments=speech_confirmation_segments),
         "persistent_overlay_candidates": [],
     }
 
@@ -121,6 +137,101 @@ def _segments_for_scene(scene: dict[str, Any], segments: list[dict[str, Any]]) -
         if max(start, segment_start) < min(end, segment_end) or start <= segment_start < end:
             matched.append(segment)
     return matched
+
+
+def _speech_confirmation_segments_for_scene(
+    scene: dict[str, Any],
+    speech_confirmation_segments: list[Any],
+) -> list[dict[str, Any]]:
+    start = _number(scene.get("start_time_sec"))
+    end = _number(scene.get("end_time_sec"))
+    if start is None or end is None or end <= start:
+        return []
+    matched = []
+    for segment in speech_confirmation_segments:
+        if isinstance(segment, dict) and _speech_confirmation_overlaps_scene(segment, scene_start=start, scene_end=end):
+            matched.append(segment)
+    return matched
+
+
+def _speech_presence_signal(*, scene: dict[str, Any], segments: list[dict[str, Any]]) -> dict[str, Any]:
+    if not segments:
+        return {
+            "present": False,
+            "source": "",
+            "scope": "none",
+            "wording_trusted": False,
+            "candidates": [],
+        }
+    scene_start = _number(scene.get("start_time_sec")) or 0.0
+    scene_end = _number(scene.get("end_time_sec")) or scene_start
+    candidates = [_speech_confirmation_candidate(segment, scene_start=scene_start, scene_end=scene_end) for segment in segments]
+    has_scene_local = any(candidate["scope"] == "scene_local" for candidate in candidates)
+    return {
+        "present": True,
+        "source": "faster_whisper",
+        "scope": "scene_local" if has_scene_local else "video_wide",
+        "wording_trusted": False,
+        "candidates": candidates[: _MAX_CANDIDATES_PER_KIND],
+    }
+
+
+def _speech_confirmation_candidate(
+    segment: dict[str, Any],
+    *,
+    scene_start: float,
+    scene_end: float,
+) -> dict[str, Any]:
+    text = _clip_text(_string(segment.get("text")), _MAX_TEXT_LENGTH)
+    start = _number(segment.get("start_time_sec"))
+    end = _number(segment.get("end_time_sec"))
+    return {
+        "start_time_sec": start,
+        "end_time_sec": end,
+        "text": text,
+        "normalized_text": _normalize_for_compare(text),
+        "scope": "scene_local" if _is_scene_local_confirmation_segment(
+            segment,
+            scene_start=scene_start,
+            scene_end=scene_end,
+        ) else "video_wide",
+        "wording_trusted": False,
+    }
+
+
+def _speech_confirmation_overlaps_scene(
+    segment: dict[str, Any],
+    *,
+    scene_start: float,
+    scene_end: float,
+) -> bool:
+    segment_start = _number(segment.get("start_time_sec"))
+    segment_end = _number(segment.get("end_time_sec"))
+    if segment_start is None or segment_end is None or segment_end <= segment_start:
+        return False
+    return max(scene_start, segment_start) < min(scene_end, segment_end) or scene_start <= segment_start < scene_end
+
+
+def _is_scene_local_confirmation_segment(
+    segment: dict[str, Any],
+    *,
+    scene_start: float,
+    scene_end: float,
+) -> bool:
+    segment_start = _number(segment.get("start_time_sec"))
+    segment_end = _number(segment.get("end_time_sec"))
+    if segment_start is None or segment_end is None or segment_end <= segment_start:
+        return False
+    scene_duration = max(0.1, scene_end - scene_start)
+    segment_duration = max(0.1, segment_end - segment_start)
+    max_duration = max(
+        _SPEECH_CONFIRMATION_SCENE_MAX_SEGMENT_SEC,
+        scene_duration * _SPEECH_CONFIRMATION_SCENE_MAX_DURATION_RATIO,
+    )
+    return (
+        segment_duration < _SPEECH_CONFIRMATION_BROAD_SEGMENT_MIN_DURATION_SEC
+        and segment_duration <= max_duration
+    )
 
 
 def _joined_segment_text(segments: list[dict[str, Any]], *, segment_type: str) -> str:

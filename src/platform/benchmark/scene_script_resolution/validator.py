@@ -32,16 +32,11 @@ def validate_scene_script_resolution(
 
         display_script = _string(scene.get("display_script"))
         spoken_transcript = _string(scene.get("spoken_transcript"))
-        if spoken_transcript and not _has_speech_evidence(scene_evidence):
+        if spoken_transcript and not _has_speech_evidence_or_presence(scene_evidence):
             raise SceneScriptResolutionValidationError(f"scene {scene_number} spoken_transcript has no speech evidence")
         if display_script and not _has_subtitle_evidence(scene_evidence):
             raise SceneScriptResolutionValidationError(f"scene {scene_number} display_script has no subtitle evidence")
-        if spoken_transcript and not _is_supported_by_evidence_text(
-            spoken_transcript,
-            scene_evidence,
-            full_text_key="speech_full_text",
-            candidates_key="speech_candidates",
-        ):
+        if spoken_transcript and not _is_supported_spoken_transcript(spoken_transcript, scene_evidence):
             raise SceneScriptResolutionValidationError(
                 f"scene {scene_number} spoken_transcript is not supported by speech evidence"
             )
@@ -72,8 +67,33 @@ def _has_speech_evidence(scene_evidence: dict[str, Any]) -> bool:
     return bool(_string(scene_evidence.get("speech_full_text")) or scene_evidence.get("speech_candidates"))
 
 
+def _has_speech_evidence_or_presence(scene_evidence: dict[str, Any]) -> bool:
+    return _has_speech_evidence(scene_evidence) or _has_speech_presence_signal(scene_evidence)
+
+
+def _has_speech_presence_signal(scene_evidence: dict[str, Any]) -> bool:
+    signal = scene_evidence.get("speech_presence_signal")
+    return isinstance(signal, dict) and bool(signal.get("present"))
+
+
 def _has_subtitle_evidence(scene_evidence: dict[str, Any]) -> bool:
     return bool(_string(scene_evidence.get("subtitle_full_text")) or scene_evidence.get("subtitle_candidates"))
+
+
+def _is_supported_spoken_transcript(value: str, scene_evidence: dict[str, Any]) -> bool:
+    if _is_supported_by_evidence_text(
+        value,
+        scene_evidence,
+        full_text_key="speech_full_text",
+        candidates_key="speech_candidates",
+    ):
+        return True
+    return _has_speech_presence_signal(scene_evidence) and _is_supported_by_evidence_text(
+        value,
+        scene_evidence,
+        full_text_key="subtitle_full_text",
+        candidates_key="subtitle_candidates",
+    )
 
 
 def _is_supported_by_evidence_text(
