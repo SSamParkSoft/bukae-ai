@@ -20,6 +20,7 @@ from src.platform.benchmark.scene_script_resolution.validator import (
 SceneScriptResolutionGenerator = Callable[[dict[str, Any]], dict[str, Any]]
 _SCENE_SCRIPT_RESOLUTION_MAX_ATTEMPTS = 2
 _SPOKEN_CHUNK_SPLIT_RE = re.compile(r"(?<=[.!?。！？…])\s+|\n+")
+_SPOKEN_SENTENCE_END_RE = re.compile(r"[.!?。！？…]+$")
 _SPOKEN_FW_MIN_OVERLAP_CHARS = 4
 _SPOKEN_FW_MIN_OVERLAP_RATIO = 0.35
 
@@ -267,6 +268,8 @@ def _correct_spoken_transcript_with_fw_flow(candidate_spoken: str, scene_evidenc
     kept_chunks: list[str] = []
     first_kept_index: int | None = None
     for index, chunk in enumerate(chunks):
+        if _is_trailing_boundary_fragment(chunk, index=index, chunks=chunks, fw_candidates=fw_candidates, scene_evidence=scene_evidence):
+            continue
         if _spoken_chunk_matches_fw_flow(chunk, fw_text):
             if first_kept_index is None:
                 first_kept_index = index
@@ -295,6 +298,32 @@ def _spoken_chunk_matches_fw_flow(chunk: str, fw_text: str) -> bool:
     if match < _SPOKEN_FW_MIN_OVERLAP_CHARS:
         return False
     return (match / max(1, len(normalized_chunk))) >= _SPOKEN_FW_MIN_OVERLAP_RATIO
+
+
+def _is_trailing_boundary_fragment(
+    chunk: str,
+    *,
+    index: int,
+    chunks: list[str],
+    fw_candidates: list[dict[str, Any]],
+    scene_evidence: dict[str, Any],
+) -> bool:
+    if index != len(chunks) - 1:
+        return False
+    if _SPOKEN_SENTENCE_END_RE.search(str(chunk or "").strip()):
+        return False
+    scene_end = _number(scene_evidence.get("end_time_sec"))
+    if scene_end is None:
+        return False
+    supporting = [
+        candidate
+        for candidate in fw_candidates
+        if _spoken_chunk_matches_fw_flow(str(candidate.get("text") or ""), chunk)
+    ]
+    if not supporting:
+        return False
+    latest_end = max((_number(candidate.get("end_time_sec")) or 0.0) for candidate in supporting)
+    return latest_end >= scene_end - 0.05
 
 
 def _prepend_missing_fw_prefix(spoken: str, fw_candidates: list[dict[str, Any]]) -> str:
@@ -329,6 +358,13 @@ def _longest_common_substring_length(left: str, right: str) -> int:
                 best = max(best, current[index])
         previous = current
     return best
+
+
+def _number(value: Any) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _fw_scene_local_candidates(scene_evidence: dict[str, Any]) -> list[dict[str, Any]]:

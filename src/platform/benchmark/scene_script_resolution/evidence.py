@@ -18,6 +18,9 @@ _SPEECH_CONFIRMATION_BROAD_SEGMENT_MIN_DURATION_SEC = 12.0
 _SPEECH_CONFIRMATION_SCENE_MAX_SEGMENT_SEC = 12.0
 _SPEECH_CONFIRMATION_SCENE_MAX_DURATION_RATIO = 1.5
 _SPEECH_CONFIRMATION_TRAILING_BOUNDARY_TOLERANCE_SEC = 0.35
+_SPEECH_CONFIRMATION_CROSS_BOUNDARY_START_TOLERANCE_SEC = 0.1
+_SPEECH_CONFIRMATION_LEADING_BOUNDARY_TOLERANCE_SEC = 0.55
+_SPEECH_CONFIRMATION_LEADING_CROSS_START_TOLERANCE_SEC = 0.15
 
 
 def build_scene_script_resolution_evidence(
@@ -169,6 +172,9 @@ def _speech_confirmation_segments_for_scene(
             ) or _speech_confirmation_word_is_trailing_boundary(
                 segment,
                 scene_end=end,
+            ) or _speech_confirmation_word_is_leading_boundary(
+                segment,
+                scene_start=start,
             ):
                 matched.append(segment)
             continue
@@ -258,7 +264,23 @@ def _speech_confirmation_word_is_trailing_boundary(
     segment_end = _number(segment.get("end_time_sec"))
     if segment_start is None or segment_end is None or segment_end <= segment_start:
         return False
+    if segment_start < scene_end < segment_end:
+        return scene_end - segment_start <= _SPEECH_CONFIRMATION_CROSS_BOUNDARY_START_TOLERANCE_SEC
     return scene_end <= segment_start <= scene_end + _SPEECH_CONFIRMATION_TRAILING_BOUNDARY_TOLERANCE_SEC
+
+
+def _speech_confirmation_word_is_leading_boundary(
+    segment: dict[str, Any],
+    *,
+    scene_start: float,
+) -> bool:
+    segment_start = _number(segment.get("start_time_sec"))
+    segment_end = _number(segment.get("end_time_sec"))
+    if segment_start is None or segment_end is None or segment_end <= segment_start:
+        return False
+    if segment_start < scene_start < segment_end:
+        return scene_start - segment_start <= _SPEECH_CONFIRMATION_LEADING_CROSS_START_TOLERANCE_SEC
+    return scene_start - _SPEECH_CONFIRMATION_LEADING_BOUNDARY_TOLERANCE_SEC <= segment_end < scene_start
 
 
 def _is_faster_whisper_word_segment(segment: dict[str, Any]) -> bool:

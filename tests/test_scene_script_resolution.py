@@ -8,6 +8,7 @@ from src.platform.benchmark.scene_script_resolution import (
 )
 from src.platform.benchmark.scene_script_resolution.evidence import build_scene_script_resolution_evidence
 from src.platform.benchmark.scene_script_resolution.prompt import build_scene_script_resolution_prompt
+from src.platform.benchmark.scene_script_resolution.resolver import _correct_spoken_transcript_with_fw_flow
 from src.platform.benchmark.scene_script_resolution.validator import (
     SceneScriptResolutionValidationError,
     validate_scene_script_resolution,
@@ -275,6 +276,54 @@ class SceneScriptResolutionTest(unittest.TestCase):
         ]
         self.assertEqual(first_candidates, ["손해", "안", "봅니다."])
         self.assertEqual(second_candidates, ["안", "봅니다.", "최종"])
+
+    def test_faster_whisper_word_evidence_keeps_crossing_product_name_with_previous_scene(self):
+        normalized_payload = _normalized_payload(
+            [
+                _scene(1, 2.0, 8.0, "앞 장면"),
+                _scene(2, 8.0, 12.0, "뒤 장면"),
+            ],
+            include_api=True,
+        )
+        transcript_payload = _transcript_payload(
+            [
+                _segment(1, "ON_SCREEN_TEXT", 2.0, 8.0, "첫번째 바로 해링턴 재킷"),
+                _segment(2, "ON_SCREEN_TEXT", 8.0, 12.0, "다음 자막"),
+            ]
+        )
+        transcript_payload["speech_confirmation_segments"] = [
+            {
+                **_segment(1, "SPEECH", 7.03, 7.29, "첫"),
+                "notes": "faster-whisper-word",
+            },
+            {
+                **_segment(2, "SPEECH", 7.29, 7.49, "번째,"),
+                "notes": "faster-whisper-word",
+            },
+            {
+                **_segment(3, "SPEECH", 7.57, 7.95, "바로"),
+                "notes": "faster-whisper-word",
+            },
+            {
+                **_segment(4, "SPEECH", 7.95, 8.31, "헤링터"),
+                "notes": "faster-whisper-word",
+            },
+            {
+                **_segment(5, "SPEECH", 8.31, 8.59, "자켓."),
+                "notes": "faster-whisper-word",
+            },
+        ]
+
+        evidence = build_scene_script_resolution_evidence(
+            normalized_payload=normalized_payload,
+            transcript_payload=transcript_payload,
+        )
+
+        first_candidates = [
+            candidate["text"]
+            for candidate in evidence["scenes"][0]["speech_presence_signal"]["candidates"]
+        ]
+        self.assertEqual(first_candidates, ["첫", "번째,", "바로", "헤링터", "자켓."])
 
     def test_rejects_spoken_transcript_without_scene_local_word_timing_confirmation(self):
         normalized_payload = _normalized_payload([_scene(1, 0.0, 2.0, "기존 문장")], include_api=True)
@@ -1005,6 +1054,33 @@ class SceneScriptResolutionTest(unittest.TestCase):
         self.assertEqual(scene_transcript["spoken_transcript"], "제가 입은 실물 핏은 다음 릴스에서 확인하세요!!")
         self.assertTrue(scene_transcript["spoken_transcript_inference"])
         self.assertFalse(scene_transcript["spoken_transcript_inaccurate"])
+
+    def test_final_inference_correction_removes_scene_end_partial_sentence(self):
+        scene_evidence = {
+            "end_time_sec": 25.0,
+            "speech_presence_signal": {
+                "candidates": [
+                    {"text": "그럼", "scope": "scene_local", "start_time_sec": 20.83, "end_time_sec": 21.09},
+                    {"text": "본문에", "scope": "scene_local", "start_time_sec": 21.09, "end_time_sec": 21.55},
+                    {"text": "적힌", "scope": "scene_local", "start_time_sec": 21.55, "end_time_sec": 21.91},
+                    {"text": "총정리본", "scope": "scene_local", "start_time_sec": 21.91, "end_time_sec": 22.47},
+                    {"text": "저장하고", "scope": "scene_local", "start_time_sec": 22.47, "end_time_sec": 23.05},
+                    {"text": "쇼핑하러", "scope": "scene_local", "start_time_sec": 23.05, "end_time_sec": 23.51},
+                    {"text": "가세요.", "scope": "scene_local", "start_time_sec": 23.51, "end_time_sec": 23.71},
+                    {"text": "아,", "scope": "scene_local", "start_time_sec": 24.19, "end_time_sec": 24.57},
+                    {"text": "그리고", "scope": "scene_local", "start_time_sec": 24.59, "end_time_sec": 24.79},
+                    {"text": "제가", "scope": "scene_local", "start_time_sec": 24.79, "end_time_sec": 25.01},
+                    {"text": "입은", "scope": "scene_local", "start_time_sec": 25.01, "end_time_sec": 25.87},
+                ],
+            },
+        }
+
+        corrected = _correct_spoken_transcript_with_fw_flow(
+            "그럼 본문에 적힌 총정리본 저장하고 쇼핑하러 가세요. 아, 그리고 제가 입은",
+            scene_evidence,
+        )
+
+        self.assertEqual(corrected, "그럼 본문에 적힌 총정리본 저장하고 쇼핑하러 가세요.")
 
     def test_falls_back_when_spoken_transcript_uses_only_faster_whisper_words(self):
         normalized_payload = _normalized_payload([_scene(1, 0.0, 6.0, "기존 문장")], include_api=True)
