@@ -139,6 +139,43 @@ class SceneScriptResolutionTest(unittest.TestCase):
         self.assertEqual(scene_transcript["spoken_transcript"], "제가 입은 실물 핏은 다음 릴스에서 확인하세요")
         self.assertEqual(scene_transcript["display_script"], "제가 입은 실물 핏은 다음 릴스에서 확인하세요")
 
+    def test_falls_back_when_subtitle_spoken_has_presence_but_no_recognition_overlap(self):
+        normalized_payload = _normalized_payload([_scene(1, 0.0, 2.0, "기존 문장")], include_api=True)
+        transcript_payload = _transcript_payload(
+            [_segment(1, "ON_SCREEN_TEXT", 0.0, 2.0, "두구두구두구두구")]
+        )
+        transcript_payload["speech_confirmation_segments"] = [
+            _segment(
+                1,
+                "SPEECH",
+                0.0,
+                28.0,
+                "유니클로 감사제 이 두 가지만 알면 손해 안 봅니다",
+            )
+        ]
+
+        resolved = resolve_scene_display_scripts_from_transcript_evidence(
+            normalized_payload=normalized_payload,
+            transcript_payload=transcript_payload,
+            model_name="gemini-test",
+            generate_resolution=lambda evidence: {
+                "version": "scene_script_resolution.v1",
+                "scenes": [
+                    {
+                        "scene_number": 1,
+                        "spoken_transcript": "두구두구두구두구",
+                        "display_script": "두구두구두구두구",
+                        "reason": "FW 발화 존재만 보고 화면 자막을 spoken으로 승격",
+                        "confidence": "PARTIAL",
+                    }
+                ],
+            },
+        )
+
+        scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
+        self.assertEqual(scene_transcript["spoken_transcript"], "기존 문장")
+        self.assertEqual(scene_transcript["display_script"], "기존 문장")
+
     def test_falls_back_when_spoken_transcript_uses_only_faster_whisper_words(self):
         normalized_payload = _normalized_payload([_scene(1, 0.0, 6.0, "기존 문장")], include_api=True)
         transcript_payload = _transcript_payload(

@@ -6,6 +6,8 @@ from typing import Any
 from src.platform.benchmark.scene_script_resolution.evidence import normalized_compare_text
 
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?。！？…])\s+|\n+")
+_SPEECH_PRESENCE_MIN_OVERLAP_CHARS = 8
+_SPEECH_PRESENCE_MIN_OVERLAP_RATIO = 0.32
 
 
 class SceneScriptResolutionValidationError(ValueError):
@@ -88,12 +90,55 @@ def _is_supported_spoken_transcript(value: str, scene_evidence: dict[str, Any]) 
         candidates_key="speech_candidates",
     ):
         return True
-    return _has_speech_presence_signal(scene_evidence) and _is_supported_by_evidence_text(
-        value,
-        scene_evidence,
-        full_text_key="subtitle_full_text",
-        candidates_key="subtitle_candidates",
+    return (
+        _has_speech_presence_signal(scene_evidence)
+        and _is_supported_by_evidence_text(
+            value,
+            scene_evidence,
+            full_text_key="subtitle_full_text",
+            candidates_key="subtitle_candidates",
+        )
+        and _is_supported_by_speech_presence_text(value, scene_evidence)
     )
+
+
+def _is_supported_by_speech_presence_text(value: str, scene_evidence: dict[str, Any]) -> bool:
+    output = normalized_compare_text(value)
+    if not output:
+        return True
+    signal = scene_evidence.get("speech_presence_signal")
+    if not isinstance(signal, dict):
+        return False
+    candidate_text = " ".join(
+        _string(candidate.get("text"))
+        for candidate in signal.get("candidates") or []
+        if isinstance(candidate, dict)
+    )
+    source = normalized_compare_text(candidate_text)
+    if not source:
+        return False
+    if output in source or source in output:
+        return True
+    overlap = _longest_common_substring_length(output, source)
+    return (
+        overlap >= _SPEECH_PRESENCE_MIN_OVERLAP_CHARS
+        and overlap / max(1, len(output)) >= _SPEECH_PRESENCE_MIN_OVERLAP_RATIO
+    )
+
+
+def _longest_common_substring_length(left: str, right: str) -> int:
+    if not left or not right:
+        return 0
+    previous = [0] * (len(right) + 1)
+    best = 0
+    for left_char in left:
+        current = [0] * (len(right) + 1)
+        for index, right_char in enumerate(right, 1):
+            if left_char == right_char:
+                current[index] = previous[index - 1] + 1
+                best = max(best, current[index])
+        previous = current
+    return best
 
 
 def _is_supported_by_evidence_text(
