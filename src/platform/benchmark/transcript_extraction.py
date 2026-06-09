@@ -62,7 +62,7 @@ def normalize_benchmark_transcript_payload(raw_payload: dict[str, Any] | None) -
     subtitle_script = _join_texts(clean_screen_texts, separator=", ")
     spoken_script = derived_full_spoken or raw_full_spoken
     script = subtitle_script if _is_weak_speech(spoken_script) and subtitle_script else spoken_script or subtitle_script
-    return {
+    result = {
         "version": "benchmark_transcript.v2",
         "language": _string(payload.get("language")) or "ko",
         "full_spoken_transcript": derived_full_spoken or raw_full_spoken,
@@ -77,6 +77,17 @@ def normalize_benchmark_transcript_payload(raw_payload: dict[str, Any] | None) -
         },
         **({"coverage_report": dict(payload.get("coverage_report") or {})} if isinstance(payload.get("coverage_report"), dict) else {}),
     }
+    speech_confirmation_segments = [
+        segment
+        for segment in (
+            _normalize_segment(segment, index)
+            for index, segment in enumerate(_map_list(payload.get("speech_confirmation_segments")), 1)
+        )
+        if segment["type"] == "SPEECH" and segment["text"]
+    ]
+    if speech_confirmation_segments:
+        result["speech_confirmation_segments"] = speech_confirmation_segments
+    return result
 
 
 def merge_benchmark_transcript_chunks(
@@ -192,7 +203,7 @@ def merge_speech_transcript_with_screen_text(
             float(segment.get("end_time_sec") or 0.0),
         ),
     )
-    return normalize_benchmark_transcript_payload(
+    payload = normalize_benchmark_transcript_payload(
         {
             "version": "benchmark_transcript.v2",
             "language": _string(screen_text_transcript.get("language"))
@@ -201,8 +212,10 @@ def merge_speech_transcript_with_screen_text(
             "full_spoken_transcript": None,
             "full_on_screen_text": screen_text_transcript.get("full_on_screen_text"),
             "segments": merged_segments,
+            "speech_confirmation_segments": speech_confirmation_segments,
         }
     )
+    return payload
 
 
 def _filter_unconfirmed_subtitle_echo_speech(
@@ -376,6 +389,7 @@ def _build_api_scene_transcript(
     screen_text = [segment["text"] for segment in ordered_group if segment["type"] == "ON_SCREEN_TEXT"]
     spoken_transcript = _join_texts_preserving_repeats(speech, separator=" ")
     display_script = _join_texts_preserving_repeats(screen_text, separator=", ")
+    speech_recognition_transcript = _speech_recognition_transcript_for_range(transcript, start=start, end=end)
     script = display_script if _is_weak_speech(spoken_transcript) and display_script else spoken_transcript or display_script
     return {
         "scene_number": index,
@@ -386,6 +400,7 @@ def _build_api_scene_transcript(
         "duration_sec": round(end - start, 3),
         "visual_summary": _string(context_scene.get("visual_summary")),
         "spoken_transcript": spoken_transcript,
+        "speech_recognition_transcript": speech_recognition_transcript,
         "on_screen_text": screen_text,
         "script": script,
         "display_script": display_script,
@@ -393,6 +408,22 @@ def _build_api_scene_transcript(
         "confidence": _merged_confidence(ordered_group),
         "notes": "",
     }
+
+
+def _speech_recognition_transcript_for_range(
+    transcript: dict[str, Any],
+    *,
+    start: float,
+    end: float,
+) -> str:
+    matched = _segments_for_range(
+        list(transcript.get("speech_confirmation_segments") or []),
+        start=start,
+        end=end,
+    )
+    matched = _order_segments_for_display(matched)
+    speech = [segment["text"] for segment in matched if segment.get("type") == "SPEECH"]
+    return _clip_text(_join_texts_preserving_repeats(speech, separator=" "), _SCENE_TRANSCRIPT_TEXT_LIMIT)
 
 
 def _group_segments_for_api_scenes(

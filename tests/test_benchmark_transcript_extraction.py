@@ -162,6 +162,7 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
 
         self.assertEqual(payload["full_spoken_transcript"], "")
         self.assertEqual(payload["full_on_screen_text"], ["오늘만 50% 할인"])
+        self.assertEqual(payload["speech_confirmation_segments"][0]["text"], "위스퍼가 잘못 들은 문장")
         self.assertEqual(
             [(segment["type"], segment["text"]) for segment in payload["segments"]],
             [("ON_SCREEN_TEXT", "오늘만 50% 할인")],
@@ -1300,6 +1301,26 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
                     "notes": "",
                 },
             ],
+            "speech_confirmation_segments": [
+                {
+                    "index": 1,
+                    "start_time_sec": 0.1,
+                    "end_time_sec": 1.8,
+                    "type": "SPEECH",
+                    "text": "불닭볶음면 가장 맛있게 먹는 두 가지 방법",
+                    "confidence": "OBSERVED",
+                    "notes": "faster-whisper",
+                },
+                {
+                    "index": 2,
+                    "start_time_sec": 6.1,
+                    "end_time_sec": 7.4,
+                    "type": "SPEECH",
+                    "text": "전자레인지 일분",
+                    "confidence": "OBSERVED",
+                    "notes": "faster-whisper",
+                },
+            ],
         }
 
         result = apply_transcript_payload_to_normalized_analysis(normalized, transcript)
@@ -1322,8 +1343,10 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(result["benchmark_scene_transcripts"]["source"], "gemini_transcript_extraction")
         self.assertEqual(len(api_scenes), 2)
         self.assertEqual(api_scenes[0]["spoken_transcript"], scenes[0]["scene_transcript"]["spoken_transcript"])
+        self.assertEqual(api_scenes[0]["speech_recognition_transcript"], "불닭볶음면 가장 맛있게 먹는 두 가지 방법")
         self.assertEqual(api_scenes[1]["on_screen_text"], ["전자레인지 1분"])
         self.assertEqual(api_scenes[1]["display_script"], "전자레인지 1분")
+        self.assertEqual(api_scenes[1]["speech_recognition_transcript"], "전자레인지 일분")
         self.assertNotIn("display_script_source", api_scenes[1])
 
     def test_scene_display_script_prefers_narration_without_deduping_visible_text(self):
