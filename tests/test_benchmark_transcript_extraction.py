@@ -1396,7 +1396,7 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(api_scenes[1]["speech_recognition_transcript"], "전자레인지 일분")
         self.assertNotIn("display_script_source", api_scenes[1])
 
-    def test_scene_speech_recognition_hides_video_wide_faster_whisper_segment(self):
+    def test_scene_speech_recognition_keeps_video_wide_faster_whisper_in_api_json(self):
         normalized = {
             "normalized_analysis_tabs": {
                 "structure": {
@@ -1446,8 +1446,14 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         api_scenes = result["benchmark_scene_transcripts"]["scenes"]
 
         self.assertEqual(api_scenes[0]["spoken_transcript"], "이 두 가지만 알면 손해 안 봅니다")
-        self.assertEqual(api_scenes[0]["speech_recognition_transcript"], "")
-        self.assertEqual(api_scenes[1]["speech_recognition_transcript"], "")
+        self.assertEqual(
+            api_scenes[0]["speech_recognition_transcript"],
+            "유니클로 감사제 이 두 가지만 알면 손해 안 봅니다 최종 할인 품목은 본문에 다 적어놨어요",
+        )
+        self.assertEqual(
+            api_scenes[1]["speech_recognition_transcript"],
+            "유니클로 감사제 이 두 가지만 알면 손해 안 봅니다 최종 할인 품목은 본문에 다 적어놨어요",
+        )
 
     def test_scene_display_script_prefers_narration_without_deduping_visible_text(self):
         result = apply_transcript_payload_to_normalized_analysis(
