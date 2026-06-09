@@ -36,6 +36,24 @@ def validate_scene_script_resolution(
             raise SceneScriptResolutionValidationError(f"scene {scene_number} spoken_transcript has no speech evidence")
         if display_script and not _has_subtitle_evidence(scene_evidence):
             raise SceneScriptResolutionValidationError(f"scene {scene_number} display_script has no subtitle evidence")
+        if spoken_transcript and not _is_supported_by_evidence_text(
+            spoken_transcript,
+            scene_evidence,
+            full_text_key="speech_full_text",
+            candidates_key="speech_candidates",
+        ):
+            raise SceneScriptResolutionValidationError(
+                f"scene {scene_number} spoken_transcript is not supported by speech evidence"
+            )
+        if display_script and not _is_supported_by_evidence_text(
+            display_script,
+            scene_evidence,
+            full_text_key="subtitle_full_text",
+            candidates_key="subtitle_candidates",
+        ):
+            raise SceneScriptResolutionValidationError(
+                f"scene {scene_number} display_script is not supported by subtitle evidence"
+            )
         if _contains_persistent_overlay(display_script, scene_evidence):
             raise SceneScriptResolutionValidationError(f"scene {scene_number} display_script contains persistent overlay")
         if _contains_repeated_sentence(display_script):
@@ -56,6 +74,27 @@ def _has_speech_evidence(scene_evidence: dict[str, Any]) -> bool:
 
 def _has_subtitle_evidence(scene_evidence: dict[str, Any]) -> bool:
     return bool(_string(scene_evidence.get("subtitle_full_text")) or scene_evidence.get("subtitle_candidates"))
+
+
+def _is_supported_by_evidence_text(
+    value: str,
+    scene_evidence: dict[str, Any],
+    *,
+    full_text_key: str,
+    candidates_key: str,
+) -> bool:
+    output = normalized_compare_text(value)
+    if not output:
+        return True
+
+    evidence_text = _string(scene_evidence.get(full_text_key))
+    candidate_text = " ".join(
+        _string(candidate.get("text"))
+        for candidate in scene_evidence.get(candidates_key) or []
+        if isinstance(candidate, dict)
+    )
+    source = normalized_compare_text(" ".join(part for part in (evidence_text, candidate_text) if part))
+    return bool(source and output in source)
 
 
 def _contains_persistent_overlay(display_script: str, scene_evidence: dict[str, Any]) -> bool:

@@ -93,6 +93,36 @@ class SceneScriptResolutionTest(unittest.TestCase):
         scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
         self.assertEqual(scene_transcript["display_script"], "기존 문장")
 
+    def test_falls_back_when_display_script_uses_speech_text_not_subtitle_text(self):
+        normalized_payload = _normalized_payload([_scene(1, 0.0, 6.0, "기존 문장")], include_api=True)
+        transcript_payload = _transcript_payload(
+            [
+                _segment(1, "SPEECH", 0.0, 6.0, "실제로 들린 나레이션"),
+                _segment(2, "ON_SCREEN_TEXT", 0.0, 6.0, "화면에 보인 자막"),
+            ]
+        )
+
+        resolved = resolve_scene_display_scripts_from_transcript_evidence(
+            normalized_payload=normalized_payload,
+            transcript_payload=transcript_payload,
+            model_name="gemini-test",
+            generate_resolution=lambda evidence: {
+                "version": "scene_script_resolution.v1",
+                "scenes": [
+                    {
+                        "scene_number": 1,
+                        "spoken_transcript": "실제로 들린 나레이션",
+                        "display_script": "실제로 들린 나레이션",
+                        "reason": "나레이션 문장을 자막으로 잘못 사용",
+                        "confidence": "PARTIAL",
+                    }
+                ],
+            },
+        )
+
+        scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
+        self.assertEqual(scene_transcript["display_script"], "기존 문장")
+
     def test_falls_back_when_resolution_uses_persistent_overlay(self):
         persistent = "항상 보이는 고정 영상 제목"
         scenes = [

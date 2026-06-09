@@ -15,15 +15,15 @@ GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_PROMPT = """
 - 들리는 발화는 SPEECH segment로 분리합니다.
 - 화면에 보이는 자막/문구는 ON_SCREEN_TEXT segment로 분리합니다.
 - 화면에 보이는 문장을 사람이 말한 것처럼 추정하지 않습니다.
-- 화면 자막/문구가 보이지만 같은 문장이 실제 음성으로 들리지 않으면 반드시 ON_SCREEN_TEXT로만 기록합니다.
+- 화면 자막/문구가 보이지만 같은 문장이 실제 음성으로 들리지 않으면 반드시 ON_SCREEN_TEXT로만 기록하고 SPEECH로 복사하지 않습니다.
 - 발화가 길면 의미 단위로 여러 segment로 나눕니다.
 - 가능한 한 원문 순서와 표현을 유지합니다.
 - 불명확한 발화는 들리는 만큼만 쓰고 confidence를 PARTIAL로 둡니다.
 - BGM, 효과음, 무음은 텍스트 segment로 만들지 않습니다.
 - 말이 없고 화면 텍스트만 있으면 full_spoken_transcript는 빈 문자열입니다.
 - 화면 텍스트가 여러 번 등장해도 의미가 다른 문구면 모두 포함합니다.
-- 하단 primary caption zone의 텍스트는 발화 보정에서 우선 근거입니다. 하단만 보라는 뜻은 아니며, 화면의 다른 의미 있는 텍스트도 full_on_screen_text에 보존합니다.
-- 음성이 불명확하고 하단 primary caption zone의 자막이 같은 발화를 표기하는 것으로 보이면, 그 하단 자막을 우선 근거로 spoken transcript의 오청취, 맞춤법, 띄어쓰기를 보정합니다.
+- 하단 primary caption zone의 텍스트는 ON_SCREEN_TEXT 추출에서 우선 근거입니다. 하단만 보라는 뜻은 아니며, 화면의 다른 의미 있는 텍스트도 full_on_screen_text에 보존합니다.
+- 음성이 불명확하면 SPEECH는 들리는 만큼만 PARTIAL로 쓰거나 빈 문자열로 둡니다. 자막을 읽어서 spoken transcript를 채우지 않습니다.
 - 상단/중앙 제목, 인물 라벨, 계정명, UI 텍스트는 전체 화면 텍스트로 보존하되, 하단 primary caption이나 의미 있는 발화보다 scene 대표 스크립트 근거로 우선하지 않습니다.
 - start_time_sec, end_time_sec는 가능한 한 영상 타임라인 기준 초 단위로 씁니다.
 - 시간을 확신하기 어렵더라도 순서를 유지하고 합리적인 근사값을 씁니다.
@@ -34,6 +34,7 @@ GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_PROMPT = """
 - 반복 발화가 실제 콘텐츠이면 대표 문장과 "..."을 남기고 notes에 "반복 발화로 축약"이라고 씁니다.
 - 불확실한 반복을 원문처럼 길게 복원하려고 하지 말고 confidence를 PARTIAL로 둡니다.
 - full_spoken_transcript는 segments에 없는 문장을 새로 추가하지 않습니다.
+- SPEECH와 ON_SCREEN_TEXT가 같은 내용으로 보이더라도 실제 음성이 확인된 경우에만 SPEECH에 남깁니다.
 
 출력 스키마:
 - version: "benchmark_transcript.v2"
