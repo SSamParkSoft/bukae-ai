@@ -219,11 +219,50 @@ class SceneScriptResolutionTest(unittest.TestCase):
 
         first_signal = evidence["scenes"][0]["speech_presence_signal"]
         second_signal = evidence["scenes"][1]["speech_presence_signal"]
+        self.assertTrue(evidence["scenes"][0]["speech_confirmation_has_word_timing"])
+        self.assertTrue(evidence["scenes"][1]["speech_confirmation_has_word_timing"])
         self.assertFalse(first_signal["present"])
         self.assertEqual(first_signal["scope"], "none")
         self.assertTrue(second_signal["present"])
         self.assertEqual(second_signal["scope"], "scene_local")
         self.assertEqual([candidate["text"] for candidate in second_signal["candidates"]], ["유니클로", "감사제"])
+
+    def test_rejects_spoken_transcript_without_scene_local_word_timing_confirmation(self):
+        normalized_payload = _normalized_payload([_scene(1, 0.0, 2.0, "기존 문장")], include_api=True)
+        transcript_payload = _transcript_payload(
+            [
+                _segment(1, "SPEECH", 0.0, 2.0, "두구두구두구두구"),
+                _segment(2, "ON_SCREEN_TEXT", 0.0, 2.0, "두구두구두구두구"),
+            ]
+        )
+        transcript_payload["speech_confirmation_segments"] = [
+            {
+                **_segment(1, "SPEECH", 1.81, 2.47, "유니클로"),
+                "notes": "faster-whisper-word",
+            }
+        ]
+
+        with self.assertRaises(SceneScriptResolutionValidationError) as raised:
+            validate_scene_script_resolution(
+                response_payload={
+                    "version": "scene_script_resolution.v1",
+                    "scenes": [
+                        {
+                            "scene_number": 1,
+                            "spoken_transcript": "두구두구두구두구",
+                            "display_script": "두구두구두구두구",
+                            "reason": "FW local 근거 없는 나레이션",
+                            "confidence": "PARTIAL",
+                        }
+                    ],
+                },
+                evidence=build_scene_script_resolution_evidence(
+                    normalized_payload=normalized_payload,
+                    transcript_payload=transcript_payload,
+                ),
+            )
+
+        self.assertIn("scene-local speech confirmation", str(raised.exception))
 
     def test_scene_local_faster_whisper_evidence_keeps_forty_candidates(self):
         normalized_payload = _normalized_payload([_scene(1, 0.0, 20.0, "기존 문장")], include_api=True)
@@ -704,7 +743,7 @@ class SceneScriptResolutionTest(unittest.TestCase):
         self.assertIn('"fw_scene_local_text":"둘째 FW"', prompt)
         self.assertNotIn('"fw_scene_local_text":"첫 FW"', prompt)
 
-    def test_applies_inference_response_when_final_validation_still_fails(self):
+    def test_clears_spoken_transcript_when_final_inference_validation_still_fails(self):
         normalized_payload = _normalized_payload([_scene(1, 2.0, 10.0, "기존 문장")], include_api=True)
         transcript_payload = _transcript_payload(
             [
@@ -753,10 +792,7 @@ class SceneScriptResolutionTest(unittest.TestCase):
 
         self.assertEqual(generate.call_count, 2)
         scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
-        self.assertEqual(
-            scene_transcript["spoken_transcript"],
-            "감사제 오늘부터 시작!! 이 두 가지만 알면 손해 안 봅니다.",
-        )
+        self.assertEqual(scene_transcript["spoken_transcript"], "")
         self.assertTrue(scene_transcript["spoken_transcript_inference"])
         self.assertTrue(scene_transcript["spoken_transcript_inaccurate"])
         self.assertEqual(

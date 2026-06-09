@@ -29,14 +29,20 @@ def build_scene_script_resolution_evidence(
     if not scenes or not transcript.get("segments"):
         return {"version": "scene_script_resolution_evidence.v1", "language": "ko", "scenes": []}
 
+    speech_confirmation_segments = transcript.get("speech_confirmation_segments") or []
+    has_word_timing_confirmation = any(
+        isinstance(segment, dict) and _is_faster_whisper_word_segment(segment)
+        for segment in speech_confirmation_segments
+    )
     scene_evidence = [
         _build_scene_evidence(
             scene=scene,
             segments=_segments_for_scene(scene, transcript["segments"]),
             speech_confirmation_segments=_speech_confirmation_segments_for_scene(
                 scene,
-                transcript.get("speech_confirmation_segments") or [],
+                speech_confirmation_segments,
             ),
+            has_word_timing_confirmation=has_word_timing_confirmation,
         )
         for scene in scenes
         if isinstance(scene, dict)
@@ -73,6 +79,7 @@ def _build_scene_evidence(
     scene: dict[str, Any],
     segments: list[dict[str, Any]],
     speech_confirmation_segments: list[dict[str, Any]],
+    has_word_timing_confirmation: bool,
 ) -> dict[str, Any]:
     ordered_segments = sorted(
         segments,
@@ -109,6 +116,7 @@ def _build_scene_evidence(
         "subtitle_full_text_normalized": _normalize_for_compare(subtitle_full_text),
         "subtitle_candidates": subtitle_candidates,
         "speech_presence_signal": _speech_presence_signal(scene=scene, segments=speech_confirmation_segments),
+        "speech_confirmation_has_word_timing": has_word_timing_confirmation,
         "persistent_overlay_candidates": [],
     }
 

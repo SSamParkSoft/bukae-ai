@@ -71,6 +71,14 @@ def _validate_scene_payload(
 
     display_script = _string(scene.get("display_script"))
     spoken_transcript = _string(scene.get("spoken_transcript"))
+    if spoken_transcript and _requires_scene_local_speech_confirmation(scene_evidence):
+        _raise_scene_validation_error(
+            "spoken_transcript has no scene-local speech confirmation",
+            scene_number=scene_number,
+            spoken_transcript=spoken_transcript,
+            display_script=display_script,
+            scene_evidence=scene_evidence,
+        )
     if spoken_transcript and not _has_speech_evidence_or_presence(scene_evidence):
         _raise_scene_validation_error(
             "spoken_transcript has no speech evidence",
@@ -212,6 +220,18 @@ def _has_speech_evidence_or_presence(scene_evidence: dict[str, Any]) -> bool:
 def _has_speech_presence_signal(scene_evidence: dict[str, Any]) -> bool:
     signal = scene_evidence.get("speech_presence_signal")
     return isinstance(signal, dict) and bool(signal.get("present"))
+
+
+def _requires_scene_local_speech_confirmation(scene_evidence: dict[str, Any]) -> bool:
+    if not bool(scene_evidence.get("speech_confirmation_has_word_timing")):
+        return False
+    signal = scene_evidence.get("speech_presence_signal")
+    if not isinstance(signal, dict):
+        return True
+    return not any(
+        isinstance(candidate, dict) and _string(candidate.get("scope")) == "scene_local"
+        for candidate in signal.get("candidates") or []
+    )
 
 
 def _has_subtitle_evidence(scene_evidence: dict[str, Any]) -> bool:
