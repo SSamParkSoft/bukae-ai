@@ -67,8 +67,10 @@ def _generate_validated_resolutions(
     validation_error = ""
     validation_snapshot: dict[str, Any] = {}
     inference_scene_numbers: set[int] = set()
+    last_response_payload: dict[str, Any] = {}
     attempts = 1 if generate_resolution is not None else _SCENE_SCRIPT_RESOLUTION_MAX_ATTEMPTS
     for attempt in range(attempts):
+        inference_mode = bool(validation_error)
         try:
             response_payload = _generate_resolution_payload(
                 evidence=evidence,
@@ -78,8 +80,9 @@ def _generate_validated_resolutions(
                 generate_resolution=generate_resolution,
                 validation_error=validation_error,
                 validation_snapshot=validation_snapshot,
-                inference_mode=bool(validation_error),
+                inference_mode=inference_mode,
             )
+            last_response_payload = response_payload
             resolutions = validate_scene_script_resolution(
                 response_payload=response_payload,
                 evidence=evidence,
@@ -94,8 +97,36 @@ def _generate_validated_resolutions(
             if scene_number:
                 inference_scene_numbers.add(scene_number)
             if attempt >= attempts - 1:
+                if inference_mode and inference_scene_numbers and last_response_payload:
+                    resolutions = _coerce_unvalidated_resolutions(last_response_payload, evidence)
+                    _mark_inference_resolutions(resolutions, inference_scene_numbers)
+                    return resolutions
                 raise
     raise SceneScriptResolutionValidationError(validation_error or "scene script resolution validation failed")
+
+
+def _coerce_unvalidated_resolutions(response_payload: dict[str, Any], evidence: dict[str, Any]) -> dict[int, dict[str, Any]]:
+    evidence_scene_numbers = {
+        int(scene.get("scene_number") or 0)
+        for scene in evidence.get("scenes") or []
+        if isinstance(scene, dict)
+    }
+    resolutions: dict[int, dict[str, Any]] = {}
+    for value in response_payload.get("scenes") or []:
+        scene = dict(value or {}) if isinstance(value, dict) else {}
+        try:
+            scene_number = int(float(scene.get("scene_number") or 0))
+        except (TypeError, ValueError):
+            continue
+        if scene_number not in evidence_scene_numbers:
+            continue
+        resolutions[scene_number] = {
+            "spoken_transcript": str(scene.get("spoken_transcript") or "").strip(),
+            "display_script": str(scene.get("display_script") or "").strip(),
+            "reason": str(scene.get("reason") or "").strip(),
+            "confidence": str(scene.get("confidence") or "PARTIAL").strip() or "PARTIAL",
+        }
+    return resolutions
 
 
 def _mark_inference_resolutions(resolutions: dict[int, dict[str, Any]], scene_numbers: set[int]) -> None:

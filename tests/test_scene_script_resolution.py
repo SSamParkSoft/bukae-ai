@@ -350,6 +350,62 @@ class SceneScriptResolutionTest(unittest.TestCase):
         self.assertIn("음성 인식 흐름", scene_transcript["spoken_transcript_inference_reason"])
         self.assertEqual(scene_transcript["display_script"], "지금부터 딱 7일안에 ㅋㅋㅋ (예고편:)")
 
+    def test_applies_inference_response_when_final_validation_still_fails(self):
+        normalized_payload = _normalized_payload([_scene(1, 2.0, 10.0, "기존 문장")], include_api=True)
+        transcript_payload = _transcript_payload(
+            [
+                _segment(
+                    1,
+                    "SPEECH",
+                    2.0,
+                    10.0,
+                    "감사제 오늘부터 시작!! 이 두 가지만 알면 손해 안 봅니다.",
+                ),
+                _segment(2, "ON_SCREEN_TEXT", 2.0, 10.0, "2가지만 알면 손해 안 봄."),
+            ]
+        )
+        transcript_payload["speech_confirmation_segments"] = [
+            _segment(
+                1,
+                "SPEECH",
+                0.0,
+                28.0,
+                "유니클로 감사제 이 두 가지만 알면 손해 안 봅니다",
+            )
+        ]
+        invalid_response = {
+            "version": "scene_script_resolution.v1",
+            "scenes": [
+                {
+                    "scene_number": 1,
+                    "spoken_transcript": "감사제 오늘부터 시작!! 이 두 가지만 알면 손해 안 봅니다.",
+                    "display_script": "2가지만 알면 손해 안 봄.",
+                    "reason": "초기 응답",
+                    "confidence": "PARTIAL",
+                }
+            ],
+        }
+
+        with patch(
+            "src.platform.benchmark.scene_script_resolution.resolver._generate_resolution_payload",
+            side_effect=[invalid_response, invalid_response],
+        ) as generate:
+            resolved = resolve_scene_display_scripts_from_transcript_evidence(
+                normalized_payload=normalized_payload,
+                transcript_payload=transcript_payload,
+                model_name="gemini-test",
+                create_client=lambda: object(),
+            )
+
+        self.assertEqual(generate.call_count, 2)
+        scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
+        self.assertEqual(
+            scene_transcript["spoken_transcript"],
+            "감사제 오늘부터 시작!! 이 두 가지만 알면 손해 안 봅니다.",
+        )
+        self.assertTrue(scene_transcript["spoken_transcript_inference"])
+        self.assertEqual(scene_transcript["display_script"], "2가지만 알면 손해 안 봄.")
+
     def test_falls_back_when_spoken_transcript_uses_only_faster_whisper_words(self):
         normalized_payload = _normalized_payload([_scene(1, 0.0, 6.0, "기존 문장")], include_api=True)
         transcript_payload = _transcript_payload(
