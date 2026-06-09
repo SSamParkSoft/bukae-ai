@@ -157,7 +157,7 @@ def _generate_validated_resolutions(
                         inaccurate_scene_numbers = set(inference_scene_numbers)
                     _mark_inference_resolutions(resolutions, inference_scene_numbers)
                     _mark_inaccurate_resolutions(resolutions, inaccurate_scene_numbers)
-                    _clear_inaccurate_spoken_transcripts(resolutions, inaccurate_scene_numbers)
+                    _restore_inaccurate_spoken_transcripts_from_fw(resolutions, evidence, inaccurate_scene_numbers)
                     _log_inference_result(
                         project_id=project_id,
                         benchmark_submission_id=benchmark_submission_id,
@@ -217,12 +217,32 @@ def _mark_inaccurate_resolutions(resolutions: dict[int, dict[str, Any]], scene_n
         resolution["spoken_transcript_inaccurate_reason"] = reason
 
 
-def _clear_inaccurate_spoken_transcripts(resolutions: dict[int, dict[str, Any]], scene_numbers: set[int]) -> None:
+def _restore_inaccurate_spoken_transcripts_from_fw(
+    resolutions: dict[int, dict[str, Any]],
+    evidence: dict[str, Any],
+    scene_numbers: set[int],
+) -> None:
+    scene_evidence_by_number = {
+        int(scene.get("scene_number") or 0): scene
+        for scene in evidence.get("scenes") or []
+        if isinstance(scene, dict)
+    }
     for scene_number in scene_numbers:
         resolution = resolutions.get(scene_number)
         if resolution is None:
             continue
-        resolution["spoken_transcript"] = ""
+        resolution["spoken_transcript"] = _fw_scene_local_text(scene_evidence_by_number.get(scene_number) or {})
+
+
+def _fw_scene_local_text(scene_evidence: dict[str, Any]) -> str:
+    signal = scene_evidence.get("speech_presence_signal") if isinstance(scene_evidence.get("speech_presence_signal"), dict) else {}
+    return " ".join(
+        str(candidate.get("text") or "").strip()
+        for candidate in signal.get("candidates") or []
+        if isinstance(candidate, dict)
+        and str(candidate.get("scope") or "") == "scene_local"
+        and str(candidate.get("text") or "").strip()
+    ).strip()
 
 
 def _combined_validation_error(errors: list[SceneScriptResolutionValidationError]) -> SceneScriptResolutionValidationError:
