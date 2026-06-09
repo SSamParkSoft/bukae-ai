@@ -310,7 +310,7 @@ def _speech_recognition_transcript_for_range(
     start: float,
     end: float,
 ) -> str:
-    matched = _segments_for_range(
+    matched = _speech_confirmation_segments_for_range(
         list(transcript.get("speech_confirmation_segments") or []),
         start=start,
         end=end,
@@ -326,7 +326,7 @@ def _speech_recognition_evidence_for_range(
     start: float,
     end: float,
 ) -> list[dict[str, Any]]:
-    matched = _segments_for_range(
+    matched = _speech_confirmation_segments_for_range(
         list(transcript.get("speech_confirmation_segments") or []),
         start=start,
         end=end,
@@ -355,6 +355,28 @@ def _speech_recognition_evidence_for_range(
             }
         )
     return evidence
+
+
+def _speech_confirmation_segments_for_range(
+    segments: list[dict[str, Any]],
+    *,
+    start: float,
+    end: float,
+) -> list[dict[str, Any]]:
+    matched = []
+    for segment in segments:
+        segment_start = _number(segment.get("start_time_sec"))
+        segment_end = _number(segment.get("end_time_sec"))
+        if segment_start is None or segment_end is None or segment_end <= segment_start:
+            continue
+        if str(segment.get("notes") or "") == "faster-whisper-word":
+            midpoint = segment_start + ((segment_end - segment_start) / 2)
+            if start <= midpoint < end:
+                matched.append(segment)
+            continue
+        if max(start, segment_start) < min(end, segment_end) or start <= segment_start < end:
+            matched.append(segment)
+    return matched
 
 
 def _speech_recognition_evidence_scope(
