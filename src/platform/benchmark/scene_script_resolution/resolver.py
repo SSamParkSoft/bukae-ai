@@ -152,8 +152,11 @@ def _generate_validated_resolutions(
             if attempt >= attempts - 1:
                 if inference_mode and inference_scene_numbers and last_response_payload:
                     resolutions = _coerce_unvalidated_resolutions(last_response_payload, evidence)
+                    inaccurate_scene_numbers = _scene_numbers_from_validation_error(exc)
+                    if not inaccurate_scene_numbers:
+                        inaccurate_scene_numbers = set(inference_scene_numbers)
                     _mark_inference_resolutions(resolutions, inference_scene_numbers)
-                    _mark_inaccurate_resolutions(resolutions, inference_scene_numbers)
+                    _mark_inaccurate_resolutions(resolutions, inaccurate_scene_numbers)
                     _log_inference_result(
                         project_id=project_id,
                         benchmark_submission_id=benchmark_submission_id,
@@ -162,6 +165,7 @@ def _generate_validated_resolutions(
                         resolutions=resolutions,
                         initial_validation_snapshot=initial_validation_snapshot or validation_snapshot,
                         final_validation_snapshot=validation_snapshot,
+                        inaccurate_scene_numbers=inaccurate_scene_numbers,
                     )
                     return resolutions
                 raise
@@ -510,6 +514,7 @@ def _log_inference_result(
     resolutions: dict[int, dict[str, Any]],
     initial_validation_snapshot: dict[str, Any],
     final_validation_snapshot: dict[str, Any],
+    inaccurate_scene_numbers: set[int] | None = None,
 ) -> None:
     try:
         from src.utils.runtime_logger import logger
@@ -530,6 +535,7 @@ def _log_inference_result(
             f"status={status} initial_failed_scene={initial_validation_snapshot.get('scene_number')} "
             f"initial_time_range={initial_validation_snapshot.get('time_range')} "
             f"final_failed_scene={final_validation_snapshot.get('scene_number') or ''} "
+            f"final_failed_scene_numbers={json.dumps(sorted(inaccurate_scene_numbers or set()), ensure_ascii=False, separators=(',', ':'))} "
             f"final_time_range={final_validation_snapshot.get('time_range') or ''} "
             f"final_failure_reason={final_validation_snapshot.get('reason') or ''} "
             f"final_failed_candidate_spoken={_clip_for_log(str(final_validation_snapshot.get('candidate_spoken_transcript') or ''), 180)} "

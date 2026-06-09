@@ -500,6 +500,79 @@ class SceneScriptResolutionTest(unittest.TestCase):
         self.assertTrue(first_transcript["spoken_transcript_inference"])
         self.assertTrue(second_transcript["spoken_transcript_inference"])
 
+    def test_marks_only_final_failed_inference_scenes_inaccurate(self):
+        normalized_payload = _normalized_payload(
+            [
+                _scene(1, 0.0, 4.0, "첫 장면"),
+                _scene(2, 4.0, 8.0, "둘째 장면"),
+            ],
+            include_api=True,
+        )
+        transcript_payload = _transcript_payload(
+            [
+                _segment(1, "SPEECH", 0.0, 4.0, "첫 나레이션"),
+                _segment(2, "ON_SCREEN_TEXT", 0.0, 4.0, "첫 자막"),
+                _segment(3, "SPEECH", 4.0, 8.0, "둘째 나레이션"),
+                _segment(4, "ON_SCREEN_TEXT", 4.0, 8.0, "둘째 자막"),
+            ]
+        )
+        invalid_response = {
+            "version": "scene_script_resolution.v1",
+            "scenes": [
+                {
+                    "scene_number": 1,
+                    "spoken_transcript": "첫 나레이션",
+                    "display_script": "첫 나레이션",
+                    "reason": "나레이션을 자막으로 오인",
+                    "confidence": "PARTIAL",
+                },
+                {
+                    "scene_number": 2,
+                    "spoken_transcript": "둘째 나레이션",
+                    "display_script": "둘째 나레이션",
+                    "reason": "나레이션을 자막으로 오인",
+                    "confidence": "PARTIAL",
+                },
+            ],
+        }
+        partially_invalid_response = {
+            "version": "scene_script_resolution.v1",
+            "scenes": [
+                {
+                    "scene_number": 1,
+                    "spoken_transcript": "첫 나레이션",
+                    "display_script": "첫 자막",
+                    "reason": "첫 scene은 복구",
+                    "confidence": "OBSERVED",
+                },
+                {
+                    "scene_number": 2,
+                    "spoken_transcript": "둘째 나레이션",
+                    "display_script": "둘째 나레이션",
+                    "reason": "둘째 scene은 여전히 자막 오인",
+                    "confidence": "PARTIAL",
+                },
+            ],
+        }
+
+        with patch(
+            "src.platform.benchmark.scene_script_resolution.resolver._generate_resolution_payload",
+            side_effect=[invalid_response, partially_invalid_response],
+        ):
+            resolved = resolve_scene_display_scripts_from_transcript_evidence(
+                normalized_payload=normalized_payload,
+                transcript_payload=transcript_payload,
+                model_name="gemini-test",
+                create_client=lambda: object(),
+            )
+
+        first_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
+        second_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][1]["scene_transcript"]
+        self.assertTrue(first_transcript["spoken_transcript_inference"])
+        self.assertFalse(first_transcript["spoken_transcript_inaccurate"])
+        self.assertTrue(second_transcript["spoken_transcript_inference"])
+        self.assertTrue(second_transcript["spoken_transcript_inaccurate"])
+
     def test_marks_inference_even_when_retry_resolves_to_empty_spoken_transcript(self):
         normalized_payload = _normalized_payload([_scene(1, 0.0, 6.0, "기존 문장")], include_api=True)
         transcript_payload = _transcript_payload(
@@ -548,7 +621,7 @@ class SceneScriptResolutionTest(unittest.TestCase):
         self.assertFalse(scene_transcript["spoken_transcript_inaccurate"])
         self.assertEqual(scene_transcript["display_script"], "화면 자막만 있는 장면")
 
-    def test_inference_prompt_preserves_scene_local_faster_whisper_cta_units(self):
+    def test_inference_prompt_preserves_scene_local_faster_whisper_units(self):
         prompt = build_scene_script_resolution_prompt(
             {"scenes": []},
             validation_error="scene 1 spoken_transcript is not supported by speech evidence",
@@ -565,6 +638,8 @@ class SceneScriptResolutionTest(unittest.TestCase):
         self.assertIn("coverage checklist", prompt)
         self.assertIn('spoken_transcript에는 "쇼핑하러 가세요" 의미 단위를 보존', prompt)
         self.assertIn("scene_local FW에만 있는 평범한 발화 표현", prompt)
+        self.assertIn("FW scene-local 후보 흐름에 없는 별도 문장을 subtitle_full_text에서 spoken_transcript로 추가하지 마라", prompt)
+        self.assertIn("subtitle_full_text는 FW scene-local 후보 흐름에 이미 있는 의미 단위의 단어 보정에만 사용한다", prompt)
 
     def test_applies_inference_response_when_final_validation_still_fails(self):
         normalized_payload = _normalized_payload([_scene(1, 2.0, 10.0, "기존 문장")], include_api=True)
