@@ -70,12 +70,22 @@ def _generate_validated_resolutions(
 ) -> dict[int, dict[str, Any]]:
     validation_error = ""
     validation_snapshot: dict[str, Any] = {}
+    initial_validation_error = ""
+    initial_validation_snapshot: dict[str, Any] = {}
     inference_scene_numbers: set[int] = set()
     last_response_payload: dict[str, Any] = {}
     attempts = 1 if generate_resolution is not None else _SCENE_SCRIPT_RESOLUTION_MAX_ATTEMPTS
     for attempt in range(attempts):
         inference_mode = bool(validation_error)
         try:
+            if inference_mode:
+                _log_inference_generation_started(
+                    project_id=project_id,
+                    benchmark_submission_id=benchmark_submission_id,
+                    validation_error=validation_error,
+                    validation_snapshot=validation_snapshot,
+                    inference_scene_numbers=inference_scene_numbers,
+                )
             response_payload = _generate_resolution_payload(
                 evidence=evidence,
                 model_name=model_name,
@@ -87,6 +97,13 @@ def _generate_validated_resolutions(
                 inference_mode=inference_mode,
             )
             last_response_payload = response_payload
+            if inference_mode:
+                _log_inference_response_received(
+                    project_id=project_id,
+                    benchmark_submission_id=benchmark_submission_id,
+                    response_payload=response_payload,
+                    inference_scene_numbers=inference_scene_numbers,
+                )
             resolutions = validate_scene_script_resolution(
                 response_payload=response_payload,
                 evidence=evidence,
@@ -99,7 +116,8 @@ def _generate_validated_resolutions(
                     status="accepted",
                     scene_numbers=inference_scene_numbers,
                     resolutions=resolutions,
-                    validation_snapshot=validation_snapshot,
+                    initial_validation_snapshot=initial_validation_snapshot or validation_snapshot,
+                    final_validation_snapshot={},
                 )
             return resolutions
         except SceneScriptResolutionValidationError as exc:
@@ -109,7 +127,16 @@ def _generate_validated_resolutions(
             if scene_number:
                 inference_scene_numbers.add(scene_number)
                 if not inference_mode:
+                    initial_validation_error = validation_error
+                    initial_validation_snapshot = dict(validation_snapshot)
                     _log_inference_retry_requested(
+                        project_id=project_id,
+                        benchmark_submission_id=benchmark_submission_id,
+                        validation_error=initial_validation_error,
+                        validation_snapshot=initial_validation_snapshot,
+                    )
+                else:
+                    _log_inference_validation_failed(
                         project_id=project_id,
                         benchmark_submission_id=benchmark_submission_id,
                         validation_error=validation_error,
@@ -126,7 +153,8 @@ def _generate_validated_resolutions(
                         status="rejected_but_applied",
                         scene_numbers=inference_scene_numbers,
                         resolutions=resolutions,
-                        validation_snapshot=validation_snapshot,
+                        initial_validation_snapshot=initial_validation_snapshot or validation_snapshot,
+                        final_validation_snapshot=validation_snapshot,
                     )
                     return resolutions
                 raise
@@ -349,6 +377,78 @@ def _log_inference_retry_requested(
         return
 
 
+def _log_inference_generation_started(
+    *,
+    project_id: str,
+    benchmark_submission_id: str,
+    validation_error: str,
+    validation_snapshot: dict[str, Any],
+    inference_scene_numbers: set[int],
+) -> None:
+    try:
+        from src.utils.runtime_logger import logger
+
+        speech_presence = dict(validation_snapshot.get("speech_presence") or {})
+        candidates = speech_presence.get("candidates") if isinstance(speech_presence.get("candidates"), list) else []
+        logger.warning(
+            "[SceneScriptResolution] AI inference generation started "
+            f"project_id={project_id} benchmark_submission_id={benchmark_submission_id} "
+            f"target_scene_numbers={json.dumps(sorted(inference_scene_numbers), ensure_ascii=False, separators=(',', ':'))} "
+            f"failed_scene_number={validation_snapshot.get('scene_number')} "
+            f"time_range={validation_snapshot.get('time_range')} "
+            f"detail={validation_error} fw_scope={speech_presence.get('scope')} "
+            f"fw_candidates={json.dumps(candidates, ensure_ascii=False, separators=(',', ':'))}"
+        )
+    except Exception:
+        return
+
+
+def _log_inference_response_received(
+    *,
+    project_id: str,
+    benchmark_submission_id: str,
+    response_payload: dict[str, Any],
+    inference_scene_numbers: set[int],
+) -> None:
+    try:
+        from src.utils.runtime_logger import logger
+
+        logger.warning(
+            "[SceneScriptResolution] AI inference response received "
+            f"project_id={project_id} benchmark_submission_id={benchmark_submission_id} "
+            f"target_scene_numbers={json.dumps(sorted(inference_scene_numbers), ensure_ascii=False, separators=(',', ':'))} "
+            f"response_scenes={json.dumps(_response_scene_summaries(response_payload), ensure_ascii=False, separators=(',', ':'))}"
+        )
+    except Exception:
+        return
+
+
+def _log_inference_validation_failed(
+    *,
+    project_id: str,
+    benchmark_submission_id: str,
+    validation_error: str,
+    validation_snapshot: dict[str, Any],
+) -> None:
+    try:
+        from src.utils.runtime_logger import logger
+
+        speech_presence = dict(validation_snapshot.get("speech_presence") or {})
+        candidates = speech_presence.get("candidates") if isinstance(speech_presence.get("candidates"), list) else []
+        logger.warning(
+            "[SceneScriptResolution] AI inference validation failed "
+            f"project_id={project_id} benchmark_submission_id={benchmark_submission_id} "
+            f"scene_number={validation_snapshot.get('scene_number')} "
+            f"time_range={validation_snapshot.get('time_range')} "
+            f"reason={validation_snapshot.get('reason')} detail={validation_error} "
+            f"fw_scope={speech_presence.get('scope')} fw_candidate_count={len(candidates)} "
+            f"fw_candidates={json.dumps(candidates, ensure_ascii=False, separators=(',', ':'))} "
+            f"spoken_validation_units={json.dumps(validation_snapshot.get('spoken_validation_units') or [], ensure_ascii=False, separators=(',', ':'))}"
+        )
+    except Exception:
+        return
+
+
 def _log_inference_result(
     *,
     project_id: str,
@@ -356,7 +456,8 @@ def _log_inference_result(
     status: str,
     scene_numbers: set[int],
     resolutions: dict[int, dict[str, Any]],
-    validation_snapshot: dict[str, Any],
+    initial_validation_snapshot: dict[str, Any],
+    final_validation_snapshot: dict[str, Any],
 ) -> None:
     try:
         from src.utils.runtime_logger import logger
@@ -374,11 +475,33 @@ def _log_inference_result(
         logger.warning(
             "[SceneScriptResolution] AI inference result "
             f"project_id={project_id} benchmark_submission_id={benchmark_submission_id} "
-            f"status={status} initial_failed_scene={validation_snapshot.get('scene_number')} "
+            f"status={status} initial_failed_scene={initial_validation_snapshot.get('scene_number')} "
+            f"initial_time_range={initial_validation_snapshot.get('time_range')} "
+            f"final_failed_scene={final_validation_snapshot.get('scene_number') or ''} "
+            f"final_time_range={final_validation_snapshot.get('time_range') or ''} "
+            f"final_failure_reason={final_validation_snapshot.get('reason') or ''} "
+            f"final_failed_candidate_spoken={_clip_for_log(str(final_validation_snapshot.get('candidate_spoken_transcript') or ''), 180)} "
+            f"final_spoken_validation_units={json.dumps(final_validation_snapshot.get('spoken_validation_units') or [], ensure_ascii=False, separators=(',', ':'))} "
             f"results={json.dumps(result_summaries, ensure_ascii=False, separators=(',', ':'))}"
         )
     except Exception:
         return
+
+
+def _response_scene_summaries(response_payload: dict[str, Any]) -> list[dict[str, Any]]:
+    summaries = []
+    for scene in response_payload.get("scenes") or []:
+        if not isinstance(scene, dict):
+            continue
+        summaries.append(
+            {
+                "scene_number": scene.get("scene_number"),
+                "spoken_transcript": _clip_for_log(str(scene.get("spoken_transcript") or ""), 180),
+                "display_script": _clip_for_log(str(scene.get("display_script") or ""), 180),
+                "confidence": str(scene.get("confidence") or "").strip(),
+            }
+        )
+    return summaries
 
 
 def _clip_for_log(value: str, limit: int) -> str:
