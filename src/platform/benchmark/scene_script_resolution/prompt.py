@@ -15,15 +15,25 @@ def build_scene_script_resolution_prompt(
     validation_guidance = ""
     if inference_mode:
         snapshot_json = json.dumps(validation_snapshot or {}, ensure_ascii=False, separators=(",", ":"))
+        constraints_json = json.dumps(
+            _build_inference_scene_constraints(evidence, validation_snapshot or {}),
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
         validation_guidance = f"""
 
 이전 응답은 validator를 통과하지 못했다.
 실패 이유: {validation_error}
 검증 snapshot: {snapshot_json}
+AI추론 씬별 제약: {constraints_json}
 
 AI추론 모드 수정 지시:
 - 지금 호출은 validator 1차 실패 이후 실행되는 AI추론 모드다.
 - 검증 snapshot에 target_scene_numbers 또는 validation_failures가 있으면 그 scene들을 모두 AI추론 대상 scene으로 보고 함께 수정한다.
+- AI추론 씬별 제약의 target_scene=true scene은 각 scene의 fw_scene_local_text를 최우선 구조로 사용한다.
+- fw_scene_local_text가 비어 있지 않으면 spoken_transcript의 모든 의미 단위는 fw_scene_local_text 흐름에 있어야 한다.
+- fw_scene_local_text가 비어 있지 않은 scene에서는 subtitle_full_text에만 있는 별도 문장을 spoken_transcript에 추가하지 않는다.
+- subtitle_full_text는 fw_scene_local_text에 이미 있는 의미 단위의 단어 보정에만 사용한다.
 - 실패한 scene은 speech_presence_signal.candidates 중 scope=scene_local이고 scene 시간대와 겹치는 FW 후보의 발화 순서/문장 구조를 강하게 기준으로 삼아 spoken_transcript를 다시 추론한다.
 - scene_local FW 후보가 있으면 그 시간대의 발화 구조가 확인된 것이다. 후보에 있는 의미 단위가 spoken_transcript에서 빠지지 않았는지 coverage checklist처럼 확인한다.
 - scene_local FW 후보의 일반 발화 표현은 단어 정확도만 낮게 보고, 발화 존재와 위치는 강하게 신뢰한다. 고유명사/숫자/상품명/조사/어미만 speech_full_text/subtitle_full_text에서 보정한다.
@@ -69,3 +79,70 @@ AI추론 모드 수정 지시:
 {evidence_json}
 {validation_guidance}
 """.strip()
+
+
+def _build_inference_scene_constraints(
+    evidence: dict[str, Any],
+    validation_snapshot: dict[str, Any],
+) -> list[dict[str, Any]]:
+    target_scene_numbers = _target_scene_numbers(validation_snapshot)
+    constraints = []
+    for scene in evidence.get("scenes") or []:
+        if not isinstance(scene, dict):
+            continue
+        scene_number = _int(scene.get("scene_number"))
+        if not scene_number:
+            continue
+        target_scene = scene_number in target_scene_numbers
+        if target_scene_numbers and not target_scene:
+            continue
+        signal = scene.get("speech_presence_signal") if isinstance(scene.get("speech_presence_signal"), dict) else {}
+        scene_local_candidates = [
+            candidate
+            for candidate in signal.get("candidates") or []
+            if isinstance(candidate, dict) and str(candidate.get("scope") or "") == "scene_local"
+        ]
+        constraints.append(
+            {
+                "scene_number": scene_number,
+                "time_range": str(scene.get("time_range") or ""),
+                "target_scene": target_scene or not target_scene_numbers,
+                "fw_scene_local_text": " ".join(str(candidate.get("text") or "").strip() for candidate in scene_local_candidates if str(candidate.get("text") or "").strip()),
+                "fw_scene_local_candidates": [
+                    {
+                        "start_time_sec": candidate.get("start_time_sec"),
+                        "end_time_sec": candidate.get("end_time_sec"),
+                        "text": str(candidate.get("text") or "").strip(),
+                    }
+                    for candidate in scene_local_candidates
+                ],
+                "speech_full_text": str(scene.get("speech_full_text") or ""),
+                "subtitle_full_text": str(scene.get("subtitle_full_text") or ""),
+                "spoken_transcript_rule": "fw_scene_local_text 흐름에 있는 의미 단위만 포함하고, subtitle_full_text는 그 의미 단위의 단어 보정에만 사용한다.",
+            }
+        )
+    return constraints
+
+
+def _target_scene_numbers(validation_snapshot: dict[str, Any]) -> set[int]:
+    scene_numbers = set()
+    for scene_number in validation_snapshot.get("target_scene_numbers") or []:
+        parsed = _int(scene_number)
+        if parsed:
+            scene_numbers.add(parsed)
+    for failure in validation_snapshot.get("validation_failures") or []:
+        if isinstance(failure, dict):
+            parsed = _int(failure.get("scene_number"))
+            if parsed:
+                scene_numbers.add(parsed)
+    parsed = _int(validation_snapshot.get("scene_number"))
+    if parsed:
+        scene_numbers.add(parsed)
+    return scene_numbers
+
+
+def _int(value: Any) -> int:
+    try:
+        return int(float(value or 0))
+    except (TypeError, ValueError):
+        return 0

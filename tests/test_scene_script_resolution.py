@@ -623,10 +623,32 @@ class SceneScriptResolutionTest(unittest.TestCase):
 
     def test_inference_prompt_preserves_scene_local_faster_whisper_units(self):
         prompt = build_scene_script_resolution_prompt(
-            {"scenes": []},
+            {
+                "scenes": [
+                    {
+                        "scene_number": 1,
+                        "time_range": "00:20 - 00:28",
+                        "speech_full_text": "제가 입은 실물 핏은 다음 릴스에서 확인하세요",
+                        "subtitle_full_text": "제가 입은 실물 핏은 다음 릴스에서 확인하세요 곧 업로드할 예정!",
+                        "speech_presence_signal": {
+                            "present": True,
+                            "scope": "scene_local",
+                            "candidates": [
+                                {
+                                    "start_time_sec": 20.0,
+                                    "end_time_sec": 23.0,
+                                    "scope": "scene_local",
+                                    "text": "본문에 적힌 총정리본 저장하고 쇼핑하러 가세요",
+                                }
+                            ],
+                        },
+                    }
+                ]
+            },
             validation_error="scene 1 spoken_transcript is not supported by speech evidence",
             validation_snapshot={
                 "scene_number": 1,
+                "target_scene_numbers": [1],
                 "speech_presence": {
                     "scope": "scene_local",
                     "text": "본문에 적힌 총정리본 저장하고 쇼핑하러 가세요",
@@ -640,6 +662,47 @@ class SceneScriptResolutionTest(unittest.TestCase):
         self.assertIn("scene_local FW에만 있는 평범한 발화 표현", prompt)
         self.assertIn("FW scene-local 후보 흐름에 없는 별도 문장을 subtitle_full_text에서 spoken_transcript로 추가하지 마라", prompt)
         self.assertIn("subtitle_full_text는 FW scene-local 후보 흐름에 이미 있는 의미 단위의 단어 보정에만 사용한다", prompt)
+        self.assertIn("AI추론 씬별 제약", prompt)
+        self.assertIn('"fw_scene_local_text":"본문에 적힌 총정리본 저장하고 쇼핑하러 가세요"', prompt)
+        self.assertIn("곧 업로드할 예정!", prompt)
+        self.assertIn("fw_scene_local_text 흐름에 있는 의미 단위만 포함", prompt)
+
+    def test_inference_prompt_constraints_include_only_target_scenes(self):
+        prompt = build_scene_script_resolution_prompt(
+            {
+                "scenes": [
+                    {
+                        "scene_number": 1,
+                        "time_range": "00:00 - 00:04",
+                        "speech_full_text": "",
+                        "subtitle_full_text": "첫 자막",
+                        "speech_presence_signal": {
+                            "present": True,
+                            "scope": "scene_local",
+                            "candidates": [{"scope": "scene_local", "text": "첫 FW"}],
+                        },
+                    },
+                    {
+                        "scene_number": 2,
+                        "time_range": "00:04 - 00:08",
+                        "speech_full_text": "",
+                        "subtitle_full_text": "둘째 자막",
+                        "speech_presence_signal": {
+                            "present": True,
+                            "scope": "scene_local",
+                            "candidates": [{"scope": "scene_local", "text": "둘째 FW"}],
+                        },
+                    },
+                ]
+            },
+            validation_error="scene 2 spoken_transcript is not supported by speech evidence",
+            validation_snapshot={"target_scene_numbers": [2]},
+            inference_mode=True,
+        )
+
+        self.assertIn('"scene_number":2', prompt)
+        self.assertIn('"fw_scene_local_text":"둘째 FW"', prompt)
+        self.assertNotIn('"fw_scene_local_text":"첫 FW"', prompt)
 
     def test_applies_inference_response_when_final_validation_still_fails(self):
         normalized_payload = _normalized_payload([_scene(1, 2.0, 10.0, "기존 문장")], include_api=True)

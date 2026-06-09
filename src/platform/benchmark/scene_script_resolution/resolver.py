@@ -538,12 +538,35 @@ def _log_inference_result(
             f"final_failed_scene_numbers={json.dumps(sorted(inaccurate_scene_numbers or set()), ensure_ascii=False, separators=(',', ':'))} "
             f"final_time_range={final_validation_snapshot.get('time_range') or ''} "
             f"final_failure_reason={final_validation_snapshot.get('reason') or ''} "
+            f"final_failure_summaries={json.dumps(_validation_failure_summaries(final_validation_snapshot), ensure_ascii=False, separators=(',', ':'))} "
             f"final_failed_candidate_spoken={_clip_for_log(str(final_validation_snapshot.get('candidate_spoken_transcript') or ''), 180)} "
             f"final_spoken_validation_units={json.dumps(final_validation_snapshot.get('spoken_validation_units') or [], ensure_ascii=False, separators=(',', ':'))} "
             f"results={json.dumps(result_summaries, ensure_ascii=False, separators=(',', ':'))}"
         )
     except Exception:
         return
+
+
+def _validation_failure_summaries(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
+    failures = snapshot.get("validation_failures") if isinstance(snapshot.get("validation_failures"), list) else []
+    if not failures:
+        failures = [snapshot] if snapshot else []
+    summaries = []
+    for failure in failures:
+        if not isinstance(failure, dict):
+            continue
+        speech_presence = dict(failure.get("speech_presence") or {})
+        summaries.append(
+            {
+                "scene_number": failure.get("scene_number"),
+                "time_range": failure.get("time_range"),
+                "reason": failure.get("reason"),
+                "candidate_spoken": _clip_for_log(str(failure.get("candidate_spoken_transcript") or ""), 140),
+                "fw_text": _clip_for_log(str(speech_presence.get("text") or ""), 140),
+                "spoken_validation_units": failure.get("spoken_validation_units") or [],
+            }
+        )
+    return summaries
 
 
 def _response_scene_summaries(response_payload: dict[str, Any]) -> list[dict[str, Any]]:
