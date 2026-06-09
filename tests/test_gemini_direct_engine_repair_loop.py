@@ -274,9 +274,9 @@ class GeminiDirectEngineRepairLoopTest(unittest.TestCase):
         )
 
         scenes = result["normalized_analysis_tabs"]["structure"]["scenes"]
-        self.assertEqual(len(scenes), 8)
+        self.assertEqual(len(scenes), 12)
         self.assertAlmostEqual(scenes[-1]["end_time_sec"], 116.766667, places=3)
-        self.assertEqual([scene["scene_number"] for scene in scenes], list(range(1, 9)))
+        self.assertEqual([scene["scene_number"] for scene in scenes], list(range(1, 13)))
         self.assertEqual(client.models.call_count, 1)
         self.assertIn("coverage_end", client.models.last_prompt)
 

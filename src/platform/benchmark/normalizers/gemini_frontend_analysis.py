@@ -13,7 +13,6 @@ class GeminiFrontendAnalysisNormalizationError(ValueError):
 
 _TRANSCRIPT_AVAILABILITY_VALUES = {"PRESENT", "NO_SPEECH_OR_TEXT", "UNCLEAR"}
 _TRANSCRIPT_CONFIDENCE_VALUES = {"OBSERVED", "PARTIAL", "UNAVAILABLE"}
-_DISPLAY_SCRIPT_SOURCE_VALUES = {"narration", "subtitle", "mixed", "none"}
 _TRANSCRIPT_AVAILABILITY_ALIASES = {
     "AVAILABLE": "PRESENT",
     "OBSERVED": "PRESENT",
@@ -428,7 +427,6 @@ def _normalize_scene_transcript(value: Any) -> dict[str, Any]:
         "spoken_transcript": _string(value.get("spoken_transcript")),
         "on_screen_text": _string_list(value.get("on_screen_text")),
         "display_script": _string(value.get("display_script")),
-        "display_script_source": _normalize_display_script_source(value.get("display_script_source")),
         "transcript_availability": _normalize_scene_transcript_enum(
             value.get("transcript_availability"),
             _TRANSCRIPT_AVAILABILITY_VALUES,
@@ -443,10 +441,8 @@ def _normalize_scene_transcript(value: Any) -> dict[str, Any]:
     }
     if not result["display_script"]:
         result["display_script"] = _join_sentence_parts(
-            [result["spoken_transcript"], *result["on_screen_text"]]
+            result["on_screen_text"]
         )
-    if result["display_script_source"] == "none" and result["display_script"]:
-        result["display_script_source"] = _derive_display_script_source(result)
     if result["transcript_availability"] == "PRESENT" and not (
         result["spoken_transcript"] or result["on_screen_text"]
     ):
@@ -458,30 +454,6 @@ def _normalize_scene_transcript(value: Any) -> dict[str, Any]:
     ):
         result["display_script"] = ""
     return result
-
-
-def _normalize_display_script_source(value: Any) -> str:
-    normalized = _string(value).lower().replace("-", "_").replace(" ", "_")
-    if normalized in _DISPLAY_SCRIPT_SOURCE_VALUES:
-        return normalized
-    return "none"
-
-
-def _derive_display_script_source(scene_transcript: dict[str, Any]) -> str:
-    display_script = _string(scene_transcript.get("display_script"))
-    spoken_transcript = _string(scene_transcript.get("spoken_transcript"))
-    on_screen_text = _string_list(scene_transcript.get("on_screen_text"))
-    if not display_script:
-        return "none"
-    if spoken_transcript and spoken_transcript == display_script:
-        return "narration"
-    if any(text == display_script for text in on_screen_text):
-        return "subtitle"
-    if spoken_transcript:
-        return "narration"
-    if on_screen_text:
-        return "subtitle"
-    return "none"
 
 
 def _normalize_scene_transcript_enum(value: Any, allowed: set[str], key: str) -> str:

@@ -214,18 +214,11 @@ def _remove_overlay_phrase(text: str, candidate: str) -> str:
 
 
 def _refresh_display_source_after_script_cleanup(transcript: dict[str, Any]) -> None:
-    spoken = _string(transcript.get("spoken_transcript"))
     display = _string(transcript.get("display_script"))
-    if display:
-        if not spoken and transcript.get("display_script_source") in {"narration", "mixed"}:
-            transcript["display_script_source"] = "subtitle"
-        return
-    if spoken:
-        transcript["display_script"] = spoken
-        transcript["display_script_source"] = "narration"
-        return
-    transcript["display_script"] = ""
-    transcript["display_script_source"] = "none"
+    transcript["display_script"] = display
+    transcript.pop("display_script_source", None)
+    transcript.pop("script_source", None)
+    transcript.pop("script_source_reason", None)
 
 
 def _sanitize_text_repetition(value: str) -> str:
@@ -327,7 +320,6 @@ def _transcript_dict(scene: dict[str, Any]) -> dict[str, Any]:
             "on_screen_text",
             "display_script",
             "script",
-            "display_script_source",
             "transcript_availability",
             "confidence",
             "notes",

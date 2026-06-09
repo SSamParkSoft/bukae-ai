@@ -873,7 +873,8 @@ def _merge_repaired_scenes(
 
 
 def _has_only_scene_count_issues(validation: BenchmarkSceneValidationResult) -> bool:
-    return bool(validation.issues) and all(issue.kind == "scene_count" for issue in validation.issues)
+    issue_kinds = {issue.kind for issue in validation.issues}
+    return bool(issue_kinds) and "scene_count" in issue_kinds and issue_kinds <= {"scene_count", "scene_duration"}
 
 
 def _expand_repaired_scenes_for_minimum_count(
@@ -884,10 +885,11 @@ def _expand_repaired_scenes_for_minimum_count(
     required_count = _minimum_repair_scene_count(validation.duration_sec)
     scenes = _analysis_scenes(payload)
     if len(scenes) >= required_count:
-        return payload
+        if not any(_scene_duration_sec(scene) > 15.0 for scene in scenes):
+            return payload
 
     expanded_scenes = [deepcopy(scene) for scene in scenes]
-    while len(expanded_scenes) < required_count:
+    while len(expanded_scenes) < required_count or any(_scene_duration_sec(scene) > 15.0 for scene in expanded_scenes):
         split_index = _longest_splittable_scene_index(expanded_scenes)
         if split_index is None:
             break

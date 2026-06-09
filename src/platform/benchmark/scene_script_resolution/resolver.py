@@ -143,15 +143,14 @@ def _apply_resolution_to_api_scene(scene: Any, resolutions: dict[int, dict[str, 
 
 
 def _apply_resolution_fields(target: dict[str, Any], resolution: dict[str, Any]) -> None:
-    source = str(resolution.get("display_script_source") or "none").strip()
     display_script = str(resolution.get("display_script") or "").strip()
     spoken_transcript = str(resolution.get("spoken_transcript") or "").strip()
     target["spoken_transcript"] = spoken_transcript
     target["display_script"] = display_script
-    target["display_script_source"] = source
     target["script"] = display_script
-    target["script_source"] = source
-    target["script_source_reason"] = str(resolution.get("reason") or "").strip()
+    target.pop("display_script_source", None)
+    target.pop("script_source", None)
+    target.pop("script_source_reason", None)
     target["confidence"] = str(resolution.get("confidence") or target.get("confidence") or "PARTIAL").strip()
     target["transcript_availability"] = (
         "PRESENT"

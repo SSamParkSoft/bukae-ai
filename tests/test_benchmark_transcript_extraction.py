@@ -776,7 +776,7 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertNotIn("[반복]", payload["full_spoken_transcript"])
         self.assertNotIn("[중복]", payload["full_spoken_transcript"])
 
-    def test_marks_meaningful_speech_as_narration_script_source(self):
+    def test_uses_meaningful_speech_as_legacy_script_without_source_diagnostics(self):
         payload = normalize_benchmark_transcript_payload(
             {
                 "script_source": "narration",
@@ -802,8 +802,8 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         )
 
         self.assertEqual(payload["script"], "이 크림은 바르고 나면 피부결이 바로 정돈돼요")
-        self.assertEqual(payload["script_source"], "narration")
-        self.assertIn("meaningful", payload["script_source_reason"])
+        self.assertNotIn("script_source", payload)
+        self.assertNotIn("script_source_reason", payload)
 
     def test_uses_subtitle_when_audio_is_only_reaction_or_noise(self):
         payload = normalize_benchmark_transcript_payload(
@@ -831,8 +831,8 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         )
 
         self.assertEqual(payload["script"], "3초 만에 흡수되는 선크림")
-        self.assertEqual(payload["script_source"], "subtitle")
-        self.assertIn("no meaningful narration", payload["script_source_reason"])
+        self.assertNotIn("script_source", payload)
+        self.assertNotIn("script_source_reason", payload)
         self.assertEqual(payload["full_spoken_transcript"], "와 하하하")
 
     def test_merges_adjacent_prefix_speech_fragment_into_full_sentence(self):
@@ -1038,11 +1038,10 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
 
         scenes = result["benchmark_scene_transcripts"]["scenes"]
         self.assertEqual(scenes[0]["spoken_transcript"], "와 하하하")
-        self.assertEqual(scenes[0]["script_source"], "scene_context")
-        self.assertEqual(scenes[0]["script"], "")
-        self.assertEqual(scenes[0]["display_script"], "와 하하하")
-        self.assertEqual(scenes[0]["display_script_source"], "narration")
-        self.assertEqual(scenes[1]["script_source"], "subtitle")
+        self.assertEqual(scenes[0]["script"], "와 하하하")
+        self.assertEqual(scenes[0]["display_script"], "")
+        self.assertNotIn("script_source", scenes[0])
+        self.assertNotIn("display_script_source", scenes[0])
         self.assertEqual(scenes[1]["script"], "3초 만에 흡수되는 선크림")
 
     def test_collapses_character_repetition_without_marker(self):
@@ -1189,20 +1188,20 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         )
         self.assertEqual(
             scenes[0]["scene_transcript"]["display_script"],
-            scenes[0]["scene_transcript"]["spoken_transcript"],
+            "",
         )
         self.assertEqual(scenes[0]["narration_excerpt"], scenes[0]["scene_transcript"]["spoken_transcript"])
         self.assertEqual(scenes[1]["scene_transcript"]["spoken_transcript"], "")
         self.assertEqual(scenes[1]["scene_transcript"]["on_screen_text"], ["전자레인지 1분"])
         self.assertEqual(scenes[1]["scene_transcript"]["display_script"], "전자레인지 1분")
-        self.assertEqual(scenes[1]["scene_transcript"]["display_script_source"], "subtitle")
+        self.assertNotIn("display_script_source", scenes[1]["scene_transcript"])
         api_scenes = result["benchmark_scene_transcripts"]["scenes"]
         self.assertEqual(result["benchmark_scene_transcripts"]["source"], "gemini_transcript_extraction")
         self.assertEqual(len(api_scenes), 2)
         self.assertEqual(api_scenes[0]["spoken_transcript"], scenes[0]["scene_transcript"]["spoken_transcript"])
         self.assertEqual(api_scenes[1]["on_screen_text"], ["전자레인지 1분"])
         self.assertEqual(api_scenes[1]["display_script"], "전자레인지 1분")
-        self.assertEqual(api_scenes[1]["display_script_source"], "subtitle")
+        self.assertNotIn("display_script_source", api_scenes[1])
 
     def test_scene_display_script_prefers_narration_without_deduping_visible_text(self):
         result = apply_transcript_payload_to_normalized_analysis(
@@ -1253,15 +1252,15 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(scene_transcript["spoken_transcript"], "지금 저장하세요")
         self.assertEqual(scene_transcript["on_screen_text"], ["지금 저장하세요"])
         self.assertEqual(scene_transcript["display_script"], "지금 저장하세요")
-        self.assertEqual(scene_transcript["display_script_source"], "narration")
+        self.assertNotIn("display_script_source", scene_transcript)
 
         api_scene = result["benchmark_scene_transcripts"]["scenes"][0]
         self.assertEqual(api_scene["spoken_transcript"], "지금 저장하세요")
         self.assertEqual(api_scene["on_screen_text"], ["지금 저장하세요"])
         self.assertEqual(api_scene["display_script"], "지금 저장하세요")
-        self.assertEqual(api_scene["display_script_source"], "narration")
+        self.assertNotIn("display_script_source", api_scene)
 
-    def test_scene_display_script_uses_mixed_only_when_source_is_explicit(self):
+    def test_scene_display_script_uses_subtitle_text_without_mixed_source_diagnostics(self):
         result = apply_transcript_payload_to_normalized_analysis(
             {
                 "normalized_analysis_tabs": {
@@ -1308,12 +1307,14 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         )
 
         scene_transcript = result["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
-        self.assertEqual(scene_transcript["display_script"], "오늘부터 시작합니다 오늘만 할인")
-        self.assertEqual(scene_transcript["display_script_source"], "mixed")
+        self.assertEqual(scene_transcript["spoken_transcript"], "오늘부터 시작합니다")
+        self.assertEqual(scene_transcript["display_script"], "오늘만 할인")
+        self.assertNotIn("display_script_source", scene_transcript)
 
         api_scene = result["benchmark_scene_transcripts"]["scenes"][0]
-        self.assertEqual(api_scene["display_script"], "오늘부터 시작합니다 오늘만 할인")
-        self.assertEqual(api_scene["display_script_source"], "mixed")
+        self.assertEqual(api_scene["spoken_transcript"], "오늘부터 시작합니다")
+        self.assertEqual(api_scene["display_script"], "오늘만 할인")
+        self.assertNotIn("display_script_source", api_scene)
 
     def test_scene_display_script_marks_none_when_scene_has_no_assigned_text(self):
         result = apply_transcript_payload_to_normalized_analysis(
@@ -1367,7 +1368,7 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
 
         empty_scene = result["normalized_analysis_tabs"]["structure"]["scenes"][1]["scene_transcript"]
         self.assertEqual(empty_scene["display_script"], "")
-        self.assertEqual(empty_scene["display_script_source"], "none")
+        self.assertNotIn("display_script_source", empty_scene)
 
     def test_clips_scene_transcript_copy_but_keeps_canonical_transcript_full(self):
         normalized = {
@@ -1456,16 +1457,16 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         )
 
         transcript = result["benchmark_transcript"]
-        self.assertEqual(transcript["script_source"], "narration")
         self.assertEqual(transcript["script"], "왜 바르면 답답한 선크림만 있을까요")
+        self.assertNotIn("script_source", transcript)
 
         scenes = result["benchmark_scene_transcripts"]["scenes"]
-        self.assertEqual(scenes[0]["script_source"], "narration")
         self.assertEqual(scenes[0]["script"], "왜 바르면 답답한 선크림만 있을까요")
-        self.assertEqual(scenes[1]["script_source"], "scene_context")
-        self.assertEqual(scenes[1]["script"], "")
+        self.assertNotIn("script_source", scenes[0])
+        self.assertNotIn("script_source", scenes[1])
+        self.assertEqual(scenes[1]["script"], "끈적임 없이 산뜻하게")
         self.assertEqual(scenes[1]["display_script"], "끈적임 없이 산뜻하게")
-        self.assertEqual(scenes[1]["display_script_source"], "subtitle")
+        self.assertNotIn("display_script_source", scenes[1])
         self.assertIn("말 없이 보여주는 장면", scenes[1]["visual_summary"])
 
     def test_subtitle_source_weak_reaction_speech_with_screen_text_becomes_mixed(self):
@@ -1508,9 +1509,10 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
 
         scene = result["benchmark_scene_transcripts"]["scenes"][0]
         self.assertEqual(scene["spoken_transcript"], "와 하하하")
-        self.assertEqual(scene["display_script"], "와 하하하, 3초 만에 흡수되는 선크림")
-        self.assertEqual(scene["display_script_source"], "mixed")
-        self.assertEqual(scene["script_source"], "subtitle")
+        self.assertEqual(scene["display_script"], "3초 만에 흡수되는 선크림")
+        self.assertEqual(scene["script"], "3초 만에 흡수되는 선크림")
+        self.assertNotIn("display_script_source", scene)
+        self.assertNotIn("script_source", scene)
 
     def test_subtitle_source_meaningful_scene_speech_still_becomes_display_narration(self):
         result = apply_transcript_payload_to_normalized_analysis(
@@ -1560,9 +1562,9 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         scene = result["benchmark_scene_transcripts"]["scenes"][0]
         self.assertEqual(scene["spoken_transcript"], "이거 백퍼 도믿걸이네")
         self.assertEqual(set(scene["on_screen_text"]), {"IXTJ", "이거 백퍼 도믿걸이네"})
-        self.assertEqual(scene["display_script"], "이거 백퍼 도믿걸이네")
-        self.assertEqual(scene["display_script_source"], "narration")
-        self.assertEqual(scene["script_source"], "subtitle")
+        self.assertEqual(scene["display_script"], "이거 백퍼 도믿걸이네, IXTJ")
+        self.assertNotIn("display_script_source", scene)
+        self.assertNotIn("script_source", scene)
 
     def test_builds_api_transcript_scenes_from_analysis_scene_count(self):
         normalized = {
@@ -1899,9 +1901,9 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
             duration_sec=10.0,
         )
 
-        self.assertEqual(payload["script_source"], "subtitle")
         self.assertEqual(payload["script"], "3초 만에 흡수되는 선크림")
-        self.assertEqual(payload["script_source_confidence"], "high")
+        self.assertNotIn("script_source", payload)
+        self.assertNotIn("script_source_confidence", payload)
 
     def test_offsets_local_chunk_times_before_merge(self):
         payload = merge_benchmark_transcript_chunks(

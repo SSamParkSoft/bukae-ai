@@ -65,9 +65,6 @@ def transcribe_benchmark_speech_with_faster_whisper(video_path: Path) -> tuple[d
         {
             "version": "benchmark_transcript.v2",
             "language": language,
-            "script_source": "narration" if segments else "none",
-            "script_source_confidence": "high" if segments else "low",
-            "script_source_reason": "speech extracted by faster-whisper",
             "segments": segments,
         }
     )

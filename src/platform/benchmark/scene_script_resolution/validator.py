@@ -5,12 +5,11 @@ from typing import Any
 
 from src.platform.benchmark.scene_script_resolution.evidence import normalized_compare_text
 
-_SOURCE_VALUES = {"narration", "subtitle", "mixed", "none"}
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?。！？…])\s+|\n+")
 
 
 class SceneScriptResolutionValidationError(ValueError):
-    """Raised when the script resolver output violates source/display contracts."""
+    """Raised when the script resolver output violates transcript/display contracts."""
 
 
 def validate_scene_script_resolution(
@@ -31,19 +30,12 @@ def validate_scene_script_resolution(
         if not scene_number or scene_evidence is None:
             raise SceneScriptResolutionValidationError(f"unknown scene_number: {scene_number}")
 
-        source = _source(scene.get("display_script_source"))
         display_script = _string(scene.get("display_script"))
         spoken_transcript = _string(scene.get("spoken_transcript"))
-        if source == "none" and display_script:
-            raise SceneScriptResolutionValidationError(f"scene {scene_number} source none has display_script")
-        if source != "none" and not display_script:
-            raise SceneScriptResolutionValidationError(f"scene {scene_number} source {source} has empty display_script")
-        if source == "narration" and not _has_speech_evidence(scene_evidence):
-            raise SceneScriptResolutionValidationError(f"scene {scene_number} narration source has no speech evidence")
-        if source == "subtitle" and not _has_subtitle_evidence(scene_evidence):
-            raise SceneScriptResolutionValidationError(f"scene {scene_number} subtitle source has no subtitle evidence")
-        if source == "mixed" and (not _has_speech_evidence(scene_evidence) or not _has_subtitle_evidence(scene_evidence)):
-            raise SceneScriptResolutionValidationError(f"scene {scene_number} mixed source lacks evidence")
+        if spoken_transcript and not _has_speech_evidence(scene_evidence):
+            raise SceneScriptResolutionValidationError(f"scene {scene_number} spoken_transcript has no speech evidence")
+        if display_script and not _has_subtitle_evidence(scene_evidence):
+            raise SceneScriptResolutionValidationError(f"scene {scene_number} display_script has no subtitle evidence")
         if _contains_persistent_overlay(display_script, scene_evidence):
             raise SceneScriptResolutionValidationError(f"scene {scene_number} display_script contains persistent overlay")
         if _contains_repeated_sentence(display_script):
@@ -52,7 +44,6 @@ def validate_scene_script_resolution(
         result[scene_number] = {
             "spoken_transcript": spoken_transcript,
             "display_script": display_script,
-            "display_script_source": source,
             "reason": _string(scene.get("reason")),
             "confidence": _confidence(scene.get("confidence")),
         }
@@ -82,13 +73,6 @@ def _contains_repeated_sentence(value: str) -> bool:
     units = [_unit for _unit in (_string(unit) for unit in _SENTENCE_SPLIT_RE.split(_string(value))) if _unit]
     normalized_units = [normalized_compare_text(unit) for unit in units if len(normalized_compare_text(unit)) >= 10]
     return len(normalized_units) != len(set(normalized_units))
-
-
-def _source(value: Any) -> str:
-    text = _string(value).lower()
-    if text not in _SOURCE_VALUES:
-        raise SceneScriptResolutionValidationError(f"unsupported display_script_source: {value}")
-    return text
 
 
 def _confidence(value: Any) -> str:

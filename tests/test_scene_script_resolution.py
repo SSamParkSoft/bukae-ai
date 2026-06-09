@@ -36,15 +36,13 @@ class SceneScriptResolutionTest(unittest.TestCase):
                         "scene_number": 1,
                         "spoken_transcript": "첫 문장 두 번째 문장",
                         "display_script": "첫 문장 두 번째 문장",
-                        "display_script_source": "narration",
-                        "reason": "나레이션과 자막이 같은 의미라 나레이션만 사용",
+                        "reason": "나레이션과 자막을 각각 정리",
                         "confidence": "OBSERVED",
                     },
                     {
                         "scene_number": 2,
                         "spoken_transcript": "다음 장면 문장",
-                        "display_script": "다음 장면 문장",
-                        "display_script_source": "narration",
+                        "display_script": "",
                         "reason": "나레이션 중심 장면",
                         "confidence": "OBSERVED",
                     },
@@ -54,15 +52,21 @@ class SceneScriptResolutionTest(unittest.TestCase):
 
         scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
         self.assertEqual(scene_transcript["display_script"], "첫 문장 두 번째 문장")
-        self.assertEqual(scene_transcript["display_script_source"], "narration")
         self.assertEqual(scene_transcript["spoken_transcript"], "첫 문장 두 번째 문장")
+        self.assertNotIn("display_script_source", scene_transcript)
+        self.assertNotIn("script_source", scene_transcript)
+        self.assertNotIn("script_source_reason", scene_transcript)
         self.assertIn("나레이션/자막 evidence 기반 문장 정리", scene_transcript["notes"])
+
+        second_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][1]["scene_transcript"]
+        self.assertEqual(second_transcript["spoken_transcript"], "다음 장면 문장")
+        self.assertEqual(second_transcript["display_script"], "")
 
         api_scene = resolved["benchmark_scene_transcripts"]["scenes"][0]
         self.assertEqual(api_scene["display_script"], "첫 문장 두 번째 문장")
-        self.assertEqual(api_scene["display_script_source"], "narration")
+        self.assertNotIn("display_script_source", api_scene)
 
-    def test_falls_back_when_resolution_violates_source_contract(self):
+    def test_falls_back_when_spoken_transcript_has_no_speech_evidence(self):
         normalized_payload = _normalized_payload([_scene(1, 0.0, 6.0, "기존 문장")], include_api=True)
         transcript_payload = _transcript_payload(
             [_segment(1, "ON_SCREEN_TEXT", 0.0, 6.0, "화면 자막만 있는 장면")]
@@ -78,9 +82,8 @@ class SceneScriptResolutionTest(unittest.TestCase):
                     {
                         "scene_number": 1,
                         "spoken_transcript": "없는 나레이션",
-                        "display_script": "없는 나레이션",
-                        "display_script_source": "narration",
-                        "reason": "잘못된 source",
+                        "display_script": "화면 자막만 있는 장면",
+                        "reason": "speech evidence 없이 나레이션 생성",
                         "confidence": "PARTIAL",
                     }
                 ],
@@ -89,7 +92,6 @@ class SceneScriptResolutionTest(unittest.TestCase):
 
         scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
         self.assertEqual(scene_transcript["display_script"], "기존 문장")
-        self.assertEqual(scene_transcript["display_script_source"], "narration")
 
     def test_falls_back_when_resolution_uses_persistent_overlay(self):
         persistent = "항상 보이는 고정 영상 제목"
@@ -115,7 +117,6 @@ class SceneScriptResolutionTest(unittest.TestCase):
                         "scene_number": 1,
                         "spoken_transcript": "",
                         "display_script": persistent,
-                        "display_script_source": "subtitle",
                         "reason": "고정 오버레이를 잘못 사용",
                         "confidence": "PARTIAL",
                     }
@@ -145,8 +146,7 @@ class SceneScriptResolutionTest(unittest.TestCase):
                     {
                         "scene_number": 1,
                         "spoken_transcript": scene["speech_full_text"],
-                        "display_script": scene["speech_full_text"],
-                        "display_script_source": "narration",
+                        "display_script": "",
                         "reason": "전체 speech_full_text 기반",
                         "confidence": "OBSERVED",
                     }
@@ -161,7 +161,8 @@ class SceneScriptResolutionTest(unittest.TestCase):
         )
 
         scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
-        self.assertIn("10번째 나레이션", scene_transcript["display_script"])
+        self.assertIn("10번째 나레이션", scene_transcript["spoken_transcript"])
+        self.assertEqual(scene_transcript["display_script"], "")
 
 
 def _normalized_payload(scenes: list[dict], *, include_api: bool = False) -> dict:
@@ -190,7 +191,6 @@ def _scene(scene_number: int, start: float, end: float, display_script: str) -> 
             "spoken_transcript": display_script,
             "on_screen_text": [],
             "display_script": display_script,
-            "display_script_source": "narration",
             "transcript_availability": "PRESENT",
             "confidence": "OBSERVED",
             "notes": "",

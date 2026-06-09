@@ -13,10 +13,6 @@ SCENE_SCRIPT_RESOLUTION_RESPONSE_SCHEMA = {
                     "scene_number": {"type": "number"},
                     "spoken_transcript": {"type": "string"},
                     "display_script": {"type": "string"},
-                    "display_script_source": {
-                        "type": "string",
-                        "enum": ["narration", "subtitle", "mixed", "none"],
-                    },
                     "reason": {"type": "string"},
                     "confidence": {
                         "type": "string",
@@ -27,7 +23,6 @@ SCENE_SCRIPT_RESOLUTION_RESPONSE_SCHEMA = {
                     "scene_number",
                     "spoken_transcript",
                     "display_script",
-                    "display_script_source",
                     "reason",
                     "confidence",
                 ],
