@@ -17,6 +17,7 @@ _MAX_FULL_TEXT_LENGTH = 1200
 _SPEECH_CONFIRMATION_BROAD_SEGMENT_MIN_DURATION_SEC = 12.0
 _SPEECH_CONFIRMATION_SCENE_MAX_SEGMENT_SEC = 12.0
 _SPEECH_CONFIRMATION_SCENE_MAX_DURATION_RATIO = 1.5
+_SPEECH_CONFIRMATION_TRAILING_BOUNDARY_TOLERANCE_SEC = 0.35
 
 
 def build_scene_script_resolution_evidence(
@@ -161,7 +162,14 @@ def _speech_confirmation_segments_for_scene(
         if not isinstance(segment, dict):
             continue
         if _is_faster_whisper_word_segment(segment):
-            if _speech_confirmation_word_belongs_to_scene(segment, scene_start=start, scene_end=end):
+            if _speech_confirmation_word_belongs_to_scene(
+                segment,
+                scene_start=start,
+                scene_end=end,
+            ) or _speech_confirmation_word_is_trailing_boundary(
+                segment,
+                scene_end=end,
+            ):
                 matched.append(segment)
             continue
         if _speech_confirmation_overlaps_scene(segment, scene_start=start, scene_end=end):
@@ -239,6 +247,18 @@ def _speech_confirmation_word_belongs_to_scene(
         return False
     midpoint = segment_start + ((segment_end - segment_start) / 2)
     return scene_start <= midpoint < scene_end
+
+
+def _speech_confirmation_word_is_trailing_boundary(
+    segment: dict[str, Any],
+    *,
+    scene_end: float,
+) -> bool:
+    segment_start = _number(segment.get("start_time_sec"))
+    segment_end = _number(segment.get("end_time_sec"))
+    if segment_start is None or segment_end is None or segment_end <= segment_start:
+        return False
+    return scene_end <= segment_start <= scene_end + _SPEECH_CONFIRMATION_TRAILING_BOUNDARY_TOLERANCE_SEC
 
 
 def _is_faster_whisper_word_segment(segment: dict[str, Any]) -> bool:

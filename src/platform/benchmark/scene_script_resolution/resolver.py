@@ -155,26 +155,23 @@ def _generate_validated_resolutions(
             if attempt >= attempts - 1:
                 if inference_mode and inference_scene_numbers and last_response_payload:
                     resolutions = _coerce_unvalidated_resolutions(last_response_payload, evidence)
-                    inaccurate_scene_numbers = _scene_numbers_from_validation_error(exc)
-                    if not inaccurate_scene_numbers:
-                        inaccurate_scene_numbers = set(inference_scene_numbers)
+                    correction_scene_numbers = _scene_numbers_from_validation_error(exc)
+                    if not correction_scene_numbers:
+                        correction_scene_numbers = set(inference_scene_numbers)
                     _mark_inference_resolutions(resolutions, inference_scene_numbers)
-                    _mark_inaccurate_resolutions(resolutions, inaccurate_scene_numbers)
-                    _restore_inaccurate_resolutions_from_initial_response(
+                    _apply_fw_scene_local_spoken_corrections(
                         resolutions,
-                        initial_response_payload,
                         evidence,
-                        inaccurate_scene_numbers,
+                        correction_scene_numbers,
                     )
                     _log_inference_result(
                         project_id=project_id,
                         benchmark_submission_id=benchmark_submission_id,
-                        status="rejected_but_applied",
+                        status="corrected_from_validation",
                         scene_numbers=inference_scene_numbers,
                         resolutions=resolutions,
                         initial_validation_snapshot=initial_validation_snapshot or validation_snapshot,
                         final_validation_snapshot=validation_snapshot,
-                        inaccurate_scene_numbers=inaccurate_scene_numbers,
                     )
                     return resolutions
                 raise
@@ -225,22 +222,36 @@ def _mark_inaccurate_resolutions(resolutions: dict[int, dict[str, Any]], scene_n
         resolution["spoken_transcript_inaccurate_reason"] = reason
 
 
-def _restore_inaccurate_resolutions_from_initial_response(
+def _apply_fw_scene_local_spoken_corrections(
     resolutions: dict[int, dict[str, Any]],
-    initial_response_payload: dict[str, Any],
     evidence: dict[str, Any],
     scene_numbers: set[int],
 ) -> None:
-    initial_resolutions = _coerce_unvalidated_resolutions(initial_response_payload, evidence)
+    scene_evidence_by_number = {
+        int(scene.get("scene_number") or 0): scene
+        for scene in evidence.get("scenes") or []
+        if isinstance(scene, dict)
+    }
     for scene_number in scene_numbers:
         resolution = resolutions.get(scene_number)
-        initial_resolution = initial_resolutions.get(scene_number)
-        if resolution is None or initial_resolution is None:
+        if resolution is None:
             continue
-        resolution["spoken_transcript"] = initial_resolution.get("spoken_transcript", "")
-        resolution["display_script"] = initial_resolution.get("display_script", resolution.get("display_script", ""))
-        resolution["reason"] = initial_resolution.get("reason", resolution.get("reason", ""))
-        resolution["confidence"] = initial_resolution.get("confidence", resolution.get("confidence", "PARTIAL"))
+        resolution["spoken_transcript"] = _fw_scene_local_text(scene_evidence_by_number.get(scene_number) or {})
+        resolution["spoken_transcript_inaccurate"] = False
+        resolution["spoken_transcript_inaccurate_reason"] = ""
+
+
+def _fw_scene_local_text(scene_evidence: dict[str, Any]) -> str:
+    signal = scene_evidence.get("speech_presence_signal")
+    if not isinstance(signal, dict):
+        return ""
+    candidates = signal.get("candidates") if isinstance(signal.get("candidates"), list) else []
+    texts = [
+        str(candidate.get("text") or "").strip()
+        for candidate in candidates
+        if isinstance(candidate, dict) and candidate.get("scope") == "scene_local" and str(candidate.get("text") or "").strip()
+    ]
+    return " ".join(texts).strip()
 
 
 def _combined_validation_error(errors: list[SceneScriptResolutionValidationError]) -> SceneScriptResolutionValidationError:

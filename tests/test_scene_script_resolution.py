@@ -227,6 +227,55 @@ class SceneScriptResolutionTest(unittest.TestCase):
         self.assertEqual(second_signal["scope"], "scene_local")
         self.assertEqual([candidate["text"] for candidate in second_signal["candidates"]], ["유니클로", "감사제"])
 
+    def test_faster_whisper_word_evidence_keeps_trailing_boundary_words_with_previous_scene(self):
+        normalized_payload = _normalized_payload(
+            [
+                _scene(1, 2.0, 4.0, "앞 장면"),
+                _scene(2, 4.0, 7.0, "뒤 장면"),
+            ],
+            include_api=True,
+        )
+        transcript_payload = _transcript_payload(
+            [
+                _segment(1, "ON_SCREEN_TEXT", 2.0, 4.0, "앞 자막"),
+                _segment(2, "ON_SCREEN_TEXT", 4.0, 7.0, "뒤 자막"),
+            ]
+        )
+        transcript_payload["speech_confirmation_segments"] = [
+            {
+                **_segment(1, "SPEECH", 3.75, 4.11, "손해"),
+                "notes": "faster-whisper-word",
+            },
+            {
+                **_segment(2, "SPEECH", 4.11, 4.19, "안"),
+                "notes": "faster-whisper-word",
+            },
+            {
+                **_segment(3, "SPEECH", 4.19, 4.47, "봅니다."),
+                "notes": "faster-whisper-word",
+            },
+            {
+                **_segment(4, "SPEECH", 4.55, 5.07, "최종"),
+                "notes": "faster-whisper-word",
+            },
+        ]
+
+        evidence = build_scene_script_resolution_evidence(
+            normalized_payload=normalized_payload,
+            transcript_payload=transcript_payload,
+        )
+
+        first_candidates = [
+            candidate["text"]
+            for candidate in evidence["scenes"][0]["speech_presence_signal"]["candidates"]
+        ]
+        second_candidates = [
+            candidate["text"]
+            for candidate in evidence["scenes"][1]["speech_presence_signal"]["candidates"]
+        ]
+        self.assertEqual(first_candidates, ["손해", "안", "봅니다."])
+        self.assertEqual(second_candidates, ["안", "봅니다.", "최종"])
+
     def test_rejects_spoken_transcript_without_scene_local_word_timing_confirmation(self):
         normalized_payload = _normalized_payload([_scene(1, 0.0, 2.0, "기존 문장")], include_api=True)
         transcript_payload = _transcript_payload(
@@ -539,7 +588,7 @@ class SceneScriptResolutionTest(unittest.TestCase):
         self.assertTrue(first_transcript["spoken_transcript_inference"])
         self.assertTrue(second_transcript["spoken_transcript_inference"])
 
-    def test_marks_only_final_failed_inference_scenes_inaccurate(self):
+    def test_final_inference_validation_mismatch_is_corrected_not_marked_inaccurate(self):
         normalized_payload = _normalized_payload(
             [
                 _scene(1, 0.0, 4.0, "첫 장면"),
@@ -610,7 +659,8 @@ class SceneScriptResolutionTest(unittest.TestCase):
         self.assertTrue(first_transcript["spoken_transcript_inference"])
         self.assertFalse(first_transcript["spoken_transcript_inaccurate"])
         self.assertTrue(second_transcript["spoken_transcript_inference"])
-        self.assertTrue(second_transcript["spoken_transcript_inaccurate"])
+        self.assertFalse(second_transcript["spoken_transcript_inaccurate"])
+        self.assertEqual(second_transcript["spoken_transcript"], "")
 
     def test_marks_inference_even_when_retry_resolves_to_empty_spoken_transcript(self):
         normalized_payload = _normalized_payload([_scene(1, 0.0, 6.0, "기존 문장")], include_api=True)
@@ -743,7 +793,7 @@ class SceneScriptResolutionTest(unittest.TestCase):
         self.assertIn('"fw_scene_local_text":"둘째 FW"', prompt)
         self.assertNotIn('"fw_scene_local_text":"첫 FW"', prompt)
 
-    def test_restores_initial_response_when_final_inference_validation_still_fails(self):
+    def test_corrects_final_inference_validation_mismatch_from_fw_scene_local_text(self):
         normalized_payload = _normalized_payload([_scene(1, 2.0, 10.0, "기존 문장")], include_api=True)
         transcript_payload = _transcript_payload(
             [
@@ -827,17 +877,14 @@ class SceneScriptResolutionTest(unittest.TestCase):
         scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
         self.assertEqual(
             scene_transcript["spoken_transcript"],
-            "감사제 오늘부터 시작!! 이 두 가지만 알면 손해 안 봅니다.",
+            "유니클로 감사제 이 두 가지만 알면 손해",
         )
         self.assertTrue(scene_transcript["spoken_transcript_inference"])
-        self.assertTrue(scene_transcript["spoken_transcript_inaccurate"])
-        self.assertEqual(
-            scene_transcript["spoken_transcript_inaccurate_reason"],
-            "AI가 부정확한 답변으로 응답했어요.",
-        )
-        self.assertEqual(scene_transcript["display_script"], "2가지만 알면 손해 안 봄.")
+        self.assertFalse(scene_transcript["spoken_transcript_inaccurate"])
+        self.assertEqual(scene_transcript["spoken_transcript_inaccurate_reason"], "")
+        self.assertEqual(scene_transcript["display_script"], "retry 자막")
 
-    def test_restores_initial_response_even_without_fw_scene_local_text(self):
+    def test_corrects_final_inference_validation_mismatch_to_empty_without_fw_scene_local_text(self):
         normalized_payload = _normalized_payload([_scene(1, 0.0, 2.0, "기존 문장")], include_api=True)
         transcript_payload = _transcript_payload(
             [
@@ -876,8 +923,9 @@ class SceneScriptResolutionTest(unittest.TestCase):
             )
 
         scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
-        self.assertEqual(scene_transcript["spoken_transcript"], "두구두구두구두구")
-        self.assertTrue(scene_transcript["spoken_transcript_inaccurate"])
+        self.assertEqual(scene_transcript["spoken_transcript"], "")
+        self.assertTrue(scene_transcript["spoken_transcript_inference"])
+        self.assertFalse(scene_transcript["spoken_transcript_inaccurate"])
 
     def test_falls_back_when_spoken_transcript_uses_only_faster_whisper_words(self):
         normalized_payload = _normalized_payload([_scene(1, 0.0, 6.0, "기존 문장")], include_api=True)
