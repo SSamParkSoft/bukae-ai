@@ -61,6 +61,8 @@ class SceneScriptResolutionTest(unittest.TestCase):
         self.assertEqual(scene_transcript["spoken_transcript"], "첫 문장 두 번째 문장")
         self.assertFalse(scene_transcript["spoken_transcript_inference"])
         self.assertEqual(scene_transcript["spoken_transcript_inference_reason"], "")
+        self.assertFalse(scene_transcript["spoken_transcript_inaccurate"])
+        self.assertEqual(scene_transcript["spoken_transcript_inaccurate_reason"], "")
         self.assertNotIn("display_script_source", scene_transcript)
         self.assertNotIn("script_source", scene_transcript)
         self.assertNotIn("script_source_reason", scene_transcript)
@@ -348,6 +350,7 @@ class SceneScriptResolutionTest(unittest.TestCase):
         self.assertEqual(scene_transcript["spoken_transcript"], "그럼 본문에 적힌 총 정리본 저장하고")
         self.assertTrue(scene_transcript["spoken_transcript_inference"])
         self.assertIn("음성 인식 흐름", scene_transcript["spoken_transcript_inference_reason"])
+        self.assertFalse(scene_transcript["spoken_transcript_inaccurate"])
         self.assertEqual(scene_transcript["display_script"], "지금부터 딱 7일안에 ㅋㅋㅋ (예고편:)")
 
     def test_applies_inference_response_when_final_validation_still_fails(self):
@@ -404,6 +407,11 @@ class SceneScriptResolutionTest(unittest.TestCase):
             "감사제 오늘부터 시작!! 이 두 가지만 알면 손해 안 봅니다.",
         )
         self.assertTrue(scene_transcript["spoken_transcript_inference"])
+        self.assertTrue(scene_transcript["spoken_transcript_inaccurate"])
+        self.assertEqual(
+            scene_transcript["spoken_transcript_inaccurate_reason"],
+            "AI가 부정확한 답변으로 응답했어요.",
+        )
         self.assertEqual(scene_transcript["display_script"], "2가지만 알면 손해 안 봄.")
 
     def test_falls_back_when_spoken_transcript_uses_only_faster_whisper_words(self):

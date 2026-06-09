@@ -100,6 +100,7 @@ def _generate_validated_resolutions(
                 if inference_mode and inference_scene_numbers and last_response_payload:
                     resolutions = _coerce_unvalidated_resolutions(last_response_payload, evidence)
                     _mark_inference_resolutions(resolutions, inference_scene_numbers)
+                    _mark_inaccurate_resolutions(resolutions, inference_scene_numbers)
                     return resolutions
                 raise
     raise SceneScriptResolutionValidationError(validation_error or "scene script resolution validation failed")
@@ -137,6 +138,16 @@ def _mark_inference_resolutions(resolutions: dict[int, dict[str, Any]], scene_nu
             continue
         resolution["spoken_transcript_inference"] = bool(str(resolution.get("spoken_transcript") or "").strip())
         resolution["spoken_transcript_inference_reason"] = reason if resolution["spoken_transcript_inference"] else ""
+
+
+def _mark_inaccurate_resolutions(resolutions: dict[int, dict[str, Any]], scene_numbers: set[int]) -> None:
+    reason = "AI가 부정확한 답변으로 응답했어요."
+    for scene_number in scene_numbers:
+        resolution = resolutions.get(scene_number)
+        if resolution is None:
+            continue
+        resolution["spoken_transcript_inaccurate"] = True
+        resolution["spoken_transcript_inaccurate_reason"] = reason
 
 
 def _scene_number_from_validation_error(exc: SceneScriptResolutionValidationError) -> int:
@@ -248,9 +259,13 @@ def _apply_resolution_fields(target: dict[str, Any], resolution: dict[str, Any])
     spoken_transcript = str(resolution.get("spoken_transcript") or "").strip()
     inference = bool(resolution.get("spoken_transcript_inference"))
     inference_reason = str(resolution.get("spoken_transcript_inference_reason") or "").strip()
+    inaccurate = bool(resolution.get("spoken_transcript_inaccurate"))
+    inaccurate_reason = str(resolution.get("spoken_transcript_inaccurate_reason") or "").strip()
     target["spoken_transcript"] = spoken_transcript
     target["spoken_transcript_inference"] = inference
     target["spoken_transcript_inference_reason"] = inference_reason if inference else ""
+    target["spoken_transcript_inaccurate"] = inaccurate
+    target["spoken_transcript_inaccurate_reason"] = inaccurate_reason if inaccurate else ""
     target["display_script"] = display_script
     target["script"] = display_script
     target.pop("display_script_source", None)
