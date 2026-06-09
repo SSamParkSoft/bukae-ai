@@ -225,15 +225,15 @@ class SceneScriptResolutionTest(unittest.TestCase):
         self.assertEqual(second_signal["scope"], "scene_local")
         self.assertEqual([candidate["text"] for candidate in second_signal["candidates"]], ["유니클로", "감사제"])
 
-    def test_scene_local_faster_whisper_evidence_keeps_twenty_four_candidates(self):
-        normalized_payload = _normalized_payload([_scene(1, 0.0, 12.0, "기존 문장")], include_api=True)
-        transcript_payload = _transcript_payload([_segment(1, "ON_SCREEN_TEXT", 0.0, 12.0, "화면 자막")])
+    def test_scene_local_faster_whisper_evidence_keeps_forty_candidates(self):
+        normalized_payload = _normalized_payload([_scene(1, 0.0, 20.0, "기존 문장")], include_api=True)
+        transcript_payload = _transcript_payload([_segment(1, "ON_SCREEN_TEXT", 0.0, 20.0, "화면 자막")])
         transcript_payload["speech_confirmation_segments"] = [
             {
                 **_segment(index, "SPEECH", index * 0.4, index * 0.4 + 0.2, f"단어{index}"),
                 "notes": "faster-whisper-word",
             }
-            for index in range(30)
+            for index in range(45)
         ]
 
         evidence = build_scene_script_resolution_evidence(
@@ -242,9 +242,9 @@ class SceneScriptResolutionTest(unittest.TestCase):
         )
 
         candidates = evidence["scenes"][0]["speech_presence_signal"]["candidates"]
-        self.assertEqual(len(candidates), 24)
+        self.assertEqual(len(candidates), 40)
         self.assertEqual(candidates[0]["text"], "단어0")
-        self.assertEqual(candidates[-1]["text"], "단어23")
+        self.assertEqual(candidates[-1]["text"], "단어39")
 
     def test_falls_back_when_gemini_speech_contains_tail_not_supported_by_recognition_flow(self):
         normalized_payload = _normalized_payload([_scene(1, 16.0, 24.0, "기존 문장")], include_api=True)

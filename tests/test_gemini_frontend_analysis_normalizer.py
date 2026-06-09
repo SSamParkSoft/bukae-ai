@@ -213,9 +213,14 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
         payload["normalized_analysis_tabs"]["structure"]["scenes"] = payload["normalized_analysis_tabs"]["structure"][
             "scenes"
         ][:2]
-        payload["normalized_analysis_tabs"]["structure"]["scenes"][1]["time_range"] = "00:01-00:13"
+        payload["normalized_analysis_tabs"]["structure"]["scenes"][0]["time_range"] = "00:00-00:06"
+        payload["normalized_analysis_tabs"]["structure"]["scenes"][0]["start_time_sec"] = 0
+        payload["normalized_analysis_tabs"]["structure"]["scenes"][0]["end_time_sec"] = 6
+        payload["normalized_analysis_tabs"]["structure"]["scenes"][0]["duration_sec"] = 6
+        payload["normalized_analysis_tabs"]["structure"]["scenes"][1]["time_range"] = "00:06-00:13"
+        payload["normalized_analysis_tabs"]["structure"]["scenes"][1]["start_time_sec"] = 6
         payload["normalized_analysis_tabs"]["structure"]["scenes"][1]["end_time_sec"] = 13
-        payload["normalized_analysis_tabs"]["structure"]["scenes"][1]["duration_sec"] = 12
+        payload["normalized_analysis_tabs"]["structure"]["scenes"][1]["duration_sec"] = 7
 
         normalized = normalize_gemini_frontend_analysis(
             payload,
@@ -346,13 +351,13 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
         with self.assertRaisesRegex(GeminiFrontendAnalysisNormalizationError, "maximum allowed duration"):
             normalize_gemini_frontend_analysis(payload, source_url="https://www.tiktok.com/@demo/video/1")
 
-    def test_rejects_scene_longer_than_fifteen_seconds(self):
+    def test_rejects_scene_longer_than_ten_seconds(self):
         payload = _sample_payload()
         payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 31
         payload["normalized_analysis_tabs"]["structure"]["scenes"] = [
-            _scene_fixture(scene_number=1, start_time_sec=0, end_time_sec=15, duration_sec=15),
-            _scene_fixture(scene_number=2, start_time_sec=15, end_time_sec=31, duration_sec=16),
-            _scene_fixture(scene_number=3, start_time_sec=31, end_time_sec=31, duration_sec=0),
+            _scene_fixture(scene_number=1, start_time_sec=0, end_time_sec=10, duration_sec=10),
+            _scene_fixture(scene_number=2, start_time_sec=10, end_time_sec=21, duration_sec=11),
+            _scene_fixture(scene_number=3, start_time_sec=21, end_time_sec=31, duration_sec=10),
             _scene_fixture(scene_number=4, start_time_sec=31, end_time_sec=31, duration_sec=0),
         ]
 
