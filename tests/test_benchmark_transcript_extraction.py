@@ -255,6 +255,50 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
             },
         )
 
+    def test_long_faster_whisper_segment_can_confirm_without_replacing_or_dropping_gemini_speech(self):
+        payload = merge_speech_transcript_with_screen_text(
+            screen_text_payload={
+                "language": "ko",
+                "segments": [
+                    {
+                        "type": "SPEECH",
+                        "start_time_sec": 4,
+                        "end_time_sec": 8,
+                        "text": "감사제 오늘부터 시작",
+                        "confidence": "OBSERVED",
+                    },
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 4,
+                        "end_time_sec": 8,
+                        "text": "감사제 오늘부터 시작",
+                        "confidence": "OBSERVED",
+                    },
+                ],
+            },
+            speech_payload={
+                "language": "ko",
+                "segments": [
+                    {
+                        "type": "SPEECH",
+                        "start_time_sec": 0,
+                        "end_time_sec": 28,
+                        "text": "유니클로 감사제 오늘부터 시작 이 두 가지만 알면 손해 안 봅니다",
+                        "confidence": "OBSERVED",
+                    }
+                ],
+            },
+        )
+
+        self.assertEqual(payload["full_spoken_transcript"], "감사제 오늘부터 시작")
+        self.assertEqual(
+            {(segment["type"], segment["text"]) for segment in payload["segments"]},
+            {
+                ("SPEECH", "감사제 오늘부터 시작"),
+                ("ON_SCREEN_TEXT", "감사제 오늘부터 시작"),
+            },
+        )
+
     def test_short_video_faster_whisper_runs_and_keeps_gemini_screen_text(self):
         runner = self._transcript_runner()
         prepared_source = PreparedBenchmarkSource(
@@ -1348,6 +1392,59 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(api_scenes[1]["display_script"], "전자레인지 1분")
         self.assertEqual(api_scenes[1]["speech_recognition_transcript"], "전자레인지 일분")
         self.assertNotIn("display_script_source", api_scenes[1])
+
+    def test_scene_speech_recognition_hides_video_wide_faster_whisper_segment(self):
+        normalized = {
+            "normalized_analysis_tabs": {
+                "structure": {
+                    "scenes": [
+                        {
+                            "scene_number": 1,
+                            "start_time_sec": 0.0,
+                            "end_time_sec": 4.0,
+                            "scene_transcript": {},
+                        },
+                        {
+                            "scene_number": 2,
+                            "start_time_sec": 4.0,
+                            "end_time_sec": 14.0,
+                            "scene_transcript": {},
+                        },
+                    ],
+                },
+            },
+        }
+        transcript = {
+            "segments": [
+                {
+                    "index": 1,
+                    "start_time_sec": 0.0,
+                    "end_time_sec": 2.0,
+                    "type": "SPEECH",
+                    "text": "이 두 가지만 알면 손해 안 봅니다",
+                    "confidence": "OBSERVED",
+                    "notes": "",
+                }
+            ],
+            "speech_confirmation_segments": [
+                {
+                    "index": 1,
+                    "start_time_sec": 0.0,
+                    "end_time_sec": 28.0,
+                    "type": "SPEECH",
+                    "text": "유니클로 감사제 이 두 가지만 알면 손해 안 봅니다 최종 할인 품목은 본문에 다 적어놨어요",
+                    "confidence": "OBSERVED",
+                    "notes": "faster-whisper",
+                }
+            ],
+        }
+
+        result = apply_transcript_payload_to_normalized_analysis(normalized, transcript)
+        api_scenes = result["benchmark_scene_transcripts"]["scenes"]
+
+        self.assertEqual(api_scenes[0]["spoken_transcript"], "이 두 가지만 알면 손해 안 봅니다")
+        self.assertEqual(api_scenes[0]["speech_recognition_transcript"], "")
+        self.assertEqual(api_scenes[1]["speech_recognition_transcript"], "")
 
     def test_scene_display_script_prefers_narration_without_deduping_visible_text(self):
         result = apply_transcript_payload_to_normalized_analysis(

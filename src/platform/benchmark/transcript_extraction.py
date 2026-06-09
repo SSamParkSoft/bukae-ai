@@ -27,6 +27,10 @@ _SUBTITLE_ECHO_TEXT_SIMILARITY = 0.9
 _SUBTITLE_ECHO_TIME_TOLERANCE_SEC = 1.5
 _SPEECH_CONFIRMATION_TEXT_SIMILARITY = 0.72
 _SPEECH_CONFIRMATION_TIME_TOLERANCE_SEC = 2.0
+_SPEECH_CONFIRMATION_BROAD_SEGMENT_MIN_DURATION_SEC = 12.0
+_SPEECH_RECOGNITION_SCENE_MAX_SEGMENT_SEC = 12.0
+_SPEECH_RECOGNITION_SCENE_MAX_DURATION_RATIO = 1.5
+_SPEECH_RECOGNITION_SCENE_MIN_SEGMENT_OVERLAP_RATIO = 0.5
 _SCENE_TRANSCRIPT_TEXT_LIMIT = 260
 _SCENE_TRANSCRIPT_TEXT_ITEM_LIMIT = 6
 _WEAK_SPEECH_MAX_CHARS = 6
@@ -285,6 +289,13 @@ def _has_speech_confirmation(
             speech_text,
             confirmation_text,
             threshold=_SPEECH_CONFIRMATION_TEXT_SIMILARITY,
+        ) and (
+            _segments_are_time_related(
+                speech_segment,
+                confirmation_segment,
+                tolerance_sec=_SPEECH_CONFIRMATION_TIME_TOLERANCE_SEC,
+            )
+            or _segment_duration_sec(confirmation_segment) >= _SPEECH_CONFIRMATION_BROAD_SEGMENT_MIN_DURATION_SEC
         ):
             return True
     return False
@@ -304,6 +315,12 @@ def _segments_are_time_related(
     if overlap > 0.0:
         return True
     return min(abs(left_start - right_start), abs(left_end - right_end)) <= tolerance_sec
+
+
+def _segment_duration_sec(segment: dict[str, Any]) -> float:
+    start = float(segment.get("start_time_sec") or 0.0)
+    end = float(segment.get("end_time_sec") or start)
+    return max(0.0, end - start)
 
 
 def _texts_are_same_or_similar(left_text: str, right_text: str, *, threshold: float) -> bool:
@@ -421,9 +438,36 @@ def _speech_recognition_transcript_for_range(
         start=start,
         end=end,
     )
+    matched = [
+        segment
+        for segment in matched
+        if _is_scene_local_speech_recognition_segment(segment, scene_start=start, scene_end=end)
+    ]
     matched = _order_segments_for_display(matched)
     speech = [segment["text"] for segment in matched if segment.get("type") == "SPEECH"]
     return _clip_text(_join_texts_preserving_repeats(speech, separator=" "), _SCENE_TRANSCRIPT_TEXT_LIMIT)
+
+
+def _is_scene_local_speech_recognition_segment(
+    segment: dict[str, Any],
+    *,
+    scene_start: float,
+    scene_end: float,
+) -> bool:
+    segment_start = _number(segment.get("start_time_sec"))
+    segment_end = _number(segment.get("end_time_sec"))
+    if segment_start is None or segment_end is None or segment_end <= segment_start:
+        return False
+    scene_duration = max(0.1, scene_end - scene_start)
+    segment_duration = max(0.1, segment_end - segment_start)
+    max_duration = max(
+        _SPEECH_RECOGNITION_SCENE_MAX_SEGMENT_SEC,
+        scene_duration * _SPEECH_RECOGNITION_SCENE_MAX_DURATION_RATIO,
+    )
+    if segment_duration > max_duration:
+        return False
+    overlap = max(0.0, min(segment_end, scene_end) - max(segment_start, scene_start))
+    return overlap / segment_duration >= _SPEECH_RECOGNITION_SCENE_MIN_SEGMENT_OVERLAP_RATIO
 
 
 def _group_segments_for_api_scenes(
