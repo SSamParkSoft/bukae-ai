@@ -6,6 +6,11 @@ from unittest.mock import patch
 from src.platform.benchmark.scene_script_resolution import (
     resolve_scene_display_scripts_from_transcript_evidence,
 )
+from src.platform.benchmark.scene_script_resolution.evidence import build_scene_script_resolution_evidence
+from src.platform.benchmark.scene_script_resolution.validator import (
+    SceneScriptResolutionValidationError,
+    validate_scene_script_resolution,
+)
 
 
 class SceneScriptResolutionTest(unittest.TestCase):
@@ -222,6 +227,57 @@ class SceneScriptResolutionTest(unittest.TestCase):
         scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
         self.assertEqual(scene_transcript["spoken_transcript"], "기존 문장")
         self.assertEqual(scene_transcript["display_script"], "기존 문장")
+
+    def test_validation_error_contains_debug_snapshot(self):
+        normalized_payload = _normalized_payload([_scene(1, 16.0, 24.0, "기존 문장")], include_api=True)
+        transcript_payload = _transcript_payload(
+            [
+                _segment(
+                    1,
+                    "SPEECH",
+                    16.0,
+                    24.0,
+                    "그럼 본문에 적힌 총 정리본 저장하고 지금부터 딱 7일안에 ㅋㅋㅋ",
+                ),
+                _segment(2, "ON_SCREEN_TEXT", 16.0, 24.0, "지금부터 딱 7일안에 ㅋㅋㅋ (예고편:)"),
+            ]
+        )
+        transcript_payload["speech_confirmation_segments"] = [
+            _segment(
+                1,
+                "SPEECH",
+                0.0,
+                28.0,
+                "그럼 본문에 적힌 총정리본 저장하고 쇼핑하러 가세요",
+            )
+        ]
+        evidence = build_scene_script_resolution_evidence(
+            normalized_payload=normalized_payload,
+            transcript_payload=transcript_payload,
+        )
+
+        with self.assertRaises(SceneScriptResolutionValidationError) as context:
+            validate_scene_script_resolution(
+                response_payload={
+                    "version": "scene_script_resolution.v1",
+                    "scenes": [
+                        {
+                            "scene_number": 1,
+                            "spoken_transcript": "그럼 본문에 적힌 총 정리본 저장하고 지금부터 딱 7일안에 ㅋㅋㅋ",
+                            "display_script": "지금부터 딱 7일안에 ㅋㅋㅋ (예고편:)",
+                            "reason": "화면 자막 꼬리를 spoken에 포함",
+                            "confidence": "PARTIAL",
+                        }
+                    ],
+                },
+                evidence=evidence,
+            )
+
+        snapshot = context.exception.snapshot
+        self.assertEqual(snapshot["scene_number"], 1)
+        self.assertIn("spoken_transcript", str(context.exception))
+        self.assertIn("딱 7일안에", snapshot["candidate_spoken_transcript"])
+        self.assertIn("쇼핑하러 가세요", snapshot["speech_presence"]["text"])
 
     def test_retries_resolution_when_validation_fails_against_speech_presence_flow(self):
         normalized_payload = _normalized_payload([_scene(1, 16.0, 24.0, "기존 문장")], include_api=True)

@@ -16,6 +16,10 @@ _UNSUPPORTED_TAIL_SCREEN_MARKER_RE = re.compile(r"[0-9]|ㅋ|ㅎ|예고|업로드
 class SceneScriptResolutionValidationError(ValueError):
     """Raised when the script resolver output violates transcript/display contracts."""
 
+    def __init__(self, message: str, *, snapshot: dict[str, Any] | None = None):
+        super().__init__(message)
+        self.snapshot = snapshot or {}
+
 
 def validate_scene_script_resolution(
     *,
@@ -38,12 +42,28 @@ def validate_scene_script_resolution(
         display_script = _string(scene.get("display_script"))
         spoken_transcript = _string(scene.get("spoken_transcript"))
         if spoken_transcript and not _has_speech_evidence_or_presence(scene_evidence):
-            raise SceneScriptResolutionValidationError(f"scene {scene_number} spoken_transcript has no speech evidence")
+            _raise_scene_validation_error(
+                "spoken_transcript has no speech evidence",
+                scene_number=scene_number,
+                spoken_transcript=spoken_transcript,
+                display_script=display_script,
+                scene_evidence=scene_evidence,
+            )
         if display_script and not _has_subtitle_evidence(scene_evidence):
-            raise SceneScriptResolutionValidationError(f"scene {scene_number} display_script has no subtitle evidence")
+            _raise_scene_validation_error(
+                "display_script has no subtitle evidence",
+                scene_number=scene_number,
+                spoken_transcript=spoken_transcript,
+                display_script=display_script,
+                scene_evidence=scene_evidence,
+            )
         if spoken_transcript and not _is_supported_spoken_transcript(spoken_transcript, scene_evidence):
-            raise SceneScriptResolutionValidationError(
-                f"scene {scene_number} spoken_transcript is not supported by speech evidence"
+            _raise_scene_validation_error(
+                "spoken_transcript is not supported by speech evidence",
+                scene_number=scene_number,
+                spoken_transcript=spoken_transcript,
+                display_script=display_script,
+                scene_evidence=scene_evidence,
             )
         if display_script and not _is_supported_by_evidence_text(
             display_script,
@@ -51,13 +71,29 @@ def validate_scene_script_resolution(
             full_text_key="subtitle_full_text",
             candidates_key="subtitle_candidates",
         ):
-            raise SceneScriptResolutionValidationError(
-                f"scene {scene_number} display_script is not supported by subtitle evidence"
+            _raise_scene_validation_error(
+                "display_script is not supported by subtitle evidence",
+                scene_number=scene_number,
+                spoken_transcript=spoken_transcript,
+                display_script=display_script,
+                scene_evidence=scene_evidence,
             )
         if _contains_persistent_overlay(display_script, scene_evidence):
-            raise SceneScriptResolutionValidationError(f"scene {scene_number} display_script contains persistent overlay")
+            _raise_scene_validation_error(
+                "display_script contains persistent overlay",
+                scene_number=scene_number,
+                spoken_transcript=spoken_transcript,
+                display_script=display_script,
+                scene_evidence=scene_evidence,
+            )
         if _contains_repeated_sentence(display_script):
-            raise SceneScriptResolutionValidationError(f"scene {scene_number} display_script contains repeated sentence")
+            _raise_scene_validation_error(
+                "display_script contains repeated sentence",
+                scene_number=scene_number,
+                spoken_transcript=spoken_transcript,
+                display_script=display_script,
+                scene_evidence=scene_evidence,
+            )
 
         result[scene_number] = {
             "spoken_transcript": spoken_transcript,
@@ -66,6 +102,54 @@ def validate_scene_script_resolution(
             "confidence": _confidence(scene.get("confidence")),
         }
     return result
+
+
+def _raise_scene_validation_error(
+    reason: str,
+    *,
+    scene_number: int,
+    spoken_transcript: str,
+    display_script: str,
+    scene_evidence: dict[str, Any],
+) -> None:
+    raise SceneScriptResolutionValidationError(
+        f"scene {scene_number} {reason}",
+        snapshot=_validation_snapshot(
+            reason=reason,
+            scene_number=scene_number,
+            spoken_transcript=spoken_transcript,
+            display_script=display_script,
+            scene_evidence=scene_evidence,
+        ),
+    )
+
+
+def _validation_snapshot(
+    *,
+    reason: str,
+    scene_number: int,
+    spoken_transcript: str,
+    display_script: str,
+    scene_evidence: dict[str, Any],
+) -> dict[str, Any]:
+    signal = scene_evidence.get("speech_presence_signal") if isinstance(scene_evidence, dict) else {}
+    return {
+        "reason": reason,
+        "scene_number": scene_number,
+        "time_range": _clip(_string(scene_evidence.get("time_range")), 40),
+        "scene_role": _clip(_string(scene_evidence.get("scene_role")), 40),
+        "candidate_spoken_transcript": _clip(spoken_transcript, 240),
+        "candidate_display_script": _clip(display_script, 240),
+        "speech_full_text": _clip(_string(scene_evidence.get("speech_full_text")), 240),
+        "subtitle_full_text": _clip(_string(scene_evidence.get("subtitle_full_text")), 240),
+        "speech_presence": {
+            "present": bool(signal.get("present")) if isinstance(signal, dict) else False,
+            "scope": _clip(_string(signal.get("scope")) if isinstance(signal, dict) else "", 40),
+            "wording_trusted": bool(signal.get("wording_trusted")) if isinstance(signal, dict) else False,
+            "text": _clip(_speech_presence_source_text(scene_evidence), 240),
+        },
+        "spoken_validation_units": _spoken_validation_units(spoken_transcript),
+    }
 
 
 def _has_speech_evidence(scene_evidence: dict[str, Any]) -> bool:
@@ -228,6 +312,11 @@ def _contains_repeated_sentence(value: str) -> bool:
 def _confidence(value: Any) -> str:
     text = _string(value).upper()
     return text if text in {"OBSERVED", "PARTIAL", "UNAVAILABLE"} else "PARTIAL"
+
+
+def _clip(value: str, limit: int) -> str:
+    text = _string(value)
+    return text if len(text) <= limit else text[: limit - 3].rstrip() + "..."
 
 
 def _string(value: Any) -> str:

@@ -209,10 +209,12 @@ def _log_resolution_skip(*, project_id: str, benchmark_submission_id: str, exc: 
     try:
         from src.utils.runtime_logger import logger
 
+        snapshot = getattr(exc, "snapshot", {}) or {}
+        snapshot_json = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":")) if snapshot else "{}"
         logger.warning(
             "[SceneScriptResolution] scene display script resolution skipped "
             f"project_id={project_id} benchmark_submission_id={benchmark_submission_id} "
-            f"type={type(exc).__name__} detail={exc}"
+            f"type={type(exc).__name__} detail={exc} validation_snapshot={snapshot_json}"
         )
     except Exception:
         return
