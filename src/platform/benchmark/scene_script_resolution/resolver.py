@@ -74,6 +74,7 @@ def _generate_validated_resolutions(
     initial_validation_error = ""
     initial_validation_snapshot: dict[str, Any] = {}
     inference_scene_numbers: set[int] = set()
+    initial_response_payload: dict[str, Any] = {}
     last_response_payload: dict[str, Any] = {}
     attempts = 1 if generate_resolution is not None else _SCENE_SCRIPT_RESOLUTION_MAX_ATTEMPTS
     for attempt in range(attempts):
@@ -97,6 +98,8 @@ def _generate_validated_resolutions(
                 validation_snapshot=validation_snapshot,
                 inference_mode=inference_mode,
             )
+            if not inference_mode:
+                initial_response_payload = response_payload
             last_response_payload = response_payload
             if inference_mode:
                 _log_inference_response_received(
@@ -157,7 +160,12 @@ def _generate_validated_resolutions(
                         inaccurate_scene_numbers = set(inference_scene_numbers)
                     _mark_inference_resolutions(resolutions, inference_scene_numbers)
                     _mark_inaccurate_resolutions(resolutions, inaccurate_scene_numbers)
-                    _restore_inaccurate_spoken_transcripts_from_fw(resolutions, evidence, inaccurate_scene_numbers)
+                    _restore_inaccurate_resolutions_from_initial_response(
+                        resolutions,
+                        initial_response_payload,
+                        evidence,
+                        inaccurate_scene_numbers,
+                    )
                     _log_inference_result(
                         project_id=project_id,
                         benchmark_submission_id=benchmark_submission_id,
@@ -217,32 +225,22 @@ def _mark_inaccurate_resolutions(resolutions: dict[int, dict[str, Any]], scene_n
         resolution["spoken_transcript_inaccurate_reason"] = reason
 
 
-def _restore_inaccurate_spoken_transcripts_from_fw(
+def _restore_inaccurate_resolutions_from_initial_response(
     resolutions: dict[int, dict[str, Any]],
+    initial_response_payload: dict[str, Any],
     evidence: dict[str, Any],
     scene_numbers: set[int],
 ) -> None:
-    scene_evidence_by_number = {
-        int(scene.get("scene_number") or 0): scene
-        for scene in evidence.get("scenes") or []
-        if isinstance(scene, dict)
-    }
+    initial_resolutions = _coerce_unvalidated_resolutions(initial_response_payload, evidence)
     for scene_number in scene_numbers:
         resolution = resolutions.get(scene_number)
-        if resolution is None:
+        initial_resolution = initial_resolutions.get(scene_number)
+        if resolution is None or initial_resolution is None:
             continue
-        resolution["spoken_transcript"] = _fw_scene_local_text(scene_evidence_by_number.get(scene_number) or {})
-
-
-def _fw_scene_local_text(scene_evidence: dict[str, Any]) -> str:
-    signal = scene_evidence.get("speech_presence_signal") if isinstance(scene_evidence.get("speech_presence_signal"), dict) else {}
-    return " ".join(
-        str(candidate.get("text") or "").strip()
-        for candidate in signal.get("candidates") or []
-        if isinstance(candidate, dict)
-        and str(candidate.get("scope") or "") == "scene_local"
-        and str(candidate.get("text") or "").strip()
-    ).strip()
+        resolution["spoken_transcript"] = initial_resolution.get("spoken_transcript", "")
+        resolution["display_script"] = initial_resolution.get("display_script", resolution.get("display_script", ""))
+        resolution["reason"] = initial_resolution.get("reason", resolution.get("reason", ""))
+        resolution["confidence"] = initial_resolution.get("confidence", resolution.get("confidence", "PARTIAL"))
 
 
 def _combined_validation_error(errors: list[SceneScriptResolutionValidationError]) -> SceneScriptResolutionValidationError:

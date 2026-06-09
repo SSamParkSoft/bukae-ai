@@ -743,7 +743,7 @@ class SceneScriptResolutionTest(unittest.TestCase):
         self.assertIn('"fw_scene_local_text":"둘째 FW"', prompt)
         self.assertNotIn('"fw_scene_local_text":"첫 FW"', prompt)
 
-    def test_uses_fw_scene_local_text_when_final_inference_validation_still_fails(self):
+    def test_restores_initial_response_when_final_inference_validation_still_fails(self):
         normalized_payload = _normalized_payload([_scene(1, 2.0, 10.0, "기존 문장")], include_api=True)
         transcript_payload = _transcript_payload(
             [
@@ -799,10 +799,22 @@ class SceneScriptResolutionTest(unittest.TestCase):
                 }
             ],
         }
+        retry_response = {
+            "version": "scene_script_resolution.v1",
+            "scenes": [
+                {
+                    "scene_number": 1,
+                    "spoken_transcript": "유니클로 감사제 이 두 가지만 알면 손해",
+                    "display_script": "retry 자막",
+                    "reason": "AI추론 응답",
+                    "confidence": "OBSERVED",
+                }
+            ],
+        }
 
         with patch(
             "src.platform.benchmark.scene_script_resolution.resolver._generate_resolution_payload",
-            side_effect=[invalid_response, invalid_response],
+            side_effect=[invalid_response, retry_response],
         ) as generate:
             resolved = resolve_scene_display_scripts_from_transcript_evidence(
                 normalized_payload=normalized_payload,
@@ -813,7 +825,10 @@ class SceneScriptResolutionTest(unittest.TestCase):
 
         self.assertEqual(generate.call_count, 2)
         scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
-        self.assertEqual(scene_transcript["spoken_transcript"], "유니클로 감사제 이 두 가지만 알면 손해")
+        self.assertEqual(
+            scene_transcript["spoken_transcript"],
+            "감사제 오늘부터 시작!! 이 두 가지만 알면 손해 안 봅니다.",
+        )
         self.assertTrue(scene_transcript["spoken_transcript_inference"])
         self.assertTrue(scene_transcript["spoken_transcript_inaccurate"])
         self.assertEqual(
@@ -822,7 +837,7 @@ class SceneScriptResolutionTest(unittest.TestCase):
         )
         self.assertEqual(scene_transcript["display_script"], "2가지만 알면 손해 안 봄.")
 
-    def test_clears_spoken_transcript_when_final_failure_has_no_fw_scene_local_text(self):
+    def test_restores_initial_response_even_without_fw_scene_local_text(self):
         normalized_payload = _normalized_payload([_scene(1, 0.0, 2.0, "기존 문장")], include_api=True)
         transcript_payload = _transcript_payload(
             [
@@ -861,7 +876,7 @@ class SceneScriptResolutionTest(unittest.TestCase):
             )
 
         scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
-        self.assertEqual(scene_transcript["spoken_transcript"], "")
+        self.assertEqual(scene_transcript["spoken_transcript"], "두구두구두구두구")
         self.assertTrue(scene_transcript["spoken_transcript_inaccurate"])
 
     def test_falls_back_when_spoken_transcript_uses_only_faster_whisper_words(self):
