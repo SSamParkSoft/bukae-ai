@@ -149,7 +149,13 @@ def _speech_confirmation_segments_for_scene(
         return []
     matched = []
     for segment in speech_confirmation_segments:
-        if isinstance(segment, dict) and _speech_confirmation_overlaps_scene(segment, scene_start=start, scene_end=end):
+        if not isinstance(segment, dict):
+            continue
+        if _is_faster_whisper_word_segment(segment):
+            if _speech_confirmation_word_belongs_to_scene(segment, scene_start=start, scene_end=end):
+                matched.append(segment)
+            continue
+        if _speech_confirmation_overlaps_scene(segment, scene_start=start, scene_end=end):
             matched.append(segment)
     return matched
 
@@ -210,6 +216,24 @@ def _speech_confirmation_overlaps_scene(
     if segment_start is None or segment_end is None or segment_end <= segment_start:
         return False
     return max(scene_start, segment_start) < min(scene_end, segment_end) or scene_start <= segment_start < scene_end
+
+
+def _speech_confirmation_word_belongs_to_scene(
+    segment: dict[str, Any],
+    *,
+    scene_start: float,
+    scene_end: float,
+) -> bool:
+    segment_start = _number(segment.get("start_time_sec"))
+    segment_end = _number(segment.get("end_time_sec"))
+    if segment_start is None or segment_end is None or segment_end <= segment_start:
+        return False
+    midpoint = segment_start + ((segment_end - segment_start) / 2)
+    return scene_start <= midpoint < scene_end
+
+
+def _is_faster_whisper_word_segment(segment: dict[str, Any]) -> bool:
+    return _string(segment.get("notes")) == "faster-whisper-word"
 
 
 def _is_scene_local_confirmation_segment(

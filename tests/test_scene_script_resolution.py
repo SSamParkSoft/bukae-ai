@@ -186,6 +186,44 @@ class SceneScriptResolutionTest(unittest.TestCase):
         self.assertEqual(scene_transcript["spoken_transcript"], "기존 문장")
         self.assertEqual(scene_transcript["display_script"], "기존 문장")
 
+    def test_faster_whisper_word_evidence_uses_midpoint_for_scene_assignment(self):
+        normalized_payload = _normalized_payload(
+            [
+                _scene(1, 0.0, 2.0, "첫 화면"),
+                _scene(2, 2.0, 5.0, "둘째 화면"),
+            ],
+            include_api=True,
+        )
+        transcript_payload = _transcript_payload(
+            [
+                _segment(1, "ON_SCREEN_TEXT", 0.0, 2.0, "두구두구두구두구"),
+                _segment(2, "ON_SCREEN_TEXT", 2.0, 5.0, "2가지만 알면 손해 안 봄"),
+            ]
+        )
+        transcript_payload["speech_confirmation_segments"] = [
+            {
+                **_segment(1, "SPEECH", 1.81, 2.47, "유니클로"),
+                "notes": "faster-whisper-word",
+            },
+            {
+                **_segment(2, "SPEECH", 2.48, 2.9, "감사제"),
+                "notes": "faster-whisper-word",
+            },
+        ]
+
+        evidence = build_scene_script_resolution_evidence(
+            normalized_payload=normalized_payload,
+            transcript_payload=transcript_payload,
+        )
+
+        first_signal = evidence["scenes"][0]["speech_presence_signal"]
+        second_signal = evidence["scenes"][1]["speech_presence_signal"]
+        self.assertFalse(first_signal["present"])
+        self.assertEqual(first_signal["scope"], "none")
+        self.assertTrue(second_signal["present"])
+        self.assertEqual(second_signal["scope"], "scene_local")
+        self.assertEqual([candidate["text"] for candidate in second_signal["candidates"]], ["유니클로", "감사제"])
+
     def test_falls_back_when_gemini_speech_contains_tail_not_supported_by_recognition_flow(self):
         normalized_payload = _normalized_payload([_scene(1, 16.0, 24.0, "기존 문장")], include_api=True)
         transcript_payload = _transcript_payload(
