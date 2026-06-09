@@ -65,6 +65,7 @@ def _generate_validated_resolutions(
     generate_resolution: SceneScriptResolutionGenerator | None,
 ) -> dict[int, dict[str, Any]]:
     validation_error = ""
+    inference_scene_numbers: set[int] = set()
     attempts = 1 if generate_resolution is not None else _SCENE_SCRIPT_RESOLUTION_MAX_ATTEMPTS
     for attempt in range(attempts):
         try:
@@ -76,15 +77,39 @@ def _generate_validated_resolutions(
                 generate_resolution=generate_resolution,
                 validation_error=validation_error,
             )
-            return validate_scene_script_resolution(
+            resolutions = validate_scene_script_resolution(
                 response_payload=response_payload,
                 evidence=evidence,
             )
+            if inference_scene_numbers:
+                _mark_inference_resolutions(resolutions, inference_scene_numbers)
+            return resolutions
         except SceneScriptResolutionValidationError as exc:
             validation_error = str(exc)
+            scene_number = _scene_number_from_validation_error(exc)
+            if scene_number:
+                inference_scene_numbers.add(scene_number)
             if attempt >= attempts - 1:
                 raise
     raise SceneScriptResolutionValidationError(validation_error or "scene script resolution validation failed")
+
+
+def _mark_inference_resolutions(resolutions: dict[int, dict[str, Any]], scene_numbers: set[int]) -> None:
+    reason = "음성 인식 흐름과 화면 자막 근거를 함께 사용해 나레이션을 추론함"
+    for scene_number in scene_numbers:
+        resolution = resolutions.get(scene_number)
+        if resolution is None:
+            continue
+        resolution["spoken_transcript_inference"] = bool(str(resolution.get("spoken_transcript") or "").strip())
+        resolution["spoken_transcript_inference_reason"] = reason if resolution["spoken_transcript_inference"] else ""
+
+
+def _scene_number_from_validation_error(exc: SceneScriptResolutionValidationError) -> int:
+    snapshot = getattr(exc, "snapshot", {}) or {}
+    try:
+        return int(snapshot.get("scene_number") or 0)
+    except (TypeError, ValueError):
+        return 0
 
 
 def _generate_resolution_payload(
@@ -174,7 +199,11 @@ def _apply_resolution_to_api_scene(scene: Any, resolutions: dict[int, dict[str, 
 def _apply_resolution_fields(target: dict[str, Any], resolution: dict[str, Any]) -> None:
     display_script = str(resolution.get("display_script") or "").strip()
     spoken_transcript = str(resolution.get("spoken_transcript") or "").strip()
+    inference = bool(resolution.get("spoken_transcript_inference"))
+    inference_reason = str(resolution.get("spoken_transcript_inference_reason") or "").strip()
     target["spoken_transcript"] = spoken_transcript
+    target["spoken_transcript_inference"] = inference
+    target["spoken_transcript_inference_reason"] = inference_reason if inference else ""
     target["display_script"] = display_script
     target["script"] = display_script
     target.pop("display_script_source", None)

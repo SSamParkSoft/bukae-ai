@@ -59,6 +59,8 @@ class SceneScriptResolutionTest(unittest.TestCase):
         scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
         self.assertEqual(scene_transcript["display_script"], "첫 문장 두 번째 문장")
         self.assertEqual(scene_transcript["spoken_transcript"], "첫 문장 두 번째 문장")
+        self.assertFalse(scene_transcript["spoken_transcript_inference"])
+        self.assertEqual(scene_transcript["spoken_transcript_inference_reason"], "")
         self.assertNotIn("display_script_source", scene_transcript)
         self.assertNotIn("script_source", scene_transcript)
         self.assertNotIn("script_source_reason", scene_transcript)
@@ -342,6 +344,8 @@ class SceneScriptResolutionTest(unittest.TestCase):
         self.assertIn("spoken_transcript", generate.call_args_list[1].kwargs["validation_error"])
         scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
         self.assertEqual(scene_transcript["spoken_transcript"], "그럼 본문에 적힌 총 정리본 저장하고")
+        self.assertTrue(scene_transcript["spoken_transcript_inference"])
+        self.assertIn("음성 인식 흐름", scene_transcript["spoken_transcript_inference_reason"])
         self.assertEqual(scene_transcript["display_script"], "지금부터 딱 7일안에 ㅋㅋㅋ (예고편:)")
 
     def test_falls_back_when_spoken_transcript_uses_only_faster_whisper_words(self):

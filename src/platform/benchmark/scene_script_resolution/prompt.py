@@ -13,9 +13,11 @@ def build_scene_script_resolution_prompt(evidence: dict[str, Any], *, validation
 이전 응답은 validator를 통과하지 못했다.
 실패 이유: {validation_error}
 
-수정 지시:
-- 실패한 scene의 spoken_transcript를 줄이거나 비워라.
+AI추론 모드 수정 지시:
+- 실패한 scene은 FW 발화 흐름/구조를 강하게 기준으로 삼아 spoken_transcript를 다시 추론한다.
+- FW 단어를 그대로 복사하지 말고, 정확한 단어는 해당 scene의 speech_full_text/subtitle_full_text에서 보정한다.
 - FW 발화 흐름과 충돌하는 화면 자막 꼬리를 spoken_transcript에 넣지 마라.
+- 추론 가능한 발화가 있으면 비우지 말고 scene evidence 단어로 재구성한다.
 - display_script는 화면 자막 기준으로 유지할 수 있다.
 """.rstrip()
     return f"""
