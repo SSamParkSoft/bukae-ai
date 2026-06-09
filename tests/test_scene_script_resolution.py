@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
 from src.platform.benchmark.scene_script_resolution import (
     resolve_scene_display_scripts_from_transcript_evidence,
@@ -175,6 +176,117 @@ class SceneScriptResolutionTest(unittest.TestCase):
         scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
         self.assertEqual(scene_transcript["spoken_transcript"], "기존 문장")
         self.assertEqual(scene_transcript["display_script"], "기존 문장")
+
+    def test_falls_back_when_gemini_speech_contains_tail_not_supported_by_recognition_flow(self):
+        normalized_payload = _normalized_payload([_scene(1, 16.0, 24.0, "기존 문장")], include_api=True)
+        transcript_payload = _transcript_payload(
+            [
+                _segment(
+                    1,
+                    "SPEECH",
+                    16.0,
+                    24.0,
+                    "그럼 본문에 적힌 총 정리본 저장하고 지금부터 딱 7일안에 ㅋㅋㅋ",
+                ),
+                _segment(2, "ON_SCREEN_TEXT", 16.0, 24.0, "지금부터 딱 7일안에 ㅋㅋㅋ (예고편:)"),
+            ]
+        )
+        transcript_payload["speech_confirmation_segments"] = [
+            _segment(
+                1,
+                "SPEECH",
+                0.0,
+                28.0,
+                "그럼 본문에 적힌 총정리본 저장하고 쇼핑하러 가세요 아 그리고 제가 입은 실물 핏은 다음",
+            )
+        ]
+
+        resolved = resolve_scene_display_scripts_from_transcript_evidence(
+            normalized_payload=normalized_payload,
+            transcript_payload=transcript_payload,
+            model_name="gemini-test",
+            generate_resolution=lambda evidence: {
+                "version": "scene_script_resolution.v1",
+                "scenes": [
+                    {
+                        "scene_number": 1,
+                        "spoken_transcript": "그럼 본문에 적힌 총 정리본 저장하고 지금부터 딱 7일안에 ㅋㅋㅋ",
+                        "display_script": "지금부터 딱 7일안에 ㅋㅋㅋ (예고편:)",
+                        "reason": "Gemini speech에 들어온 화면 자막 꼬리를 그대로 사용",
+                        "confidence": "PARTIAL",
+                    }
+                ],
+            },
+        )
+
+        scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
+        self.assertEqual(scene_transcript["spoken_transcript"], "기존 문장")
+        self.assertEqual(scene_transcript["display_script"], "기존 문장")
+
+    def test_retries_resolution_when_validation_fails_against_speech_presence_flow(self):
+        normalized_payload = _normalized_payload([_scene(1, 16.0, 24.0, "기존 문장")], include_api=True)
+        transcript_payload = _transcript_payload(
+            [
+                _segment(
+                    1,
+                    "SPEECH",
+                    16.0,
+                    24.0,
+                    "그럼 본문에 적힌 총 정리본 저장하고 지금부터 딱 7일안에 ㅋㅋㅋ",
+                ),
+                _segment(2, "ON_SCREEN_TEXT", 16.0, 24.0, "지금부터 딱 7일안에 ㅋㅋㅋ (예고편:)"),
+            ]
+        )
+        transcript_payload["speech_confirmation_segments"] = [
+            _segment(
+                1,
+                "SPEECH",
+                0.0,
+                28.0,
+                "그럼 본문에 적힌 총정리본 저장하고 쇼핑하러 가세요 아 그리고 제가 입은 실물 핏은 다음",
+            )
+        ]
+        invalid_response = {
+            "version": "scene_script_resolution.v1",
+            "scenes": [
+                {
+                    "scene_number": 1,
+                    "spoken_transcript": "그럼 본문에 적힌 총 정리본 저장하고 지금부터 딱 7일안에 ㅋㅋㅋ",
+                    "display_script": "지금부터 딱 7일안에 ㅋㅋㅋ (예고편:)",
+                    "reason": "화면 자막 꼬리를 spoken에 포함",
+                    "confidence": "PARTIAL",
+                }
+            ],
+        }
+        valid_response = {
+            "version": "scene_script_resolution.v1",
+            "scenes": [
+                {
+                    "scene_number": 1,
+                    "spoken_transcript": "그럼 본문에 적힌 총 정리본 저장하고",
+                    "display_script": "지금부터 딱 7일안에 ㅋㅋㅋ (예고편:)",
+                    "reason": "FW 흐름과 충돌하는 화면 자막 꼬리 제거",
+                    "confidence": "OBSERVED",
+                }
+            ],
+        }
+
+        with patch(
+            "src.platform.benchmark.scene_script_resolution.resolver._generate_resolution_payload",
+            side_effect=[invalid_response, valid_response],
+        ) as generate:
+            resolved = resolve_scene_display_scripts_from_transcript_evidence(
+                normalized_payload=normalized_payload,
+                transcript_payload=transcript_payload,
+                model_name="gemini-test",
+                create_client=lambda: object(),
+            )
+
+        self.assertEqual(generate.call_count, 2)
+        self.assertIn("spoken_transcript", generate.call_args_list[1].kwargs["validation_error"])
+        scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
+        self.assertEqual(scene_transcript["spoken_transcript"], "그럼 본문에 적힌 총 정리본 저장하고")
+        self.assertEqual(scene_transcript["display_script"], "지금부터 딱 7일안에 ㅋㅋㅋ (예고편:)")
 
     def test_falls_back_when_spoken_transcript_uses_only_faster_whisper_words(self):
         normalized_payload = _normalized_payload([_scene(1, 0.0, 6.0, "기존 문장")], include_api=True)

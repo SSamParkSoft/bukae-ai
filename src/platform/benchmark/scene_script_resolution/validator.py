@@ -6,8 +6,11 @@ from typing import Any
 from src.platform.benchmark.scene_script_resolution.evidence import normalized_compare_text
 
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?。！？…])\s+|\n+")
-_SPEECH_PRESENCE_MIN_OVERLAP_CHARS = 8
-_SPEECH_PRESENCE_MIN_OVERLAP_RATIO = 0.32
+_SPEECH_PRESENCE_MIN_OVERLAP_CHARS = 4
+_SPEECH_PRESENCE_MIN_OVERLAP_RATIO = 0.42
+_SPEECH_PRESENCE_MAX_UNSUPPORTED_TAIL_CHARS = 10
+_SPEECH_PRESENCE_MIN_UNIT_CHARS = 6
+_UNSUPPORTED_TAIL_SCREEN_MARKER_RE = re.compile(r"[0-9]|ㅋ|ㅎ|예고|업로드|예정|기간|할인|가격|₩")
 
 
 class SceneScriptResolutionValidationError(ValueError):
@@ -83,14 +86,13 @@ def _has_subtitle_evidence(scene_evidence: dict[str, Any]) -> bool:
 
 
 def _is_supported_spoken_transcript(value: str, scene_evidence: dict[str, Any]) -> bool:
-    if _is_supported_by_evidence_text(
+    supported_by_speech = _is_supported_by_evidence_text(
         value,
         scene_evidence,
         full_text_key="speech_full_text",
         candidates_key="speech_candidates",
-    ):
-        return True
-    return (
+    )
+    supported_by_subtitle_with_presence = (
         _has_speech_presence_signal(scene_evidence)
         and _is_supported_by_evidence_text(
             value,
@@ -100,45 +102,89 @@ def _is_supported_spoken_transcript(value: str, scene_evidence: dict[str, Any]) 
         )
         and _is_supported_by_speech_presence_text(value, scene_evidence)
     )
+    if not supported_by_speech and not supported_by_subtitle_with_presence:
+        return False
+    if _has_speech_presence_signal(scene_evidence) and _speech_presence_source_text(scene_evidence):
+        return _is_compatible_with_speech_presence_flow(value, scene_evidence)
+    return True
 
 
 def _is_supported_by_speech_presence_text(value: str, scene_evidence: dict[str, Any]) -> bool:
     output = normalized_compare_text(value)
     if not output:
         return True
-    signal = scene_evidence.get("speech_presence_signal")
-    if not isinstance(signal, dict):
-        return False
-    candidate_text = " ".join(
-        _string(candidate.get("text"))
-        for candidate in signal.get("candidates") or []
-        if isinstance(candidate, dict)
-    )
-    source = normalized_compare_text(candidate_text)
+    source = normalized_compare_text(_speech_presence_source_text(scene_evidence))
     if not source:
         return False
     if output in source or source in output:
         return True
-    overlap = _longest_common_substring_length(output, source)
-    return (
-        overlap >= _SPEECH_PRESENCE_MIN_OVERLAP_CHARS
-        and overlap / max(1, len(output)) >= _SPEECH_PRESENCE_MIN_OVERLAP_RATIO
+    match = _longest_common_substring_match(output, source)
+    return _speech_presence_match_is_acceptable(output, match)
+
+
+def _is_compatible_with_speech_presence_flow(value: str, scene_evidence: dict[str, Any]) -> bool:
+    source = normalized_compare_text(_speech_presence_source_text(scene_evidence))
+    if not source:
+        return True
+    for unit in _spoken_validation_units(value):
+        if unit in source or source in unit:
+            continue
+        match = _longest_common_substring_match(unit, source)
+        if not _speech_presence_match_is_acceptable(unit, match):
+            return False
+    return True
+
+
+def _speech_presence_match_is_acceptable(output: str, match: dict[str, int]) -> bool:
+    overlap = int(match.get("length") or 0)
+    if overlap < _SPEECH_PRESENCE_MIN_OVERLAP_CHARS:
+        return False
+    ratio = overlap / max(1, len(output))
+    if ratio < _SPEECH_PRESENCE_MIN_OVERLAP_RATIO:
+        return False
+    tail_start = int(match.get("left_start") or 0) + overlap
+    unsupported_tail = output[tail_start:]
+    if unsupported_tail and _UNSUPPORTED_TAIL_SCREEN_MARKER_RE.search(unsupported_tail):
+        return False
+    return len(unsupported_tail) <= _SPEECH_PRESENCE_MAX_UNSUPPORTED_TAIL_CHARS
+
+
+def _speech_presence_source_text(scene_evidence: dict[str, Any]) -> str:
+    signal = scene_evidence.get("speech_presence_signal")
+    if not isinstance(signal, dict):
+        return ""
+    return " ".join(
+        _string(candidate.get("text"))
+        for candidate in signal.get("candidates") or []
+        if isinstance(candidate, dict)
     )
 
 
-def _longest_common_substring_length(left: str, right: str) -> int:
+def _spoken_validation_units(value: str) -> list[str]:
+    units = [
+        normalized_compare_text(unit)
+        for unit in _SENTENCE_SPLIT_RE.split(_string(value))
+        if len(normalized_compare_text(unit)) >= _SPEECH_PRESENCE_MIN_UNIT_CHARS
+    ]
+    return units or [normalized_compare_text(value)]
+
+
+def _longest_common_substring_match(left: str, right: str) -> dict[str, int]:
     if not left or not right:
-        return 0
+        return {"length": 0, "left_start": 0}
     previous = [0] * (len(right) + 1)
     best = 0
-    for left_char in left:
+    best_left_end = 0
+    for left_index, left_char in enumerate(left, 1):
         current = [0] * (len(right) + 1)
         for index, right_char in enumerate(right, 1):
             if left_char == right_char:
                 current[index] = previous[index - 1] + 1
-                best = max(best, current[index])
+                if current[index] > best:
+                    best = current[index]
+                    best_left_end = left_index
         previous = current
-    return best
+    return {"length": best, "left_start": max(0, best_left_end - best)}
 
 
 def _is_supported_by_evidence_text(

@@ -16,6 +16,7 @@ from src.platform.benchmark.scene_script_resolution.validator import (
 )
 
 SceneScriptResolutionGenerator = Callable[[dict[str, Any]], dict[str, Any]]
+_SCENE_SCRIPT_RESOLUTION_MAX_ATTEMPTS = 2
 
 
 def resolve_scene_display_scripts_from_transcript_evidence(
@@ -37,16 +38,12 @@ def resolve_scene_display_scripts_from_transcript_evidence(
         return normalized_payload
 
     try:
-        response_payload = _generate_resolution_payload(
+        resolutions = _generate_validated_resolutions(
             evidence=evidence,
             model_name=model_name,
             create_client=create_client,
             close_client=close_client,
             generate_resolution=generate_resolution,
-        )
-        resolutions = validate_scene_script_resolution(
-            response_payload=response_payload,
-            evidence=evidence,
         )
     except (SceneScriptResolutionValidationError, RuntimeError, json.JSONDecodeError, TypeError, ValueError) as exc:
         _log_resolution_skip(
@@ -59,6 +56,37 @@ def resolve_scene_display_scripts_from_transcript_evidence(
     return _apply_resolutions(normalized_payload, resolutions)
 
 
+def _generate_validated_resolutions(
+    *,
+    evidence: dict[str, Any],
+    model_name: str,
+    create_client: Callable[[], Any] | None,
+    close_client: Callable[[Any], None] | None,
+    generate_resolution: SceneScriptResolutionGenerator | None,
+) -> dict[int, dict[str, Any]]:
+    validation_error = ""
+    attempts = 1 if generate_resolution is not None else _SCENE_SCRIPT_RESOLUTION_MAX_ATTEMPTS
+    for attempt in range(attempts):
+        try:
+            response_payload = _generate_resolution_payload(
+                evidence=evidence,
+                model_name=model_name,
+                create_client=create_client,
+                close_client=close_client,
+                generate_resolution=generate_resolution,
+                validation_error=validation_error,
+            )
+            return validate_scene_script_resolution(
+                response_payload=response_payload,
+                evidence=evidence,
+            )
+        except SceneScriptResolutionValidationError as exc:
+            validation_error = str(exc)
+            if attempt >= attempts - 1:
+                raise
+    raise SceneScriptResolutionValidationError(validation_error or "scene script resolution validation failed")
+
+
 def _generate_resolution_payload(
     *,
     evidence: dict[str, Any],
@@ -66,6 +94,7 @@ def _generate_resolution_payload(
     create_client: Callable[[], Any] | None,
     close_client: Callable[[Any], None] | None,
     generate_resolution: SceneScriptResolutionGenerator | None,
+    validation_error: str = "",
 ) -> dict[str, Any]:
     if generate_resolution is not None:
         return dict(generate_resolution(evidence))
@@ -79,7 +108,7 @@ def _generate_resolution_payload(
         response = client.models.generate_content(
             model=model_name,
             contents=types.Content(
-                parts=[types.Part(text=build_scene_script_resolution_prompt(evidence))]
+                parts=[types.Part(text=build_scene_script_resolution_prompt(evidence, validation_error=validation_error))]
             ),
             config=types.GenerateContentConfig(
                 temperature=0.0,

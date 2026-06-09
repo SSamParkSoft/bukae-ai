@@ -4,8 +4,20 @@ import json
 from typing import Any
 
 
-def build_scene_script_resolution_prompt(evidence: dict[str, Any]) -> str:
+def build_scene_script_resolution_prompt(evidence: dict[str, Any], *, validation_error: str = "") -> str:
     evidence_json = json.dumps(evidence, ensure_ascii=False, separators=(",", ":"))
+    validation_guidance = ""
+    if validation_error:
+        validation_guidance = f"""
+
+이전 응답은 validator를 통과하지 못했다.
+실패 이유: {validation_error}
+
+수정 지시:
+- 실패한 scene의 spoken_transcript를 줄이거나 비워라.
+- FW 발화 흐름과 충돌하는 화면 자막 꼬리를 spoken_transcript에 넣지 마라.
+- display_script는 화면 자막 기준으로 유지할 수 있다.
+""".rstrip()
     return f"""
 너는 숏폼 레퍼런스 분석 결과의 자막 탭 문장을 정리하는 편집자다.
 아래 scene별 evidence에는 분리 추출된 전체 나레이션(speech_full_text), 전체 화면 자막(subtitle_full_text),
@@ -33,4 +45,5 @@ def build_scene_script_resolution_prompt(evidence: dict[str, Any]) -> str:
 
 입력 evidence:
 {evidence_json}
+{validation_guidance}
 """.strip()
