@@ -147,9 +147,29 @@ def _validation_snapshot(
             "scope": _clip(_string(signal.get("scope")) if isinstance(signal, dict) else "", 40),
             "wording_trusted": bool(signal.get("wording_trusted")) if isinstance(signal, dict) else False,
             "text": _clip(_speech_presence_source_text(scene_evidence), 240),
+            "candidates": _speech_presence_snapshot_candidates(signal),
         },
         "spoken_validation_units": _spoken_validation_units(spoken_transcript),
     }
+
+
+def _speech_presence_snapshot_candidates(signal: Any) -> list[dict[str, Any]]:
+    if not isinstance(signal, dict):
+        return []
+    candidates = []
+    for candidate in signal.get("candidates") or []:
+        if not isinstance(candidate, dict):
+            continue
+        candidates.append(
+            {
+                "start_time_sec": candidate.get("start_time_sec"),
+                "end_time_sec": candidate.get("end_time_sec"),
+                "scope": _clip(_string(candidate.get("scope")), 40),
+                "wording_trusted": bool(candidate.get("wording_trusted")),
+                "text": _clip(_string(candidate.get("text")), 180),
+            }
+        )
+    return candidates[:5]
 
 
 def _has_speech_evidence(scene_evidence: dict[str, Any]) -> bool:

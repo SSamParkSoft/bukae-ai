@@ -346,6 +346,18 @@ class SceneScriptResolutionTest(unittest.TestCase):
         self.assertIn("spoken_transcript", generate.call_args_list[1].kwargs["validation_error"])
         self.assertTrue(generate.call_args_list[1].kwargs["inference_mode"])
         self.assertEqual(generate.call_args_list[1].kwargs["validation_snapshot"]["scene_number"], 1)
+        self.assertEqual(
+            generate.call_args_list[1].kwargs["validation_snapshot"]["speech_presence"]["candidates"][0]["start_time_sec"],
+            0.0,
+        )
+        self.assertEqual(
+            generate.call_args_list[1].kwargs["validation_snapshot"]["speech_presence"]["candidates"][0]["end_time_sec"],
+            28.0,
+        )
+        self.assertEqual(
+            generate.call_args_list[1].kwargs["validation_snapshot"]["speech_presence"]["candidates"][0]["scope"],
+            "video_wide",
+        )
         scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
         self.assertEqual(scene_transcript["spoken_transcript"], "그럼 본문에 적힌 총 정리본 저장하고")
         self.assertTrue(scene_transcript["spoken_transcript_inference"])

@@ -44,6 +44,8 @@ def resolve_scene_display_scripts_from_transcript_evidence(
             create_client=create_client,
             close_client=close_client,
             generate_resolution=generate_resolution,
+            project_id=project_id,
+            benchmark_submission_id=benchmark_submission_id,
         )
     except (SceneScriptResolutionValidationError, RuntimeError, json.JSONDecodeError, TypeError, ValueError) as exc:
         _log_resolution_skip(
@@ -63,6 +65,8 @@ def _generate_validated_resolutions(
     create_client: Callable[[], Any] | None,
     close_client: Callable[[Any], None] | None,
     generate_resolution: SceneScriptResolutionGenerator | None,
+    project_id: str = "",
+    benchmark_submission_id: str = "",
 ) -> dict[int, dict[str, Any]]:
     validation_error = ""
     validation_snapshot: dict[str, Any] = {}
@@ -89,6 +93,14 @@ def _generate_validated_resolutions(
             )
             if inference_scene_numbers:
                 _mark_inference_resolutions(resolutions, inference_scene_numbers)
+                _log_inference_result(
+                    project_id=project_id,
+                    benchmark_submission_id=benchmark_submission_id,
+                    status="accepted",
+                    scene_numbers=inference_scene_numbers,
+                    resolutions=resolutions,
+                    validation_snapshot=validation_snapshot,
+                )
             return resolutions
         except SceneScriptResolutionValidationError as exc:
             validation_error = str(exc)
@@ -96,11 +108,26 @@ def _generate_validated_resolutions(
             scene_number = _scene_number_from_validation_error(exc)
             if scene_number:
                 inference_scene_numbers.add(scene_number)
+                if not inference_mode:
+                    _log_inference_retry_requested(
+                        project_id=project_id,
+                        benchmark_submission_id=benchmark_submission_id,
+                        validation_error=validation_error,
+                        validation_snapshot=validation_snapshot,
+                    )
             if attempt >= attempts - 1:
                 if inference_mode and inference_scene_numbers and last_response_payload:
                     resolutions = _coerce_unvalidated_resolutions(last_response_payload, evidence)
                     _mark_inference_resolutions(resolutions, inference_scene_numbers)
                     _mark_inaccurate_resolutions(resolutions, inference_scene_numbers)
+                    _log_inference_result(
+                        project_id=project_id,
+                        benchmark_submission_id=benchmark_submission_id,
+                        status="rejected_but_applied",
+                        scene_numbers=inference_scene_numbers,
+                        resolutions=resolutions,
+                        validation_snapshot=validation_snapshot,
+                    )
                     return resolutions
                 raise
     raise SceneScriptResolutionValidationError(validation_error or "scene script resolution validation failed")
@@ -294,6 +321,69 @@ def _strip_json_markdown(text: str) -> str:
     if match:
         return match.group(1).strip()
     return stripped
+
+
+def _log_inference_retry_requested(
+    *,
+    project_id: str,
+    benchmark_submission_id: str,
+    validation_error: str,
+    validation_snapshot: dict[str, Any],
+) -> None:
+    try:
+        from src.utils.runtime_logger import logger
+
+        speech_presence = dict(validation_snapshot.get("speech_presence") or {})
+        candidates = speech_presence.get("candidates") if isinstance(speech_presence.get("candidates"), list) else []
+        logger.warning(
+            "[SceneScriptResolution] AI inference retry requested "
+            f"project_id={project_id} benchmark_submission_id={benchmark_submission_id} "
+            f"scene_number={validation_snapshot.get('scene_number')} "
+            f"time_range={validation_snapshot.get('time_range')} "
+            f"reason={validation_snapshot.get('reason')} detail={validation_error} "
+            f"fw_scope={speech_presence.get('scope')} fw_candidate_count={len(candidates)} "
+            f"fw_candidates={json.dumps(candidates, ensure_ascii=False, separators=(',', ':'))} "
+            f"spoken_validation_units={json.dumps(validation_snapshot.get('spoken_validation_units') or [], ensure_ascii=False, separators=(',', ':'))}"
+        )
+    except Exception:
+        return
+
+
+def _log_inference_result(
+    *,
+    project_id: str,
+    benchmark_submission_id: str,
+    status: str,
+    scene_numbers: set[int],
+    resolutions: dict[int, dict[str, Any]],
+    validation_snapshot: dict[str, Any],
+) -> None:
+    try:
+        from src.utils.runtime_logger import logger
+
+        result_summaries = [
+            {
+                "scene_number": scene_number,
+                "spoken_transcript": _clip_for_log(str(resolutions.get(scene_number, {}).get("spoken_transcript") or ""), 180),
+                "display_script": _clip_for_log(str(resolutions.get(scene_number, {}).get("display_script") or ""), 180),
+                "ai_inference": bool(resolutions.get(scene_number, {}).get("spoken_transcript_inference")),
+                "inaccurate": bool(resolutions.get(scene_number, {}).get("spoken_transcript_inaccurate")),
+            }
+            for scene_number in sorted(scene_numbers)
+        ]
+        logger.warning(
+            "[SceneScriptResolution] AI inference result "
+            f"project_id={project_id} benchmark_submission_id={benchmark_submission_id} "
+            f"status={status} initial_failed_scene={validation_snapshot.get('scene_number')} "
+            f"results={json.dumps(result_summaries, ensure_ascii=False, separators=(',', ':'))}"
+        )
+    except Exception:
+        return
+
+
+def _clip_for_log(value: str, limit: int) -> str:
+    text = str(value or "").strip()
+    return text if len(text) <= limit else text[: limit - 3].rstrip() + "..."
 
 
 def _log_resolution_skip(*, project_id: str, benchmark_submission_id: str, exc: BaseException) -> None:

@@ -1391,9 +1391,22 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(len(api_scenes), 2)
         self.assertEqual(api_scenes[0]["spoken_transcript"], scenes[0]["scene_transcript"]["spoken_transcript"])
         self.assertEqual(api_scenes[0]["speech_recognition_transcript"], "불닭볶음면 가장 맛있게 먹는 두 가지 방법")
+        self.assertEqual(
+            api_scenes[0]["speech_recognition_evidence"],
+            [
+                {
+                    "start_time_sec": 0.1,
+                    "end_time_sec": 1.8,
+                    "text": "불닭볶음면 가장 맛있게 먹는 두 가지 방법",
+                    "scope": "scene_local",
+                    "wording_trusted": False,
+                }
+            ],
+        )
         self.assertEqual(api_scenes[1]["on_screen_text"], ["전자레인지 1분"])
         self.assertEqual(api_scenes[1]["display_script"], "전자레인지 1분")
         self.assertEqual(api_scenes[1]["speech_recognition_transcript"], "전자레인지 일분")
+        self.assertEqual(api_scenes[1]["speech_recognition_evidence"][0]["scope"], "scene_local")
         self.assertNotIn("display_script_source", api_scenes[1])
 
     def test_scene_speech_recognition_keeps_video_wide_faster_whisper_in_api_json(self):
@@ -1450,10 +1463,14 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
             api_scenes[0]["speech_recognition_transcript"],
             "유니클로 감사제 이 두 가지만 알면 손해 안 봅니다 최종 할인 품목은 본문에 다 적어놨어요",
         )
+        self.assertEqual(api_scenes[0]["speech_recognition_evidence"][0]["start_time_sec"], 0.0)
+        self.assertEqual(api_scenes[0]["speech_recognition_evidence"][0]["end_time_sec"], 28.0)
+        self.assertEqual(api_scenes[0]["speech_recognition_evidence"][0]["scope"], "video_wide")
         self.assertEqual(
             api_scenes[1]["speech_recognition_transcript"],
             "유니클로 감사제 이 두 가지만 알면 손해 안 봅니다 최종 할인 품목은 본문에 다 적어놨어요",
         )
+        self.assertEqual(api_scenes[1]["speech_recognition_evidence"][0]["scope"], "video_wide")
 
     def test_scene_display_script_prefers_narration_without_deduping_visible_text(self):
         result = apply_transcript_payload_to_normalized_analysis(

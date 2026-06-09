@@ -282,6 +282,7 @@ def _build_api_scene_transcript(
     spoken_transcript = _join_texts_preserving_repeats(speech, separator=" ")
     display_script = _join_texts_preserving_repeats(screen_text, separator=", ")
     speech_recognition_transcript = _speech_recognition_transcript_for_range(transcript, start=start, end=end)
+    speech_recognition_evidence = _speech_recognition_evidence_for_range(transcript, start=start, end=end)
     script = display_script if _is_weak_speech(spoken_transcript) and display_script else spoken_transcript or display_script
     return {
         "scene_number": index,
@@ -299,6 +300,7 @@ def _build_api_scene_transcript(
         "transcript_availability": "PRESENT" if (spoken_transcript or display_script) else "NO_SPEECH_OR_TEXT",
         "confidence": _merged_confidence(ordered_group),
         "notes": "",
+        "speech_recognition_evidence": speech_recognition_evidence,
     }
 
 
@@ -316,6 +318,57 @@ def _speech_recognition_transcript_for_range(
     matched = _order_segments_for_display(matched)
     speech = [segment["text"] for segment in matched if segment.get("type") == "SPEECH"]
     return _clip_text(_join_texts_preserving_repeats(speech, separator=" "), _SCENE_TRANSCRIPT_TEXT_LIMIT)
+
+
+def _speech_recognition_evidence_for_range(
+    transcript: dict[str, Any],
+    *,
+    start: float,
+    end: float,
+) -> list[dict[str, Any]]:
+    matched = _segments_for_range(
+        list(transcript.get("speech_confirmation_segments") or []),
+        start=start,
+        end=end,
+    )
+    evidence = []
+    for segment in _order_segments_for_display(matched):
+        if segment.get("type") != "SPEECH":
+            continue
+        segment_start = _number(segment.get("start_time_sec"))
+        segment_end = _number(segment.get("end_time_sec"))
+        text = _clip_text(_string(segment.get("text")), _SCENE_TRANSCRIPT_TEXT_LIMIT)
+        if segment_start is None or segment_end is None or not text:
+            continue
+        evidence.append(
+            {
+                "start_time_sec": round(segment_start, 3),
+                "end_time_sec": round(segment_end, 3),
+                "text": text,
+                "scope": _speech_recognition_evidence_scope(
+                    segment_start=segment_start,
+                    segment_end=segment_end,
+                    scene_start=start,
+                    scene_end=end,
+                ),
+                "wording_trusted": False,
+            }
+        )
+    return evidence
+
+
+def _speech_recognition_evidence_scope(
+    *,
+    segment_start: float,
+    segment_end: float,
+    scene_start: float,
+    scene_end: float,
+) -> str:
+    scene_duration = max(0.1, scene_end - scene_start)
+    segment_duration = max(0.1, segment_end - segment_start)
+    if segment_duration > max(12.0, scene_duration * 1.5):
+        return "video_wide"
+    return "scene_local"
 
 
 def _group_segments_for_api_scenes(
