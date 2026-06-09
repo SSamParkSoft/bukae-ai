@@ -85,7 +85,7 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertIn("하단만 보라는 뜻은 아니며", prompt)
         self.assertIn("full_on_screen_text에 보존", prompt)
 
-    def test_faster_whisper_speech_replaces_gemini_speech_but_keeps_screen_text(self):
+    def test_faster_whisper_confirms_gemini_speech_without_replacing_text(self):
         payload = merge_speech_transcript_with_screen_text(
             screen_text_payload={
                 "language": "ko",
@@ -95,7 +95,7 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
                         "type": "SPEECH",
                         "start_time_sec": 18,
                         "end_time_sec": 25,
-                        "text": "저는 요 두 가지 컬러 강추합니다 곧 업로드 예정",
+                        "text": "저는 요 두 가지 컬러 강추합니다",
                         "confidence": "OBSERVED",
                     },
                     {
@@ -129,6 +129,128 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
             {
                 ("SPEECH", "저는 요 두 가지 컬러 강추합니다"),
                 ("ON_SCREEN_TEXT", "곧 업로드할 예정!!"),
+            },
+        )
+
+    def test_faster_whisper_does_not_add_unseen_gemini_speech(self):
+        payload = merge_speech_transcript_with_screen_text(
+            screen_text_payload={
+                "language": "ko",
+                "segments": [
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 0,
+                        "end_time_sec": 4,
+                        "text": "오늘만 50% 할인",
+                        "confidence": "OBSERVED",
+                    },
+                ],
+            },
+            speech_payload={
+                "language": "ko",
+                "segments": [
+                    {
+                        "type": "SPEECH",
+                        "start_time_sec": 0.5,
+                        "end_time_sec": 2.0,
+                        "text": "위스퍼가 잘못 들은 문장",
+                        "confidence": "OBSERVED",
+                    }
+                ],
+            },
+        )
+
+        self.assertEqual(payload["full_spoken_transcript"], "")
+        self.assertEqual(payload["full_on_screen_text"], ["오늘만 50% 할인"])
+        self.assertEqual(
+            [(segment["type"], segment["text"]) for segment in payload["segments"]],
+            [("ON_SCREEN_TEXT", "오늘만 50% 할인")],
+        )
+
+    def test_faster_whisper_filters_unconfirmed_subtitle_echo_speech(self):
+        payload = merge_speech_transcript_with_screen_text(
+            screen_text_payload={
+                "language": "ko",
+                "segments": [
+                    {
+                        "type": "SPEECH",
+                        "start_time_sec": 0,
+                        "end_time_sec": 3,
+                        "text": "3초 만에 흡수되는 선크림",
+                        "confidence": "OBSERVED",
+                    },
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 0,
+                        "end_time_sec": 3,
+                        "text": "3초 만에 흡수되는 선크림",
+                        "confidence": "OBSERVED",
+                    },
+                ],
+            },
+            speech_payload={
+                "language": "ko",
+                "segments": [
+                    {
+                        "type": "SPEECH",
+                        "start_time_sec": 0,
+                        "end_time_sec": 2,
+                        "text": "전혀 다른 음성",
+                        "confidence": "OBSERVED",
+                    }
+                ],
+            },
+        )
+
+        self.assertEqual(payload["full_spoken_transcript"], "")
+        self.assertEqual(payload["full_on_screen_text"], ["3초 만에 흡수되는 선크림"])
+        self.assertEqual(
+            [(segment["type"], segment["text"]) for segment in payload["segments"]],
+            [("ON_SCREEN_TEXT", "3초 만에 흡수되는 선크림")],
+        )
+
+    def test_faster_whisper_keeps_subtitle_matching_speech_when_confirmed(self):
+        payload = merge_speech_transcript_with_screen_text(
+            screen_text_payload={
+                "language": "ko",
+                "segments": [
+                    {
+                        "type": "SPEECH",
+                        "start_time_sec": 0,
+                        "end_time_sec": 3,
+                        "text": "3초 만에 흡수되는 선크림",
+                        "confidence": "OBSERVED",
+                    },
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 0,
+                        "end_time_sec": 3,
+                        "text": "3초 만에 흡수되는 선크림",
+                        "confidence": "OBSERVED",
+                    },
+                ],
+            },
+            speech_payload={
+                "language": "ko",
+                "segments": [
+                    {
+                        "type": "SPEECH",
+                        "start_time_sec": 0.1,
+                        "end_time_sec": 2.8,
+                        "text": "삼초만에 흡수되는 선크림",
+                        "confidence": "OBSERVED",
+                    }
+                ],
+            },
+        )
+
+        self.assertEqual(payload["full_spoken_transcript"], "3초 만에 흡수되는 선크림")
+        self.assertEqual(payload["full_on_screen_text"], ["3초 만에 흡수되는 선크림"])
+        self.assertEqual(
+            {(segment["type"], segment["text"]) for segment in payload["segments"]},
+            {
+                ("SPEECH", "3초 만에 흡수되는 선크림"),
+                ("ON_SCREEN_TEXT", "3초 만에 흡수되는 선크림"),
             },
         )
 
@@ -209,10 +331,11 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
             )
 
         transcribe.assert_called_once_with(Path("/tmp/source.mp4"))
-        self.assertEqual(merged_payload["full_spoken_transcript"], "안한게 뭐가 있지? 커플링 어 맞아 정답")
+        self.assertEqual(merged_payload["full_spoken_transcript"], "어 맞아 정답")
         self.assertEqual(merged_payload["full_on_screen_text"], ["하고싶은거 30분째 못 맞추다가 맞혔을 때"])
         self.assertEqual(trace["speech_transcription"]["status"], "success")
         self.assertEqual(trace["speech_transcription"]["duration_sec"], 4.0)
+        self.assertEqual(trace["speech_confirmation_source"], "faster_whisper")
 
     def test_faster_whisper_is_skipped_when_source_exceeds_short_video_limit(self):
         runner = self._transcript_runner()

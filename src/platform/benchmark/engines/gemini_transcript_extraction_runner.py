@@ -208,7 +208,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
         max_duration_sec = max(0.0, float(settings.benchmark_short_video_speech_transcription_max_seconds or 0.0))
         local_path_present = prepared_source.local_path is not None
         logger.info(
-            "[GeminiDirectBenchmarkAnalysisEngine] faster-whisper 짧은 영상 음성 보정 조건 확인 "
+            "[GeminiDirectBenchmarkAnalysisEngine] faster-whisper 짧은 영상 음성 확인 조건 확인 "
             f"project_id={context.project_id} "
             f"benchmark_submission_id={context.benchmark_submission_id} "
             f"duration_sec={duration_sec} "
@@ -259,7 +259,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
         self._emit_progress(
             context,
             stage="speech_transcription_started",
-            stage_label="실제 들리는 나레이션을 음성 인식으로 추출하고 있습니다.",
+            stage_label="실제 들리는 나레이션을 음성 인식으로 확인하고 있습니다.",
             stage_index=7,
             percent=76,
         )
@@ -279,7 +279,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
             self._emit_progress(
                 context,
                 stage="speech_transcription_completed",
-                stage_label="나레이션 음성 추출을 마무리했습니다.",
+                stage_label="나레이션 음성 확인을 마무리했습니다.",
                 stage_index=7,
                 percent=78,
             )
@@ -290,7 +290,8 @@ class GeminiBenchmarkTranscriptExtractionRunner:
                     "duration_sec": duration_sec,
                     "max_duration_sec": max_duration_sec,
                 },
-                "speech_source": "faster_whisper",
+                "speech_source": "gemini",
+                "speech_confirmation_source": "faster_whisper",
             }
         except BenchmarkSpeechTranscriptionError as exc:
             logger.warning(

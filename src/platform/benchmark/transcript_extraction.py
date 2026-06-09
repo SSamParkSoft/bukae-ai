@@ -22,6 +22,11 @@ _BOUNDARY_NEAR_EDGE_SEC = 5.0
 _ADJACENT_TEXT_OVERLAP_MAX_GAP_SEC = 1.0
 _ADJACENT_TEXT_OVERLAP_MIN_WORDS = 4
 _ADJACENT_TEXT_OVERLAP_MIN_SIMILARITY = 0.72
+_SUBTITLE_ECHO_MIN_TEXT_LENGTH = 6
+_SUBTITLE_ECHO_TEXT_SIMILARITY = 0.9
+_SUBTITLE_ECHO_TIME_TOLERANCE_SEC = 1.5
+_SPEECH_CONFIRMATION_TEXT_SIMILARITY = 0.72
+_SPEECH_CONFIRMATION_TIME_TOLERANCE_SEC = 2.0
 _SCENE_TRANSCRIPT_TEXT_LIMIT = 260
 _SCENE_TRANSCRIPT_TEXT_ITEM_LIMIT = 6
 _WEAK_SPEECH_MAX_CHARS = 6
@@ -159,9 +164,9 @@ def merge_speech_transcript_with_screen_text(
 ) -> dict[str, Any]:
     screen_text_transcript = normalize_benchmark_transcript_payload(screen_text_payload)
     speech_transcript = normalize_benchmark_transcript_payload(speech_payload)
-    speech_segments = [
+    gemini_speech_segments = [
         dict(segment)
-        for segment in speech_transcript.get("segments", [])
+        for segment in screen_text_transcript.get("segments", [])
         if segment.get("type") == "SPEECH"
     ]
     screen_text_segments = [
@@ -169,6 +174,16 @@ def merge_speech_transcript_with_screen_text(
         for segment in screen_text_transcript.get("segments", [])
         if segment.get("type") == "ON_SCREEN_TEXT"
     ]
+    speech_confirmation_segments = [
+        dict(segment)
+        for segment in speech_transcript.get("segments", [])
+        if segment.get("type") == "SPEECH"
+    ]
+    speech_segments = _filter_unconfirmed_subtitle_echo_speech(
+        speech_segments=gemini_speech_segments,
+        screen_text_segments=screen_text_segments,
+        confirmation_segments=speech_confirmation_segments,
+    )
     merged_segments = sorted(
         [*speech_segments, *screen_text_segments],
         key=lambda segment: (
@@ -180,13 +195,112 @@ def merge_speech_transcript_with_screen_text(
     return normalize_benchmark_transcript_payload(
         {
             "version": "benchmark_transcript.v2",
-            "language": _string(speech_transcript.get("language"))
-            or _string(screen_text_transcript.get("language"))
+            "language": _string(screen_text_transcript.get("language"))
+            or _string(speech_transcript.get("language"))
             or "ko",
-            "full_spoken_transcript": speech_transcript.get("full_spoken_transcript"),
+            "full_spoken_transcript": None,
             "full_on_screen_text": screen_text_transcript.get("full_on_screen_text"),
             "segments": merged_segments,
         }
+    )
+
+
+def _filter_unconfirmed_subtitle_echo_speech(
+    *,
+    speech_segments: list[dict[str, Any]],
+    screen_text_segments: list[dict[str, Any]],
+    confirmation_segments: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    filtered: list[dict[str, Any]] = []
+    for segment in speech_segments:
+        if _is_unconfirmed_subtitle_echo_speech(segment, screen_text_segments, confirmation_segments):
+            continue
+        filtered.append(segment)
+    return filtered
+
+
+def _is_unconfirmed_subtitle_echo_speech(
+    speech_segment: dict[str, Any],
+    screen_text_segments: list[dict[str, Any]],
+    confirmation_segments: list[dict[str, Any]],
+) -> bool:
+    if not _has_subtitle_echo_candidate(speech_segment, screen_text_segments):
+        return False
+    return not _has_speech_confirmation(speech_segment, confirmation_segments)
+
+
+def _has_subtitle_echo_candidate(
+    speech_segment: dict[str, Any],
+    screen_text_segments: list[dict[str, Any]],
+) -> bool:
+    speech_text = _normalized_compare_text(speech_segment.get("text"))
+    if len(speech_text) < _SUBTITLE_ECHO_MIN_TEXT_LENGTH:
+        return False
+    for screen_segment in screen_text_segments:
+        screen_text = _normalized_compare_text(screen_segment.get("text"))
+        if len(screen_text) < _SUBTITLE_ECHO_MIN_TEXT_LENGTH:
+            continue
+        if not _segments_are_time_related(
+            speech_segment,
+            screen_segment,
+            tolerance_sec=_SUBTITLE_ECHO_TIME_TOLERANCE_SEC,
+        ):
+            continue
+        if _texts_are_same_or_similar(speech_text, screen_text, threshold=_SUBTITLE_ECHO_TEXT_SIMILARITY):
+            return True
+    return False
+
+
+def _has_speech_confirmation(
+    speech_segment: dict[str, Any],
+    confirmation_segments: list[dict[str, Any]],
+) -> bool:
+    speech_text = _normalized_compare_text(speech_segment.get("text"))
+    if len(speech_text) < _SUBTITLE_ECHO_MIN_TEXT_LENGTH:
+        return True
+    for confirmation_segment in confirmation_segments:
+        confirmation_text = _normalized_compare_text(confirmation_segment.get("text"))
+        if len(confirmation_text) < _SUBTITLE_ECHO_MIN_TEXT_LENGTH:
+            continue
+        if not _segments_are_time_related(
+            speech_segment,
+            confirmation_segment,
+            tolerance_sec=_SPEECH_CONFIRMATION_TIME_TOLERANCE_SEC,
+        ):
+            continue
+        if _texts_are_same_or_similar(
+            speech_text,
+            confirmation_text,
+            threshold=_SPEECH_CONFIRMATION_TEXT_SIMILARITY,
+        ):
+            return True
+    return False
+
+
+def _segments_are_time_related(
+    left: dict[str, Any],
+    right: dict[str, Any],
+    *,
+    tolerance_sec: float,
+) -> bool:
+    left_start = float(left.get("start_time_sec") or 0.0)
+    left_end = float(left.get("end_time_sec") or left_start)
+    right_start = float(right.get("start_time_sec") or 0.0)
+    right_end = float(right.get("end_time_sec") or right_start)
+    overlap = max(0.0, min(left_end, right_end) - max(left_start, right_start))
+    if overlap > 0.0:
+        return True
+    return min(abs(left_start - right_start), abs(left_end - right_end)) <= tolerance_sec
+
+
+def _texts_are_same_or_similar(left_text: str, right_text: str, *, threshold: float) -> bool:
+    if not left_text or not right_text:
+        return False
+    return (
+        left_text == right_text
+        or left_text in right_text
+        or right_text in left_text
+        or _text_similarity(left_text, right_text) >= threshold
     )
 
 
