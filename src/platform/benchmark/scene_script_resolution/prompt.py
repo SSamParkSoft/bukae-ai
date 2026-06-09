@@ -24,10 +24,12 @@ def build_scene_script_resolution_prompt(
 AI추론 모드 수정 지시:
 - 지금 호출은 validator 1차 실패 이후 실행되는 AI추론 모드다.
 - 실패한 scene은 speech_presence_signal.candidates 중 scope=scene_local이고 scene 시간대와 겹치는 FW 후보의 발화 순서/문장 구조를 강하게 기준으로 삼아 spoken_transcript를 다시 추론한다.
+- scene_local FW 후보가 있으면 그 시간대의 발화 구조가 확인된 것이다. 후보에 있는 의미 단위가 spoken_transcript에서 빠지지 않았는지 coverage checklist처럼 확인한다.
+- scene_local FW 후보의 일반 발화/CTA 표현은 단어 정확도만 낮게 보고, 발화 존재와 위치는 강하게 신뢰한다. 고유명사/숫자/상품명/조사/어미만 speech_full_text/subtitle_full_text에서 보정한다.
 - scene_local FW 후보가 있으면 보통 빈 문자열이나 부정확 응답으로 끝내면 안 된다. FW 구조에 맞는 실제 발화 문장을 speech_full_text/subtitle_full_text에서 보정해 복구한다.
 - scene_local 후보가 없고 scope=video_wide 후보만 있으면 발화 존재/전체 흐름 참고로만 사용하고, 해당 scene 시간대 발화라고 단정하지 않는다.
 - 검증 snapshot의 spoken_validation_units 중 speech_presence_signal 흐름에서 지지되지 않는 unit은 spoken_transcript에서 제거하거나 정확히 재구성한다.
-- FW 단어를 그대로 복사하지 말고, 정확한 단어는 해당 scene의 speech_full_text/subtitle_full_text와 화면 문맥에서 보정한다.
+- FW 단어를 맹목적으로 복사하지 말고, 정확한 단어는 해당 scene의 speech_full_text/subtitle_full_text와 화면 문맥에서 보정한다. 단, scene_local FW에만 있는 평범한 발화 표현이 다른 근거와 충돌하지 않으면 누락하지 말고 spoken_transcript에 보존한다.
 - FW 발화 흐름과 충돌하는 화면 자막 꼬리를 spoken_transcript에 넣지 마라.
 - 추론 가능한 발화가 있으면 비우지 말고 scene evidence 단어로 재구성한다.
 - display_script는 화면 자막 기준으로 유지할 수 있다.
@@ -48,7 +50,7 @@ AI추론 모드 수정 지시:
 - 단, speech_presence_signal.candidates의 text는 faster-whisper 확인용 결과라 고유명사/숫자/조사/어미/문장 끝이 틀릴 수 있다. 이 text를 그대로 복사하거나 최종 문구의 단독 근거로 쓰지 않는다.
 - speech_full_text가 비었거나 짧아도 speech_presence_signal.present가 true이면, subtitle_full_text 중 speech_presence_signal의 발화 흐름과 의미상 겹치는 문구를 실제 발화 후보로 적극 재검토한다.
 - subtitle_full_text에만 있고 speech_presence_signal의 발화 흐름과 겹치지 않는 제목, 드럼롤, 화면 장식, 프로모션 기간, 예고, 업로드 일정, 괄호 설명, 웃음/감탄 표시는 spoken_transcript에서 제외한다.
-- 예: FW 흐름에 "쇼핑하러 가세요"가 있고 화면 자막에 "지금부터 딱 7일안에 ㅋㅋㅋ"가 있으면 정확한 단어가 다르다는 이유로 FW 문장을 복사하지 말고, 해당 자막 문구는 화면용 꼬리 문구로 보고 spoken_transcript에서 제외한다.
+- 예: scene_local FW 흐름에 "쇼핑하러 가세요"가 있고 화면 자막에 "지금부터 딱 7일안에 ㅋㅋㅋ"가 있으면, spoken_transcript에는 "쇼핑하러 가세요" 의미 단위를 보존하고 해당 화면 자막 꼬리 문구는 제외한다.
 - 예: FW 흐름에 "제가 입은 실물 핏은 다음..."이 있고 화면 자막에 "제가 입은 실물 핏은 / 다음 릴스에서 확인하세요"가 있으면, 문구는 화면 자막에서 보정해 spoken_transcript에 사용할 수 있다.
 - 나레이션과 자막이 같은 의미여도 서로 합치거나 우선순위를 정하지 않는다.
 - speech_full_text에만 있는 문장을 display_script에 넣지 않는다.

@@ -191,8 +191,8 @@ def _mark_inference_resolutions(resolutions: dict[int, dict[str, Any]], scene_nu
         resolution = resolutions.get(scene_number)
         if resolution is None:
             continue
-        resolution["spoken_transcript_inference"] = bool(str(resolution.get("spoken_transcript") or "").strip())
-        resolution["spoken_transcript_inference_reason"] = reason if resolution["spoken_transcript_inference"] else ""
+        resolution["spoken_transcript_inference"] = True
+        resolution["spoken_transcript_inference_reason"] = reason
 
 
 def _mark_inaccurate_resolutions(resolutions: dict[int, dict[str, Any]], scene_numbers: set[int]) -> None:

@@ -7,6 +7,7 @@ from src.platform.benchmark.scene_script_resolution import (
     resolve_scene_display_scripts_from_transcript_evidence,
 )
 from src.platform.benchmark.scene_script_resolution.evidence import build_scene_script_resolution_evidence
+from src.platform.benchmark.scene_script_resolution.prompt import build_scene_script_resolution_prompt
 from src.platform.benchmark.scene_script_resolution.validator import (
     SceneScriptResolutionValidationError,
     validate_scene_script_resolution,
@@ -402,6 +403,72 @@ class SceneScriptResolutionTest(unittest.TestCase):
         self.assertIn("음성 인식 흐름", scene_transcript["spoken_transcript_inference_reason"])
         self.assertFalse(scene_transcript["spoken_transcript_inaccurate"])
         self.assertEqual(scene_transcript["display_script"], "지금부터 딱 7일안에 ㅋㅋㅋ (예고편:)")
+
+    def test_marks_inference_even_when_retry_resolves_to_empty_spoken_transcript(self):
+        normalized_payload = _normalized_payload([_scene(1, 0.0, 6.0, "기존 문장")], include_api=True)
+        transcript_payload = _transcript_payload(
+            [_segment(1, "ON_SCREEN_TEXT", 0.0, 6.0, "화면 자막만 있는 장면")]
+        )
+        invalid_response = {
+            "version": "scene_script_resolution.v1",
+            "scenes": [
+                {
+                    "scene_number": 1,
+                    "spoken_transcript": "화면 자막만 있는 장면",
+                    "display_script": "화면 자막만 있는 장면",
+                    "reason": "화면 자막을 나레이션으로 오인",
+                    "confidence": "PARTIAL",
+                }
+            ],
+        }
+        valid_response = {
+            "version": "scene_script_resolution.v1",
+            "scenes": [
+                {
+                    "scene_number": 1,
+                    "spoken_transcript": "",
+                    "display_script": "화면 자막만 있는 장면",
+                    "reason": "AI추론모드에서 나레이션 없음으로 판단",
+                    "confidence": "OBSERVED",
+                }
+            ],
+        }
+
+        with patch(
+            "src.platform.benchmark.scene_script_resolution.resolver._generate_resolution_payload",
+            side_effect=[invalid_response, valid_response],
+        ):
+            resolved = resolve_scene_display_scripts_from_transcript_evidence(
+                normalized_payload=normalized_payload,
+                transcript_payload=transcript_payload,
+                model_name="gemini-test",
+                create_client=lambda: object(),
+            )
+
+        scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
+        self.assertEqual(scene_transcript["spoken_transcript"], "")
+        self.assertTrue(scene_transcript["spoken_transcript_inference"])
+        self.assertIn("음성 인식 흐름", scene_transcript["spoken_transcript_inference_reason"])
+        self.assertFalse(scene_transcript["spoken_transcript_inaccurate"])
+        self.assertEqual(scene_transcript["display_script"], "화면 자막만 있는 장면")
+
+    def test_inference_prompt_preserves_scene_local_faster_whisper_cta_units(self):
+        prompt = build_scene_script_resolution_prompt(
+            {"scenes": []},
+            validation_error="scene 1 spoken_transcript is not supported by speech evidence",
+            validation_snapshot={
+                "scene_number": 1,
+                "speech_presence": {
+                    "scope": "scene_local",
+                    "text": "본문에 적힌 총정리본 저장하고 쇼핑하러 가세요",
+                },
+            },
+            inference_mode=True,
+        )
+
+        self.assertIn("coverage checklist", prompt)
+        self.assertIn('spoken_transcript에는 "쇼핑하러 가세요" 의미 단위를 보존', prompt)
+        self.assertIn("scene_local FW에만 있는 평범한 발화 표현", prompt)
 
     def test_applies_inference_response_when_final_validation_still_fails(self):
         normalized_payload = _normalized_payload([_scene(1, 2.0, 10.0, "기존 문장")], include_api=True)
