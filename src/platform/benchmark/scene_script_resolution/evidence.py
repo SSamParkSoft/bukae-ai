@@ -11,6 +11,7 @@ _COMPARE_RE = re.compile(r"[^0-9A-Za-z가-힣]+")
 _PERSISTENT_OVERLAY_SCENE_RATIO = 0.7
 _PERSISTENT_OVERLAY_MIN_NORMALIZED_LENGTH = 10
 _MAX_CANDIDATES_PER_KIND = 8
+_MAX_SPEECH_PRESENCE_CANDIDATES = 24
 _MAX_TEXT_LENGTH = 180
 _MAX_FULL_TEXT_LENGTH = 1200
 _SPEECH_CONFIRMATION_BROAD_SEGMENT_MIN_DURATION_SEC = 12.0
@@ -178,7 +179,7 @@ def _speech_presence_signal(*, scene: dict[str, Any], segments: list[dict[str, A
         "source": "faster_whisper",
         "scope": "scene_local" if has_scene_local else "video_wide",
         "wording_trusted": False,
-        "candidates": candidates[: _MAX_CANDIDATES_PER_KIND],
+        "candidates": candidates[: _MAX_SPEECH_PRESENCE_CANDIDATES],
     }
 
 

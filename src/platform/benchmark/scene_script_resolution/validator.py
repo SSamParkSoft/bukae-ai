@@ -10,6 +10,7 @@ _SPEECH_PRESENCE_MIN_OVERLAP_CHARS = 4
 _SPEECH_PRESENCE_MIN_OVERLAP_RATIO = 0.42
 _SPEECH_PRESENCE_MAX_UNSUPPORTED_TAIL_CHARS = 10
 _SPEECH_PRESENCE_MIN_UNIT_CHARS = 6
+_SPEECH_PRESENCE_SNAPSHOT_CANDIDATE_LIMIT = 24
 _UNSUPPORTED_TAIL_SCREEN_MARKER_RE = re.compile(r"[0-9]|ㅋ|ㅎ|예고|업로드|예정|기간|할인|가격|₩")
 
 
@@ -34,74 +35,102 @@ def validate_scene_script_resolution(
     result: dict[int, dict[str, Any]] = {}
     for value in response_payload.get("scenes") or []:
         scene = dict(value or {}) if isinstance(value, dict) else {}
-        scene_number = int(float(scene.get("scene_number") or 0))
-        scene_evidence = evidence_by_scene.get(scene_number)
-        if not scene_number or scene_evidence is None:
-            raise SceneScriptResolutionValidationError(f"unknown scene_number: {scene_number}")
-
-        display_script = _string(scene.get("display_script"))
-        spoken_transcript = _string(scene.get("spoken_transcript"))
-        if spoken_transcript and not _has_speech_evidence_or_presence(scene_evidence):
-            _raise_scene_validation_error(
-                "spoken_transcript has no speech evidence",
-                scene_number=scene_number,
-                spoken_transcript=spoken_transcript,
-                display_script=display_script,
-                scene_evidence=scene_evidence,
-            )
-        if display_script and not _has_subtitle_evidence(scene_evidence):
-            _raise_scene_validation_error(
-                "display_script has no subtitle evidence",
-                scene_number=scene_number,
-                spoken_transcript=spoken_transcript,
-                display_script=display_script,
-                scene_evidence=scene_evidence,
-            )
-        if spoken_transcript and not _is_supported_spoken_transcript(spoken_transcript, scene_evidence):
-            _raise_scene_validation_error(
-                "spoken_transcript is not supported by speech evidence",
-                scene_number=scene_number,
-                spoken_transcript=spoken_transcript,
-                display_script=display_script,
-                scene_evidence=scene_evidence,
-            )
-        if display_script and not _is_supported_by_evidence_text(
-            display_script,
-            scene_evidence,
-            full_text_key="subtitle_full_text",
-            candidates_key="subtitle_candidates",
-        ):
-            _raise_scene_validation_error(
-                "display_script is not supported by subtitle evidence",
-                scene_number=scene_number,
-                spoken_transcript=spoken_transcript,
-                display_script=display_script,
-                scene_evidence=scene_evidence,
-            )
-        if _contains_persistent_overlay(display_script, scene_evidence):
-            _raise_scene_validation_error(
-                "display_script contains persistent overlay",
-                scene_number=scene_number,
-                spoken_transcript=spoken_transcript,
-                display_script=display_script,
-                scene_evidence=scene_evidence,
-            )
-        if _contains_repeated_sentence(display_script):
-            _raise_scene_validation_error(
-                "display_script contains repeated sentence",
-                scene_number=scene_number,
-                spoken_transcript=spoken_transcript,
-                display_script=display_script,
-                scene_evidence=scene_evidence,
-            )
-
-        result[scene_number] = {
-            "spoken_transcript": spoken_transcript,
-            "display_script": display_script,
-            "reason": _string(scene.get("reason")),
-            "confidence": _confidence(scene.get("confidence")),
-        }
+        scene_number, resolution = _validate_scene_payload(scene, evidence_by_scene)
+        result[scene_number] = resolution
     return result
+
+
+def collect_scene_script_resolution_validation_errors(
+    *,
+    response_payload: dict[str, Any],
+    evidence: dict[str, Any],
+) -> list[SceneScriptResolutionValidationError]:
+    evidence_by_scene = {
+        int(scene.get("scene_number") or 0): scene
+        for scene in evidence.get("scenes") or []
+        if isinstance(scene, dict)
+    }
+    errors: list[SceneScriptResolutionValidationError] = []
+    for value in response_payload.get("scenes") or []:
+        scene = dict(value or {}) if isinstance(value, dict) else {}
+        try:
+            _validate_scene_payload(scene, evidence_by_scene)
+        except SceneScriptResolutionValidationError as exc:
+            errors.append(exc)
+    return errors
+
+
+def _validate_scene_payload(
+    scene: dict[str, Any],
+    evidence_by_scene: dict[int, dict[str, Any]],
+) -> tuple[int, dict[str, Any]]:
+    scene_number = int(float(scene.get("scene_number") or 0))
+    scene_evidence = evidence_by_scene.get(scene_number)
+    if not scene_number or scene_evidence is None:
+        raise SceneScriptResolutionValidationError(f"unknown scene_number: {scene_number}")
+
+    display_script = _string(scene.get("display_script"))
+    spoken_transcript = _string(scene.get("spoken_transcript"))
+    if spoken_transcript and not _has_speech_evidence_or_presence(scene_evidence):
+        _raise_scene_validation_error(
+            "spoken_transcript has no speech evidence",
+            scene_number=scene_number,
+            spoken_transcript=spoken_transcript,
+            display_script=display_script,
+            scene_evidence=scene_evidence,
+        )
+    if display_script and not _has_subtitle_evidence(scene_evidence):
+        _raise_scene_validation_error(
+            "display_script has no subtitle evidence",
+            scene_number=scene_number,
+            spoken_transcript=spoken_transcript,
+            display_script=display_script,
+            scene_evidence=scene_evidence,
+        )
+    if spoken_transcript and not _is_supported_spoken_transcript(spoken_transcript, scene_evidence):
+        _raise_scene_validation_error(
+            "spoken_transcript is not supported by speech evidence",
+            scene_number=scene_number,
+            spoken_transcript=spoken_transcript,
+            display_script=display_script,
+            scene_evidence=scene_evidence,
+        )
+    if display_script and not _is_supported_by_evidence_text(
+        display_script,
+        scene_evidence,
+        full_text_key="subtitle_full_text",
+        candidates_key="subtitle_candidates",
+    ):
+        _raise_scene_validation_error(
+            "display_script is not supported by subtitle evidence",
+            scene_number=scene_number,
+            spoken_transcript=spoken_transcript,
+            display_script=display_script,
+            scene_evidence=scene_evidence,
+        )
+    if _contains_persistent_overlay(display_script, scene_evidence):
+        _raise_scene_validation_error(
+            "display_script contains persistent overlay",
+            scene_number=scene_number,
+            spoken_transcript=spoken_transcript,
+            display_script=display_script,
+            scene_evidence=scene_evidence,
+        )
+    if _contains_repeated_sentence(display_script):
+        _raise_scene_validation_error(
+            "display_script contains repeated sentence",
+            scene_number=scene_number,
+            spoken_transcript=spoken_transcript,
+            display_script=display_script,
+            scene_evidence=scene_evidence,
+        )
+
+    return scene_number, {
+        "spoken_transcript": spoken_transcript,
+        "display_script": display_script,
+        "reason": _string(scene.get("reason")),
+        "confidence": _confidence(scene.get("confidence")),
+    }
 
 
 def _raise_scene_validation_error(
@@ -169,7 +198,7 @@ def _speech_presence_snapshot_candidates(signal: Any) -> list[dict[str, Any]]:
                 "text": _clip(_string(candidate.get("text")), 180),
             }
         )
-    return candidates[:5]
+    return candidates[:_SPEECH_PRESENCE_SNAPSHOT_CANDIDATE_LIMIT]
 
 
 def _has_speech_evidence(scene_evidence: dict[str, Any]) -> bool:

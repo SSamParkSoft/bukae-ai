@@ -225,6 +225,27 @@ class SceneScriptResolutionTest(unittest.TestCase):
         self.assertEqual(second_signal["scope"], "scene_local")
         self.assertEqual([candidate["text"] for candidate in second_signal["candidates"]], ["유니클로", "감사제"])
 
+    def test_scene_local_faster_whisper_evidence_keeps_twenty_four_candidates(self):
+        normalized_payload = _normalized_payload([_scene(1, 0.0, 12.0, "기존 문장")], include_api=True)
+        transcript_payload = _transcript_payload([_segment(1, "ON_SCREEN_TEXT", 0.0, 12.0, "화면 자막")])
+        transcript_payload["speech_confirmation_segments"] = [
+            {
+                **_segment(index, "SPEECH", index * 0.4, index * 0.4 + 0.2, f"단어{index}"),
+                "notes": "faster-whisper-word",
+            }
+            for index in range(30)
+        ]
+
+        evidence = build_scene_script_resolution_evidence(
+            normalized_payload=normalized_payload,
+            transcript_payload=transcript_payload,
+        )
+
+        candidates = evidence["scenes"][0]["speech_presence_signal"]["candidates"]
+        self.assertEqual(len(candidates), 24)
+        self.assertEqual(candidates[0]["text"], "단어0")
+        self.assertEqual(candidates[-1]["text"], "단어23")
+
     def test_falls_back_when_gemini_speech_contains_tail_not_supported_by_recognition_flow(self):
         normalized_payload = _normalized_payload([_scene(1, 16.0, 24.0, "기존 문장")], include_api=True)
         transcript_payload = _transcript_payload(
@@ -403,6 +424,81 @@ class SceneScriptResolutionTest(unittest.TestCase):
         self.assertIn("음성 인식 흐름", scene_transcript["spoken_transcript_inference_reason"])
         self.assertFalse(scene_transcript["spoken_transcript_inaccurate"])
         self.assertEqual(scene_transcript["display_script"], "지금부터 딱 7일안에 ㅋㅋㅋ (예고편:)")
+
+    def test_retries_all_failed_scenes_in_one_inference_context(self):
+        normalized_payload = _normalized_payload(
+            [
+                _scene(1, 0.0, 4.0, "첫 장면"),
+                _scene(2, 4.0, 8.0, "둘째 장면"),
+            ],
+            include_api=True,
+        )
+        transcript_payload = _transcript_payload(
+            [
+                _segment(1, "SPEECH", 0.0, 4.0, "첫 나레이션"),
+                _segment(2, "ON_SCREEN_TEXT", 0.0, 4.0, "첫 자막"),
+                _segment(3, "SPEECH", 4.0, 8.0, "둘째 나레이션"),
+                _segment(4, "ON_SCREEN_TEXT", 4.0, 8.0, "둘째 자막"),
+            ]
+        )
+        invalid_response = {
+            "version": "scene_script_resolution.v1",
+            "scenes": [
+                {
+                    "scene_number": 1,
+                    "spoken_transcript": "첫 나레이션",
+                    "display_script": "첫 나레이션",
+                    "reason": "나레이션을 자막으로 오인",
+                    "confidence": "PARTIAL",
+                },
+                {
+                    "scene_number": 2,
+                    "spoken_transcript": "둘째 나레이션",
+                    "display_script": "둘째 나레이션",
+                    "reason": "나레이션을 자막으로 오인",
+                    "confidence": "PARTIAL",
+                },
+            ],
+        }
+        valid_response = {
+            "version": "scene_script_resolution.v1",
+            "scenes": [
+                {
+                    "scene_number": 1,
+                    "spoken_transcript": "첫 나레이션",
+                    "display_script": "첫 자막",
+                    "reason": "AI추론모드에서 자막 복구",
+                    "confidence": "OBSERVED",
+                },
+                {
+                    "scene_number": 2,
+                    "spoken_transcript": "둘째 나레이션",
+                    "display_script": "둘째 자막",
+                    "reason": "AI추론모드에서 자막 복구",
+                    "confidence": "OBSERVED",
+                },
+            ],
+        }
+
+        with patch(
+            "src.platform.benchmark.scene_script_resolution.resolver._generate_resolution_payload",
+            side_effect=[invalid_response, valid_response],
+        ) as generate:
+            resolved = resolve_scene_display_scripts_from_transcript_evidence(
+                normalized_payload=normalized_payload,
+                transcript_payload=transcript_payload,
+                model_name="gemini-test",
+                create_client=lambda: object(),
+            )
+
+        self.assertEqual(generate.call_count, 2)
+        retry_snapshot = generate.call_args_list[1].kwargs["validation_snapshot"]
+        self.assertEqual(retry_snapshot["target_scene_numbers"], [1, 2])
+        self.assertEqual(len(retry_snapshot["validation_failures"]), 2)
+        first_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
+        second_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][1]["scene_transcript"]
+        self.assertTrue(first_transcript["spoken_transcript_inference"])
+        self.assertTrue(second_transcript["spoken_transcript_inference"])
 
     def test_marks_inference_even_when_retry_resolves_to_empty_spoken_transcript(self):
         normalized_payload = _normalized_payload([_scene(1, 0.0, 6.0, "기존 문장")], include_api=True)

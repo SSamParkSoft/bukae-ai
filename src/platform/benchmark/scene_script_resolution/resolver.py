@@ -12,6 +12,7 @@ from src.platform.benchmark.scene_script_resolution.prompt import build_scene_sc
 from src.platform.benchmark.scene_script_resolution.schema import SCENE_SCRIPT_RESOLUTION_RESPONSE_SCHEMA
 from src.platform.benchmark.scene_script_resolution.validator import (
     SceneScriptResolutionValidationError,
+    collect_scene_script_resolution_validation_errors,
     validate_scene_script_resolution,
 )
 
@@ -104,6 +105,12 @@ def _generate_validated_resolutions(
                     response_payload=response_payload,
                     inference_scene_numbers=inference_scene_numbers,
                 )
+            validation_errors = collect_scene_script_resolution_validation_errors(
+                response_payload=response_payload,
+                evidence=evidence,
+            )
+            if validation_errors:
+                raise _combined_validation_error(validation_errors)
             resolutions = validate_scene_script_resolution(
                 response_payload=response_payload,
                 evidence=evidence,
@@ -123,9 +130,9 @@ def _generate_validated_resolutions(
         except SceneScriptResolutionValidationError as exc:
             validation_error = str(exc)
             validation_snapshot = _validation_snapshot_from_error(exc)
-            scene_number = _scene_number_from_validation_error(exc)
-            if scene_number:
-                inference_scene_numbers.add(scene_number)
+            scene_numbers = _scene_numbers_from_validation_error(exc)
+            if scene_numbers:
+                inference_scene_numbers.update(scene_numbers)
                 if not inference_mode:
                     initial_validation_error = validation_error
                     initial_validation_snapshot = dict(validation_snapshot)
@@ -205,12 +212,53 @@ def _mark_inaccurate_resolutions(resolutions: dict[int, dict[str, Any]], scene_n
         resolution["spoken_transcript_inaccurate_reason"] = reason
 
 
-def _scene_number_from_validation_error(exc: SceneScriptResolutionValidationError) -> int:
+def _combined_validation_error(errors: list[SceneScriptResolutionValidationError]) -> SceneScriptResolutionValidationError:
+    if not errors:
+        return SceneScriptResolutionValidationError("scene script resolution validation failed")
+    first_snapshot = _validation_snapshot_from_error(errors[0])
+    failure_snapshots = [_validation_snapshot_from_error(error) for error in errors]
+    combined_snapshot = dict(first_snapshot)
+    combined_snapshot["validation_failures"] = failure_snapshots
+    combined_snapshot["target_scene_numbers"] = [
+        scene_number
+        for scene_number in (_scene_number_from_snapshot(snapshot) for snapshot in failure_snapshots)
+        if scene_number
+    ]
+    detail = "; ".join(str(error) for error in errors)
+    return SceneScriptResolutionValidationError(detail, snapshot=combined_snapshot)
+
+
+def _scene_numbers_from_validation_error(exc: SceneScriptResolutionValidationError) -> set[int]:
     snapshot = _validation_snapshot_from_error(exc)
+    scene_numbers = set()
+    for scene_number in snapshot.get("target_scene_numbers") or []:
+        try:
+            parsed = int(scene_number or 0)
+        except (TypeError, ValueError):
+            parsed = 0
+        if parsed:
+            scene_numbers.add(parsed)
+    for failure in snapshot.get("validation_failures") or []:
+        if isinstance(failure, dict):
+            parsed = _scene_number_from_snapshot(failure)
+            if parsed:
+                scene_numbers.add(parsed)
+    fallback = _scene_number_from_snapshot(snapshot)
+    if fallback:
+        scene_numbers.add(fallback)
+    return scene_numbers
+
+
+def _scene_number_from_snapshot(snapshot: dict[str, Any]) -> int:
     try:
         return int(snapshot.get("scene_number") or 0)
     except (TypeError, ValueError):
         return 0
+
+
+def _scene_number_from_validation_error(exc: SceneScriptResolutionValidationError) -> int:
+    snapshot = _validation_snapshot_from_error(exc)
+    return _scene_number_from_snapshot(snapshot)
 
 
 def _validation_snapshot_from_error(exc: SceneScriptResolutionValidationError) -> dict[str, Any]:
@@ -367,6 +415,8 @@ def _log_inference_retry_requested(
             "[SceneScriptResolution] AI inference retry requested "
             f"project_id={project_id} benchmark_submission_id={benchmark_submission_id} "
             f"scene_number={validation_snapshot.get('scene_number')} "
+            f"target_scene_numbers={json.dumps(validation_snapshot.get('target_scene_numbers') or [], ensure_ascii=False, separators=(',', ':'))} "
+            f"failure_count={len(validation_snapshot.get('validation_failures') or [])} "
             f"time_range={validation_snapshot.get('time_range')} "
             f"reason={validation_snapshot.get('reason')} detail={validation_error} "
             f"fw_scope={speech_presence.get('scope')} fw_candidate_count={len(candidates)} "
@@ -439,6 +489,8 @@ def _log_inference_validation_failed(
             "[SceneScriptResolution] AI inference validation failed "
             f"project_id={project_id} benchmark_submission_id={benchmark_submission_id} "
             f"scene_number={validation_snapshot.get('scene_number')} "
+            f"target_scene_numbers={json.dumps(validation_snapshot.get('target_scene_numbers') or [], ensure_ascii=False, separators=(',', ':'))} "
+            f"failure_count={len(validation_snapshot.get('validation_failures') or [])} "
             f"time_range={validation_snapshot.get('time_range')} "
             f"reason={validation_snapshot.get('reason')} detail={validation_error} "
             f"fw_scope={speech_presence.get('scope')} fw_candidate_count={len(candidates)} "

@@ -23,6 +23,7 @@ def build_scene_script_resolution_prompt(
 
 AI추론 모드 수정 지시:
 - 지금 호출은 validator 1차 실패 이후 실행되는 AI추론 모드다.
+- 검증 snapshot에 target_scene_numbers 또는 validation_failures가 있으면 그 scene들을 모두 AI추론 대상 scene으로 보고 함께 수정한다.
 - 실패한 scene은 speech_presence_signal.candidates 중 scope=scene_local이고 scene 시간대와 겹치는 FW 후보의 발화 순서/문장 구조를 강하게 기준으로 삼아 spoken_transcript를 다시 추론한다.
 - scene_local FW 후보가 있으면 그 시간대의 발화 구조가 확인된 것이다. 후보에 있는 의미 단위가 spoken_transcript에서 빠지지 않았는지 coverage checklist처럼 확인한다.
 - scene_local FW 후보의 일반 발화/CTA 표현은 단어 정확도만 낮게 보고, 발화 존재와 위치는 강하게 신뢰한다. 고유명사/숫자/상품명/조사/어미만 speech_full_text/subtitle_full_text에서 보정한다.
