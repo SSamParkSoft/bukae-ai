@@ -65,6 +65,7 @@ def _generate_validated_resolutions(
     generate_resolution: SceneScriptResolutionGenerator | None,
 ) -> dict[int, dict[str, Any]]:
     validation_error = ""
+    validation_snapshot: dict[str, Any] = {}
     inference_scene_numbers: set[int] = set()
     attempts = 1 if generate_resolution is not None else _SCENE_SCRIPT_RESOLUTION_MAX_ATTEMPTS
     for attempt in range(attempts):
@@ -76,6 +77,8 @@ def _generate_validated_resolutions(
                 close_client=close_client,
                 generate_resolution=generate_resolution,
                 validation_error=validation_error,
+                validation_snapshot=validation_snapshot,
+                inference_mode=bool(validation_error),
             )
             resolutions = validate_scene_script_resolution(
                 response_payload=response_payload,
@@ -86,6 +89,7 @@ def _generate_validated_resolutions(
             return resolutions
         except SceneScriptResolutionValidationError as exc:
             validation_error = str(exc)
+            validation_snapshot = _validation_snapshot_from_error(exc)
             scene_number = _scene_number_from_validation_error(exc)
             if scene_number:
                 inference_scene_numbers.add(scene_number)
@@ -105,11 +109,16 @@ def _mark_inference_resolutions(resolutions: dict[int, dict[str, Any]], scene_nu
 
 
 def _scene_number_from_validation_error(exc: SceneScriptResolutionValidationError) -> int:
-    snapshot = getattr(exc, "snapshot", {}) or {}
+    snapshot = _validation_snapshot_from_error(exc)
     try:
         return int(snapshot.get("scene_number") or 0)
     except (TypeError, ValueError):
         return 0
+
+
+def _validation_snapshot_from_error(exc: SceneScriptResolutionValidationError) -> dict[str, Any]:
+    snapshot = getattr(exc, "snapshot", {}) or {}
+    return dict(snapshot) if isinstance(snapshot, dict) else {}
 
 
 def _generate_resolution_payload(
@@ -120,6 +129,8 @@ def _generate_resolution_payload(
     close_client: Callable[[Any], None] | None,
     generate_resolution: SceneScriptResolutionGenerator | None,
     validation_error: str = "",
+    validation_snapshot: dict[str, Any] | None = None,
+    inference_mode: bool = False,
 ) -> dict[str, Any]:
     if generate_resolution is not None:
         return dict(generate_resolution(evidence))
@@ -133,7 +144,12 @@ def _generate_resolution_payload(
         response = client.models.generate_content(
             model=model_name,
             contents=types.Content(
-                parts=[types.Part(text=build_scene_script_resolution_prompt(evidence, validation_error=validation_error))]
+                parts=[types.Part(text=build_scene_script_resolution_prompt(
+                    evidence,
+                    validation_error=validation_error,
+                    validation_snapshot=validation_snapshot,
+                    inference_mode=inference_mode,
+                ))]
             ),
             config=types.GenerateContentConfig(
                 temperature=0.0,

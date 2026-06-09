@@ -342,6 +342,8 @@ class SceneScriptResolutionTest(unittest.TestCase):
 
         self.assertEqual(generate.call_count, 2)
         self.assertIn("spoken_transcript", generate.call_args_list[1].kwargs["validation_error"])
+        self.assertTrue(generate.call_args_list[1].kwargs["inference_mode"])
+        self.assertEqual(generate.call_args_list[1].kwargs["validation_snapshot"]["scene_number"], 1)
         scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
         self.assertEqual(scene_transcript["spoken_transcript"], "그럼 본문에 적힌 총 정리본 저장하고")
         self.assertTrue(scene_transcript["spoken_transcript_inference"])

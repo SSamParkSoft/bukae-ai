@@ -4,17 +4,27 @@ import json
 from typing import Any
 
 
-def build_scene_script_resolution_prompt(evidence: dict[str, Any], *, validation_error: str = "") -> str:
+def build_scene_script_resolution_prompt(
+    evidence: dict[str, Any],
+    *,
+    validation_error: str = "",
+    validation_snapshot: dict[str, Any] | None = None,
+    inference_mode: bool = False,
+) -> str:
     evidence_json = json.dumps(evidence, ensure_ascii=False, separators=(",", ":"))
     validation_guidance = ""
-    if validation_error:
+    if inference_mode:
+        snapshot_json = json.dumps(validation_snapshot or {}, ensure_ascii=False, separators=(",", ":"))
         validation_guidance = f"""
 
 이전 응답은 validator를 통과하지 못했다.
 실패 이유: {validation_error}
+검증 snapshot: {snapshot_json}
 
 AI추론 모드 수정 지시:
+- 지금 호출은 validator 1차 실패 이후 실행되는 AI추론 모드다.
 - 실패한 scene은 FW 발화 흐름/구조를 강하게 기준으로 삼아 spoken_transcript를 다시 추론한다.
+- 검증 snapshot의 spoken_validation_units 중 speech_presence_signal 흐름에서 지지되지 않는 unit은 spoken_transcript에서 제거하거나 정확히 재구성한다.
 - FW 단어를 그대로 복사하지 말고, 정확한 단어는 해당 scene의 speech_full_text/subtitle_full_text에서 보정한다.
 - FW 발화 흐름과 충돌하는 화면 자막 꼬리를 spoken_transcript에 넣지 마라.
 - 추론 가능한 발화가 있으면 비우지 말고 scene evidence 단어로 재구성한다.
