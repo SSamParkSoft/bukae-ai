@@ -7,6 +7,7 @@ from typing import Any, Callable
 
 from src.platform.benchmark.scene_script_resolution.evidence import (
     build_scene_script_resolution_evidence,
+    normalized_compare_text,
 )
 from src.platform.benchmark.scene_script_resolution.prompt import build_scene_script_resolution_prompt
 from src.platform.benchmark.scene_script_resolution.schema import SCENE_SCRIPT_RESOLUTION_RESPONSE_SCHEMA
@@ -18,6 +19,9 @@ from src.platform.benchmark.scene_script_resolution.validator import (
 
 SceneScriptResolutionGenerator = Callable[[dict[str, Any]], dict[str, Any]]
 _SCENE_SCRIPT_RESOLUTION_MAX_ATTEMPTS = 2
+_SPOKEN_CHUNK_SPLIT_RE = re.compile(r"(?<=[.!?。！？…])\s+|\n+")
+_SPOKEN_FW_MIN_OVERLAP_CHARS = 4
+_SPOKEN_FW_MIN_OVERLAP_RATIO = 0.35
 
 
 def resolve_scene_display_scripts_from_transcript_evidence(
@@ -236,22 +240,107 @@ def _apply_fw_scene_local_spoken_corrections(
         resolution = resolutions.get(scene_number)
         if resolution is None:
             continue
-        resolution["spoken_transcript"] = _fw_scene_local_text(scene_evidence_by_number.get(scene_number) or {})
+        scene_evidence = scene_evidence_by_number.get(scene_number) or {}
+        resolution["spoken_transcript"] = _correct_spoken_transcript_with_fw_flow(
+            str(resolution.get("spoken_transcript") or ""),
+            scene_evidence,
+        )
         resolution["spoken_transcript_inaccurate"] = False
         resolution["spoken_transcript_inaccurate_reason"] = ""
 
 
-def _fw_scene_local_text(scene_evidence: dict[str, Any]) -> str:
+def _correct_spoken_transcript_with_fw_flow(candidate_spoken: str, scene_evidence: dict[str, Any]) -> str:
+    fw_candidates = _fw_scene_local_candidates(scene_evidence)
+    fw_text = " ".join(
+        str(candidate.get("text") or "").strip()
+        for candidate in fw_candidates
+        if str(candidate.get("text") or "").strip()
+    ).strip()
+    if not fw_text:
+        return ""
+
+    candidate_spoken = str(candidate_spoken or "").strip()
+    if not candidate_spoken:
+        return fw_text
+
+    chunks = _spoken_chunks(candidate_spoken)
+    kept_chunks: list[str] = []
+    first_kept_index: int | None = None
+    for index, chunk in enumerate(chunks):
+        if _spoken_chunk_matches_fw_flow(chunk, fw_text):
+            if first_kept_index is None:
+                first_kept_index = index
+            kept_chunks.append(chunk)
+
+    corrected = " ".join(kept_chunks).strip()
+    if not corrected:
+        return fw_text
+    if first_kept_index and first_kept_index > 0:
+        corrected = _prepend_missing_fw_prefix(corrected, fw_candidates)
+    return corrected.strip()
+
+
+def _spoken_chunks(value: str) -> list[str]:
+    return [chunk.strip() for chunk in _SPOKEN_CHUNK_SPLIT_RE.split(str(value or "").strip()) if chunk.strip()]
+
+
+def _spoken_chunk_matches_fw_flow(chunk: str, fw_text: str) -> bool:
+    normalized_chunk = normalized_compare_text(chunk)
+    normalized_fw = normalized_compare_text(fw_text)
+    if not normalized_chunk:
+        return False
+    if normalized_chunk in normalized_fw or normalized_fw in normalized_chunk:
+        return True
+    match = _longest_common_substring_length(normalized_chunk, normalized_fw)
+    if match < _SPOKEN_FW_MIN_OVERLAP_CHARS:
+        return False
+    return (match / max(1, len(normalized_chunk))) >= _SPOKEN_FW_MIN_OVERLAP_RATIO
+
+
+def _prepend_missing_fw_prefix(spoken: str, fw_candidates: list[dict[str, Any]]) -> str:
+    normalized_spoken = normalized_compare_text(spoken)
+    if not normalized_spoken:
+        return spoken
+    prefix: list[str] = []
+    for candidate in fw_candidates:
+        text = str(candidate.get("text") or "").strip()
+        normalized_text = normalized_compare_text(text)
+        if not normalized_text:
+            continue
+        prefix_window = normalized_spoken[: max(8, len(normalized_text) + 4)]
+        if normalized_spoken.startswith(normalized_text) or normalized_text in prefix_window:
+            break
+        prefix.append(text)
+    if not prefix:
+        return spoken
+    return f"{' '.join(prefix)} {spoken}".strip()
+
+
+def _longest_common_substring_length(left: str, right: str) -> int:
+    if not left or not right:
+        return 0
+    previous = [0] * (len(right) + 1)
+    best = 0
+    for left_char in left:
+        current = [0] * (len(right) + 1)
+        for index, right_char in enumerate(right, 1):
+            if left_char == right_char:
+                current[index] = previous[index - 1] + 1
+                best = max(best, current[index])
+        previous = current
+    return best
+
+
+def _fw_scene_local_candidates(scene_evidence: dict[str, Any]) -> list[dict[str, Any]]:
     signal = scene_evidence.get("speech_presence_signal")
     if not isinstance(signal, dict):
-        return ""
+        return []
     candidates = signal.get("candidates") if isinstance(signal.get("candidates"), list) else []
-    texts = [
-        str(candidate.get("text") or "").strip()
+    return [
+        candidate
         for candidate in candidates
-        if isinstance(candidate, dict) and candidate.get("scope") == "scene_local" and str(candidate.get("text") or "").strip()
+        if isinstance(candidate, dict) and candidate.get("scope") == "scene_local"
     ]
-    return " ".join(texts).strip()
 
 
 def _combined_validation_error(errors: list[SceneScriptResolutionValidationError]) -> SceneScriptResolutionValidationError:

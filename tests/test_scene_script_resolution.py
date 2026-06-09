@@ -854,7 +854,7 @@ class SceneScriptResolutionTest(unittest.TestCase):
             "scenes": [
                 {
                     "scene_number": 1,
-                    "spoken_transcript": "유니클로 감사제 이 두 가지만 알면 손해",
+                    "spoken_transcript": "감사제 오늘부터 시작!! 이 두 가지만 알면 손해 안 봅니다.",
                     "display_script": "retry 자막",
                     "reason": "AI추론 응답",
                     "confidence": "OBSERVED",
@@ -877,7 +877,7 @@ class SceneScriptResolutionTest(unittest.TestCase):
         scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
         self.assertEqual(
             scene_transcript["spoken_transcript"],
-            "유니클로 감사제 이 두 가지만 알면 손해",
+            "유니클로 감사제 이 두 가지만 알면 손해 안 봅니다.",
         )
         self.assertTrue(scene_transcript["spoken_transcript_inference"])
         self.assertFalse(scene_transcript["spoken_transcript_inaccurate"])
@@ -924,6 +924,85 @@ class SceneScriptResolutionTest(unittest.TestCase):
 
         scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
         self.assertEqual(scene_transcript["spoken_transcript"], "")
+        self.assertTrue(scene_transcript["spoken_transcript_inference"])
+        self.assertFalse(scene_transcript["spoken_transcript_inaccurate"])
+
+    def test_final_inference_correction_keeps_llm_wording_and_removes_fw_unsupported_tail(self):
+        normalized_payload = _normalized_payload([_scene(1, 24.0, 28.0, "기존 문장")], include_api=True)
+        transcript_payload = _transcript_payload(
+            [
+                _segment(1, "SPEECH", 24.0, 28.0, "아, 그리고 제가 입은 실물 핏은 다음 뉴스에 확인하러 오세요."),
+                _segment(2, "ON_SCREEN_TEXT", 24.0, 28.0, "제가 입은 실물 핏은 다음 릴스에서 확인하세요! 곧 업로드할 예정!"),
+            ]
+        )
+        transcript_payload["speech_confirmation_segments"] = [
+            {
+                **_segment(1, "SPEECH", 24.19, 24.57, "아,"),
+                "notes": "faster-whisper-word",
+            },
+            {
+                **_segment(2, "SPEECH", 24.59, 24.79, "그리고"),
+                "notes": "faster-whisper-word",
+            },
+            {
+                **_segment(3, "SPEECH", 24.79, 25.01, "제가"),
+                "notes": "faster-whisper-word",
+            },
+            {
+                **_segment(4, "SPEECH", 25.01, 25.87, "입은"),
+                "notes": "faster-whisper-word",
+            },
+            {
+                **_segment(5, "SPEECH", 25.87, 26.29, "실물"),
+                "notes": "faster-whisper-word",
+            },
+            {
+                **_segment(6, "SPEECH", 26.29, 26.59, "핏은"),
+                "notes": "faster-whisper-word",
+            },
+            {
+                **_segment(7, "SPEECH", 26.59, 27.01, "다음"),
+                "notes": "faster-whisper-word",
+            },
+            {
+                **_segment(8, "SPEECH", 27.01, 27.41, "뉴스에"),
+                "notes": "faster-whisper-word",
+            },
+            {
+                **_segment(9, "SPEECH", 27.41, 27.85, "확인하러"),
+                "notes": "faster-whisper-word",
+            },
+            {
+                **_segment(10, "SPEECH", 27.85, 28.05, "오세요."),
+                "notes": "faster-whisper-word",
+            },
+        ]
+        invalid_response = {
+            "version": "scene_script_resolution.v1",
+            "scenes": [
+                {
+                    "scene_number": 1,
+                    "spoken_transcript": "제가 입은 실물 핏은 다음 릴스에서 확인하세요!! 곧 업로드할 예정!!",
+                    "display_script": "제가 입은 실물 핏은 다음 릴스에서 확인하세요!! 곧 업로드할 예정!!",
+                    "reason": "초기 응답",
+                    "confidence": "OBSERVED",
+                }
+            ],
+        }
+
+        with patch(
+            "src.platform.benchmark.scene_script_resolution.resolver._generate_resolution_payload",
+            side_effect=[invalid_response, invalid_response],
+        ):
+            resolved = resolve_scene_display_scripts_from_transcript_evidence(
+                normalized_payload=normalized_payload,
+                transcript_payload=transcript_payload,
+                model_name="gemini-test",
+                create_client=lambda: object(),
+            )
+
+        scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
+        self.assertEqual(scene_transcript["spoken_transcript"], "제가 입은 실물 핏은 다음 릴스에서 확인하세요!!")
         self.assertTrue(scene_transcript["spoken_transcript_inference"])
         self.assertFalse(scene_transcript["spoken_transcript_inaccurate"])
 
