@@ -1126,6 +1126,222 @@ class SceneScriptResolutionTest(unittest.TestCase):
         self.assertIn("먼저 서비스 기반 전문직이나 컨설팅 위주의 강사라면", timeline[2]["spoken_transcript"])
         self.assertIn("신뢰 증명 혜택.", timeline[7]["spoken_transcript"])
 
+    def test_full_timeline_prefers_full_transcript_over_split_fw_wording(self):
+        evidence = {
+            "scenes": [
+                {"scene_number": 1, "start_time_sec": 0.0, "end_time_sec": 5.0},
+                {"scene_number": 2, "start_time_sec": 6.0, "end_time_sec": 15.0},
+            ],
+            "full_spoken_transcript": (
+                "서비스? 제품? 계정 유형별 고정 게시물 전략. 사업 유형별로 바로 알려 드릴게요. "
+                "먼저 서비스 기반 전문직이나 컨설팅 위주의 강사라면 이 3가지를 고정하세요."
+            ),
+            "speech_confirmation_segments": [
+                _fw_word(1, "매출", 0.0, 0.22),
+                _fw_word(2, "10배는", 0.22, 0.62),
+                _fw_word(3, "올려줄", 0.62, 1.02),
+                _fw_word(4, "고정", 1.02, 1.32),
+                _fw_word(5, "게시물", 1.32, 1.64),
+                _fw_word(6, "전략", 1.64, 1.9),
+                _fw_word(7, "사업", 1.9, 2.14),
+                _fw_word(8, "유형별로", 2.14, 2.64),
+                _fw_word(9, "바로", 2.64, 2.84),
+                _fw_word(10, "알려드릴게요", 2.84, 3.36),
+                _fw_word(11, "먼저", 3.36, 3.6),
+                _fw_word(12, "서비스", 3.6, 4.04),
+                _fw_word(13, "기반의", 4.04, 4.32),
+                _fw_word(14, "전문직이나", 4.32, 4.86),
+                _fw_word(15, "컨설팅", 4.86, 5.38),
+                _fw_word(16, "기반의", 5.38, 5.68),
+                _fw_word(17, "강사실", 5.68, 6.02),
+                _fw_word(18, "하면", 6.02, 6.18),
+                _fw_word(19, "이", 6.18, 6.38),
+                _fw_word(20, "세", 6.38, 6.5),
+                _fw_word(21, "가지를", 6.5, 6.92),
+                _fw_word(22, "고정하세요", 6.92, 7.32),
+            ],
+        }
+        resolutions = {
+            1: {
+                "spoken_transcript": "매출 10배는 올려줄 고정 게시물 전략. 사업 유형별로 바로 알려 드릴게요. 먼저 서비스 기반의 전문직이나 컨설팅 기반의 강사실",
+            },
+            2: {"spoken_transcript": "하면 이 세 가지를 고정하세요."},
+        }
+
+        timeline = build_full_timeline_resolutions(evidence=evidence, resolutions=resolutions)
+
+        self.assertEqual(
+            timeline[1]["spoken_transcript"],
+            "매출 10배는 올려줄 고정 게시물 전략. 사업 유형별로 바로 알려 드릴게요.",
+        )
+        self.assertEqual(
+            timeline[2]["spoken_transcript"],
+            "먼저 서비스 기반 전문직이나 컨설팅 위주의 강사라면 이 3가지를 고정하세요.",
+        )
+
+    def test_full_timeline_uses_full_transcript_to_complete_truncated_tail(self):
+        evidence = {
+            "scenes": [
+                {"scene_number": 4, "start_time_sec": 23.0, "end_time_sec": 29.0},
+            ],
+            "full_spoken_transcript": (
+                "간결하면서도 실질적인 가치가 포함된 수준 높은 교육 영상이어야 해요. "
+                "꿀팁인데 이 영상 마지막에는 무료 자료 등을 배포해보세요."
+            ),
+            "speech_confirmation_segments": [
+                _fw_word(1, "단결하면서도", 22.68, 23.4),
+                _fw_word(2, "실질적인", 23.4, 23.98),
+                _fw_word(3, "가치가", 23.98, 24.36),
+                _fw_word(4, "포함된", 24.36, 24.9),
+                _fw_word(5, "수준", 24.9, 25.24),
+                _fw_word(6, "높은", 25.24, 25.6),
+                _fw_word(7, "교육", 25.6, 25.82),
+                _fw_word(8, "영상이어야", 25.82, 26.38),
+                _fw_word(9, "해요", 26.38, 26.52),
+                _fw_word(10, "꿀팁인데", 26.52, 27.04),
+                _fw_word(11, "이", 27.04, 27.26),
+                _fw_word(12, "영상", 27.26, 27.54),
+                _fw_word(13, "마지막에는", 27.54, 28.14),
+                _fw_word(14, "무료", 28.14, 28.54),
+                _fw_word(15, "자료", 28.54, 28.76),
+                _fw_word(16, "등을", 28.76, 28.96),
+                _fw_word(17, "배포해", 28.96, 29.24),
+            ],
+        }
+        resolutions = {
+            4: {
+                "spoken_transcript": "간결하면서도 실질적인 가치가 포함된 수준 높은 교육 영상이어야 해요. 꿀팁인데 이 영상 마지막에는 무료 자료 등을 배포해.",
+            },
+        }
+
+        timeline = build_full_timeline_resolutions(evidence=evidence, resolutions=resolutions)
+
+        self.assertEqual(
+            timeline[4]["spoken_transcript"],
+            "간결하면서도 실질적인 가치가 포함된 수준 높은 교육 영상이어야 해요. 꿀팁인데 이 영상 마지막에는 무료 자료 등을 배포해보세요.",
+        )
+
+    def test_full_timeline_keeps_real_fw_only_missing_segments_while_preferring_full_wording(self):
+        evidence = {
+            "scenes": [
+                {"scene_number": 1, "start_time_sec": 0.0, "end_time_sec": 5.0},
+                {"scene_number": 2, "start_time_sec": 6.0, "end_time_sec": 15.0},
+                {"scene_number": 3, "start_time_sec": 16.0, "end_time_sec": 22.0},
+                {"scene_number": 4, "start_time_sec": 23.0, "end_time_sec": 29.0},
+                {"scene_number": 6, "start_time_sec": 38.0, "end_time_sec": 43.0},
+            ],
+            "full_spoken_transcript": (
+                "서비스? 제품? 계정 유형별 고정 게시물 전략. 사업 유형별로 바로 알려 드릴게요. "
+                "먼저 서비스 기반 전문직이나 컨설팅 위주의 강사라면 이 3가지를 고정하세요. "
+                "첫 번째, 스토리텔링 콘텐츠. 이 일을 어떻게 시작하게 되었는지 보여주는 거죠. "
+                "두 번째, 권위 입증 콘텐츠. 내가 어떻게 일하는지 보여주는 영상이에요. "
+                "업무 과정이나 서비스를 보여주거나 고객 사례를 보여주는 영상이 있습니다. "
+                "세 번째, 정보성 릴스. 간결하면서도 실질적인 가치가 포함된 수준 높은 교육 영상이어야 해요. "
+                "꿀팁인데 이 영상 마지막에는 무료 자료 등을 배포해보세요. "
+                "두 번째, 제품 제작 과정을 보여주는 콘텐츠. 제품 제작 과정을 보여주는 콘텐츠죠."
+            ),
+            "speech_confirmation_segments": [
+                _fw_word(1, "매출", 0.0, 0.22),
+                _fw_word(2, "10배는", 0.22, 0.62),
+                _fw_word(3, "올려줄", 0.62, 1.02),
+                _fw_word(4, "고정", 1.02, 1.32),
+                _fw_word(5, "게시물", 1.32, 1.64),
+                _fw_word(6, "전략", 1.64, 1.9),
+                _fw_word(7, "사업", 1.9, 2.14),
+                _fw_word(8, "유형별로", 2.14, 2.64),
+                _fw_word(9, "바로", 2.64, 2.84),
+                _fw_word(10, "알려드릴게요", 2.84, 3.36),
+                _fw_word(11, "먼저", 3.36, 3.6),
+                _fw_word(12, "서비스", 3.6, 4.04),
+                _fw_word(13, "기반의", 4.04, 4.32),
+                _fw_word(14, "전문직이나", 4.32, 4.86),
+                _fw_word(15, "컨설팅", 4.86, 5.38),
+                _fw_word(16, "기반의", 5.38, 5.68),
+                _fw_word(17, "강사실", 5.68, 6.02),
+                _fw_word(18, "하면", 6.02, 6.18),
+                _fw_word(19, "이", 6.18, 6.38),
+                _fw_word(20, "세", 6.38, 6.5),
+                _fw_word(21, "가지를", 6.5, 6.92),
+                _fw_word(22, "고정하세요", 6.92, 7.32),
+                _fw_word(23, "이", 9.12, 9.32),
+                _fw_word(24, "일을", 9.32, 9.66),
+                _fw_word(25, "어떻게", 9.66, 9.88),
+                _fw_word(26, "시작하게", 9.88, 10.42),
+                _fw_word(27, "되었는지", 10.42, 10.74),
+                _fw_word(28, "보여주는", 10.74, 11.1),
+                _fw_word(29, "거죠", 11.1, 11.3),
+                _fw_word(30, "여기", 11.3, 11.62),
+                _fw_word(31, "보이는", 11.62, 11.92),
+                _fw_word(32, "이런", 11.92, 12.24),
+                _fw_word(33, "구조들을", 12.24, 12.72),
+                _fw_word(34, "추천드려요", 12.72, 13.26),
+                _fw_word(35, "두", 13.26, 13.38),
+                _fw_word(36, "번째,", 13.38, 13.68),
+                _fw_word(37, "권위", 13.92, 14.36),
+                _fw_word(38, "입증", 14.36, 14.6),
+                _fw_word(39, "콘텐츠", 14.6, 15.06),
+                _fw_word(40, "단결하면서도", 22.68, 23.4),
+                _fw_word(41, "실질적인", 23.4, 23.98),
+                _fw_word(42, "가치가", 23.98, 24.36),
+                _fw_word(43, "포함된", 24.36, 24.9),
+                _fw_word(44, "수준", 24.9, 25.24),
+                _fw_word(45, "높은", 25.24, 25.6),
+                _fw_word(46, "교육", 25.6, 25.82),
+                _fw_word(47, "영상이어야", 25.82, 26.38),
+                _fw_word(48, "해요", 26.38, 26.52),
+                _fw_word(49, "꿀팁인데", 26.52, 27.04),
+                _fw_word(50, "이", 27.04, 27.26),
+                _fw_word(51, "영상", 27.26, 27.54),
+                _fw_word(52, "마지막에는", 27.54, 28.14),
+                _fw_word(53, "무료", 28.14, 28.54),
+                _fw_word(54, "자료", 28.54, 28.76),
+                _fw_word(55, "등을", 28.76, 28.96),
+                _fw_word(56, "배포해", 28.96, 29.24),
+                _fw_word(57, "제품", 38.25, 38.79),
+                _fw_word(58, "제작", 38.79, 39.15),
+                _fw_word(59, "과정을", 39.15, 39.49),
+                _fw_word(60, "보여주는", 39.49, 39.93),
+                _fw_word(61, "콘텐츠.", 39.93, 40.23),
+                _fw_word(62, "제품", 40.23, 40.59),
+                _fw_word(63, "제작", 40.59, 40.95),
+                _fw_word(64, "과정에서", 40.95, 41.37),
+                _fw_word(65, "벌어진", 41.37, 41.67),
+                _fw_word(66, "사건,", 41.71, 42.01),
+                _fw_word(67, "사고,", 42.09, 42.43),
+                _fw_word(68, "극복", 42.43, 42.83),
+                _fw_word(69, "과정", 42.83, 43.05),
+                _fw_word(70, "등을", 43.05, 43.33),
+                _fw_word(71, "보여주는", 43.33, 43.85),
+                _fw_word(72, "콘텐츠죠.", 43.85, 44.15),
+            ],
+        }
+        resolutions = {
+            1: {
+                "spoken_transcript": "매출 10배는 올려줄 고정 게시물 전략. 사업 유형별로 바로 알려 드릴게요. 먼저 서비스 기반의 전문직이나 컨설팅 기반의 강사실",
+            },
+            2: {
+                "spoken_transcript": "하면 이 세 가지를 고정하세요. 첫 번째, 스토리텔링 콘텐츠. 이 일을 어떻게 시작하게 되었는지 보여주는 거죠. 두 번째, 권위 입증 콘텐츠.",
+            },
+            3: {
+                "spoken_transcript": "두 번째, 권위 입증 콘텐츠. 내가 어떻게 일하는지 보여주는 영상이에요. 업무 과정이나 서비스를 보여주거나 고객 사례를 보여주는 영상이 있습니다. 세 번째, 정보성 릴스.",
+            },
+            4: {
+                "spoken_transcript": "간결하면서도 실질적인 가치가 포함된 수준 높은 교육 영상이어야 해요. 꿀팁인데 이 영상 마지막에는 무료 자료 등을 배포해.",
+            },
+            6: {
+                "spoken_transcript": "두 번째, 제품 제작 과정을 보여주는 콘텐츠. 제품 제작 과정을 보여주는 콘텐츠죠.",
+            },
+        }
+
+        timeline = build_full_timeline_resolutions(evidence=evidence, resolutions=resolutions)
+
+        all_spoken = " ".join(scene.get("spoken_transcript") or "" for scene in timeline.values())
+        self.assertIn("먼저 서비스 기반 전문직이나 컨설팅 위주의 강사라면 이 3가지를 고정하세요.", timeline[2]["spoken_transcript"])
+        self.assertIn("여기 보이는 이런 구조들을 추천드려요", all_spoken)
+        self.assertIn("무료 자료 등을 배포해보세요.", timeline[4]["spoken_transcript"])
+        self.assertIn("제품 제작 과정에서 벌어진 사건, 사고, 극복 과정 등을 보여주는 콘텐츠죠.", timeline[6]["spoken_transcript"])
+        self.assertNotIn("강사실", all_spoken)
+
     def test_full_timeline_assigns_boundary_sentence_to_one_scene(self):
         evidence = {
             "scenes": [

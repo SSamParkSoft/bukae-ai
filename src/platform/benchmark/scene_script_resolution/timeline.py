@@ -27,9 +27,14 @@ def build_full_timeline_resolutions(
         return {}
 
     fw_words = _timed_words(evidence.get("speech_confirmation_segments"))
-    narration_units = _align_resolution_narration_units(resolutions, fw_words, scenes)
+    full_units = _align_narration_units(str(evidence.get("full_spoken_transcript") or "").strip(), fw_words)
+    resolution_units = _align_resolution_narration_units(resolutions, fw_words, scenes)
+    narration_units = _merge_narration_candidates(
+        resolution_units=resolution_units,
+        full_units=full_units,
+    )
     if not narration_units:
-        narration_units = _align_narration_units(str(evidence.get("full_spoken_transcript") or "").strip(), fw_words)
+        narration_units = full_units
     narration_units = _restore_fw_coverage_holes(narration_units, fw_words)
     subtitle_units = _subtitle_units(evidence.get("subtitle_segments"))
 
@@ -267,6 +272,69 @@ def _restore_fw_coverage_holes(narration_units: list[dict[str, Any]], fw_words: 
     )
 
 
+def _merge_narration_candidates(
+    *,
+    resolution_units: list[dict[str, Any]],
+    full_units: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    if not resolution_units:
+        return full_units
+    if not full_units:
+        return resolution_units
+
+    merged_units: list[dict[str, Any]] = []
+    consumed_resolution_indices: set[int] = set()
+    for full_unit in full_units:
+        if not _is_reliable_wording_candidate(full_unit):
+            continue
+        overlaps = [
+            (index, resolution_unit)
+            for index, resolution_unit in enumerate(resolution_units)
+            if index not in consumed_resolution_indices and _fw_overlap_count(full_unit, resolution_unit) >= 2
+        ]
+        if not overlaps:
+            continue
+        if len(overlaps) == 1 and not _is_textual_completion(full_unit, overlaps[0][1]):
+            continue
+        preferred_scene_number = _int(overlaps[-1][1].get("preferred_scene_number"))
+        merged_unit = dict(full_unit)
+        if preferred_scene_number:
+            merged_unit["preferred_scene_number"] = preferred_scene_number
+        merged_units.append(merged_unit)
+        consumed_resolution_indices.update(index for index, _unit in overlaps)
+
+    for index, resolution_unit in enumerate(resolution_units):
+        if index in consumed_resolution_indices:
+            continue
+        merged_units.append(resolution_unit)
+
+    return sorted(
+        merged_units,
+        key=lambda unit: (_number(unit.get("start")) or 0.0, _number(unit.get("end")) or 0.0, str(unit.get("text") or "")),
+    )
+
+
+def _is_reliable_wording_candidate(unit: dict[str, Any]) -> bool:
+    matched_count = len(unit.get("matched_fw_indices") or [])
+    term_count = _int(unit.get("term_count"))
+    match_ratio = _number(unit.get("match_ratio")) or 0.0
+    return term_count >= 4 and matched_count >= 3 and match_ratio >= _MIN_UNIT_MATCH_RATIO
+
+
+def _fw_overlap_count(left: dict[str, Any], right: dict[str, Any]) -> int:
+    left_indices = {_int(index) for index in left.get("matched_fw_indices") or []}
+    right_indices = {_int(index) for index in right.get("matched_fw_indices") or []}
+    return len({index for index in left_indices.intersection(right_indices) if index >= 0})
+
+
+def _is_textual_completion(left: dict[str, Any], right: dict[str, Any]) -> bool:
+    left_text = normalized_compare_text(str(left.get("text") or ""))
+    right_text = normalized_compare_text(str(right.get("text") or ""))
+    if not left_text or not right_text:
+        return False
+    return right_text in left_text or left_text in right_text
+
+
 def _restore_internal_fw_hole(unit: dict[str, Any], fw_words: list[dict[str, Any]]) -> dict[str, Any]:
     matched_indices = sorted(
         {
@@ -363,6 +431,8 @@ def _align_narration_units_with_cursor(
                 "start": fw_words[start_index]["start"],
                 "end": fw_words[end_index]["end"],
                 "matched_fw_indices": [_int(fw_words[index].get("fw_index")) for index in matched_word_indices],
+                "term_count": len(_terms(sentence)),
+                "match_ratio": len(matched_word_indices) / max(1, len(_terms(sentence))),
             }
         )
     return units, cursor
@@ -387,8 +457,10 @@ def _match_sentence_to_fw_words(sentence: str, fw_words: list[dict[str, Any]], c
     if not matches:
         return None
     matched_ratio = len(matches) / max(1, len(terms))
-    if len(terms) <= 3 and (len(matches) >= 2 or len(matches) == len(terms)):
-        return matches[0][1], matches[-1][1], matches[0][0], matches[-1][0], [match[1] for match in matches]
+    if len(terms) <= 3:
+        if len(matches) >= 2:
+            return matches[0][1], matches[-1][1], matches[0][0], matches[-1][0], [match[1] for match in matches]
+        return None
     if len(matches) < _MIN_UNIT_MATCHED_TERMS and matched_ratio < _MIN_UNIT_MATCH_RATIO:
         return None
     if matched_ratio < _MIN_UNIT_MATCH_RATIO:
