@@ -11,6 +11,7 @@ _MIN_UNIT_MATCHED_TERMS = 2
 _MIN_UNIT_MATCH_RATIO = 0.35
 _OWNERSHIP_STRONG_OVERLAP_RATIO = 0.6
 _OWNERSHIP_CLOSE_RATIO_DELTA = 0.1
+_MAX_MATCHED_WORD_GAP_SEC = 4.0
 
 
 def build_full_timeline_resolutions(
@@ -23,8 +24,9 @@ def build_full_timeline_resolutions(
         return {}
 
     fw_words = _timed_words(evidence.get("speech_confirmation_segments"))
-    candidate_full = _resolution_spoken_full_text(resolutions) or str(evidence.get("full_spoken_transcript") or "").strip()
-    narration_units = _align_narration_units(candidate_full, fw_words)
+    narration_units = _align_resolution_narration_units(resolutions, fw_words)
+    if not narration_units:
+        narration_units = _align_narration_units(str(evidence.get("full_spoken_transcript") or "").strip(), fw_words)
     subtitle_units = _subtitle_units(evidence.get("subtitle_segments"))
 
     grouped: dict[int, dict[str, Any]] = {
@@ -59,6 +61,7 @@ def build_full_timeline_resolutions(
                 **({"spoken_transcript": spoken} if spoken else {}),
                 **({"on_screen_text": on_screen_text, "display_script": display_script} if on_screen_text else {}),
             }
+    _remove_adjacent_spoken_overlaps(timeline_resolutions, scenes)
     return timeline_resolutions
 
 
@@ -75,6 +78,8 @@ def _missing_fw_prefix_for_scene(
     scene_start = _number(scene.get("start"))
     scene_end = _number(scene.get("end"))
     if scene_start is None or scene_end is None:
+        return ""
+    if first_start - scene_start > 1.0:
         return ""
     prefix_candidates = []
     normalized_spoken = normalized_compare_text(spoken_text)
@@ -102,6 +107,35 @@ def _missing_fw_prefix_for_scene(
         prefix_words_reversed.append(word["text"])
         boundary = word["start"]
     return _join_text(list(reversed(prefix_words_reversed)))
+
+
+def _remove_adjacent_spoken_overlaps(timeline_resolutions: dict[int, dict[str, Any]], scenes: list[dict[str, Any]]) -> None:
+    previous_scene_number = 0
+    for scene in scenes:
+        scene_number = int(scene["scene_number"])
+        if not previous_scene_number:
+            previous_scene_number = scene_number
+            continue
+        previous_text = str(timeline_resolutions.get(previous_scene_number, {}).get("spoken_transcript") or "").strip()
+        current_text = str(timeline_resolutions.get(scene_number, {}).get("spoken_transcript") or "").strip()
+        trimmed = _remove_prefix_repeated_from_previous_suffix(current_text, previous_text)
+        if trimmed != current_text and scene_number in timeline_resolutions:
+            timeline_resolutions[scene_number]["spoken_transcript"] = trimmed
+        previous_scene_number = scene_number
+
+
+def _remove_prefix_repeated_from_previous_suffix(current_text: str, previous_text: str) -> str:
+    current_words = current_text.split()
+    previous_words = previous_text.split()
+    max_overlap = min(5, len(current_words), len(previous_words))
+    for overlap in range(max_overlap, 0, -1):
+        if _normalized_words(previous_words[-overlap:]) == _normalized_words(current_words[:overlap]):
+            return " ".join(current_words[overlap:]).strip()
+    return current_text
+
+
+def _normalized_words(words: list[str]) -> list[str]:
+    return [normalized_compare_text(word) for word in words if normalized_compare_text(word)]
 
 
 def _scene_buckets(evidence: dict[str, Any]) -> list[dict[str, Any]]:
@@ -134,26 +168,44 @@ def _timed_words(raw_segments: Any) -> list[dict[str, Any]]:
     return sorted(words, key=lambda word: (word["start"], word["end"]))
 
 
-def _resolution_spoken_full_text(resolutions: dict[int, dict[str, Any]]) -> str:
-    return " ".join(
-        str(resolution.get("spoken_transcript") or "").strip()
-        for _, resolution in sorted(resolutions.items())
-        if str(resolution.get("spoken_transcript") or "").strip()
-    ).strip()
+def _align_resolution_narration_units(
+    resolutions: dict[int, dict[str, Any]],
+    fw_words: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    if not resolutions or not fw_words:
+        return []
+
+    units: list[dict[str, Any]] = []
+    cursor = 0
+    for _, resolution in sorted(resolutions.items()):
+        text = str(resolution.get("spoken_transcript") or "").strip()
+        if not text:
+            continue
+        scene_units, cursor = _align_narration_units_with_cursor(text, fw_words, cursor)
+        units.extend(scene_units)
+    return units
 
 
 def _align_narration_units(candidate_full: str, fw_words: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    units, _ = _align_narration_units_with_cursor(candidate_full, fw_words, 0)
+    return units
+
+
+def _align_narration_units_with_cursor(
+    candidate_full: str,
+    fw_words: list[dict[str, Any]],
+    cursor: int,
+) -> tuple[list[dict[str, Any]], int]:
     sentences = _sentences(candidate_full)
     if not sentences or not fw_words:
-        return []
+        return [], cursor
 
     units = []
-    cursor = 0
     for sentence in sentences:
         match = _match_sentence_to_fw_words(sentence, fw_words, cursor)
         if match is None:
             continue
-        start_index, end_index = match
+        start_index, end_index, _first_term_index, _last_term_index = match
         cursor = end_index + 1
         units.append(
             {
@@ -162,32 +214,53 @@ def _align_narration_units(candidate_full: str, fw_words: list[dict[str, Any]]) 
                 "end": fw_words[end_index]["end"],
             }
         )
-    return units
+    return units, cursor
 
 
-def _match_sentence_to_fw_words(sentence: str, fw_words: list[dict[str, Any]], cursor: int) -> tuple[int, int] | None:
+def _match_sentence_to_fw_words(sentence: str, fw_words: list[dict[str, Any]], cursor: int) -> tuple[int, int, int, int] | None:
     terms = _terms(sentence)
     if not terms:
         return None
-    matches: list[int] = []
+    matches: list[tuple[int, int]] = []
     search_from = cursor
-    for term in terms:
+    for term_index, term in enumerate(terms):
         matched_index = _find_next_word_index(term, fw_words, search_from)
         if matched_index is None:
             continue
-        matches.append(matched_index)
+        matches.append((term_index, matched_index))
         search_from = matched_index + 1
 
     if not matches:
         return None
+    matches = _trim_matches_after_large_time_gap(matches, fw_words)
+    if not matches:
+        return None
     matched_ratio = len(matches) / max(1, len(terms))
     if len(terms) <= 3 and (len(matches) >= 2 or len(matches) == len(terms)):
-        return matches[0], matches[-1]
+        return matches[0][1], matches[-1][1], matches[0][0], matches[-1][0]
     if len(matches) < _MIN_UNIT_MATCHED_TERMS and matched_ratio < _MIN_UNIT_MATCH_RATIO:
         return None
     if matched_ratio < _MIN_UNIT_MATCH_RATIO:
         return None
-    return matches[0], matches[-1]
+    return matches[0][1], matches[-1][1], matches[0][0], matches[-1][0]
+
+
+def _trim_matches_after_large_time_gap(
+    matches: list[tuple[int, int]],
+    fw_words: list[dict[str, Any]],
+) -> list[tuple[int, int]]:
+    if len(matches) <= 1:
+        return matches
+    kept = [matches[0]]
+    for match in matches[1:]:
+        previous_word = fw_words[kept[-1][1]]
+        current_word = fw_words[match[1]]
+        previous_end = _number(previous_word.get("end"))
+        current_start = _number(current_word.get("start"))
+        if previous_end is not None and current_start is not None and current_start - previous_end > _MAX_MATCHED_WORD_GAP_SEC:
+            break
+        kept.append(match)
+    return kept
 
 
 def _find_next_word_index(term: str, fw_words: list[dict[str, Any]], search_from: int) -> int | None:
@@ -207,7 +280,9 @@ def _find_next_word_index(term: str, fw_words: list[dict[str, Any]], search_from
 def _term_matches_word(term: str, word: str) -> bool:
     if not term or not word:
         return False
-    if term == word or term in word or word in term:
+    if term == word:
+        return True
+    if min(len(term), len(word)) >= 2 and (term in word or word in term):
         return True
     if len(term) >= 3 and len(word) >= 3 and (term[:3] == word[:3] or term[-3:] == word[-3:]):
         return True

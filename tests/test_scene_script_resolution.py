@@ -1171,6 +1171,81 @@ class SceneScriptResolutionTest(unittest.TestCase):
             ["제가 입은 실물 핏은 다음 릴스에서 확인하세요!", "곧 업로드할 예정!"],
         )
 
+    def test_full_timeline_does_not_merge_adjacent_scene_response_fragments(self):
+        evidence = {
+            "scenes": [
+                {"scene_number": 1, "start_time_sec": 0.0, "end_time_sec": 5.0},
+                {"scene_number": 2, "start_time_sec": 5.0, "end_time_sec": 12.0},
+                {"scene_number": 8, "start_time_sec": 48.0, "end_time_sec": 57.8},
+            ],
+            "speech_confirmation_segments": [
+                _fw_word(1, "매출", 0.0, 0.22),
+                _fw_word(2, "10배는", 0.22, 0.62),
+                _fw_word(3, "올려줄", 0.62, 1.02),
+                _fw_word(4, "고정", 1.02, 1.32),
+                _fw_word(5, "게시물", 1.32, 1.64),
+                _fw_word(6, "전략", 1.64, 1.9),
+                _fw_word(7, "사업", 1.9, 2.14),
+                _fw_word(8, "유형별로", 2.14, 2.64),
+                _fw_word(9, "바로", 2.64, 2.84),
+                _fw_word(10, "알려드릴게요", 2.84, 3.36),
+                _fw_word(11, "먼저", 3.36, 3.6),
+                _fw_word(12, "서비스", 3.6, 4.04),
+                _fw_word(13, "기반의", 4.04, 4.32),
+                _fw_word(14, "전문직이나", 4.32, 4.86),
+                _fw_word(15, "컨설팅", 4.86, 5.38),
+                _fw_word(16, "기반의", 5.38, 5.68),
+                _fw_word(17, "강사실", 5.68, 6.02),
+                _fw_word(18, "하면", 6.02, 6.18),
+                _fw_word(19, "이", 6.18, 6.38),
+                _fw_word(20, "세", 6.38, 6.5),
+                _fw_word(21, "가지를", 6.5, 6.92),
+                _fw_word(22, "고정하세요", 6.92, 7.32),
+                _fw_word(23, "만약", 48.83, 48.99),
+                _fw_word(24, "두", 48.99, 49.15),
+                _fw_word(25, "유형이", 49.15, 49.49),
+                _fw_word(26, "아니더라도", 49.49, 49.97),
+                _fw_word(27, "결국", 49.97, 50.21),
+                _fw_word(28, "핵심은", 50.21, 50.75),
+                _fw_word(29, "이겁니다.", 50.75, 51.11),
+                _fw_word(30, "신뢰와", 51.25, 51.67),
+                _fw_word(31, "증명,", 51.67, 52.19),
+                _fw_word(32, "그리고", 52.19, 52.45),
+                _fw_word(33, "혜택.", 52.45, 52.91),
+                _fw_word(34, "저는", 52.97, 53.11),
+                _fw_word(35, "서비스", 53.11, 53.69),
+                _fw_word(36, "기반", 53.69, 53.87),
+                _fw_word(37, "사업자이거든요.", 53.87, 54.35),
+                _fw_word(38, "만약", 54.63, 54.83),
+                _fw_word(39, "잘", 54.83, 54.97),
+                _fw_word(40, "모르시겠다면", 54.97, 55.65),
+                _fw_word(41, "제", 55.65, 55.97),
+                _fw_word(42, "고정", 55.97, 56.35),
+                _fw_word(43, "게시물을", 56.35, 56.79),
+                _fw_word(44, "한번", 56.79, 56.89),
+                _fw_word(45, "확인해봐주세요.", 56.89, 57.39),
+            ],
+        }
+        resolutions = {
+            1: {
+                "spoken_transcript": "매출 10배는 올려줄 고정 게시물 전략. 사업 유형별로 바로 알려 드릴게요. 먼저 서비스 기반의 전문직이나",
+            },
+            2: {
+                "spoken_transcript": "전문직이나 컨설팅 기반의 강사라면 이 3가지를 고정하세요. 첫 번째, 스토리텔링 콘텐츠.",
+            },
+            8: {
+                "spoken_transcript": "만약 두 유형이 아니더라도 결국 핵심은 이겁니다. 신뢰와 증명, 그리고 혜택. 저는 서비스 기반 사업자이거든요. 만약 잘 모르시겠다면 제 고정 게시물을 한번 확인해봐주세요.",
+            },
+        }
+
+        timeline = build_full_timeline_resolutions(evidence=evidence, resolutions=resolutions)
+
+        self.assertNotIn("컨설팅 기반의 강사라면", timeline[1]["spoken_transcript"])
+        self.assertNotIn("전문직이나 전문직이나", " ".join([timeline[1]["spoken_transcript"], timeline[2]["spoken_transcript"]]))
+        self.assertTrue(timeline[2]["spoken_transcript"].startswith("컨설팅 기반의 강사라면"))
+        self.assertIn("만약 두 유형이 아니더라도 결국 핵심은 이겁니다.", timeline[8]["spoken_transcript"])
+        self.assertIn("저는 서비스 기반 사업자이거든요.", timeline[8]["spoken_transcript"])
+
     def test_falls_back_when_spoken_transcript_uses_only_faster_whisper_words(self):
         normalized_payload = _normalized_payload([_scene(1, 0.0, 6.0, "기존 문장")], include_api=True)
         transcript_payload = _transcript_payload(
