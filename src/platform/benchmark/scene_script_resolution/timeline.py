@@ -13,6 +13,8 @@ _OWNERSHIP_STRONG_OVERLAP_RATIO = 0.6
 _OWNERSHIP_CLOSE_RATIO_DELTA = 0.1
 _MAX_MATCHED_WORD_GAP_SEC = 4.0
 _SCENE_MATCH_WINDOW_PADDING_SEC = 3.0
+_MIN_FW_HOLE_WORDS = 4
+_MIN_FW_HOLE_DURATION_SEC = 1.0
 
 
 def build_full_timeline_resolutions(
@@ -28,6 +30,7 @@ def build_full_timeline_resolutions(
     narration_units = _align_resolution_narration_units(resolutions, fw_words, scenes)
     if not narration_units:
         narration_units = _align_narration_units(str(evidence.get("full_spoken_transcript") or "").strip(), fw_words)
+    narration_units = _restore_fw_coverage_holes(narration_units, fw_words)
     subtitle_units = _subtitle_units(evidence.get("subtitle_segments"))
 
     grouped: dict[int, dict[str, Any]] = {
@@ -141,6 +144,11 @@ def _adjacent_overlap_word_count(previous_text: str, current_text: str) -> int:
     for overlap in range(max_overlap, 0, -1):
         if _normalized_words(previous_words[-overlap:]) == _normalized_words(current_words[:overlap]):
             return overlap
+    previous_normalized = normalized_compare_text(previous_text)
+    for overlap in range(min(10, len(current_words)), 0, -1):
+        prefix_normalized = normalized_compare_text(" ".join(current_words[:overlap]))
+        if len(prefix_normalized) >= 4 and previous_normalized.endswith(prefix_normalized):
+            return overlap
     return 0
 
 
@@ -193,7 +201,10 @@ def _timed_words(raw_segments: Any) -> list[dict[str, Any]]:
         if not text or start is None or end is None or end <= start:
             continue
         words.append({"text": text, "normalized": normalized_compare_text(text), "start": start, "end": end})
-    return sorted(words, key=lambda word: (word["start"], word["end"]))
+    sorted_words = sorted(words, key=lambda word: (word["start"], word["end"]))
+    for index, word in enumerate(sorted_words):
+        word["fw_index"] = index
+    return sorted_words
 
 
 def _align_resolution_narration_units(
@@ -240,6 +251,96 @@ def _align_narration_units(candidate_full: str, fw_words: list[dict[str, Any]]) 
     return units
 
 
+def _restore_fw_coverage_holes(narration_units: list[dict[str, Any]], fw_words: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not narration_units or not fw_words:
+        return narration_units
+    repaired_units = [_restore_internal_fw_hole(unit, fw_words) for unit in narration_units]
+    covered_indices = _covered_fw_indices(repaired_units)
+    hole_units = [
+        _fw_hole_unit(run, fw_words)
+        for run in _uncovered_fw_runs(fw_words, covered_indices)
+        if _is_meaningful_fw_hole(run, fw_words)
+    ]
+    return sorted(
+        [*repaired_units, *hole_units],
+        key=lambda unit: (_number(unit.get("start")) or 0.0, _number(unit.get("end")) or 0.0, str(unit.get("text") or "")),
+    )
+
+
+def _restore_internal_fw_hole(unit: dict[str, Any], fw_words: list[dict[str, Any]]) -> dict[str, Any]:
+    matched_indices = sorted(
+        {
+            _int(index)
+            for index in unit.get("matched_fw_indices") or []
+            if 0 <= _int(index) < len(fw_words)
+        }
+    )
+    if len(matched_indices) < 2:
+        return unit
+    for previous_index, next_index in zip(matched_indices, matched_indices[1:]):
+        run = list(range(previous_index + 1, next_index))
+        if _is_meaningful_fw_hole(run, fw_words):
+            start_index = matched_indices[0]
+            end_index = matched_indices[-1]
+            repaired = dict(unit)
+            repaired["text"] = _fw_text(fw_words[start_index : end_index + 1])
+            repaired["start"] = fw_words[start_index]["start"]
+            repaired["end"] = fw_words[end_index]["end"]
+            repaired["covered_fw_indices"] = list(range(start_index, end_index + 1))
+            return repaired
+    return unit
+
+
+def _covered_fw_indices(units: list[dict[str, Any]]) -> set[int]:
+    covered: set[int] = set()
+    for unit in units:
+        covered_indices = unit.get("covered_fw_indices")
+        if covered_indices:
+            covered.update(_int(index) for index in covered_indices)
+            continue
+        covered.update(_int(index) for index in unit.get("matched_fw_indices") or [])
+    return {index for index in covered if index >= 0}
+
+
+def _uncovered_fw_runs(fw_words: list[dict[str, Any]], covered_indices: set[int]) -> list[list[int]]:
+    runs: list[list[int]] = []
+    current: list[int] = []
+    for index in range(len(fw_words)):
+        if index in covered_indices:
+            if current:
+                runs.append(current)
+                current = []
+            continue
+        current.append(index)
+    if current:
+        runs.append(current)
+    return runs
+
+
+def _is_meaningful_fw_hole(run: list[int], fw_words: list[dict[str, Any]]) -> bool:
+    if len(run) < _MIN_FW_HOLE_WORDS:
+        return False
+    start = _number(fw_words[run[0]].get("start"))
+    end = _number(fw_words[run[-1]].get("end"))
+    if start is None or end is None or end - start < _MIN_FW_HOLE_DURATION_SEC:
+        return False
+    text = _fw_text([fw_words[index] for index in run])
+    return len(_terms(text)) >= _MIN_FW_HOLE_WORDS
+
+
+def _fw_hole_unit(run: list[int], fw_words: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "text": _fw_text([fw_words[index] for index in run]),
+        "start": fw_words[run[0]]["start"],
+        "end": fw_words[run[-1]]["end"],
+        "covered_fw_indices": run,
+    }
+
+
+def _fw_text(words: list[dict[str, Any]]) -> str:
+    return _join_text([str(word.get("text") or "").strip() for word in words])
+
+
 def _align_narration_units_with_cursor(
     candidate_full: str,
     fw_words: list[dict[str, Any]],
@@ -254,19 +355,20 @@ def _align_narration_units_with_cursor(
         match = _match_sentence_to_fw_words(sentence, fw_words, cursor)
         if match is None:
             continue
-        start_index, end_index, _first_term_index, _last_term_index = match
+        start_index, end_index, _first_term_index, _last_term_index, matched_word_indices = match
         cursor = end_index + 1
         units.append(
             {
                 "text": sentence,
                 "start": fw_words[start_index]["start"],
                 "end": fw_words[end_index]["end"],
+                "matched_fw_indices": [_int(fw_words[index].get("fw_index")) for index in matched_word_indices],
             }
         )
     return units, cursor
 
 
-def _match_sentence_to_fw_words(sentence: str, fw_words: list[dict[str, Any]], cursor: int) -> tuple[int, int, int, int] | None:
+def _match_sentence_to_fw_words(sentence: str, fw_words: list[dict[str, Any]], cursor: int) -> tuple[int, int, int, int, list[int]] | None:
     terms = _terms(sentence)
     if not terms:
         return None
@@ -286,12 +388,12 @@ def _match_sentence_to_fw_words(sentence: str, fw_words: list[dict[str, Any]], c
         return None
     matched_ratio = len(matches) / max(1, len(terms))
     if len(terms) <= 3 and (len(matches) >= 2 or len(matches) == len(terms)):
-        return matches[0][1], matches[-1][1], matches[0][0], matches[-1][0]
+        return matches[0][1], matches[-1][1], matches[0][0], matches[-1][0], [match[1] for match in matches]
     if len(matches) < _MIN_UNIT_MATCHED_TERMS and matched_ratio < _MIN_UNIT_MATCH_RATIO:
         return None
     if matched_ratio < _MIN_UNIT_MATCH_RATIO:
         return None
-    return matches[0][1], matches[-1][1], matches[0][0], matches[-1][0]
+    return matches[0][1], matches[-1][1], matches[0][0], matches[-1][0], [match[1] for match in matches]
 
 
 def _trim_matches_after_large_time_gap(
