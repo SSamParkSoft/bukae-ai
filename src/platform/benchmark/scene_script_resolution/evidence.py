@@ -63,6 +63,14 @@ def build_scene_script_resolution_evidence(
     return {
         "version": "scene_script_resolution_evidence.v1",
         "language": _string(transcript.get("language")) or "ko",
+        "full_spoken_transcript": _string(transcript.get("full_spoken_transcript")),
+        "full_on_screen_text": _string_list(transcript.get("full_on_screen_text")),
+        "speech_confirmation_segments": speech_confirmation_segments,
+        "subtitle_segments": [
+            _candidate(segment)
+            for segment in transcript.get("segments") or []
+            if isinstance(segment, dict) and segment.get("type") == "ON_SCREEN_TEXT"
+        ],
         "scenes": scene_evidence,
     }
 
@@ -349,6 +357,12 @@ def _clip_text(value: str, limit: int) -> str:
 
 def _string(value: Any) -> str:
     return str(value or "").strip()
+
+
+def _string_list(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [text for text in (_string(item) for item in value) if text]
 
 
 def _number(value: Any) -> float | None:

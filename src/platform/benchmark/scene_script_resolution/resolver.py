@@ -11,6 +11,7 @@ from src.platform.benchmark.scene_script_resolution.evidence import (
 )
 from src.platform.benchmark.scene_script_resolution.prompt import build_scene_script_resolution_prompt
 from src.platform.benchmark.scene_script_resolution.schema import SCENE_SCRIPT_RESOLUTION_RESPONSE_SCHEMA
+from src.platform.benchmark.scene_script_resolution.timeline import build_full_timeline_resolutions
 from src.platform.benchmark.scene_script_resolution.validator import (
     SceneScriptResolutionValidationError,
     collect_scene_script_resolution_validation_errors,
@@ -232,6 +233,29 @@ def _apply_fw_scene_local_spoken_corrections(
     evidence: dict[str, Any],
     scene_numbers: set[int],
 ) -> None:
+    timeline_resolutions = build_full_timeline_resolutions(
+        evidence=evidence,
+        resolutions=resolutions,
+    )
+    if timeline_resolutions:
+        for scene_number, timeline_resolution in timeline_resolutions.items():
+            resolution = resolutions.get(scene_number)
+            if resolution is None:
+                continue
+            if "spoken_transcript" in timeline_resolution:
+                resolution["spoken_transcript"] = timeline_resolution["spoken_transcript"]
+            if "display_script" in timeline_resolution:
+                resolution["display_script"] = timeline_resolution["display_script"]
+            if "on_screen_text" in timeline_resolution:
+                resolution["on_screen_text"] = timeline_resolution["on_screen_text"]
+            resolution["spoken_transcript_inaccurate"] = False
+            resolution["spoken_transcript_inaccurate_reason"] = ""
+        scene_numbers = {
+            scene_number
+            for scene_number in scene_numbers
+            if not str(timeline_resolutions.get(scene_number, {}).get("spoken_transcript") or "").strip()
+        }
+
     scene_evidence_by_number = {
         int(scene.get("scene_number") or 0): scene
         for scene in evidence.get("scenes") or []
@@ -538,6 +562,12 @@ def _apply_resolution_fields(target: dict[str, Any], resolution: dict[str, Any])
     target["spoken_transcript_inaccurate_reason"] = inaccurate_reason if inaccurate else ""
     target["display_script"] = display_script
     target["script"] = display_script
+    if isinstance(resolution.get("on_screen_text"), list):
+        target["on_screen_text"] = [
+            str(text).strip()
+            for text in resolution.get("on_screen_text") or []
+            if str(text).strip()
+        ]
     target.pop("display_script_source", None)
     target.pop("script_source", None)
     target.pop("script_source_reason", None)

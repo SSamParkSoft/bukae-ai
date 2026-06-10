@@ -9,6 +9,7 @@ from src.platform.benchmark.scene_script_resolution import (
 from src.platform.benchmark.scene_script_resolution.evidence import build_scene_script_resolution_evidence
 from src.platform.benchmark.scene_script_resolution.prompt import build_scene_script_resolution_prompt
 from src.platform.benchmark.scene_script_resolution.resolver import _correct_spoken_transcript_with_fw_flow
+from src.platform.benchmark.scene_script_resolution.timeline import build_full_timeline_resolutions
 from src.platform.benchmark.scene_script_resolution.validator import (
     SceneScriptResolutionValidationError,
     validate_scene_script_resolution,
@@ -931,7 +932,7 @@ class SceneScriptResolutionTest(unittest.TestCase):
         self.assertTrue(scene_transcript["spoken_transcript_inference"])
         self.assertFalse(scene_transcript["spoken_transcript_inaccurate"])
         self.assertEqual(scene_transcript["spoken_transcript_inaccurate_reason"], "")
-        self.assertEqual(scene_transcript["display_script"], "retry 자막")
+        self.assertEqual(scene_transcript["display_script"], "2가지만 알면 손해 안 봄.")
 
     def test_corrects_final_inference_validation_mismatch_to_empty_without_fw_scene_local_text(self):
         normalized_payload = _normalized_payload([_scene(1, 0.0, 2.0, "기존 문장")], include_api=True)
@@ -1051,7 +1052,7 @@ class SceneScriptResolutionTest(unittest.TestCase):
             )
 
         scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
-        self.assertEqual(scene_transcript["spoken_transcript"], "제가 입은 실물 핏은 다음 릴스에서 확인하세요!!")
+        self.assertEqual(scene_transcript["spoken_transcript"], "아, 그리고 제가 입은 실물 핏은 다음 릴스에서 확인하세요!!")
         self.assertTrue(scene_transcript["spoken_transcript_inference"])
         self.assertFalse(scene_transcript["spoken_transcript_inaccurate"])
 
@@ -1081,6 +1082,94 @@ class SceneScriptResolutionTest(unittest.TestCase):
         )
 
         self.assertEqual(corrected, "그럼 본문에 적힌 총정리본 저장하고 쇼핑하러 가세요.")
+
+    def test_full_timeline_keeps_llm_wording_when_fw_wording_differs(self):
+        evidence = {
+            "scenes": [
+                {"scene_number": 1, "start_time_sec": 0.0, "end_time_sec": 2.0},
+                {"scene_number": 2, "start_time_sec": 2.0, "end_time_sec": 10.0},
+                {"scene_number": 3, "start_time_sec": 10.0, "end_time_sec": 20.0},
+                {"scene_number": 7, "start_time_sec": 50.0, "end_time_sec": 58.0},
+            ],
+            "speech_confirmation_segments": [
+                _fw_word(1, "사업", 1.9, 2.14),
+                _fw_word(2, "유형별로", 2.14, 2.64),
+                _fw_word(3, "바로", 2.64, 2.84),
+                _fw_word(4, "알려드릴게요", 2.84, 3.36),
+                _fw_word(5, "먼저", 3.36, 3.6),
+                _fw_word(6, "서비스", 3.6, 4.04),
+                _fw_word(7, "기반의", 4.04, 4.32),
+                _fw_word(8, "전문직이나", 4.32, 4.86),
+                _fw_word(9, "컨설팅", 4.86, 5.38),
+                _fw_word(10, "기반의", 5.38, 5.68),
+                _fw_word(11, "강사실", 5.68, 6.02),
+                _fw_word(12, "하면", 6.02, 6.18),
+                _fw_word(13, "이", 6.18, 6.38),
+                _fw_word(14, "세", 6.38, 6.5),
+                _fw_word(15, "가지를", 6.5, 6.92),
+                _fw_word(16, "고정하세요", 6.92, 7.32),
+                _fw_word(17, "신뢰와", 51.25, 51.67),
+                _fw_word(18, "증명,", 51.67, 52.19),
+                _fw_word(19, "그리고", 52.19, 52.45),
+                _fw_word(20, "혜택.", 52.45, 52.91),
+            ],
+        }
+        resolutions = {
+            2: {
+                "spoken_transcript": "사업 유형별로 바로 알려 드릴게요. 먼저 서비스 기반 전문직이나 컨설팅 위주의 강사라면 이 3가지를 고정하세요.",
+            },
+            7: {"spoken_transcript": "신뢰 증명 혜택."},
+        }
+
+        timeline = build_full_timeline_resolutions(evidence=evidence, resolutions=resolutions)
+
+        self.assertIn("먼저 서비스 기반 전문직이나 컨설팅 위주의 강사라면", timeline[2]["spoken_transcript"])
+        self.assertIn("신뢰 증명 혜택.", timeline[7]["spoken_transcript"])
+
+    def test_full_timeline_assigns_boundary_sentence_to_one_scene(self):
+        evidence = {
+            "scenes": [
+                {"scene_number": 4, "start_time_sec": 15.0, "end_time_sec": 25.0},
+                {"scene_number": 5, "start_time_sec": 25.0, "end_time_sec": 28.5},
+            ],
+            "speech_confirmation_segments": [
+                _fw_word(1, "그럼", 20.83, 21.09),
+                _fw_word(2, "본문에", 21.09, 21.55),
+                _fw_word(3, "적힌", 21.55, 21.91),
+                _fw_word(4, "총정리본", 21.91, 22.47),
+                _fw_word(5, "저장하고", 22.47, 23.05),
+                _fw_word(6, "쇼핑하러", 23.05, 23.51),
+                _fw_word(7, "가세요.", 23.51, 23.71),
+                _fw_word(8, "아,", 24.19, 24.57),
+                _fw_word(9, "그리고", 24.59, 24.79),
+                _fw_word(10, "제가", 24.79, 25.01),
+                _fw_word(11, "입은", 25.01, 25.87),
+                _fw_word(12, "실물", 25.87, 26.29),
+                _fw_word(13, "핏은", 26.29, 26.59),
+                _fw_word(14, "다음", 26.59, 27.01),
+                _fw_word(15, "뉴스에", 27.01, 27.41),
+                _fw_word(16, "확인하러", 27.41, 27.85),
+                _fw_word(17, "오세요.", 27.85, 28.05),
+            ],
+            "subtitle_segments": [
+                _segment(1, "ON_SCREEN_TEXT", 24.2, 28.0, "제가 입은 실물 핏은 다음 릴스에서 확인하세요!"),
+                _segment(2, "ON_SCREEN_TEXT", 27.8, 28.4, "곧 업로드할 예정!"),
+            ],
+        }
+        resolutions = {
+            4: {"spoken_transcript": "그럼 본문에 적힌 총정리본 저장하고 쇼핑하러 가세요. 아, 그리고 제가 입은 실물 핏은 다음 릴스에서 확인하러 오세요."},
+            5: {"spoken_transcript": "아, 그리고 제가 입은 실물 핏은 다음 릴스에서 확인하러 오세요."},
+        }
+
+        timeline = build_full_timeline_resolutions(evidence=evidence, resolutions=resolutions)
+
+        self.assertEqual(timeline[4]["spoken_transcript"], "그럼 본문에 적힌 총정리본 저장하고 쇼핑하러 가세요.")
+        self.assertEqual(timeline[5]["spoken_transcript"], "아, 그리고 제가 입은 실물 핏은 다음 릴스에서 확인하러 오세요.")
+        self.assertNotIn("아, 그리고", timeline[4]["spoken_transcript"])
+        self.assertEqual(
+            timeline[5]["on_screen_text"],
+            ["제가 입은 실물 핏은 다음 릴스에서 확인하세요!", "곧 업로드할 예정!"],
+        )
 
     def test_falls_back_when_spoken_transcript_uses_only_faster_whisper_words(self):
         normalized_payload = _normalized_payload([_scene(1, 0.0, 6.0, "기존 문장")], include_api=True)
@@ -1278,6 +1367,18 @@ def _segment(index: int, segment_type: str, start: float, end: float, text: str)
         "end_time_sec": end,
         "text": text,
         "confidence": "OBSERVED",
+    }
+
+
+def _fw_word(index: int, text: str, start: float, end: float) -> dict:
+    return {
+        "index": index,
+        "type": "SPEECH",
+        "start_time_sec": start,
+        "end_time_sec": end,
+        "text": text,
+        "confidence": "OBSERVED",
+        "notes": "faster-whisper-word",
     }
 
 
