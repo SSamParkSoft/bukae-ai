@@ -12,6 +12,7 @@ _MIN_UNIT_MATCH_RATIO = 0.35
 _OWNERSHIP_STRONG_OVERLAP_RATIO = 0.6
 _OWNERSHIP_CLOSE_RATIO_DELTA = 0.1
 _MAX_MATCHED_WORD_GAP_SEC = 4.0
+_SCENE_MATCH_WINDOW_PADDING_SEC = 3.0
 
 
 def build_full_timeline_resolutions(
@@ -24,7 +25,7 @@ def build_full_timeline_resolutions(
         return {}
 
     fw_words = _timed_words(evidence.get("speech_confirmation_segments"))
-    narration_units = _align_resolution_narration_units(resolutions, fw_words)
+    narration_units = _align_resolution_narration_units(resolutions, fw_words, scenes)
     if not narration_units:
         narration_units = _align_narration_units(str(evidence.get("full_spoken_transcript") or "").strip(), fw_words)
     subtitle_units = _subtitle_units(evidence.get("subtitle_segments"))
@@ -46,7 +47,9 @@ def build_full_timeline_resolutions(
     scenes_by_number = {int(scene["scene_number"]): scene for scene in scenes}
     for scene_number, values in grouped.items():
         spoken_units = sorted(values.get("spoken_units") or [], key=lambda unit: (unit["start"], unit["end"], unit["text"]))
-        spoken_parts = [str(unit.get("text") or "").strip() for unit in spoken_units if str(unit.get("text") or "").strip()]
+        spoken_parts = _dedupe_contained_texts(
+            [str(unit.get("text") or "").strip() for unit in spoken_units if str(unit.get("text") or "").strip()]
+        )
         prefix = _missing_fw_prefix_for_scene(
             scene=scenes_by_number.get(scene_number) or {},
             spoken_units=spoken_units,
@@ -118,20 +121,45 @@ def _remove_adjacent_spoken_overlaps(timeline_resolutions: dict[int, dict[str, A
             continue
         previous_text = str(timeline_resolutions.get(previous_scene_number, {}).get("spoken_transcript") or "").strip()
         current_text = str(timeline_resolutions.get(scene_number, {}).get("spoken_transcript") or "").strip()
-        trimmed = _remove_prefix_repeated_from_previous_suffix(current_text, previous_text)
-        if trimmed != current_text and scene_number in timeline_resolutions:
-            timeline_resolutions[scene_number]["spoken_transcript"] = trimmed
+        overlap = _adjacent_overlap_word_count(previous_text, current_text)
+        if overlap > 0:
+            if _is_incomplete_spoken_tail(previous_text):
+                trimmed_previous = _remove_suffix_words(previous_text, overlap)
+                if previous_scene_number in timeline_resolutions:
+                    timeline_resolutions[previous_scene_number]["spoken_transcript"] = trimmed_previous
+            else:
+                trimmed_current = _remove_prefix_words(current_text, overlap)
+                if scene_number in timeline_resolutions:
+                    timeline_resolutions[scene_number]["spoken_transcript"] = trimmed_current
         previous_scene_number = scene_number
 
 
-def _remove_prefix_repeated_from_previous_suffix(current_text: str, previous_text: str) -> str:
+def _adjacent_overlap_word_count(previous_text: str, current_text: str) -> int:
     current_words = current_text.split()
     previous_words = previous_text.split()
-    max_overlap = min(5, len(current_words), len(previous_words))
+    max_overlap = min(10, len(current_words), len(previous_words))
     for overlap in range(max_overlap, 0, -1):
         if _normalized_words(previous_words[-overlap:]) == _normalized_words(current_words[:overlap]):
-            return " ".join(current_words[overlap:]).strip()
-    return current_text
+            return overlap
+    return 0
+
+
+def _is_incomplete_spoken_tail(value: str) -> bool:
+    return not bool(re.search(r"[.!?。！？…]\s*$", str(value or "").strip()))
+
+
+def _remove_suffix_words(value: str, count: int) -> str:
+    words = value.split()
+    if count <= 0:
+        return value
+    return " ".join(words[:-count]).strip()
+
+
+def _remove_prefix_words(value: str, count: int) -> str:
+    words = value.split()
+    if count <= 0:
+        return value
+    return " ".join(words[count:]).strip()
 
 
 def _normalized_words(words: list[str]) -> list[str]:
@@ -171,19 +199,40 @@ def _timed_words(raw_segments: Any) -> list[dict[str, Any]]:
 def _align_resolution_narration_units(
     resolutions: dict[int, dict[str, Any]],
     fw_words: list[dict[str, Any]],
+    scenes: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     if not resolutions or not fw_words:
         return []
 
     units: list[dict[str, Any]] = []
-    cursor = 0
-    for _, resolution in sorted(resolutions.items()):
+    scenes_by_number = {int(scene["scene_number"]): scene for scene in scenes}
+    for scene_number, resolution in sorted(resolutions.items()):
         text = str(resolution.get("spoken_transcript") or "").strip()
         if not text:
             continue
-        scene_units, cursor = _align_narration_units_with_cursor(text, fw_words, cursor)
+        scene = scenes_by_number.get(int(scene_number))
+        scene_fw_words = _scene_window_words(fw_words, scene)
+        scene_units, _ = _align_narration_units_with_cursor(text, scene_fw_words, 0)
+        for unit in scene_units:
+            unit["preferred_scene_number"] = int(scene_number)
         units.extend(scene_units)
     return units
+
+
+def _scene_window_words(fw_words: list[dict[str, Any]], scene: dict[str, Any] | None) -> list[dict[str, Any]]:
+    if not scene:
+        return fw_words
+    scene_start = _number(scene.get("start"))
+    scene_end = _number(scene.get("end"))
+    if scene_start is None or scene_end is None:
+        return fw_words
+    window_start = scene_start - _SCENE_MATCH_WINDOW_PADDING_SEC
+    window_end = scene_end + _SCENE_MATCH_WINDOW_PADDING_SEC
+    return [
+        word
+        for word in fw_words
+        if (_number(word.get("start")) or 0.0) < window_end and (_number(word.get("end")) or 0.0) > window_start
+    ]
 
 
 def _align_narration_units(candidate_full: str, fw_words: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -334,6 +383,15 @@ def _assign_unit_scene(unit: dict[str, Any], scenes: list[dict[str, Any]]) -> in
     overlaps.sort(key=lambda item: (-item[1], item[0]["start"], item[0]["scene_number"]))
     best_scene, best_overlap = overlaps[0]
     best_ratio = best_overlap / duration
+    preferred_scene_number = _int(unit.get("preferred_scene_number"))
+    if preferred_scene_number:
+        for scene, overlap in overlaps:
+            if int(scene["scene_number"]) != preferred_scene_number:
+                continue
+            preferred_ratio = overlap / duration
+            if preferred_ratio >= 0.35 or best_ratio - preferred_ratio <= _OWNERSHIP_CLOSE_RATIO_DELTA:
+                return preferred_scene_number
+            break
     if best_ratio >= _OWNERSHIP_STRONG_OVERLAP_RATIO:
         return int(best_scene["scene_number"])
 
@@ -386,6 +444,29 @@ def _dedupe_texts(values: list[str]) -> list[str]:
             continue
         seen.add(normalized)
         result.append(text)
+    return result
+
+
+def _dedupe_contained_texts(values: list[str]) -> list[str]:
+    result: list[str] = []
+    normalized_result: list[str] = []
+    for value in values:
+        text = str(value or "").strip()
+        normalized = normalized_compare_text(text)
+        if not text or not normalized:
+            continue
+        if any(normalized in existing for existing in normalized_result):
+            continue
+        replaced = False
+        for index, existing in enumerate(normalized_result):
+            if existing in normalized:
+                result[index] = text
+                normalized_result[index] = normalized
+                replaced = True
+                break
+        if not replaced:
+            result.append(text)
+            normalized_result.append(normalized)
     return result
 
 
