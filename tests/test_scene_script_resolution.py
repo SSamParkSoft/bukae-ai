@@ -1387,6 +1387,126 @@ class SceneScriptResolutionTest(unittest.TestCase):
             ["제가 입은 실물 핏은 다음 릴스에서 확인하세요!", "곧 업로드할 예정!"],
         )
 
+    def test_full_timeline_distributes_full_screen_text_for_subtitle_dominant_video(self):
+        evidence = {
+            "scenes": [
+                {"scene_number": 1, "start_time_sec": 0.0, "end_time_sec": 4.0},
+                {"scene_number": 2, "start_time_sec": 4.0, "end_time_sec": 8.0},
+                {"scene_number": 3, "start_time_sec": 8.0, "end_time_sec": 12.0},
+            ],
+            "full_on_screen_text": [
+                "POV: 꼰대 교수 참교육",
+                "으.. 어제 밤샜더니 너무 졸리다..",
+                "갑자기 잠이..",
+                "홀홀.. 강의를 시작하겠습니다..",
+                "자고로 아내는 항상 남편을 섬기고~",
+                "아.. 또 시작이네..",
+            ],
+            "subtitle_segments": [],
+            "speech_confirmation_segments": [],
+        }
+
+        timeline = build_full_timeline_resolutions(evidence=evidence, resolutions={})
+
+        self.assertEqual(
+            timeline[1]["on_screen_text"],
+            ["POV: 꼰대 교수 참교육", "으.. 어제 밤샜더니 너무 졸리다.."],
+        )
+        self.assertEqual(
+            timeline[2]["display_script"],
+            "갑자기 잠이.. 홀홀.. 강의를 시작하겠습니다..",
+        )
+        self.assertEqual(
+            timeline[3]["on_screen_text"],
+            ["자고로 아내는 항상 남편을 섬기고~", "아.. 또 시작이네.."],
+        )
+        self.assertNotIn("spoken_transcript", timeline[1])
+
+    def test_resolver_applies_subtitle_dominant_full_screen_text_without_narration(self):
+        normalized_payload = _normalized_payload(
+            [
+                _scene(1, 0.0, 4.0, ""),
+                _scene(2, 4.0, 8.0, ""),
+                _scene(3, 8.0, 12.0, ""),
+            ],
+            include_api=True,
+        )
+        transcript_payload = _transcript_payload([])
+        transcript_payload["full_on_screen_text"] = [
+            "POV: 꼰대 교수 참교육",
+            "으.. 어제 밤샜더니 너무 졸리다..",
+            "갑자기 잠이..",
+            "홀홀.. 강의를 시작하겠습니다..",
+            "자고로 아내는 항상 남편을 섬기고~",
+            "아.. 또 시작이네..",
+        ]
+
+        resolved = resolve_scene_display_scripts_from_transcript_evidence(
+            normalized_payload=normalized_payload,
+            transcript_payload=transcript_payload,
+            model_name="gemini-test",
+            generate_resolution=lambda evidence: {"version": "scene_script_resolution.v1", "scenes": []},
+        )
+
+        first_scene = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
+        second_api_scene = resolved["benchmark_scene_transcripts"]["scenes"][1]
+        self.assertEqual(first_scene["spoken_transcript"], "")
+        self.assertEqual(
+            first_scene["display_script"],
+            "POV: 꼰대 교수 참교육 으.. 어제 밤샜더니 너무 졸리다..",
+        )
+        self.assertEqual(second_api_scene["spoken_transcript"], "")
+        self.assertEqual(
+            second_api_scene["on_screen_text"],
+            ["갑자기 잠이..", "홀홀.. 강의를 시작하겠습니다.."],
+        )
+
+    def test_sparse_fw_confirmation_keeps_rich_screen_text_video_subtitle_dominant(self):
+        normalized_payload = _normalized_payload(
+            [
+                _scene(1, 0.0, 5.0, ""),
+                _scene(2, 5.0, 10.0, ""),
+                _scene(3, 10.0, 15.0, ""),
+            ],
+            include_api=True,
+        )
+        transcript_payload = _transcript_payload([])
+        transcript_payload["full_on_screen_text"] = [
+            "POV: 꼰대 교수 참교육",
+            "으.. 어제 밤샜더니 너무 졸리다..",
+            "갑자기 잠이..",
+            "홀홀.. 강의를 시작하겠습니다..",
+            "자고로 아내는 항상 남편을 섬기고~",
+            "아.. 또 시작이네..",
+            "꼰대 변태 영감..",
+            "*졸다가 잠꼬대가 나옴*",
+            "아.. 뭔 ㅈ같은 소리야..",
+        ]
+        transcript_payload["full_spoken_transcript"] = (
+            "으.. 어제 밤샜더니 너무 졸리다.. 갑자기 잠이.. 홀홀.. 강의를 시작하겠습니다.."
+        )
+        transcript_payload["speech_confirmation_segments"] = [
+            _fw_word(1, "i", 0.24, 0.48),
+            _fw_word(2, "know", 0.48, 1.44),
+            _fw_word(3, "you", 1.79, 4.85),
+        ]
+
+        evidence = build_scene_script_resolution_evidence(
+            normalized_payload=normalized_payload,
+            transcript_payload=transcript_payload,
+        )
+
+        self.assertEqual(evidence["script_evidence_mode"], "SUBTITLE_DOMINANT")
+        resolved = resolve_scene_display_scripts_from_transcript_evidence(
+            normalized_payload=normalized_payload,
+            transcript_payload=transcript_payload,
+            model_name="gemini-test",
+            generate_resolution=lambda evidence: {"version": "scene_script_resolution.v1", "scenes": []},
+        )
+        first_scene = resolved["benchmark_scene_transcripts"]["scenes"][0]
+        self.assertEqual(first_scene["spoken_transcript"], "")
+        self.assertIn("POV: 꼰대 교수 참교육", first_scene["display_script"])
+
     def test_full_timeline_removes_boundary_overlap_even_when_spacing_differs(self):
         evidence = {
             "scenes": [

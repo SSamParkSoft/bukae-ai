@@ -37,6 +37,8 @@ def build_full_timeline_resolutions(
         narration_units = full_units
     narration_units = _restore_fw_coverage_holes(narration_units, fw_words)
     subtitle_units = _subtitle_units(evidence.get("subtitle_segments"))
+    if not subtitle_units and _is_subtitle_dominant(evidence):
+        subtitle_units = _full_screen_text_units(evidence, scenes)
 
     grouped: dict[int, dict[str, Any]] = {
         int(scene["scene_number"]): {"spoken_units": [], "on_screen_text": []}
@@ -74,6 +76,50 @@ def build_full_timeline_resolutions(
             }
     _remove_adjacent_spoken_overlaps(timeline_resolutions, scenes)
     return timeline_resolutions
+
+
+def _is_subtitle_dominant(evidence: dict[str, Any]) -> bool:
+    mode = str(evidence.get("script_evidence_mode") or "").strip().upper()
+    if mode:
+        return mode == "SUBTITLE_DOMINANT"
+    return bool(evidence.get("full_on_screen_text")) and not evidence.get("subtitle_segments") and not evidence.get(
+        "speech_confirmation_segments"
+    ) and not str(evidence.get("full_spoken_transcript") or "").strip()
+
+
+def _full_screen_text_units(evidence: dict[str, Any], scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    texts = _dedupe_texts(
+        str(text).strip()
+        for text in evidence.get("full_on_screen_text") or []
+        if str(text).strip()
+    )
+    if not texts or not scenes:
+        return []
+    units: list[dict[str, Any]] = []
+    text_count = len(texts)
+    scene_count = len(scenes)
+    for scene_index, scene in enumerate(scenes):
+        start_index = (scene_index * text_count) // scene_count
+        end_index = ((scene_index + 1) * text_count) // scene_count
+        scene_texts = texts[start_index:end_index]
+        if not scene_texts:
+            continue
+        scene_start = _number(scene.get("start")) or 0.0
+        scene_end = _number(scene.get("end")) or scene_start
+        scene_duration = max(0.001, scene_end - scene_start)
+        item_count = len(scene_texts)
+        for item_index, text in enumerate(scene_texts):
+            item_start = scene_start + (scene_duration * item_index / item_count)
+            item_end = scene_start + (scene_duration * (item_index + 1) / item_count)
+            units.append(
+                {
+                    "text": text,
+                    "start": round(item_start, 3),
+                    "end": round(item_end, 3),
+                    "preferred_scene_number": int(scene["scene_number"]),
+                }
+            )
+    return units
 
 
 def _missing_fw_prefix_for_scene(
