@@ -101,13 +101,10 @@ def _script_evidence_mode(transcript: dict[str, Any]) -> str:
         segment.get("type") == "ON_SCREEN_TEXT" and _string(segment.get("text"))
         for segment in segments
     )
-    has_confirmed_speech = bool(speech_segments) or (
-        len(speech_confirmation_segments) > _SUBTITLE_DOMINANT_MAX_SPARSE_SPEECH_CONFIRMATION_SEGMENTS
-    )
+    has_confirmed_speech = len(speech_confirmation_segments) > _SUBTITLE_DOMINANT_MAX_SPARSE_SPEECH_CONFIRMATION_SEGMENTS
     if (
         has_subtitle
         and len(screen_texts) >= _SUBTITLE_DOMINANT_MIN_SCREEN_TEXT_ITEMS
-        and not speech_segments
         and len(speech_confirmation_segments) <= _SUBTITLE_DOMINANT_MAX_SPARSE_SPEECH_CONFIRMATION_SEGMENTS
     ):
         return "SUBTITLE_DOMINANT"

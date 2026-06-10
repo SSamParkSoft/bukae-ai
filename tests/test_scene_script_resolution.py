@@ -1490,6 +1490,14 @@ class SceneScriptResolutionTest(unittest.TestCase):
             _fw_word(2, "know", 0.48, 1.44),
             _fw_word(3, "you", 1.79, 4.85),
         ]
+        transcript_payload["segments"] = [
+            _segment(1, "SPEECH", 0.0, 5.0, "으.. 어제 밤샜더니 너무 졸리다.. 갑자기 잠이.."),
+            _segment(2, "ON_SCREEN_TEXT", 0.0, 2.0, "POV: 꼰대 교수 참교육"),
+            _segment(3, "ON_SCREEN_TEXT", 2.0, 5.0, "으.. 어제 밤샜더니 너무 졸리다.."),
+            _segment(4, "SPEECH", 5.0, 10.0, "홀홀.. 강의를 시작하겠습니다.."),
+            _segment(5, "ON_SCREEN_TEXT", 5.0, 7.5, "갑자기 잠이.."),
+            _segment(6, "ON_SCREEN_TEXT", 7.5, 10.0, "홀홀.. 강의를 시작하겠습니다.."),
+        ]
 
         evidence = build_scene_script_resolution_evidence(
             normalized_payload=normalized_payload,

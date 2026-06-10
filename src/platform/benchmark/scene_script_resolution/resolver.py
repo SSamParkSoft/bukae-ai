@@ -75,8 +75,7 @@ def resolve_scene_display_scripts_from_transcript_evidence(
 def _should_apply_subtitle_dominant_timeline(evidence: dict[str, Any]) -> bool:
     return (
         str(evidence.get("script_evidence_mode") or "").strip().upper() == "SUBTITLE_DOMINANT"
-        and bool(evidence.get("full_on_screen_text"))
-        and not evidence.get("subtitle_segments")
+        and len([text for text in evidence.get("full_on_screen_text") or [] if str(text).strip()]) >= 6
     )
 
 
