@@ -559,7 +559,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 source_url=context.source_url,
                 source_duration_sec=source_duration_sec,
             )
-            if _has_only_scene_count_issues(validation):
+            if _has_only_auto_splittable_scene_issues(validation):
                 candidate_payload = _expand_repaired_scenes_for_minimum_count(
                     payload=candidate_payload,
                     validation=validation,
@@ -873,9 +873,9 @@ def _merge_repaired_scenes(
     return merged_payload
 
 
-def _has_only_scene_count_issues(validation: BenchmarkSceneValidationResult) -> bool:
+def _has_only_auto_splittable_scene_issues(validation: BenchmarkSceneValidationResult) -> bool:
     issue_kinds = {issue.kind for issue in validation.issues}
-    return bool(issue_kinds) and "scene_count" in issue_kinds and issue_kinds <= {"scene_count", "scene_duration"}
+    return bool(issue_kinds) and issue_kinds <= {"scene_count", "scene_duration"}
 
 
 def _expand_repaired_scenes_for_minimum_count(
