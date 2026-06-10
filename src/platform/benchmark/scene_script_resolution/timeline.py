@@ -1,0 +1,328 @@
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from src.platform.benchmark.scene_script_resolution.evidence import normalized_compare_text
+
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?。！？…])\s+|\n+")
+_WORD_RE = re.compile(r"[0-9A-Za-z가-힣]+")
+_MIN_UNIT_MATCHED_TERMS = 2
+_MIN_UNIT_MATCH_RATIO = 0.35
+_OWNERSHIP_STRONG_OVERLAP_RATIO = 0.6
+_OWNERSHIP_CLOSE_RATIO_DELTA = 0.1
+
+
+def build_full_timeline_resolutions(
+    *,
+    evidence: dict[str, Any],
+    resolutions: dict[int, dict[str, Any]],
+) -> dict[int, dict[str, Any]]:
+    scenes = _scene_buckets(evidence)
+    if not scenes:
+        return {}
+
+    fw_words = _timed_words(evidence.get("speech_confirmation_segments"))
+    candidate_full = _resolution_spoken_full_text(resolutions) or str(evidence.get("full_spoken_transcript") or "").strip()
+    narration_units = _align_narration_units(candidate_full, fw_words)
+    subtitle_units = _subtitle_units(evidence.get("subtitle_segments"))
+
+    grouped: dict[int, dict[str, Any]] = {
+        int(scene["scene_number"]): {"spoken_units": [], "on_screen_text": []}
+        for scene in scenes
+    }
+    for unit in narration_units:
+        owner = _assign_unit_scene(unit, scenes)
+        if owner:
+            grouped.setdefault(owner, {"spoken_units": [], "on_screen_text": []})["spoken_units"].append(unit)
+    for unit in subtitle_units:
+        owner = _assign_unit_scene(unit, scenes)
+        if owner:
+            grouped.setdefault(owner, {"spoken": [], "on_screen_text": []})["on_screen_text"].append(unit["text"])
+
+    timeline_resolutions: dict[int, dict[str, Any]] = {}
+    scenes_by_number = {int(scene["scene_number"]): scene for scene in scenes}
+    for scene_number, values in grouped.items():
+        spoken_units = sorted(values.get("spoken_units") or [], key=lambda unit: (unit["start"], unit["end"], unit["text"]))
+        spoken_parts = [str(unit.get("text") or "").strip() for unit in spoken_units if str(unit.get("text") or "").strip()]
+        prefix = _missing_fw_prefix_for_scene(
+            scene=scenes_by_number.get(scene_number) or {},
+            spoken_units=spoken_units,
+            spoken_text=_join_text(spoken_parts),
+            fw_words=fw_words,
+        )
+        spoken = _join_text([prefix, *spoken_parts] if prefix else spoken_parts)
+        on_screen_text = _dedupe_texts(values.get("on_screen_text") or [])
+        display_script = _join_text(on_screen_text)
+        if spoken or on_screen_text:
+            timeline_resolutions[scene_number] = {
+                **({"spoken_transcript": spoken} if spoken else {}),
+                **({"on_screen_text": on_screen_text, "display_script": display_script} if on_screen_text else {}),
+            }
+    return timeline_resolutions
+
+
+def _missing_fw_prefix_for_scene(
+    *,
+    scene: dict[str, Any],
+    spoken_units: list[dict[str, Any]],
+    spoken_text: str,
+    fw_words: list[dict[str, Any]],
+) -> str:
+    if not scene or not spoken_units or not spoken_text:
+        return ""
+    first_start = min((_number(unit.get("start")) or 0.0) for unit in spoken_units)
+    scene_start = _number(scene.get("start"))
+    scene_end = _number(scene.get("end"))
+    if scene_start is None or scene_end is None:
+        return ""
+    prefix_candidates = []
+    normalized_spoken = normalized_compare_text(spoken_text)
+    for word in fw_words:
+        word_start = _number(word.get("start"))
+        word_end = _number(word.get("end"))
+        text = str(word.get("text") or "").strip()
+        normalized = str(word.get("normalized") or "")
+        if word_start is None or word_end is None or not text or not normalized:
+            continue
+        midpoint = word_start + ((word_end - word_start) / 2)
+        if not (scene_start <= midpoint < scene_end):
+            continue
+        if word_end > first_start:
+            continue
+        if normalized in normalized_spoken:
+            continue
+        prefix_candidates.append({"text": text, "start": word_start, "end": word_end})
+
+    prefix_words_reversed = []
+    boundary = first_start
+    for word in sorted(prefix_candidates, key=lambda item: (item["start"], item["end"]), reverse=True):
+        if boundary - word["end"] > 0.4:
+            break
+        prefix_words_reversed.append(word["text"])
+        boundary = word["start"]
+    return _join_text(list(reversed(prefix_words_reversed)))
+
+
+def _scene_buckets(evidence: dict[str, Any]) -> list[dict[str, Any]]:
+    scenes = []
+    for scene in evidence.get("scenes") or []:
+        if not isinstance(scene, dict):
+            continue
+        scene_number = _int(scene.get("scene_number"))
+        start = _number(scene.get("start_time_sec"))
+        end = _number(scene.get("end_time_sec"))
+        if not scene_number or start is None or end is None or end <= start:
+            continue
+        scenes.append({"scene_number": scene_number, "start": start, "end": end})
+    return sorted(scenes, key=lambda scene: (scene["start"], scene["end"], scene["scene_number"]))
+
+
+def _timed_words(raw_segments: Any) -> list[dict[str, Any]]:
+    words = []
+    for segment in raw_segments or []:
+        if not isinstance(segment, dict):
+            continue
+        if str(segment.get("notes") or "").strip() != "faster-whisper-word":
+            continue
+        text = str(segment.get("text") or "").strip()
+        start = _number(segment.get("start_time_sec"))
+        end = _number(segment.get("end_time_sec"))
+        if not text or start is None or end is None or end <= start:
+            continue
+        words.append({"text": text, "normalized": normalized_compare_text(text), "start": start, "end": end})
+    return sorted(words, key=lambda word: (word["start"], word["end"]))
+
+
+def _resolution_spoken_full_text(resolutions: dict[int, dict[str, Any]]) -> str:
+    return " ".join(
+        str(resolution.get("spoken_transcript") or "").strip()
+        for _, resolution in sorted(resolutions.items())
+        if str(resolution.get("spoken_transcript") or "").strip()
+    ).strip()
+
+
+def _align_narration_units(candidate_full: str, fw_words: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    sentences = _sentences(candidate_full)
+    if not sentences or not fw_words:
+        return []
+
+    units = []
+    cursor = 0
+    for sentence in sentences:
+        match = _match_sentence_to_fw_words(sentence, fw_words, cursor)
+        if match is None:
+            continue
+        start_index, end_index = match
+        cursor = end_index + 1
+        units.append(
+            {
+                "text": sentence,
+                "start": fw_words[start_index]["start"],
+                "end": fw_words[end_index]["end"],
+            }
+        )
+    return units
+
+
+def _match_sentence_to_fw_words(sentence: str, fw_words: list[dict[str, Any]], cursor: int) -> tuple[int, int] | None:
+    terms = _terms(sentence)
+    if not terms:
+        return None
+    matches: list[int] = []
+    search_from = cursor
+    for term in terms:
+        matched_index = _find_next_word_index(term, fw_words, search_from)
+        if matched_index is None:
+            continue
+        matches.append(matched_index)
+        search_from = matched_index + 1
+
+    if not matches:
+        return None
+    matched_ratio = len(matches) / max(1, len(terms))
+    if len(terms) <= 3 and (len(matches) >= 2 or len(matches) == len(terms)):
+        return matches[0], matches[-1]
+    if len(matches) < _MIN_UNIT_MATCHED_TERMS and matched_ratio < _MIN_UNIT_MATCH_RATIO:
+        return None
+    if matched_ratio < _MIN_UNIT_MATCH_RATIO:
+        return None
+    return matches[0], matches[-1]
+
+
+def _find_next_word_index(term: str, fw_words: list[dict[str, Any]], search_from: int) -> int | None:
+    normalized_term = normalized_compare_text(term)
+    variants = _term_variants(normalized_term)
+    if not variants:
+        return None
+    for index in range(max(0, search_from), len(fw_words)):
+        normalized_word = str(fw_words[index].get("normalized") or "")
+        if not normalized_word:
+            continue
+        if any(_term_matches_word(variant, normalized_word) for variant in variants):
+            return index
+    return None
+
+
+def _term_matches_word(term: str, word: str) -> bool:
+    if not term or not word:
+        return False
+    if term == word or term in word or word in term:
+        return True
+    if len(term) >= 3 and len(word) >= 3 and (term[:3] == word[:3] or term[-3:] == word[-3:]):
+        return True
+    return False
+
+
+def _term_variants(term: str) -> set[str]:
+    variants = {term}
+    digit_to_korean = {
+        "1": "첫",
+        "2": "두",
+        "3": "세",
+        "10": "십",
+    }
+    if term in digit_to_korean:
+        variants.add(digit_to_korean[term])
+    return {variant for variant in variants if variant}
+
+
+def _subtitle_units(raw_segments: Any) -> list[dict[str, Any]]:
+    units = []
+    for segment in raw_segments or []:
+        if not isinstance(segment, dict):
+            continue
+        text = str(segment.get("text") or "").strip()
+        start = _number(segment.get("start_time_sec"))
+        end = _number(segment.get("end_time_sec"))
+        if not text or start is None or end is None or end <= start:
+            continue
+        units.append({"text": text, "start": start, "end": end})
+    return sorted(units, key=lambda unit: (unit["start"], unit["end"], unit["text"]))
+
+
+def _assign_unit_scene(unit: dict[str, Any], scenes: list[dict[str, Any]]) -> int:
+    start = _number(unit.get("start"))
+    end = _number(unit.get("end"))
+    if start is None or end is None or end <= start:
+        return 0
+    duration = max(0.001, end - start)
+    overlaps = [
+        (scene, max(0.0, min(end, scene["end"]) - max(start, scene["start"])))
+        for scene in scenes
+    ]
+    overlaps = [(scene, overlap) for scene, overlap in overlaps if overlap > 0]
+    if not overlaps:
+        midpoint = start + (duration / 2)
+        return _scene_containing_time(scenes, midpoint) or _nearest_scene(scenes, midpoint)
+
+    overlaps.sort(key=lambda item: (-item[1], item[0]["start"], item[0]["scene_number"]))
+    best_scene, best_overlap = overlaps[0]
+    best_ratio = best_overlap / duration
+    if best_ratio >= _OWNERSHIP_STRONG_OVERLAP_RATIO:
+        return int(best_scene["scene_number"])
+
+    start_scene = _scene_containing_time(scenes, start)
+    if start_scene:
+        if len(overlaps) == 1:
+            return start_scene
+        second_ratio = overlaps[1][1] / duration
+        if abs(best_ratio - second_ratio) <= _OWNERSHIP_CLOSE_RATIO_DELTA:
+            return start_scene
+    return int(best_scene["scene_number"])
+
+
+def _scene_containing_time(scenes: list[dict[str, Any]], time_sec: float) -> int:
+    for scene in scenes:
+        if scene["start"] <= time_sec < scene["end"]:
+            return int(scene["scene_number"])
+    return 0
+
+
+def _nearest_scene(scenes: list[dict[str, Any]], time_sec: float) -> int:
+    if not scenes:
+        return 0
+    nearest = min(
+        scenes,
+        key=lambda scene: min(abs(time_sec - scene["start"]), abs(time_sec - scene["end"])),
+    )
+    return int(nearest["scene_number"])
+
+
+def _sentences(value: str) -> list[str]:
+    return [sentence.strip() for sentence in _SENTENCE_SPLIT_RE.split(str(value or "").strip()) if sentence.strip()]
+
+
+def _terms(value: str) -> list[str]:
+    return [normalized_compare_text(match.group(0)) for match in _WORD_RE.finditer(str(value or "")) if normalized_compare_text(match.group(0))]
+
+
+def _join_text(values: list[str]) -> str:
+    return " ".join(value.strip() for value in values if value.strip()).strip()
+
+
+def _dedupe_texts(values: list[str]) -> list[str]:
+    result = []
+    seen = set()
+    for value in values:
+        text = str(value or "").strip()
+        normalized = normalized_compare_text(text)
+        if not text or not normalized or normalized in seen:
+            continue
+        seen.add(normalized)
+        result.append(text)
+    return result
+
+
+def _number(value: Any) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _int(value: Any) -> int:
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return 0
