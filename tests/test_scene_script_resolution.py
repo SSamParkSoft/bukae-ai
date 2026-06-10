@@ -1171,6 +1171,31 @@ class SceneScriptResolutionTest(unittest.TestCase):
             ["제가 입은 실물 핏은 다음 릴스에서 확인하세요!", "곧 업로드할 예정!"],
         )
 
+    def test_full_timeline_removes_boundary_overlap_even_when_spacing_differs(self):
+        evidence = {
+            "scenes": [
+                {"scene_number": 1, "start_time_sec": 0.0, "end_time_sec": 3.0},
+                {"scene_number": 2, "start_time_sec": 3.0, "end_time_sec": 11.0},
+            ],
+            "speech_confirmation_segments": [
+                _fw_word(1, "사업", 1.9, 2.14),
+                _fw_word(2, "유형별로", 2.14, 2.64),
+                _fw_word(3, "바로", 2.64, 2.84),
+                _fw_word(4, "알려드릴게요", 2.84, 3.36),
+                _fw_word(5, "먼저", 3.36, 3.6),
+                _fw_word(6, "서비스", 3.6, 4.04),
+            ],
+        }
+        resolutions = {
+            1: {"spoken_transcript": "사업 유형별로 바로 알려 드릴게요."},
+            2: {"spoken_transcript": "알려드릴게요 먼저 서비스."},
+        }
+
+        timeline = build_full_timeline_resolutions(evidence=evidence, resolutions=resolutions)
+
+        self.assertEqual(timeline[1]["spoken_transcript"], "사업 유형별로 바로 알려 드릴게요.")
+        self.assertEqual(timeline[2]["spoken_transcript"], "먼저 서비스.")
+
     def test_full_timeline_does_not_merge_adjacent_scene_response_fragments(self):
         evidence = {
             "scenes": [
@@ -1302,7 +1327,7 @@ class SceneScriptResolutionTest(unittest.TestCase):
 
         self.assertEqual(
             timeline[6]["spoken_transcript"],
-            "제품 제작 과정을 보여주는 콘텐츠죠. 세 번째, 비포앤애프터. 제품을 사용한 본인 혹은 고객의 변화를 보여주세요.",
+            "제품 제작 과정에서 벌어진 사건, 사고, 극복 과정 등을 보여주는 콘텐츠죠. 세 번째, 비포앤애프터. 제품을 사용한 본인 혹은 고객의 변화를 보여주세요.",
         )
         self.assertEqual(
             timeline[7]["spoken_transcript"],
@@ -1343,6 +1368,83 @@ class SceneScriptResolutionTest(unittest.TestCase):
             "업무 과정이나 서비스를 보여주거나 고객 사례를 보여주는 영상이 있습니다.",
         )
         self.assertEqual(timeline[4]["spoken_transcript"], "세 번째, 정보성 릴스.")
+
+    def test_full_timeline_restores_fw_only_hole_between_llm_sentences(self):
+        evidence = {
+            "scenes": [
+                {"scene_number": 2, "start_time_sec": 3.0, "end_time_sec": 11.0},
+                {"scene_number": 3, "start_time_sec": 11.0, "end_time_sec": 20.0},
+            ],
+            "speech_confirmation_segments": [
+                _fw_word(1, "이", 9.12, 9.32),
+                _fw_word(2, "일을", 9.32, 9.66),
+                _fw_word(3, "어떻게", 9.66, 9.88),
+                _fw_word(4, "시작하게", 9.88, 10.42),
+                _fw_word(5, "되었는지", 10.42, 10.74),
+                _fw_word(6, "보여주는", 10.74, 11.1),
+                _fw_word(7, "거죠", 11.1, 11.3),
+                _fw_word(8, "여기", 11.3, 11.62),
+                _fw_word(9, "보이는", 11.62, 11.92),
+                _fw_word(10, "이런", 11.92, 12.24),
+                _fw_word(11, "구조들을", 12.24, 12.72),
+                _fw_word(12, "추천드려요", 12.72, 13.26),
+                _fw_word(13, "두", 13.26, 13.38),
+                _fw_word(14, "번째,", 13.38, 13.68),
+                _fw_word(15, "권위", 13.92, 14.36),
+                _fw_word(16, "입증", 14.36, 14.6),
+                _fw_word(17, "콘텐츠", 14.6, 15.06),
+            ],
+        }
+        resolutions = {
+            2: {"spoken_transcript": "이 일을 어떻게 시작하게 되었는지 보여주는 거죠."},
+            3: {"spoken_transcript": "두 번째, 권위 입증 콘텐츠."},
+        }
+
+        timeline = build_full_timeline_resolutions(evidence=evidence, resolutions=resolutions)
+
+        self.assertEqual(
+            timeline[3]["spoken_transcript"],
+            "여기 보이는 이런 구조들을 추천드려요 두 번째, 권위 입증 콘텐츠.",
+        )
+
+    def test_full_timeline_restores_fw_internal_compression_hole(self):
+        evidence = {
+            "scenes": [
+                {"scene_number": 6, "start_time_sec": 37.0, "end_time_sec": 44.0},
+            ],
+            "speech_confirmation_segments": [
+                _fw_word(1, "두", 37.21, 37.33),
+                _fw_word(2, "번째,", 37.33, 37.69),
+                _fw_word(3, "제품", 37.95, 38.25),
+                _fw_word(4, "제작", 38.25, 38.79),
+                _fw_word(5, "과정을", 38.79, 39.15),
+                _fw_word(6, "보여주는", 39.15, 39.49),
+                _fw_word(7, "콘텐츠.", 39.49, 39.93),
+                _fw_word(8, "제품", 40.07, 40.23),
+                _fw_word(9, "제작", 40.23, 40.59),
+                _fw_word(10, "과정에서", 40.59, 40.95),
+                _fw_word(11, "벌어진", 40.95, 41.37),
+                _fw_word(12, "사건,", 41.37, 41.67),
+                _fw_word(13, "사고,", 41.71, 42.01),
+                _fw_word(14, "극복", 42.09, 42.43),
+                _fw_word(15, "과정", 42.43, 42.83),
+                _fw_word(16, "등을", 42.83, 43.05),
+                _fw_word(17, "보여주는", 43.05, 43.33),
+                _fw_word(18, "콘텐츠죠.", 43.33, 43.85),
+            ],
+        }
+        resolutions = {
+            6: {
+                "spoken_transcript": "두 번째, 제품 제작 과정을 보여주는 콘텐츠. 제품 제작 과정을 보여주는 콘텐츠죠.",
+            },
+        }
+
+        timeline = build_full_timeline_resolutions(evidence=evidence, resolutions=resolutions)
+
+        self.assertEqual(
+            timeline[6]["spoken_transcript"],
+            "두 번째, 제품 제작 과정을 보여주는 콘텐츠. 제품 제작 과정에서 벌어진 사건, 사고, 극복 과정 등을 보여주는 콘텐츠죠.",
+        )
 
     def test_falls_back_when_spoken_transcript_uses_only_faster_whisper_words(self):
         normalized_payload = _normalized_payload([_scene(1, 0.0, 6.0, "기존 문장")], include_api=True)
