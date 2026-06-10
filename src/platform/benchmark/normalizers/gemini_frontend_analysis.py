@@ -868,6 +868,7 @@ def _normalize_pacing(value: Any) -> str:
         "빠른": "fast",
         "빠른 전개": "fast",
         "빠른 템포": "fast",
+        "빠른 템포의 컷 편집": "fast",
         "빠른 컷": "fast",
         "빠른 컷 전환": "fast",
         "medium": "medium",
@@ -876,6 +877,7 @@ def _normalize_pacing(value: Any) -> str:
         "중간": "medium",
         "보통": "medium",
         "중간 템포": "medium",
+        "중간 템포의 컷 편집": "medium",
         "보통 템포": "medium",
         "slow": "slow",
         "slow-paced": "slow",
@@ -884,6 +886,7 @@ def _normalize_pacing(value: Any) -> str:
         "느린": "slow",
         "느린 전개": "slow",
         "느린 템포": "slow",
+        "느린 템포의 컷 편집": "slow",
     }
     normalized = mapping.get(text)
     if not normalized:
