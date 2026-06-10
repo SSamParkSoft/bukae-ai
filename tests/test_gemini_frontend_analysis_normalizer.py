@@ -37,9 +37,9 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
         self.assertEqual(tabs["source"]["metadata"]["source_url"], "https://www.youtube.com/shorts/ayRk_P7BMnM")
         self.assertEqual(tabs["source"]["metadata"]["platform_type"], "YOUTUBE")
         self.assertEqual(tabs["hook"]["coreCard"]["hookRange"], "0~1초")
-        self.assertEqual(tabs["hook"]["coreCard"]["pacing"], "fast")
-        self.assertEqual(payload["editPace"], "fast")
-        self.assertEqual(payload["benchmarkProfile"]["edit_pace"], "fast")
+        self.assertEqual(tabs["hook"]["coreCard"]["pacing"], "빠름")
+        self.assertEqual(payload["editPace"], "빠름")
+        self.assertEqual(payload["benchmarkProfile"]["edit_pace"], "빠름")
         self.assertIn("따라 하고 싶게", tabs["structure"]["ctaStrategy"])
         self.assertFalse(any("평균 컷 길이" in item for item in tabs["hook"]["evidence"]))
         self.assertEqual(tabs["structure"]["editingDirections"][0]["key"], "visual_focus")
@@ -499,14 +499,15 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
         self.assertNotIn("ctaAnalysis", normalized["normalized_analysis_tabs"]["structure"])
         self.assertIn("따라 하고 싶게", normalized["normalized_analysis_tabs"]["structure"]["ctaStrategy"])
 
-    def test_rejects_unknown_pacing_instead_of_fallback_success(self):
+    def test_preserves_unknown_pacing_text(self):
         payload = _sample_payload()
         payload["normalized_analysis_tabs"]["hook"]["coreCard"]["pacing"] = "알 수 없음"
 
-        with self.assertRaisesRegex(GeminiFrontendAnalysisNormalizationError, "unsupported pacing value"):
-            normalize_gemini_frontend_analysis(payload, source_url="https://www.youtube.com/shorts/demo")
+        normalized = normalize_gemini_frontend_analysis(payload, source_url="https://www.youtube.com/shorts/demo")
 
-    def test_normalizes_known_korean_pacing_display_labels(self):
+        self.assertEqual(normalized["normalized_analysis_tabs"]["hook"]["coreCard"]["pacing"], "알 수 없음")
+
+    def test_preserves_pacing_display_labels(self):
         payload = _sample_payload()
         payload["normalized_analysis_tabs"]["hook"]["coreCard"]["pacing"] = "빠른 전개"
         payload["benchmarkProfile"]["edit_pace"] = "중간 템포"
@@ -514,11 +515,11 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
 
         normalized = normalize_gemini_frontend_analysis(payload, source_url="https://www.youtube.com/shorts/demo")
 
-        self.assertEqual(normalized["normalized_analysis_tabs"]["hook"]["coreCard"]["pacing"], "fast")
-        self.assertEqual(normalized["benchmarkProfile"]["edit_pace"], "medium")
-        self.assertEqual(normalized["editPace"], "slow")
+        self.assertEqual(normalized["normalized_analysis_tabs"]["hook"]["coreCard"]["pacing"], "빠른 전개")
+        self.assertEqual(normalized["benchmarkProfile"]["edit_pace"], "중간 템포")
+        self.assertEqual(normalized["editPace"], "느린 전개")
 
-    def test_normalizes_known_korean_pacing_descriptions(self):
+    def test_preserves_pacing_descriptions(self):
         payload = _sample_payload()
         payload["normalized_analysis_tabs"]["hook"]["coreCard"]["pacing"] = "빠른 템포의 컷 편집"
         payload["benchmarkProfile"]["edit_pace"] = "중간 템포의 컷 편집"
@@ -526,9 +527,17 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
 
         normalized = normalize_gemini_frontend_analysis(payload, source_url="https://www.youtube.com/shorts/demo")
 
-        self.assertEqual(normalized["normalized_analysis_tabs"]["hook"]["coreCard"]["pacing"], "fast")
-        self.assertEqual(normalized["benchmarkProfile"]["edit_pace"], "medium")
-        self.assertEqual(normalized["editPace"], "slow")
+        self.assertEqual(normalized["normalized_analysis_tabs"]["hook"]["coreCard"]["pacing"], "빠른 템포의 컷 편집")
+        self.assertEqual(normalized["benchmarkProfile"]["edit_pace"], "중간 템포의 컷 편집")
+        self.assertEqual(normalized["editPace"], "느린 템포의 컷 편집")
+
+    def test_preserves_pacing_descriptions_with_extra_editing_terms(self):
+        payload = _sample_payload()
+        payload["editPace"] = "빠른 템포의 컷 편집과 자막 강조"
+
+        normalized = normalize_gemini_frontend_analysis(payload, source_url="https://www.youtube.com/shorts/demo")
+
+        self.assertEqual(normalized["editPace"], "빠른 템포의 컷 편집과 자막 강조")
 
     def test_translates_known_english_display_labels_to_korean(self):
         payload = _sample_payload()
