@@ -21,6 +21,8 @@ _SPEECH_CONFIRMATION_TRAILING_BOUNDARY_TOLERANCE_SEC = 0.35
 _SPEECH_CONFIRMATION_CROSS_BOUNDARY_START_TOLERANCE_SEC = 0.1
 _SPEECH_CONFIRMATION_LEADING_BOUNDARY_TOLERANCE_SEC = 0.55
 _SPEECH_CONFIRMATION_LEADING_CROSS_START_TOLERANCE_SEC = 0.15
+_SUBTITLE_DOMINANT_MIN_SCREEN_TEXT_ITEMS = 6
+_SUBTITLE_DOMINANT_MAX_SPARSE_SPEECH_CONFIRMATION_SEGMENTS = 5
 
 
 def build_scene_script_resolution_evidence(
@@ -30,10 +32,16 @@ def build_scene_script_resolution_evidence(
 ) -> dict[str, Any]:
     transcript = normalize_benchmark_transcript_payload(transcript_payload)
     scenes = _analysis_scenes(normalized_payload)
-    if not scenes or not transcript.get("segments"):
+    full_on_screen_text = _string_list(transcript.get("full_on_screen_text"))
+    speech_confirmation_segments = transcript.get("speech_confirmation_segments") or []
+    if not scenes or (
+        not transcript.get("segments")
+        and not full_on_screen_text
+        and not _string(transcript.get("full_spoken_transcript"))
+        and not speech_confirmation_segments
+    ):
         return {"version": "scene_script_resolution_evidence.v1", "language": "ko", "scenes": []}
 
-    speech_confirmation_segments = transcript.get("speech_confirmation_segments") or []
     has_word_timing_confirmation = any(
         isinstance(segment, dict) and _is_faster_whisper_word_segment(segment)
         for segment in speech_confirmation_segments
@@ -63,8 +71,9 @@ def build_scene_script_resolution_evidence(
     return {
         "version": "scene_script_resolution_evidence.v1",
         "language": _string(transcript.get("language")) or "ko",
+        "script_evidence_mode": _script_evidence_mode(transcript),
         "full_spoken_transcript": _string(transcript.get("full_spoken_transcript")),
-        "full_on_screen_text": _string_list(transcript.get("full_on_screen_text")),
+        "full_on_screen_text": full_on_screen_text,
         "speech_confirmation_segments": speech_confirmation_segments,
         "subtitle_segments": [
             _candidate(segment)
@@ -73,6 +82,40 @@ def build_scene_script_resolution_evidence(
         ],
         "scenes": scene_evidence,
     }
+
+
+def _script_evidence_mode(transcript: dict[str, Any]) -> str:
+    segments = [segment for segment in transcript.get("segments") or [] if isinstance(segment, dict)]
+    speech_segments = [
+        segment
+        for segment in segments
+        if segment.get("type") == "SPEECH" and _string(segment.get("text"))
+    ]
+    screen_texts = _string_list(transcript.get("full_on_screen_text"))
+    speech_confirmation_segments = [
+        segment
+        for segment in transcript.get("speech_confirmation_segments") or []
+        if isinstance(segment, dict) and _string(segment.get("text"))
+    ]
+    has_subtitle = bool(screen_texts) or any(
+        segment.get("type") == "ON_SCREEN_TEXT" and _string(segment.get("text"))
+        for segment in segments
+    )
+    has_confirmed_speech = len(speech_confirmation_segments) > _SUBTITLE_DOMINANT_MAX_SPARSE_SPEECH_CONFIRMATION_SEGMENTS
+    if (
+        has_subtitle
+        and len(screen_texts) >= _SUBTITLE_DOMINANT_MIN_SCREEN_TEXT_ITEMS
+        and len(speech_confirmation_segments) <= _SUBTITLE_DOMINANT_MAX_SPARSE_SPEECH_CONFIRMATION_SEGMENTS
+    ):
+        return "SUBTITLE_DOMINANT"
+    has_speech = bool(_string(transcript.get("full_spoken_transcript"))) or has_confirmed_speech
+    if has_speech and has_subtitle:
+        return "MIXED"
+    if has_speech:
+        return "NARRATION_DOMINANT"
+    if has_subtitle:
+        return "SUBTITLE_DOMINANT"
+    return "VISUAL_ONLY"
 
 
 def normalized_compare_text(value: Any) -> str:

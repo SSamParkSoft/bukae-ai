@@ -43,6 +43,13 @@ def resolve_scene_display_scripts_from_transcript_evidence(
     )
     if not evidence.get("scenes"):
         return normalized_payload
+    if _should_apply_subtitle_dominant_timeline(evidence):
+        timeline_resolutions = build_full_timeline_resolutions(
+            evidence=evidence,
+            resolutions={},
+        )
+        if timeline_resolutions:
+            return _apply_resolutions(normalized_payload, timeline_resolutions)
 
     try:
         resolutions = _generate_validated_resolutions(
@@ -63,6 +70,13 @@ def resolve_scene_display_scripts_from_transcript_evidence(
         return normalized_payload
 
     return _apply_resolutions(normalized_payload, resolutions)
+
+
+def _should_apply_subtitle_dominant_timeline(evidence: dict[str, Any]) -> bool:
+    return (
+        str(evidence.get("script_evidence_mode") or "").strip().upper() == "SUBTITLE_DOMINANT"
+        and len([text for text in evidence.get("full_on_screen_text") or [] if str(text).strip()]) >= 6
+    )
 
 
 def _generate_validated_resolutions(
