@@ -1242,9 +1242,107 @@ class SceneScriptResolutionTest(unittest.TestCase):
 
         self.assertNotIn("컨설팅 기반의 강사라면", timeline[1]["spoken_transcript"])
         self.assertNotIn("전문직이나 전문직이나", " ".join([timeline[1]["spoken_transcript"], timeline[2]["spoken_transcript"]]))
-        self.assertTrue(timeline[2]["spoken_transcript"].startswith("컨설팅 기반의 강사라면"))
+        self.assertTrue(timeline[2]["spoken_transcript"].startswith("전문직이나 컨설팅 기반의 강사라면"))
         self.assertIn("만약 두 유형이 아니더라도 결국 핵심은 이겁니다.", timeline[8]["spoken_transcript"])
         self.assertIn("저는 서비스 기반 사업자이거든요.", timeline[8]["spoken_transcript"])
+
+    def test_full_timeline_moves_long_incomplete_boundary_tail_to_next_scene(self):
+        evidence = {
+            "scenes": [
+                {"scene_number": 6, "start_time_sec": 40.0, "end_time_sec": 50.0},
+                {"scene_number": 7, "start_time_sec": 50.0, "end_time_sec": 58.0},
+            ],
+            "speech_confirmation_segments": [
+                _fw_word(1, "제품", 40.07, 40.23),
+                _fw_word(2, "제작", 40.23, 40.59),
+                _fw_word(3, "과정에서", 40.59, 40.95),
+                _fw_word(4, "벌어진", 40.95, 41.37),
+                _fw_word(5, "사건,", 41.37, 41.67),
+                _fw_word(6, "사고,", 41.71, 42.01),
+                _fw_word(7, "극복", 42.09, 42.43),
+                _fw_word(8, "과정", 42.43, 42.83),
+                _fw_word(9, "등을", 42.83, 43.05),
+                _fw_word(10, "보여주는", 43.05, 43.33),
+                _fw_word(11, "콘텐츠죠.", 43.33, 43.85),
+                _fw_word(12, "세", 43.95, 44.07),
+                _fw_word(13, "번째,", 44.07, 44.37),
+                _fw_word(14, "비포", 44.63, 44.93),
+                _fw_word(15, "앤", 44.93, 45.17),
+                _fw_word(16, "애프터.", 45.17, 45.47),
+                _fw_word(17, "제품을", 45.57, 45.97),
+                _fw_word(18, "사용한", 45.97, 46.35),
+                _fw_word(19, "본인", 46.35, 46.81),
+                _fw_word(20, "혹은", 46.81, 47.11),
+                _fw_word(21, "고객의", 47.11, 47.59),
+                _fw_word(22, "변화를", 47.59, 48.09),
+                _fw_word(23, "보여주세요.", 48.09, 48.49),
+                _fw_word(24, "만약", 48.67, 48.83),
+                _fw_word(25, "두", 48.83, 48.99),
+                _fw_word(26, "유형이", 48.99, 49.49),
+                _fw_word(27, "아니더라도", 49.49, 49.97),
+                _fw_word(28, "결국", 49.97, 50.21),
+                _fw_word(29, "핵심은", 50.21, 50.75),
+                _fw_word(30, "이겁니다.", 50.75, 51.11),
+                _fw_word(31, "신뢰와", 51.25, 51.67),
+                _fw_word(32, "증명,", 51.67, 52.19),
+                _fw_word(33, "그리고", 52.19, 52.45),
+                _fw_word(34, "혜택.", 52.45, 52.91),
+            ],
+        }
+        resolutions = {
+            6: {
+                "spoken_transcript": "제품 제작 과정을 보여주는 콘텐츠죠. 세 번째, 비포앤애프터. 제품을 사용한 본인 혹은 고객의 변화를 보여주세요. 만약 두 유형이 아니더라도 결국 핵심은",
+            },
+            7: {
+                "spoken_transcript": "만약 두 유형이 아니더라도 결국 핵심은 이겁니다. 신뢰 증명 혜택.",
+            },
+        }
+
+        timeline = build_full_timeline_resolutions(evidence=evidence, resolutions=resolutions)
+
+        self.assertEqual(
+            timeline[6]["spoken_transcript"],
+            "제품 제작 과정을 보여주는 콘텐츠죠. 세 번째, 비포앤애프터. 제품을 사용한 본인 혹은 고객의 변화를 보여주세요.",
+        )
+        self.assertEqual(
+            timeline[7]["spoken_transcript"],
+            "만약 두 유형이 아니더라도 결국 핵심은 이겁니다. 신뢰 증명 혜택.",
+        )
+
+    def test_full_timeline_removes_completed_boundary_prefix_from_next_scene(self):
+        evidence = {
+            "scenes": [
+                {"scene_number": 3, "start_time_sec": 10.0, "end_time_sec": 20.0},
+                {"scene_number": 4, "start_time_sec": 20.0, "end_time_sec": 30.0},
+            ],
+            "speech_confirmation_segments": [
+                _fw_word(1, "업무", 17.22, 17.6),
+                _fw_word(2, "과정이나", 17.6, 18.02),
+                _fw_word(3, "서비스를", 18.02, 18.52),
+                _fw_word(4, "보여주거나", 18.52, 19.02),
+                _fw_word(5, "고객", 19.02, 19.5),
+                _fw_word(6, "사례를", 19.5, 19.86),
+                _fw_word(7, "보여주는", 19.86, 20.26),
+                _fw_word(8, "영상이", 20.26, 20.68),
+                _fw_word(9, "있습니다", 20.68, 20.88),
+                _fw_word(10, "세", 20.88, 21.24),
+                _fw_word(11, "번째,", 21.24, 21.52),
+                _fw_word(12, "정보성", 21.74, 22.26),
+                _fw_word(13, "릴스", 22.26, 22.68),
+            ],
+        }
+        resolutions = {
+            3: {"spoken_transcript": "업무 과정이나 서비스를 보여주거나 고객 사례를 보여주는 영상이 있습니다."},
+            4: {"spoken_transcript": "고객 사례를 보여주는 영상이 있습니다. 세 번째, 정보성 릴스."},
+        }
+
+        timeline = build_full_timeline_resolutions(evidence=evidence, resolutions=resolutions)
+
+        self.assertEqual(
+            timeline[3]["spoken_transcript"],
+            "업무 과정이나 서비스를 보여주거나 고객 사례를 보여주는 영상이 있습니다.",
+        )
+        self.assertEqual(timeline[4]["spoken_transcript"], "세 번째, 정보성 릴스.")
 
     def test_falls_back_when_spoken_transcript_uses_only_faster_whisper_words(self):
         normalized_payload = _normalized_payload([_scene(1, 0.0, 6.0, "기존 문장")], include_api=True)
