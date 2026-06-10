@@ -530,6 +530,14 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
         self.assertEqual(normalized["benchmarkProfile"]["edit_pace"], "medium")
         self.assertEqual(normalized["editPace"], "slow")
 
+    def test_normalizes_known_korean_pacing_descriptions_with_extra_editing_terms(self):
+        payload = _sample_payload()
+        payload["editPace"] = "빠른 템포의 컷 편집과 자막 강조"
+
+        normalized = normalize_gemini_frontend_analysis(payload, source_url="https://www.youtube.com/shorts/demo")
+
+        self.assertEqual(normalized["editPace"], "fast")
+
     def test_translates_known_english_display_labels_to_korean(self):
         payload = _sample_payload()
         payload["normalized_analysis_tabs"]["thumbnail"]["emotionTrigger"] = "Curiosity"

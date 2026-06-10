@@ -890,8 +890,26 @@ def _normalize_pacing(value: Any) -> str:
     }
     normalized = mapping.get(text)
     if not normalized:
+        normalized = _normalize_pacing_description(text)
+    if not normalized:
         raise GeminiFrontendAnalysisNormalizationError(f"unsupported pacing value: {value}")
     return normalized
+
+
+def _normalize_pacing_description(text: str) -> str:
+    prefix_mapping = {
+        "빠른 전개": "fast",
+        "빠른 템포": "fast",
+        "빠른 컷": "fast",
+        "중간 템포": "medium",
+        "보통 템포": "medium",
+        "느린 전개": "slow",
+        "느린 템포": "slow",
+    }
+    for prefix, pacing in prefix_mapping.items():
+        if text.startswith(prefix):
+            return pacing
+    return ""
 
 
 def _normalize_hook_range(value: Any) -> str:
