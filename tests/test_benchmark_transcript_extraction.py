@@ -135,6 +135,8 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(trace["faster_whisper_segment_count"], 1)
         self.assertEqual(trace["faster_whisper_segments"][0]["text"], "하나")
         self.assertEqual(trace["speech_unit_threshold"], 7)
+        self.assertEqual(trace["speech_tail_gap_sec"], 2.0)
+        self.assertTrue(trace["speech_tail_reached"])
         self.assertEqual(trace["pipeline_route"], "subtitle_dominant")
 
     def test_scene_orchestration_assigns_speech_by_first_scene_and_separates_overlay(self):
@@ -547,7 +549,71 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
             "어 맞아 정답",
         ])
         self.assertEqual(trace["speech_unit_threshold"], 3)
+        self.assertEqual(trace["speech_tail_gap_sec"], 0.3)
+        self.assertTrue(trace["speech_tail_reached"])
         self.assertEqual(trace["pipeline_route"], "mixed_narration_subtitle")
+
+    def test_speech_probe_routes_subtitle_dominant_when_speech_does_not_reach_video_tail(self):
+        runner = self._transcript_runner()
+        source_path = Path(__file__)
+        prepared_source = PreparedBenchmarkSource(
+            mode="downloaded-video",
+            file_uri=str(source_path),
+            mime_type="video/webm",
+            local_path=source_path,
+            duration_sec=12.0,
+        )
+        speech_payload = {
+            "language": "ko",
+            "script_source": "narration",
+            "segments": [
+                {
+                    "type": "SPEECH",
+                    "start_time_sec": 0.2,
+                    "end_time_sec": 1.2,
+                    "text": "하나",
+                    "confidence": "OBSERVED",
+                },
+                {
+                    "type": "SPEECH",
+                    "start_time_sec": 1.4,
+                    "end_time_sec": 2.1,
+                    "text": "둘",
+                    "confidence": "OBSERVED",
+                },
+                {
+                    "type": "SPEECH",
+                    "start_time_sec": 2.5,
+                    "end_time_sec": 3.7,
+                    "text": "셋",
+                    "confidence": "OBSERVED",
+                },
+            ],
+        }
+
+        with patch("src.platform.benchmark.engines.gemini_transcript_extraction_runner.is_faster_whisper_enabled", return_value=True), \
+             patch("src.platform.benchmark.engines.gemini_transcript_extraction_runner.settings.benchmark_short_video_speech_transcription_max_seconds", 20.0), \
+             patch("src.platform.benchmark.engines.gemini_transcript_extraction_runner.settings.benchmark_speech_probe_unit_threshold", 3), \
+             patch(
+                 "src.platform.benchmark.engines.gemini_transcript_extraction_runner.transcribe_benchmark_speech_with_faster_whisper",
+                 return_value=(normalize_benchmark_transcript_payload(speech_payload), {"status": "success"}),
+             ):
+            _, trace = runner.probe_speech_with_faster_whisper(
+                prepared_source=prepared_source,
+                context=BenchmarkAnalysisEngineContext(
+                    project_id="project-1",
+                    user_id="user-1",
+                    benchmark_submission_id="submission-1",
+                    source_url="https://example.com/reel",
+                    platform_type="INSTAGRAM",
+                ),
+            )
+
+        self.assertEqual(trace["speech_unit_count"], 3)
+        self.assertEqual(trace["speech_unit_threshold"], 3)
+        self.assertEqual(trace["speech_tail_gap_sec"], 8.3)
+        self.assertFalse(trace["speech_tail_reached"])
+        self.assertEqual(trace["pipeline_route"], "subtitle_dominant")
 
     def test_speech_probe_is_skipped_when_source_exceeds_short_video_limit(self):
         runner = self._transcript_runner()

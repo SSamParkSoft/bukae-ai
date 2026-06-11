@@ -127,13 +127,22 @@ class GeminiBenchmarkTranscriptExtractionRunner:
             ]
             speech_unit_count = len(faster_whisper_segments)
             threshold = benchmark_speech_probe_unit_threshold()
-            route = "mixed_narration_subtitle" if speech_unit_count >= threshold else "subtitle_dominant"
+            tail_gap_sec = _speech_tail_gap_sec(duration_sec=duration_sec, segments=faster_whisper_segments)
+            tail_reached = tail_gap_sec is not None and tail_gap_sec <= 5.0
+            route = (
+                "mixed_narration_subtitle"
+                if tail_reached and speech_unit_count >= threshold
+                else "subtitle_dominant"
+            )
             return speech_payload, {
                 **speech_trace,
                 "faster_whisper_segment_count": speech_unit_count,
                 "faster_whisper_segments": faster_whisper_segments,
                 "speech_unit_count": speech_unit_count,
                 "speech_unit_threshold": threshold,
+                "speech_tail_gap_sec": tail_gap_sec,
+                "speech_tail_reached": tail_reached,
+                "speech_tail_tolerance_sec": 5.0,
                 "pipeline_route": route,
                 "source_local_path": str(speech_path),
             }
@@ -1345,6 +1354,27 @@ def benchmark_transcript_extraction_max_output_tokens() -> int:
 
 def benchmark_speech_probe_unit_threshold() -> int:
     return max(1, int(getattr(settings, "benchmark_speech_probe_unit_threshold", 7) or 7))
+
+
+def _speech_tail_gap_sec(*, duration_sec: float | None, segments: list[dict[str, Any]]) -> float | None:
+    if duration_sec is None or duration_sec <= 0.0 or not segments:
+        return None
+    end_times = [
+        _optional_float(segment.get("end_time_sec"))
+        for segment in segments
+        if isinstance(segment, dict)
+    ]
+    valid_end_times = [end_time for end_time in end_times if end_time is not None]
+    if not valid_end_times:
+        return None
+    return round(max(0.0, duration_sec - max(valid_end_times)), 3)
+
+
+def _optional_float(value: Any) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def transcript_chunk_failure_trace(
