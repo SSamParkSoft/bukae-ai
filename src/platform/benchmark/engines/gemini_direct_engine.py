@@ -333,6 +333,8 @@ class GeminiDirectBenchmarkAnalysisEngine:
                             video_part=subtitle_video_part,
                             context=context,
                             video_input=subtitle_video_input,
+                            prepared_source=prepared_source,
+                            duration_sec=prepared_source.duration_sec,
                         )
                         narration_payload: dict[str, Any] | None = None
                         should_extract_narration = (
@@ -362,6 +364,8 @@ class GeminiDirectBenchmarkAnalysisEngine:
                                 video_input=video_input,
                                 speech_payload=speech_payload,
                                 speech_trace=speech_trace,
+                                prepared_source=prepared_source,
+                                duration_sec=prepared_source.duration_sec,
                             )
                         transcript_payload = merge_speech_transcript_with_screen_text(
                             screen_text_payload=subtitle_payload,
