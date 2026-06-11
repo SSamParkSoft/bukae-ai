@@ -4,6 +4,7 @@ import asyncio
 import json
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from json import JSONDecodeError
 from typing import Any
@@ -327,15 +328,6 @@ class GeminiDirectBenchmarkAnalysisEngine:
                             source_video_asset=source_video_asset,
                             fallback_video_input=video_input,
                         )
-                        subtitle_video_part = GeminiVideoPartFactory().build(video_input=subtitle_video_input)
-                        subtitle_payload, subtitle_trace = transcript_runner.extract_subtitle_ocr_with_timeout(
-                            model_name=model_name,
-                            video_part=subtitle_video_part,
-                            context=context,
-                            video_input=subtitle_video_input,
-                            prepared_source=prepared_source,
-                            duration_sec=prepared_source.duration_sec,
-                        )
                         narration_payload: dict[str, Any] | None = None
                         should_extract_narration = (
                             pipeline_route == "mixed_narration_subtitle"
@@ -356,16 +348,42 @@ class GeminiDirectBenchmarkAnalysisEngine:
                             "speech_tail_reached": speech_trace.get("speech_tail_reached"),
                             "speech_tail_tolerance_sec": speech_trace.get("speech_tail_tolerance_sec"),
                         }
+                        subtitle_video_part = GeminiVideoPartFactory().build(video_input=subtitle_video_input)
                         if should_extract_narration:
-                            narration_payload, narration_trace = transcript_runner.extract_narration_with_timeout(
+                            with ThreadPoolExecutor(max_workers=2, thread_name_prefix="benchmark-transcript") as executor:
+                                subtitle_future = executor.submit(
+                                    transcript_runner.extract_subtitle_ocr_with_timeout,
+                                    model_name=model_name,
+                                    video_part=subtitle_video_part,
+                                    context=context,
+                                    video_input=subtitle_video_input,
+                                    prepared_source=prepared_source,
+                                    duration_sec=prepared_source.duration_sec,
+                                    clip_dir_name="transcript_clips_subtitle",
+                                )
+                                narration_future = executor.submit(
+                                    transcript_runner.extract_narration_with_timeout,
+                                    model_name=model_name,
+                                    video_part=video_part,
+                                    context=context,
+                                    video_input=video_input,
+                                    speech_payload=speech_payload,
+                                    speech_trace=speech_trace,
+                                    prepared_source=prepared_source,
+                                    duration_sec=prepared_source.duration_sec,
+                                    clip_dir_name="transcript_clips_narration",
+                                )
+                                subtitle_payload, subtitle_trace = subtitle_future.result()
+                                narration_payload, narration_trace = narration_future.result()
+                        else:
+                            subtitle_payload, subtitle_trace = transcript_runner.extract_subtitle_ocr_with_timeout(
                                 model_name=model_name,
-                                video_part=video_part,
+                                video_part=subtitle_video_part,
                                 context=context,
-                                video_input=video_input,
-                                speech_payload=speech_payload,
-                                speech_trace=speech_trace,
+                                video_input=subtitle_video_input,
                                 prepared_source=prepared_source,
                                 duration_sec=prepared_source.duration_sec,
+                                clip_dir_name="transcript_clips_subtitle",
                             )
                         transcript_payload = merge_speech_transcript_with_screen_text(
                             screen_text_payload=subtitle_payload,
@@ -965,7 +983,7 @@ def _merge_repaired_scenes(
 
 def _has_only_auto_splittable_scene_issues(validation: BenchmarkSceneValidationResult) -> bool:
     issue_kinds = {issue.kind for issue in validation.issues}
-    return bool(issue_kinds) and issue_kinds <= {"scene_count", "scene_duration"}
+    return bool(issue_kinds) and issue_kinds <= {"scene_count", "scene_duration", "dense_scene"}
 
 
 def _expand_repaired_scenes_for_minimum_count(

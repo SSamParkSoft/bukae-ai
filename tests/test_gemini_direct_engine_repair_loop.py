@@ -104,6 +104,65 @@ class GeminiDirectEngineRepairLoopTest(unittest.TestCase):
         self.assertIn("dense_scene", client.models.last_prompt)
         self.assertIn("여러 scene으로 분리", client.models.last_prompt)
 
+    def test_auto_splits_dense_long_scene_when_repair_keeps_it_too_long(self):
+        initial_payload = _sample_payload()
+        initial_payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 45
+        packed_scene = _sample_payload()["normalized_analysis_tabs"]["structure"]["scenes"][0]
+        intro_scene = _sample_payload()["normalized_analysis_tabs"]["structure"]["scenes"][0]
+        intro_scene.update(
+            {
+                "scene_number": 1,
+                "time_range": "00:00-00:10",
+                "start_time_sec": 0,
+                "end_time_sec": 10,
+                "duration_sec": 10,
+            }
+        )
+        packed_scene.update(
+            {
+                "scene_number": 2,
+                "time_range": "00:10-00:45",
+                "start_time_sec": 10,
+                "end_time_sec": 45,
+                "duration_sec": 35,
+            }
+        )
+        packed_scene["scene_transcript"] = {
+            "spoken_transcript": (
+                "첫 문장입니다. 두 번째 문장입니다. 세 번째 문장입니다. 네 번째 문장입니다. "
+                "다섯 번째 문장입니다. 여섯 번째 문장입니다."
+            ),
+            "on_screen_text": ["첫 자막", "두 번째 자막", "세 번째 자막", "네 번째 자막", "다섯 번째 자막"],
+            "display_script": "",
+            "transcript_availability": "PRESENT",
+            "confidence": "OBSERVED",
+            "notes": "",
+        }
+        initial_payload["normalized_analysis_tabs"]["structure"]["scenes"] = [intro_scene, packed_scene]
+        client = _FakeClient(initial_payload)
+        context = BenchmarkAnalysisEngineContext(
+            project_id="project-1",
+            benchmark_submission_id="submission-1",
+            source_url="https://www.tiktok.com/@demo/video/1",
+            platform_type="TIKTOK",
+        )
+
+        result = GeminiDirectBenchmarkAnalysisEngine()._repair_analysis_payload_if_needed(
+            client=client,
+            model_name="gemini-test",
+            video_part=types.Part(text="video"),
+            config=None,
+            parsed_payload=initial_payload,
+            context=context,
+            source_duration_sec=45,
+            stage_timings=[],
+        )
+
+        scenes = result["normalized_analysis_tabs"]["structure"]["scenes"]
+        self.assertGreaterEqual(len(scenes), 6)
+        self.assertTrue(all(scene["duration_sec"] <= 10 for scene in scenes))
+        self.assertEqual(scenes[-1]["end_time_sec"], 45)
+
     def test_requests_middle_timeline_gap_repair_without_treating_it_as_tail_continuation(self):
         initial_payload = _sample_payload()
         initial_payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 70
