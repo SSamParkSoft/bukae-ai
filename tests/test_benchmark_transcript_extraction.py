@@ -10,6 +10,7 @@ from src.platform.benchmark.engines.gemini_direct_engine import (
     GeminiDirectAnalysisResponseError,
     GeminiDirectBenchmarkAnalysisEngine,
     _is_transcript_compact_retry_eligible,
+    _without_progress_callback,
 )
 from src.platform.benchmark.engines.gemini_transcript_extraction_runner import (
     GeminiBenchmarkTranscriptExtractionRunner,
@@ -67,6 +68,21 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(events[0]["stage"], "transcript_subrange_retry")
         self.assertEqual(events[0]["percent"], 76)
         self.assertNotIn("metadata", events[0])
+
+    def test_parallel_transcript_context_removes_progress_callback(self):
+        events = []
+        context = BenchmarkAnalysisEngineContext(
+            project_id="project-a",
+            benchmark_submission_id="submission-a",
+            source_url="https://example.test/video",
+            progress_callback=events.append,
+        )
+
+        parallel_context = _without_progress_callback(context)
+
+        self.assertIsNone(parallel_context.progress_callback)
+        self.assertEqual(parallel_context.project_id, context.project_id)
+        self.assertIsNot(parallel_context, context)
 
     def test_transcript_chunk_progress_leaves_room_for_analysis_refinement(self):
         self.assertEqual(transcript_chunk_progress_percent(0, 3), 64)
