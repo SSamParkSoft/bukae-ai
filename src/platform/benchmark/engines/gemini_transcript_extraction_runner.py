@@ -83,25 +83,25 @@ class GeminiBenchmarkTranscriptExtractionRunner:
                 context=context,
                 reason="speech transcription provider is not faster_whisper",
                 duration_sec=_duration_sec(prepared_source.duration_sec),
-                max_duration_sec=max(0.0, float(settings.benchmark_short_video_speech_transcription_max_seconds or 0.0)),
+                max_duration_sec=max(0.0, float(settings.benchmark_speech_probe_max_duration_seconds or 0.0)),
                 local_path_present=prepared_source.local_path is not None,
             )
         duration_sec = _duration_sec(prepared_source.duration_sec)
-        max_duration_sec = max(0.0, float(settings.benchmark_short_video_speech_transcription_max_seconds or 0.0))
+        max_duration_sec = max(0.0, float(settings.benchmark_speech_probe_max_duration_seconds or 0.0))
         speech_path = getattr(source_video_asset, "local_path", None) or prepared_source.local_path
         if max_duration_sec <= 0.0:
             return _skip_speech_probe(
                 transcript_payload=None,
                 transcript_trace={"enabled": True, "provider": "faster_whisper"},
                 context=context,
-                reason="short video speech transcription is disabled",
+                reason="speech probe is disabled",
                 duration_sec=duration_sec,
                 max_duration_sec=max_duration_sec,
                 local_path_present=speech_path is not None,
             )
         if duration_sec is None or duration_sec > max_duration_sec or speech_path is None:
             reason = "source duration is unavailable" if duration_sec is None else (
-                "source duration exceeds short video speech transcription limit"
+                "source duration exceeds speech probe limit"
                 if duration_sec > max_duration_sec
                 else "local video source is unavailable"
             )

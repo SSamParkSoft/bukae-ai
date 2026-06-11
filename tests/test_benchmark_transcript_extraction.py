@@ -707,18 +707,18 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertFalse(trace["speech_tail_reached"])
         self.assertEqual(trace["pipeline_route"], "subtitle_dominant")
 
-    def test_speech_probe_is_skipped_when_source_exceeds_short_video_limit(self):
+    def test_speech_probe_is_skipped_when_source_exceeds_speech_probe_limit(self):
         runner = self._transcript_runner()
         prepared_source = PreparedBenchmarkSource(
             mode="local_file",
             file_uri="file:///tmp/source.mp4",
             mime_type="video/mp4",
             local_path=Path("/tmp/source.mp4"),
-            duration_sec=10.1,
+            duration_sec=180.1,
         )
 
         with patch("src.platform.benchmark.engines.gemini_transcript_extraction_runner.is_faster_whisper_enabled", return_value=True), \
-             patch("src.platform.benchmark.engines.gemini_transcript_extraction_runner.settings.benchmark_short_video_speech_transcription_max_seconds", 10.0), \
+             patch("src.platform.benchmark.engines.gemini_transcript_extraction_runner.settings.benchmark_speech_probe_max_duration_seconds", 180.0), \
              patch(
                  "src.platform.benchmark.engines.gemini_transcript_extraction_runner.transcribe_benchmark_speech_with_faster_whisper",
              ) as transcribe:
@@ -738,9 +738,67 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(trace["status"], "skipped")
         self.assertEqual(
             trace["reason"],
-            "source duration exceeds short video speech transcription limit",
+            "source duration exceeds speech probe limit",
         )
         self.assertEqual(trace["pipeline_route"], "subtitle_dominant")
+
+    def test_speech_probe_runs_for_long_video_within_speech_probe_limit(self):
+        runner = self._transcript_runner()
+        source_path = Path(__file__)
+        prepared_source = PreparedBenchmarkSource(
+            mode="downloaded-video",
+            file_uri=str(source_path),
+            mime_type="video/webm",
+            local_path=source_path,
+            duration_sec=120.0,
+        )
+        speech_payload = {
+            "language": "ko",
+            "script_source": "narration",
+            "segments": [
+                {
+                    "type": "SPEECH",
+                    "start_time_sec": float(index),
+                    "end_time_sec": float(index) + 0.5,
+                    "text": f"발화 {index}",
+                    "confidence": "OBSERVED",
+                }
+                for index in range(1, 8)
+            ]
+            + [
+                {
+                    "type": "SPEECH",
+                    "start_time_sec": 118.0,
+                    "end_time_sec": 119.0,
+                    "text": "마지막 발화",
+                    "confidence": "OBSERVED",
+                }
+            ],
+        }
+
+        with patch("src.platform.benchmark.engines.gemini_transcript_extraction_runner.is_faster_whisper_enabled", return_value=True), \
+             patch("src.platform.benchmark.engines.gemini_transcript_extraction_runner.settings.benchmark_speech_probe_max_duration_seconds", 180.0), \
+             patch("src.platform.benchmark.engines.gemini_transcript_extraction_runner.settings.benchmark_speech_probe_unit_threshold", 7), \
+             patch(
+                 "src.platform.benchmark.engines.gemini_transcript_extraction_runner.transcribe_benchmark_speech_with_faster_whisper",
+                 return_value=(normalize_benchmark_transcript_payload(speech_payload), {"status": "success"}),
+             ) as transcribe:
+            _, trace = runner.probe_speech_with_faster_whisper(
+                prepared_source=prepared_source,
+                context=BenchmarkAnalysisEngineContext(
+                    project_id="project-1",
+                    user_id="user-1",
+                    benchmark_submission_id="submission-1",
+                    source_url="https://example.com/reel",
+                    platform_type="INSTAGRAM",
+                ),
+            )
+
+        transcribe.assert_called_once_with(source_path)
+        self.assertEqual(trace["speech_unit_count"], 8)
+        self.assertEqual(trace["speech_tail_gap_sec"], 1.0)
+        self.assertTrue(trace["speech_tail_reached"])
+        self.assertEqual(trace["pipeline_route"], "mixed_narration_subtitle")
 
     def test_compact_retry_prompt_includes_failure_hint_and_hard_limits(self):
         prompt = build_gemini_benchmark_transcript_compact_retry_prompt(
