@@ -1388,6 +1388,43 @@ class SceneScriptResolutionTest(unittest.TestCase):
             ["제가 입은 실물 핏은 다음 릴스에서 확인하세요!", "곧 업로드할 예정!"],
         )
 
+    def test_full_timeline_removes_adjacent_similar_spoken_sentence_duplicate(self):
+        evidence = {
+            "scenes": [
+                {"scene_number": 1, "start_time_sec": 0.0, "end_time_sec": 10.0},
+                {"scene_number": 2, "start_time_sec": 10.0, "end_time_sec": 20.0},
+            ],
+            "full_spoken_transcript": (
+                "첫 장면 설명입니다. 세상에 단 하나뿐인 최강 핑크 민달팽이 스튜입니다. "
+                "하하 대박 우오옷! 최강 민달팽이의 맛이!"
+            ),
+            "speech_confirmation_segments": [
+                _fw_word(1, "첫", 1.0, 1.2),
+                _fw_word(2, "장면", 1.2, 1.5),
+                _fw_word(3, "설명입니다", 1.5, 1.9),
+                _fw_word(4, "세상에", 7.5, 7.9),
+                _fw_word(5, "단", 7.9, 8.1),
+                _fw_word(6, "하나뿐인", 8.1, 8.5),
+                _fw_word(7, "최강", 8.5, 8.8),
+                _fw_word(8, "핑크", 8.8, 9.1),
+                _fw_word(9, "민달팽이", 9.1, 9.6),
+                _fw_word(10, "스튜입니다", 9.6, 10.2),
+                _fw_word(11, "하하", 12.0, 12.2),
+                _fw_word(12, "대박", 12.2, 12.5),
+            ],
+        }
+        resolutions = {
+            1: {"spoken_transcript": "첫 장면 설명입니다. 세상에 단 하나뿐인 최강 핑크 민달팽이 스튜입니다."},
+            2: {"spoken_transcript": "세상에 단 하나뿐인 최강 핑크 민달팽이의 스튜입니다. 하하 대박 우오옷!"},
+        }
+
+        timeline = build_full_timeline_resolutions(evidence=evidence, resolutions=resolutions)
+
+        all_spoken = " ".join(scene.get("spoken_transcript") or "" for scene in timeline.values())
+        self.assertIn("세상에 단 하나뿐인 최강 핑크 민달팽이 스튜입니다.", timeline[1]["spoken_transcript"])
+        self.assertEqual(timeline[2]["spoken_transcript"], "하하 대박 우오옷!")
+        self.assertEqual(all_spoken.count("세상에"), 1)
+
     def test_full_timeline_distributes_full_screen_text_for_subtitle_dominant_video(self):
         evidence = {
             "scenes": [

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from difflib import SequenceMatcher
 import re
 from typing import Any
 
@@ -201,7 +202,26 @@ def _remove_adjacent_spoken_overlaps(timeline_resolutions: dict[int, dict[str, A
                 trimmed_current = _remove_prefix_words(current_text, overlap)
                 if scene_number in timeline_resolutions:
                     timeline_resolutions[scene_number]["spoken_transcript"] = trimmed_current
+        elif _has_adjacent_duplicate_sentence(previous_text, current_text):
+            trimmed_current = _remove_first_sentence(current_text)
+            if scene_number in timeline_resolutions:
+                timeline_resolutions[scene_number]["spoken_transcript"] = trimmed_current
         previous_scene_number = scene_number
+
+
+def _has_adjacent_duplicate_sentence(previous_text: str, current_text: str) -> bool:
+    previous_sentence = _last_sentence(previous_text)
+    current_sentence = _first_sentence(current_text)
+    if not previous_sentence or not current_sentence:
+        return False
+    previous_normalized = normalized_compare_text(previous_sentence)
+    current_normalized = normalized_compare_text(current_sentence)
+    if len(previous_normalized) < 8 or len(current_normalized) < 8:
+        return False
+    shorter, longer = sorted([previous_normalized, current_normalized], key=len)
+    if shorter in longer and len(shorter) / max(1, len(longer)) >= 0.55:
+        return True
+    return SequenceMatcher(None, previous_normalized, current_normalized).ratio() >= 0.82
 
 
 def _adjacent_overlap_word_count(previous_text: str, current_text: str) -> int:
@@ -235,6 +255,23 @@ def _remove_prefix_words(value: str, count: int) -> str:
     if count <= 0:
         return value
     return " ".join(words[count:]).strip()
+
+
+def _first_sentence(value: str) -> str:
+    sentences = _sentences(value)
+    return sentences[0] if sentences else ""
+
+
+def _last_sentence(value: str) -> str:
+    sentences = _sentences(value)
+    return sentences[-1] if sentences else ""
+
+
+def _remove_first_sentence(value: str) -> str:
+    sentences = _sentences(value)
+    if len(sentences) <= 1:
+        return ""
+    return _join_text(sentences[1:])
 
 
 def _normalized_words(words: list[str]) -> list[str]:
