@@ -62,6 +62,7 @@ class TranscriptChunkInputBuilder:
         duration_sec: float | None,
         project_id: str,
         benchmark_submission_id: str,
+        clip_dir_name: str = "transcript_clips",
     ) -> TranscriptChunkInputPlan:
         if not self._should_use_local_clips(prepared_source=prepared_source, duration_sec=duration_sec):
             return TranscriptChunkInputPlan(
@@ -84,6 +85,7 @@ class TranscriptChunkInputBuilder:
             prepared_source=prepared_source,
             project_id=project_id,
             benchmark_submission_id=benchmark_submission_id,
+            clip_dir_name=clip_dir_name,
         )
         if clip_dir.exists():
             shutil.rmtree(clip_dir, ignore_errors=True)
@@ -136,9 +138,10 @@ class TranscriptChunkInputBuilder:
         prepared_source: PreparedBenchmarkSource,
         project_id: str,
         benchmark_submission_id: str,
+        clip_dir_name: str,
     ) -> Path:
         base_dir = prepared_source.cleanup_dir or Path("temp") / "benchmark_sources" / project_id / benchmark_submission_id
-        return Path(base_dir) / "transcript_clips"
+        return Path(base_dir) / clip_dir_name
 
     def _create_clip(
         self,

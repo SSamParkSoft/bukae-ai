@@ -945,6 +945,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
             duration_sec=duration_sec,
             project_id=context.project_id,
             benchmark_submission_id=context.benchmark_submission_id,
+            clip_dir_name=f"transcript_clips_retry_{chunk_index:03d}",
         )
         subrange_chunks: list[dict[str, Any]] = []
         subrange_traces: list[dict[str, Any]] = []
