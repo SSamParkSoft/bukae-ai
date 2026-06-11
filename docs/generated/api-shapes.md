@@ -10,6 +10,7 @@
   - source video asset은 `normalized_analysis_tabs.source.video.storage_key`, `source_asset.storage_key`, `benchmark_assets.source_video.storage_key`에 저장 경로를 남긴다.
   - backend는 조회 시 storage key를 검증하고 `normalized_analysis_tabs.source.video.public_url`을 fresh signed URL로 채운다.
   - `normalized_analysis_tabs.structure.scenes[].scene_transcript`는 장면별 실제 음성/자막/화면 문구를 담는다.
+  - scene별 고정/반복 자막은 `overlay_text`로 분리하고, 본문 자막 `on_screen_text`와 섞지 않는다.
   - backend는 이를 `GET /api/v1/projects/{projectId}/benchmark-analysis/scene-transcripts`에서 typed camelCase DTO로 노출한다.
   - 기존 `/benchmark-analysis` response의 public `analysisRawPayload`에는 transcript 전체를 싣지 않는다.
 - fixed input payload
