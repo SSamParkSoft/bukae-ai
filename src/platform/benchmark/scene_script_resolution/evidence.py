@@ -71,6 +71,7 @@ def build_scene_script_resolution_evidence(
     return {
         "version": "scene_script_resolution_evidence.v1",
         "language": _string(transcript.get("language")) or "ko",
+        **({"pipeline_route": _string(transcript.get("pipeline_route"))} if _string(transcript.get("pipeline_route")) else {}),
         "script_evidence_mode": _script_evidence_mode(transcript),
         "full_spoken_transcript": _string(transcript.get("full_spoken_transcript")),
         "full_on_screen_text": full_on_screen_text,
@@ -85,6 +86,11 @@ def build_scene_script_resolution_evidence(
 
 
 def _script_evidence_mode(transcript: dict[str, Any]) -> str:
+    pipeline_route = _string(transcript.get("pipeline_route")).lower()
+    if pipeline_route == "mixed_narration_subtitle":
+        return "MIXED"
+    if pipeline_route == "subtitle_dominant":
+        return "SUBTITLE_DOMINANT"
     segments = [segment for segment in transcript.get("segments") or [] if isinstance(segment, dict)]
     speech_segments = [
         segment

@@ -366,6 +366,8 @@ class GeminiDirectBenchmarkAnalysisEngine:
                         transcript_payload = merge_speech_transcript_with_screen_text(
                             screen_text_payload=subtitle_payload,
                             speech_payload=narration_payload,
+                            use_speech_payload_segments=bool(narration_payload),
+                            pipeline_route=pipeline_route,
                         )
                         transcript_trace = {
                             "enabled": True,
