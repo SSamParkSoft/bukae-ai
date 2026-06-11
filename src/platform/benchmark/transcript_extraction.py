@@ -7,6 +7,16 @@ from typing import Any
 
 _SEGMENT_TYPES = {"SPEECH", "ON_SCREEN_TEXT"}
 _CONFIDENCE_VALUES = {"OBSERVED", "PARTIAL", "UNAVAILABLE"}
+_SUBTITLE_ROLE_VALUES = {
+    "speech_caption",
+    "content_caption",
+    "persistent_title",
+    "brand_or_source",
+    "reaction_or_decoration",
+    "cta_or_ui",
+    "unknown",
+}
+_OVERLAY_TYPE_VALUES = {"none", "persistent", "repeated", "fixed_position", "unknown"}
 _API_SCENE_MAX_DURATION_SEC = 8.0
 _API_SCENE_MIN_DURATION_SEC = 1.0
 _API_SCENE_GAP_BREAK_SEC = 0.75
@@ -526,6 +536,7 @@ def _assign_segments_to_best_analysis_scene(
     if not timed_scenes:
         return assigned
 
+    speech_counts: dict[int, int] = {}
     for segment in segments:
         segment_start = _number(segment.get("start_time_sec"))
         segment_end = _number(segment.get("end_time_sec"))
@@ -533,29 +544,80 @@ def _assign_segments_to_best_analysis_scene(
             continue
         if segment_end <= segment_start:
             segment_end = segment_start + 0.1
-        segment_duration = max(0.1, segment_end - segment_start)
-        segment_center = (segment_start + segment_end) / 2
-        best_index: int | None = None
-        best_score: tuple[float, int, float, float, int] | None = None
-        for scene_index, scene_start, scene_end in timed_scenes:
-            overlap = max(0.0, min(segment_end, scene_end) - max(segment_start, scene_start))
-            center_in_scene = scene_start <= segment_center < scene_end
-            if overlap <= 0 and not center_in_scene:
-                continue
-            scene_center = (scene_start + scene_end) / 2
-            score = (
-                overlap / segment_duration,
-                1 if center_in_scene else 0,
-                overlap,
-                -abs(segment_center - scene_center),
-                -scene_index,
-            )
-            if best_score is None or score > best_score:
-                best_score = score
-                best_index = scene_index
+        if segment.get("type") == "SPEECH":
+            scene_index = _first_scene_index_for_segment_start(timed_scenes, segment_start)
+            if scene_index is None:
+                scene_index = _best_overlap_scene_index(timed_scenes, segment_start, segment_end)
+            if scene_index is not None:
+                scene_index = _scene_index_with_speech_capacity(timed_scenes, scene_index, speech_counts)
+                assigned.setdefault(scene_index, []).append(segment)
+                speech_counts[scene_index] = speech_counts.get(scene_index, 0) + 1
+            continue
+
+        best_index = (
+            _first_scene_index_for_segment_start(timed_scenes, segment_start)
+            if bool(segment.get("is_overlay"))
+            else _best_overlap_scene_index(timed_scenes, segment_start, segment_end)
+        )
         if best_index is not None:
             assigned.setdefault(best_index, []).append(segment)
     return assigned
+
+
+def _first_scene_index_for_segment_start(
+    timed_scenes: list[tuple[int, float, float]],
+    segment_start: float,
+) -> int | None:
+    for scene_index, scene_start, scene_end in timed_scenes:
+        if scene_start <= segment_start < scene_end:
+            return scene_index
+    return None
+
+
+def _scene_index_with_speech_capacity(
+    timed_scenes: list[tuple[int, float, float]],
+    scene_index: int,
+    speech_counts: dict[int, int],
+) -> int:
+    if speech_counts.get(scene_index, 0) < 2:
+        return scene_index
+    ordered_indices = [index for index, _, _ in timed_scenes]
+    try:
+        start_position = ordered_indices.index(scene_index)
+    except ValueError:
+        return scene_index
+    for next_index in ordered_indices[start_position + 1:]:
+        if speech_counts.get(next_index, 0) < 2:
+            return next_index
+    return scene_index
+
+
+def _best_overlap_scene_index(
+    timed_scenes: list[tuple[int, float, float]],
+    segment_start: float,
+    segment_end: float,
+) -> int | None:
+    segment_duration = max(0.1, segment_end - segment_start)
+    segment_center = (segment_start + segment_end) / 2
+    best_index: int | None = None
+    best_score: tuple[float, int, float, float, int] | None = None
+    for scene_index, scene_start, scene_end in timed_scenes:
+        overlap = max(0.0, min(segment_end, scene_end) - max(segment_start, scene_start))
+        center_in_scene = scene_start <= segment_center < scene_end
+        if overlap <= 0 and not center_in_scene:
+            continue
+        scene_center = (scene_start + scene_end) / 2
+        score = (
+            overlap / segment_duration,
+            1 if center_in_scene else 0,
+            overlap,
+            -abs(segment_center - scene_center),
+            -scene_index,
+        )
+        if best_score is None or score > best_score:
+            best_score = score
+            best_index = scene_index
+    return best_index
 
 
 def _merge_scene_transcript(scene: Any, segments: list[dict[str, Any]]) -> Any:
@@ -568,9 +630,18 @@ def _merge_scene_transcript(scene: Any, segments: list[dict[str, Any]]) -> Any:
     matched = list(segments) if start is not None and end is not None and end > start else []
     matched = _order_segments_for_display(matched)
     speech = [segment["text"] for segment in matched if segment["type"] == "SPEECH"]
-    screen_text = [segment["text"] for segment in matched if segment["type"] == "ON_SCREEN_TEXT"]
+    screen_text = [
+        segment["text"]
+        for segment in matched
+        if segment["type"] == "ON_SCREEN_TEXT" and not bool(segment.get("is_overlay"))
+    ]
+    overlay_text = [
+        segment["text"]
+        for segment in matched
+        if segment["type"] == "ON_SCREEN_TEXT" and bool(segment.get("is_overlay"))
+    ]
 
-    if not speech and not screen_text:
+    if not speech and not screen_text and not overlay_text:
         if existing:
             display_script = _join_texts_preserving_repeats(
                 _string_list(existing.get("on_screen_text")),
@@ -585,12 +656,14 @@ def _merge_scene_transcript(scene: Any, segments: list[dict[str, Any]]) -> Any:
 
     spoken_transcript = _clip_text(_join_texts_preserving_repeats(speech, separator=" "), _SCENE_TRANSCRIPT_TEXT_LIMIT)
     on_screen_text = [_clip_text(text, _SCENE_TRANSCRIPT_TEXT_LIMIT) for text in screen_text[:_SCENE_TRANSCRIPT_TEXT_ITEM_LIMIT]]
+    overlay_text = [_clip_text(text, _SCENE_TRANSCRIPT_TEXT_LIMIT) for text in overlay_text[:_SCENE_TRANSCRIPT_TEXT_ITEM_LIMIT]]
     display_script = _join_texts_preserving_repeats(on_screen_text, separator=", ")
 
     transcript = {
         **existing,
         "spoken_transcript": spoken_transcript,
         "on_screen_text": on_screen_text,
+        "overlay_text": overlay_text,
         "display_script": display_script,
         "transcript_availability": "PRESENT" if (spoken_transcript or on_screen_text) else "NO_SPEECH_OR_TEXT",
         "confidence": _merged_confidence(matched),
@@ -694,6 +767,11 @@ def _normalize_segment(value: Any, fallback_index: int) -> dict[str, Any]:
                 if key in {"chunk_index", "parent_chunk_index", "subchunk_index", "retry_depth"}
                 else float(number)
             )
+    subtitle_role = _lower_enum(source.get("subtitle_role") or source.get("role"), _SUBTITLE_ROLE_VALUES, "unknown")
+    if segment_type == "ON_SCREEN_TEXT" or subtitle_role != "unknown":
+        result["subtitle_role"] = subtitle_role
+        result["is_overlay"] = _bool(source.get("is_overlay"), default=False)
+        result["overlay_type"] = _lower_enum(source.get("overlay_type"), _OVERLAY_TYPE_VALUES, "none")
     return result
 
 
@@ -1311,6 +1389,24 @@ def _merged_confidence(segments: list[dict[str, Any]]) -> str:
 def _enum(value: Any, allowed: set[str], default: str) -> str:
     normalized = _string(value).upper().replace("-", "_").replace(" ", "_")
     return normalized if normalized in allowed else default
+
+
+def _lower_enum(value: Any, allowed: set[str], default: str) -> str:
+    normalized = _string(value).lower().replace("-", "_").replace(" ", "_")
+    return normalized if normalized in allowed else default
+
+
+def _bool(value: Any, *, default: bool = False) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    normalized = _string(value).lower()
+    if normalized in {"true", "1", "yes", "y"}:
+        return True
+    if normalized in {"false", "0", "no", "n"}:
+        return False
+    return default
 
 
 def _number(value: Any) -> float | None:

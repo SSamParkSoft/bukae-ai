@@ -47,6 +47,7 @@ from src.platform.benchmark.scene_script_resolution import (
 )
 from src.platform.benchmark.transcript_extraction import (
     apply_transcript_payload_to_normalized_analysis,
+    merge_speech_transcript_with_screen_text,
 )
 from src.platform.benchmark.source_video_assets import (
     attach_source_video_asset_to_analysis_raw_payload,
@@ -223,6 +224,24 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 benchmark_submission_id=context.benchmark_submission_id,
                 source_url=context.source_url,
             )
+            speech_payload: dict[str, Any] | None = None
+            speech_trace: dict[str, Any] = {"enabled": False, "status": "disabled"}
+            pipeline_route = "subtitle_dominant"
+            if settings.benchmark_transcript_extraction_enabled:
+                transcript_runner = self._transcript_extraction_runner()
+                speech_payload, speech_trace = transcript_runner.probe_speech_with_faster_whisper(
+                    prepared_source=prepared_source,
+                    source_video_asset=source_video_asset,
+                    context=context,
+                )
+                pipeline_route = str(speech_trace.get("pipeline_route") or "subtitle_dominant")
+                self._emit_progress(
+                    context,
+                    stage="pipeline_routing",
+                    stage_label="영상이 자막 중심인지, 나레이션+자막형인지 분류하고 있습니다.",
+                    stage_index=4,
+                    percent=42,
+                )
             stage_timings.append(
                 _stage_timing(
                     name="source_materialization",
@@ -254,7 +273,11 @@ class GeminiDirectBenchmarkAnalysisEngine:
             token_result = None
             generation_started_at = time.perf_counter()
             transcript_payload: dict[str, Any] | None = None
-            transcript_trace: dict[str, Any] = {"enabled": bool(settings.benchmark_transcript_extraction_enabled)}
+            transcript_trace: dict[str, Any] = {
+                "enabled": bool(settings.benchmark_transcript_extraction_enabled),
+                "speech_probe": speech_trace,
+                "pipeline_route": pipeline_route,
+            }
             selected_input_method = ""
             selected_video_part: Any | None = None
             parsed_payload: dict[str, Any] | None = None
@@ -295,6 +318,43 @@ class GeminiDirectBenchmarkAnalysisEngine:
                             },
                         )
                     )
+                    if settings.benchmark_transcript_extraction_enabled:
+                        transcript_runner = self._transcript_extraction_runner()
+                        subtitle_video_input = self._subtitle_ocr_video_input(
+                            source_video_asset=source_video_asset,
+                            fallback_video_input=video_input,
+                        )
+                        subtitle_video_part = GeminiVideoPartFactory().build(video_input=subtitle_video_input)
+                        subtitle_payload, subtitle_trace = transcript_runner.extract_subtitle_ocr_with_timeout(
+                            model_name=model_name,
+                            video_part=subtitle_video_part,
+                            context=context,
+                            video_input=subtitle_video_input,
+                        )
+                        narration_payload: dict[str, Any] | None = None
+                        narration_trace: dict[str, Any] = {"enabled": False, "status": "skipped"}
+                        if pipeline_route == "mixed_narration_subtitle":
+                            narration_payload, narration_trace = transcript_runner.extract_narration_with_timeout(
+                                model_name=model_name,
+                                video_part=video_part,
+                                context=context,
+                                video_input=video_input,
+                                speech_payload=speech_payload,
+                                speech_trace=speech_trace,
+                            )
+                        transcript_payload = merge_speech_transcript_with_screen_text(
+                            screen_text_payload=subtitle_payload,
+                            speech_payload=narration_payload,
+                        )
+                        transcript_trace = {
+                            "enabled": True,
+                            "status": "success" if transcript_payload else "empty",
+                            "pipeline_route": pipeline_route,
+                            "speech_probe": speech_trace,
+                            "subtitle_extraction": subtitle_trace,
+                            "narration_extraction": narration_trace,
+                            "speech_source": "narration_llm" if narration_payload else "none",
+                        }
                     self._emit_progress(
                         context,
                         stage="gemini_generate_content",
@@ -318,25 +378,6 @@ class GeminiDirectBenchmarkAnalysisEngine:
                         stage_index=7,
                         percent=62,
                     )
-                    if settings.benchmark_transcript_extraction_enabled:
-                        transcript_runner = self._transcript_extraction_runner()
-                        transcript_payload, transcript_trace = transcript_runner.extract_with_timeout(
-                            model_name=model_name,
-                            video_part=video_part,
-                            context=context,
-                            video_input=video_input,
-                            prepared_source=prepared_source,
-                            generation_started_at=generation_started_at,
-                            duration_sec=prepared_source.duration_sec,
-                        )
-                        transcript_payload, transcript_trace = (
-                            transcript_runner.replace_speech_transcript_with_faster_whisper(
-                                transcript_payload=transcript_payload,
-                                transcript_trace=transcript_trace,
-                                prepared_source=prepared_source,
-                                context=context,
-                            )
-                        )
                     selected_input_method = video_input.method
                     selected_video_part = video_part
                     break
@@ -606,6 +647,28 @@ class GeminiDirectBenchmarkAnalysisEngine:
             emit_progress=self._emit_progress,
             analysis_response_error_type=GeminiDirectAnalysisResponseError,
         )
+
+    def _subtitle_ocr_video_input(
+        self,
+        *,
+        source_video_asset: Any,
+        fallback_video_input: GeminiVideoInputCandidate,
+    ) -> GeminiVideoInputCandidate:
+        muted_local_path = getattr(source_video_asset, "muted_ocr_local_path", None)
+        if muted_local_path is not None:
+            return GeminiVideoInputCandidate(
+                method="inline_muted_ocr_data",
+                mime_type=str(getattr(source_video_asset, "muted_ocr_content_type", "") or "video/webm"),
+                local_path=muted_local_path,
+            )
+        muted_public_url = str(getattr(source_video_asset, "muted_ocr_public_url", "") or "").strip()
+        if muted_public_url:
+            return GeminiVideoInputCandidate(
+                method="supabase_muted_ocr_signed_url",
+                file_uri=muted_public_url,
+                mime_type=str(getattr(source_video_asset, "muted_ocr_content_type", "") or "video/webm"),
+            )
+        return fallback_video_input
 
     @staticmethod
     def _emit_progress(

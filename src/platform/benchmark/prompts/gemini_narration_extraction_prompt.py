@@ -1,0 +1,124 @@
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from src.utils.json_safety import make_json_safe
+
+
+_BASE_PROMPT = """
+당신은 BUKAE의 나레이션 추출 엔진입니다.
+목표는 원본 영상에서 실제 사람이 말한 발화/나레이션만 문장 단위 timeline으로 복원하는 것입니다.
+
+중요:
+- JSON으로만 답하세요.
+- segment type은 항상 SPEECH입니다.
+- 화면 텍스트만 있고 실제 발화가 없으면 SPEECH segment를 만들지 않습니다.
+- 별도 OCR 결과는 제공되지 않으며 사용하지 않습니다.
+- 원본 영상 안에 자연스럽게 보이는 자막/시각 맥락은 사람이 영상을 볼 때처럼 참고할 수 있습니다.
+- 하지만 화면 문구를 발화로 승격하거나, 들리지 않는 문장을 spoken으로 만들지 마세요.
+- 한 문장은 여러 segment로 쪼개지 말고 가능한 문장 단위 하나로 만드세요.
+- start_time_sec, end_time_sec는 해당 문장의 실제 발화 시작/끝 시간입니다.
+
+faster-whisper 강제 지시:
+- faster-whisper 결과는 단어 받아쓰기 정답이 아닙니다.
+- faster-whisper text를 그대로 복사하지 마세요.
+- 개별 단어, 조사, 어미, 숫자, 고유명사, 띄어쓰기, 문장부호를 신뢰하지 마세요.
+- faster-whisper에 이상한 단어가 있어도 그 단어를 보존하려고 하지 마세요.
+- faster-whisper가 영상 맥락과 충돌하면 faster-whisper 단어를 버리세요.
+
+FW는 오직 다음 신호로만 사용하세요:
+1. 해당 시간대에 실제 발화가 있었는지
+2. 발화가 어느 구간까지 이어지는지
+3. 문장이 짧게 끝났는지, 더 이어졌는지
+4. scene boundary 근처에서 문장이 다음 scene으로 넘어가는지
+5. 발화 흐름상 몇 개의 문장 단위가 있는지
+
+출력 스키마:
+- version: "benchmark_transcript.v2"
+- language: "ko"
+- full_spoken_transcript: segments의 SPEECH text를 순서대로 이어 쓴 문자열
+- full_on_screen_text: []
+- script_source: 발화가 있으면 "narration", 없으면 "none"
+- script_source_confidence: high, medium, low 중 하나
+- script_source_reason: FW를 단어가 아닌 발화 신호로만 사용했다는 짧은 근거
+- segments: SPEECH segment 배열
+
+segment 필수 필드:
+- index
+- start_time_sec
+- end_time_sec
+- type: "SPEECH"
+- text: 원본 영상에서 실제 말한 문장
+- confidence: OBSERVED, PARTIAL, UNAVAILABLE 중 하나
+- notes: FW 단어를 복사하지 않고 발화 신호/영상 맥락으로 복원했다는 근거를 짧게 씁니다.
+""".strip()
+
+
+def build_gemini_benchmark_narration_extraction_prompt(
+    *,
+    speech_payload: dict[str, Any] | None,
+    speech_trace: dict[str, Any] | None = None,
+) -> str:
+    safe_payload = make_json_safe(speech_payload or {})
+    safe_trace = make_json_safe(speech_trace or {})
+    return (
+        f"{_BASE_PROMPT}\n\n"
+        "faster-whisper 발화 신호 JSON:\n"
+        f"{json.dumps({'trace': safe_trace, 'payload': safe_payload}, ensure_ascii=False, separators=(',', ':'))}\n\n"
+        "다시 강조합니다: 위 JSON의 text는 단어 정답이 아닙니다. 시간대, 발화 지속, 문장 수 신호로만 사용하세요."
+    )
+
+
+GEMINI_BENCHMARK_NARRATION_RESPONSE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "version": {"type": "string"},
+        "language": {"type": "string"},
+        "full_spoken_transcript": {"type": "string"},
+        "full_on_screen_text": {"type": "array", "items": {"type": "string"}},
+        "script_source": {"type": "string", "enum": ["narration", "none", "uncertain"]},
+        "script_source_confidence": {"type": "string", "enum": ["high", "medium", "low"]},
+        "script_source_reason": {"type": "string"},
+        "segments": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "index": {"type": "number"},
+                    "start_time_sec": {"type": "number"},
+                    "end_time_sec": {"type": "number"},
+                    "type": {"type": "string", "enum": ["SPEECH"]},
+                    "text": {"type": "string"},
+                    "confidence": {"type": "string", "enum": ["OBSERVED", "PARTIAL", "UNAVAILABLE"]},
+                    "notes": {"type": "string"},
+                },
+                "required": [
+                    "index",
+                    "start_time_sec",
+                    "end_time_sec",
+                    "type",
+                    "text",
+                    "confidence",
+                    "notes",
+                ],
+            },
+        },
+    },
+    "required": [
+        "version",
+        "language",
+        "full_spoken_transcript",
+        "full_on_screen_text",
+        "script_source",
+        "script_source_confidence",
+        "script_source_reason",
+        "segments",
+    ],
+}
+
+
+__all__ = [
+    "GEMINI_BENCHMARK_NARRATION_RESPONSE_SCHEMA",
+    "build_gemini_benchmark_narration_extraction_prompt",
+]

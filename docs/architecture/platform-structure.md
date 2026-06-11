@@ -91,6 +91,14 @@ Temporal은 제품 lifecycle orchestration의 필수 경계다. benchmark 분석
 - `benchmark/normalizers/gemini_frontend_analysis.py`
 - `benchmark/source_materializer.py`
 
+Benchmark transcript pipeline은 자막과 나레이션을 분리한다.
+
+- source materialization은 `source.webm`과 `muted_ocr.webm`을 같은 benchmark submission asset 폴더에 만든다.
+- `speech_probe`는 faster-whisper를 먼저 실행하고, speech unit threshold로 자막 중심 / 나레이션+자막 route를 결정한다.
+- subtitle OCR prompt는 muted video에서 `ON_SCREEN_TEXT` timeline만 추출하고 `subtitle_role`과 `is_overlay`를 별도 축으로 판단한다.
+- narration prompt는 source video와 FW 발화 신호를 사용해 `SPEECH` 문장 timeline만 추출한다. FW text는 단어 정답이 아니라 발화 존재/길이/경계/문장 수 신호로만 사용한다.
+- scene orchestration은 timeline unit 배정만 담당한다. SPEECH 문장은 첫 등장 scene에 배정하고 한 문장을 scene boundary로 쪼개지 않는다.
+
 ### `platform/planning`
 
 - `planning/planning_llm_engine.py`

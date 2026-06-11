@@ -854,11 +854,14 @@ class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
                 self.assertTrue(local_path.exists())
                 call_order.append("source_video_asset")
                 return BenchmarkSourceVideoAsset(
-                    public_url="https://signed.example/source_video.mp4",
-                    storage_key="users/user-1/projects/project-1/benchmark/submissions/submission-1/source_video.mp4",
+                    public_url="https://signed.example/source.webm",
+                    storage_key="users/user-1/projects/project-1/benchmark/submissions/submission-1/video/source.webm",
                     bucket="bukae-project-artifacts",
-                    content_type="video/mp4",
+                    content_type="video/webm",
                     status="ready",
+                    muted_ocr_public_url="https://signed.example/muted_ocr.webm",
+                    muted_ocr_storage_key="users/user-1/projects/project-1/benchmark/submissions/submission-1/video/muted_ocr.webm",
+                    muted_ocr_content_type="video/webm",
                 )
 
             def fake_cleanup(source):
@@ -911,7 +914,7 @@ class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
         self.assertEqual(token_probe["gemini_input_method"], "inline_data")
         self.assertEqual(
             token_probe["source_video_asset"].storage_key,
-            "users/user-1/projects/project-1/benchmark/submissions/submission-1/source_video.mp4",
+            "users/user-1/projects/project-1/benchmark/submissions/submission-1/video/source.webm",
         )
 
     def test_inline_count_tokens_retries_without_signed_url_fallback(self):
@@ -936,11 +939,14 @@ class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
                 ),
             )
             source_video_asset = BenchmarkSourceVideoAsset(
-                public_url="https://signed.example/source_video.mp4",
-                storage_key="users/user-1/projects/project-1/benchmark/submissions/submission-1/source_video.mp4",
+                public_url="https://signed.example/source.webm",
+                storage_key="users/user-1/projects/project-1/benchmark/submissions/submission-1/video/source.webm",
                 bucket="bukae-project-artifacts",
-                content_type="video/mp4",
+                content_type="video/webm",
                 status="ready",
+                muted_ocr_public_url="https://signed.example/muted_ocr.webm",
+                muted_ocr_storage_key="users/user-1/projects/project-1/benchmark/submissions/submission-1/video/muted_ocr.webm",
+                muted_ocr_content_type="video/webm",
             )
 
             engine = GeminiDirectBenchmarkAnalysisEngine()
@@ -1024,11 +1030,14 @@ class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
                 ),
             ]
             source_video_asset = BenchmarkSourceVideoAsset(
-                public_url="https://signed.example/source_video.mp4",
-                storage_key="users/user-1/projects/project-1/benchmark/submissions/submission-1/source_video.mp4",
+                public_url="https://signed.example/source.webm",
+                storage_key="users/user-1/projects/project-1/benchmark/submissions/submission-1/video/source.webm",
                 bucket="bukae-project-artifacts",
-                content_type="video/mp4",
+                content_type="video/webm",
                 status="ready",
+                muted_ocr_public_url="https://signed.example/muted_ocr.webm",
+                muted_ocr_storage_key="users/user-1/projects/project-1/benchmark/submissions/submission-1/video/muted_ocr.webm",
+                muted_ocr_content_type="video/webm",
             )
 
             engine = GeminiDirectBenchmarkAnalysisEngine()
@@ -1089,11 +1098,14 @@ class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
     def test_analyze_filters_internal_asset_handles_from_public_token_probe(self):
         engine = GeminiDirectBenchmarkAnalysisEngine()
         source_video_asset = BenchmarkSourceVideoAsset(
-            public_url="https://signed.example/source_video.mp4",
-            storage_key="users/user-1/projects/project-1/benchmark/submissions/submission-1/source_video.mp4",
+            public_url="https://signed.example/source.webm",
+            storage_key="users/user-1/projects/project-1/benchmark/submissions/submission-1/video/source.webm",
             bucket="bukae-project-artifacts",
-            content_type="video/mp4",
+            content_type="video/webm",
             status="ready",
+            muted_ocr_public_url="https://signed.example/muted_ocr.webm",
+            muted_ocr_storage_key="users/user-1/projects/project-1/benchmark/submissions/submission-1/video/muted_ocr.webm",
+            muted_ocr_content_type="video/webm",
         )
 
         with patch.object(
