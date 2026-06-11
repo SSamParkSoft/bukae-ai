@@ -295,16 +295,10 @@ def _build_api_scene_transcript(
             if segment["type"] == "ON_SCREEN_TEXT" and bool(segment.get("is_overlay"))
         ]
     )
-    screen_text = _remove_overlay_texts_from_screen_texts(
-        [
-            segment["text"]
-            for segment in ordered_group
-            if segment["type"] == "ON_SCREEN_TEXT" and not bool(segment.get("is_overlay"))
-        ],
-        overlay_text,
-    )
+    screen_text = [segment["text"] for segment in ordered_group if segment["type"] == "ON_SCREEN_TEXT"]
+    display_text = _remove_overlay_texts_from_screen_texts(screen_text, overlay_text)
     spoken_transcript = _join_texts_preserving_repeats(speech, separator=" ")
-    display_script = _join_texts_preserving_repeats(screen_text, separator=", ")
+    display_script = _join_texts_preserving_repeats(display_text, separator=", ")
     speech_recognition_transcript = _speech_recognition_transcript_for_range(transcript, start=start, end=end)
     speech_recognition_evidence = _speech_recognition_evidence_for_range(transcript, start=start, end=end)
     script = display_script if _is_weak_speech(spoken_transcript) and display_script else spoken_transcript or display_script
@@ -671,14 +665,8 @@ def _merge_scene_transcript(scene: Any, segments: list[dict[str, Any]]) -> Any:
             if segment["type"] == "ON_SCREEN_TEXT" and bool(segment.get("is_overlay"))
         ]
     )
-    screen_text = _remove_overlay_texts_from_screen_texts(
-        [
-            segment["text"]
-            for segment in matched
-            if segment["type"] == "ON_SCREEN_TEXT" and not bool(segment.get("is_overlay"))
-        ],
-        overlay_text,
-    )
+    screen_text = [segment["text"] for segment in matched if segment["type"] == "ON_SCREEN_TEXT"]
+    display_text = _remove_overlay_texts_from_screen_texts(screen_text, overlay_text)
 
     if not speech and not screen_text and not overlay_text:
         if existing:
@@ -696,7 +684,10 @@ def _merge_scene_transcript(scene: Any, segments: list[dict[str, Any]]) -> Any:
     spoken_transcript = _clip_text(_join_texts_preserving_repeats(speech, separator=" "), _SCENE_TRANSCRIPT_TEXT_LIMIT)
     on_screen_text = [_clip_text(text, _SCENE_TRANSCRIPT_TEXT_LIMIT) for text in screen_text[:_SCENE_TRANSCRIPT_TEXT_ITEM_LIMIT]]
     overlay_text = [_clip_text(text, _SCENE_TRANSCRIPT_TEXT_LIMIT) for text in overlay_text[:_SCENE_TRANSCRIPT_TEXT_ITEM_LIMIT]]
-    display_script = _join_texts_preserving_repeats(on_screen_text, separator=", ")
+    display_script = _join_texts_preserving_repeats(
+        [_clip_text(text, _SCENE_TRANSCRIPT_TEXT_LIMIT) for text in display_text[:_SCENE_TRANSCRIPT_TEXT_ITEM_LIMIT]],
+        separator=", ",
+    )
 
     transcript = {
         **existing,
