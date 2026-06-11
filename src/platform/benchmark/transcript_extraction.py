@@ -288,16 +288,21 @@ def _build_api_scene_transcript(
 ) -> dict[str, Any]:
     ordered_group = _order_segments_for_display(group)
     speech = [segment["text"] for segment in ordered_group if segment["type"] == "SPEECH"]
-    screen_text = [
-        segment["text"]
-        for segment in ordered_group
-        if segment["type"] == "ON_SCREEN_TEXT" and not bool(segment.get("is_overlay"))
-    ]
-    overlay_text = [
-        segment["text"]
-        for segment in ordered_group
-        if segment["type"] == "ON_SCREEN_TEXT" and bool(segment.get("is_overlay"))
-    ]
+    overlay_text = _dedupe_texts(
+        [
+            segment["text"]
+            for segment in ordered_group
+            if segment["type"] == "ON_SCREEN_TEXT" and bool(segment.get("is_overlay"))
+        ]
+    )
+    screen_text = _remove_overlay_texts_from_screen_texts(
+        [
+            segment["text"]
+            for segment in ordered_group
+            if segment["type"] == "ON_SCREEN_TEXT" and not bool(segment.get("is_overlay"))
+        ],
+        overlay_text,
+    )
     spoken_transcript = _join_texts_preserving_repeats(speech, separator=" ")
     display_script = _join_texts_preserving_repeats(screen_text, separator=", ")
     speech_recognition_transcript = _speech_recognition_transcript_for_range(transcript, start=start, end=end)
@@ -564,14 +569,33 @@ def _assign_segments_to_best_analysis_scene(
                 speech_counts[scene_index] = speech_counts.get(scene_index, 0) + 1
             continue
 
-        best_index = (
-            _first_scene_index_for_segment_start(timed_scenes, segment_start)
-            if bool(segment.get("is_overlay"))
-            else _best_overlap_scene_index(timed_scenes, segment_start, segment_end)
-        )
+        if bool(segment.get("is_overlay")):
+            scene_indices = _scene_indices_overlapping_segment(timed_scenes, segment_start, segment_end)
+            if not scene_indices:
+                fallback_index = _first_scene_index_for_segment_start(timed_scenes, segment_start)
+                if fallback_index is None:
+                    fallback_index = _best_overlap_scene_index(timed_scenes, segment_start, segment_end)
+                scene_indices = [fallback_index] if fallback_index is not None else []
+            for scene_index in scene_indices:
+                assigned.setdefault(scene_index, []).append(segment)
+            continue
+
+        best_index = _best_overlap_scene_index(timed_scenes, segment_start, segment_end)
         if best_index is not None:
             assigned.setdefault(best_index, []).append(segment)
     return assigned
+
+
+def _scene_indices_overlapping_segment(
+    timed_scenes: list[tuple[int, float, float]],
+    segment_start: float,
+    segment_end: float,
+) -> list[int]:
+    result: list[int] = []
+    for scene_index, scene_start, scene_end in timed_scenes:
+        if max(segment_start, scene_start) < min(segment_end, scene_end):
+            result.append(scene_index)
+    return result
 
 
 def _first_scene_index_for_segment_start(
@@ -640,16 +664,21 @@ def _merge_scene_transcript(scene: Any, segments: list[dict[str, Any]]) -> Any:
     matched = list(segments) if start is not None and end is not None and end > start else []
     matched = _order_segments_for_display(matched)
     speech = [segment["text"] for segment in matched if segment["type"] == "SPEECH"]
-    screen_text = [
-        segment["text"]
-        for segment in matched
-        if segment["type"] == "ON_SCREEN_TEXT" and not bool(segment.get("is_overlay"))
-    ]
-    overlay_text = [
-        segment["text"]
-        for segment in matched
-        if segment["type"] == "ON_SCREEN_TEXT" and bool(segment.get("is_overlay"))
-    ]
+    overlay_text = _dedupe_texts(
+        [
+            segment["text"]
+            for segment in matched
+            if segment["type"] == "ON_SCREEN_TEXT" and bool(segment.get("is_overlay"))
+        ]
+    )
+    screen_text = _remove_overlay_texts_from_screen_texts(
+        [
+            segment["text"]
+            for segment in matched
+            if segment["type"] == "ON_SCREEN_TEXT" and not bool(segment.get("is_overlay"))
+        ],
+        overlay_text,
+    )
 
     if not speech and not screen_text and not overlay_text:
         if existing:
@@ -686,6 +715,52 @@ def _merge_scene_transcript(scene: Any, segments: list[dict[str, Any]]) -> Any:
     if spoken_transcript:
         result["narration_excerpt"] = spoken_transcript
     return result
+
+
+def _remove_overlay_texts_from_screen_texts(screen_texts: list[str], overlay_texts: list[str]) -> list[str]:
+    overlays = [_string(text) for text in overlay_texts if _string(text)]
+    if not overlays:
+        return screen_texts
+
+    result: list[str] = []
+    overlay_norms = {_normalized_compare_text(text) for text in overlays if _normalized_compare_text(text)}
+    for text in screen_texts:
+        cleaned = _string(text)
+        for overlay in overlays:
+            cleaned = _remove_overlay_text_from_screen_text(cleaned, overlay)
+        cleaned_norm = _normalized_compare_text(cleaned)
+        if not cleaned or cleaned_norm in overlay_norms:
+            continue
+        result.append(cleaned)
+    return result
+
+
+def _remove_overlay_text_from_screen_text(text: str, overlay: str) -> str:
+    if not text or not overlay:
+        return text
+    normalized_text = _normalized_compare_text(text)
+    normalized_overlay = _normalized_compare_text(overlay)
+    if not normalized_overlay or normalized_text == normalized_overlay:
+        return ""
+    if normalized_overlay not in normalized_text:
+        return text
+
+    cleaned = text
+    escaped = re.escape(overlay.strip())
+    cleaned = re.sub(rf"{escaped}", " ", cleaned).strip()
+    if cleaned == text:
+        cleaned = cleaned.replace(overlay, " ").strip()
+    return _clean_removed_overlay_spacing(cleaned)
+
+
+def _clean_removed_overlay_spacing(value: str) -> str:
+    text = re.sub(r"\s+", " ", _string(value)).strip()
+    text = re.sub(r"\s+([,.!?])", r"\1", text)
+    text = re.sub(r"([(\[{])\s+", r"\1", text)
+    text = re.sub(r"\s+([)\]}])", r"\1", text)
+    text = re.sub(r"^[,./!?·:;~\s]+", "", text)
+    text = re.sub(r"[,/·:;~\s]+$", "", text)
+    return text.strip()
 
 
 def _segments_for_range(
