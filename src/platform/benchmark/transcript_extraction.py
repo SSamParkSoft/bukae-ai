@@ -33,7 +33,6 @@ _ADJACENT_TEXT_OVERLAP_MAX_GAP_SEC = 1.0
 _ADJACENT_TEXT_OVERLAP_MIN_WORDS = 4
 _ADJACENT_TEXT_OVERLAP_MIN_SIMILARITY = 0.72
 _SCENE_TRANSCRIPT_TEXT_LIMIT = 260
-_SCENE_TRANSCRIPT_TEXT_ITEM_LIMIT = 6
 _WEAK_SPEECH_MAX_CHARS = 6
 _WEAK_SPEECH_PATTERNS = (
     "아",
@@ -682,10 +681,10 @@ def _merge_scene_transcript(scene: Any, segments: list[dict[str, Any]]) -> Any:
         return result
 
     spoken_transcript = _clip_text(_join_texts_preserving_repeats(speech, separator=" "), _SCENE_TRANSCRIPT_TEXT_LIMIT)
-    on_screen_text = [_clip_text(text, _SCENE_TRANSCRIPT_TEXT_LIMIT) for text in screen_text[:_SCENE_TRANSCRIPT_TEXT_ITEM_LIMIT]]
-    overlay_text = [_clip_text(text, _SCENE_TRANSCRIPT_TEXT_LIMIT) for text in overlay_text[:_SCENE_TRANSCRIPT_TEXT_ITEM_LIMIT]]
+    on_screen_text = [_clip_text(text, _SCENE_TRANSCRIPT_TEXT_LIMIT) for text in screen_text]
+    overlay_text = [_clip_text(text, _SCENE_TRANSCRIPT_TEXT_LIMIT) for text in overlay_text]
     display_script = _join_texts_preserving_repeats(
-        [_clip_text(text, _SCENE_TRANSCRIPT_TEXT_LIMIT) for text in display_text[:_SCENE_TRANSCRIPT_TEXT_ITEM_LIMIT]],
+        [_clip_text(text, _SCENE_TRANSCRIPT_TEXT_LIMIT) for text in display_text],
         separator=", ",
     )
 
