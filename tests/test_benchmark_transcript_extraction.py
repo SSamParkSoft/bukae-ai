@@ -345,6 +345,52 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
             [("ON_SCREEN_TEXT", "오늘만 50% 할인")],
         )
 
+    def test_narration_llm_payload_adds_speech_segments_for_mixed_route(self):
+        payload = merge_speech_transcript_with_screen_text(
+            screen_text_payload={
+                "language": "ko",
+                "segments": [
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 0,
+                        "end_time_sec": 4,
+                        "text": "형님 저 요새 무기력증인데",
+                        "confidence": "OBSERVED",
+                    },
+                ],
+            },
+            speech_payload={
+                "language": "ko",
+                "segments": [
+                    {
+                        "type": "SPEECH",
+                        "start_time_sec": 0.14,
+                        "end_time_sec": 7.7,
+                        "text": "형님 저 요새 무기력증인데 어떻게 해야 할까요? 아 무정자증보다 낫잖아! 힘내 씨발!",
+                        "confidence": "OBSERVED",
+                    }
+                ],
+            },
+            use_speech_payload_segments=True,
+            pipeline_route="mixed_narration_subtitle",
+        )
+
+        self.assertEqual(payload["pipeline_route"], "mixed_narration_subtitle")
+        self.assertEqual(
+            payload["full_spoken_transcript"],
+            "형님 저 요새 무기력증인데 어떻게 해야 할까요? 아 무정자증보다 낫잖아! 힘내 씨발!",
+        )
+        self.assertEqual(
+            [(segment["type"], segment["text"]) for segment in payload["segments"]],
+            [
+                ("ON_SCREEN_TEXT", "형님 저 요새 무기력증인데"),
+                (
+                    "SPEECH",
+                    "형님 저 요새 무기력증인데 어떻게 해야 할까요? 아 무정자증보다 낫잖아! 힘내 씨발!",
+                ),
+            ],
+        )
+
     def test_subtitle_only_transcript_clears_stale_scene_spoken_transcript(self):
         normalized = {
             "normalized_analysis_tabs": {

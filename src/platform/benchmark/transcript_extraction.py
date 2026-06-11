@@ -79,6 +79,7 @@ def normalize_benchmark_transcript_payload(raw_payload: dict[str, Any] | None) -
             "segment_count": len(segments),
             "source": "normalizer",
         },
+        **({"pipeline_route": _string(payload.get("pipeline_route"))} if _string(payload.get("pipeline_route")) else {}),
         **({"coverage_report": dict(payload.get("coverage_report") or {})} if isinstance(payload.get("coverage_report"), dict) else {}),
     }
     speech_confirmation_segments = [
@@ -185,6 +186,8 @@ def merge_speech_transcript_with_screen_text(
     *,
     screen_text_payload: dict[str, Any] | None,
     speech_payload: dict[str, Any] | None,
+    use_speech_payload_segments: bool = False,
+    pipeline_route: str | None = None,
 ) -> dict[str, Any]:
     screen_text_transcript = normalize_benchmark_transcript_payload(screen_text_payload)
     speech_transcript = normalize_benchmark_transcript_payload(speech_payload)
@@ -203,7 +206,7 @@ def merge_speech_transcript_with_screen_text(
         for segment in speech_transcript.get("segments", [])
         if segment.get("type") == "SPEECH"
     ]
-    speech_segments = gemini_speech_segments
+    speech_segments = speech_confirmation_segments if use_speech_payload_segments else gemini_speech_segments
     merged_segments = sorted(
         [*speech_segments, *screen_text_segments],
         key=lambda segment: (
@@ -222,6 +225,7 @@ def merge_speech_transcript_with_screen_text(
             "full_on_screen_text": screen_text_transcript.get("full_on_screen_text"),
             "segments": merged_segments,
             "speech_confirmation_segments": speech_confirmation_segments,
+            **({"pipeline_route": pipeline_route} if _string(pipeline_route) else {}),
         }
     )
     return payload

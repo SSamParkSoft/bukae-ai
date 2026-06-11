@@ -1516,6 +1516,32 @@ class SceneScriptResolutionTest(unittest.TestCase):
         self.assertEqual(first_scene["spoken_transcript"], "")
         self.assertIn("POV: 꼰대 교수 참교육", first_scene["display_script"])
 
+    def test_mixed_pipeline_route_does_not_fall_back_to_subtitle_dominant(self):
+        normalized_payload = _normalized_payload([_scene(1, 0.0, 8.0, "기존 문장")], include_api=True)
+        transcript_payload = _transcript_payload(
+            [
+                _segment(1, "SPEECH", 0.14, 7.7, "형님 저 요새 무기력증인데 어떻게 해야 할까요? 힘내"),
+                _segment(2, "ON_SCREEN_TEXT", 0.0, 1.0, "형님"),
+                _segment(3, "ON_SCREEN_TEXT", 1.0, 2.0, "저 요새"),
+                _segment(4, "ON_SCREEN_TEXT", 2.0, 3.0, "무기력증인데"),
+                _segment(5, "ON_SCREEN_TEXT", 3.0, 4.0, "어떻게 해야 할까요?"),
+                _segment(6, "ON_SCREEN_TEXT", 4.0, 5.0, "힘내"),
+                _segment(7, "ON_SCREEN_TEXT", 5.0, 6.0, "고민 상담"),
+            ]
+        )
+        transcript_payload["pipeline_route"] = "mixed_narration_subtitle"
+        transcript_payload["speech_confirmation_segments"] = [
+            _segment(1, "SPEECH", 0.14, 7.7, "형님 저 요새 무기력증인데 어떻게 해야 할까요? 힘내")
+        ]
+
+        evidence = build_scene_script_resolution_evidence(
+            normalized_payload=normalized_payload,
+            transcript_payload=transcript_payload,
+        )
+
+        self.assertEqual(evidence["pipeline_route"], "mixed_narration_subtitle")
+        self.assertEqual(evidence["script_evidence_mode"], "MIXED")
+
     def test_full_timeline_removes_boundary_overlap_even_when_spacing_differs(self):
         evidence = {
             "scenes": [
