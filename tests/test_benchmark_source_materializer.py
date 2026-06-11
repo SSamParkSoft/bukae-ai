@@ -1118,6 +1118,17 @@ class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
                     "input_token_count": 123,
                     "thumbnail_asset": object(),
                     "source_video_asset": source_video_asset,
+                    "benchmark_transcript": {"segments": []},
+                    "transcript_extraction": {
+                        "status": "success",
+                        "subtitle_extraction": {
+                            "status": "success",
+                            "raw_payload": {
+                                "full_on_screen_text": ["원본 OCR"],
+                                "segments": [{"type": "ON_SCREEN_TEXT", "text": "원본 OCR"}],
+                            },
+                        },
+                    },
                 },
             ),
         ), patch(
@@ -1145,7 +1156,18 @@ class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
 
         self.assertEqual(
             build_raw_payload.call_args.kwargs["token_probe"],
-            {"mode": "downloaded-video", "input_token_count": 123},
+            {
+                "mode": "downloaded-video",
+                "input_token_count": 123,
+                "transcript_extraction": {"status": "success", "subtitle_extraction": {"status": "success"}},
+            },
+        )
+        self.assertEqual(
+            result.analysis_raw_payload["benchmark_subtitle_ocr_raw_payload"],
+            {
+                "full_on_screen_text": ["원본 OCR"],
+                "segments": [{"type": "ON_SCREEN_TEXT", "text": "원본 OCR"}],
+            },
         )
         self.assertEqual(result.analysis_version, "temporal.benchmark.v3")
 

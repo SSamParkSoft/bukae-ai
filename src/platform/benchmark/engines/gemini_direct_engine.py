@@ -113,8 +113,9 @@ class GeminiDirectBenchmarkAnalysisEngine:
             stage_index=8,
             percent=94,
         )
+        subtitle_ocr_raw_payload = _subtitle_ocr_raw_payload(token_probe.get("transcript_extraction"))
         public_token_probe = {
-            key: value
+            key: _strip_transcript_raw_payload(value) if key == "transcript_extraction" else value
             for key, value in token_probe.items()
             if key not in {"thumbnail_asset", "source_video_asset", "benchmark_transcript"}
         }
@@ -125,6 +126,8 @@ class GeminiDirectBenchmarkAnalysisEngine:
         )
         if isinstance(transcript_payload, dict):
             analysis_raw_payload["benchmark_transcript"] = transcript_payload
+        if isinstance(subtitle_ocr_raw_payload, dict):
+            analysis_raw_payload["benchmark_subtitle_ocr_raw_payload"] = subtitle_ocr_raw_payload
         analysis_raw_payload = attach_source_video_asset_to_analysis_raw_payload(
             analysis_raw_payload,
             token_probe.get("source_video_asset"),
@@ -1133,6 +1136,34 @@ def _optional_float(value: Any) -> float | None:
         return float(value)
     except (TypeError, ValueError):
         return None
+
+
+def _subtitle_ocr_raw_payload(transcript_trace: Any) -> dict[str, Any] | None:
+    if not isinstance(transcript_trace, dict):
+        return None
+    subtitle_trace = transcript_trace.get("subtitle_extraction")
+    if isinstance(subtitle_trace, dict) and isinstance(subtitle_trace.get("raw_payload"), dict):
+        return dict(subtitle_trace["raw_payload"])
+    if transcript_trace.get("mode") == "benchmark_subtitle_ocr_extraction" and isinstance(
+        transcript_trace.get("raw_payload"),
+        dict,
+    ):
+        return dict(transcript_trace["raw_payload"])
+    return None
+
+
+def _strip_transcript_raw_payload(value: Any) -> Any:
+    if not isinstance(value, dict):
+        return value
+    result = dict(value)
+    result.pop("raw_payload", None)
+    for key in ("subtitle_extraction", "narration_extraction"):
+        nested = result.get(key)
+        if isinstance(nested, dict):
+            cleaned = dict(nested)
+            cleaned.pop("raw_payload", None)
+            result[key] = cleaned
+    return result
 
 
 def _is_transcript_compact_retry_eligible(exc: BaseException) -> bool:
