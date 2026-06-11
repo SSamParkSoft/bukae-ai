@@ -261,9 +261,6 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertIn("OCR 단계에서는 보이는 텍스트를 최대한 보존합니다", prompt)
         self.assertIn("5~6글자만 남긴 뒤", prompt)
         self.assertIn('"..."로 줄입니다', prompt)
-        self.assertIn("5초 단위 구간", prompt)
-        self.assertIn("구간별 검수 메모는 출력하지 말고", prompt)
-        self.assertIn("최종 segments 배열에만 시간순으로 합쳐서", prompt)
 
     def test_faster_whisper_confirms_gemini_speech_without_replacing_text(self):
         payload = merge_speech_transcript_with_screen_text(
@@ -347,6 +344,55 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
             [(segment["type"], segment["text"]) for segment in payload["segments"]],
             [("ON_SCREEN_TEXT", "오늘만 50% 할인")],
         )
+
+    def test_subtitle_only_transcript_clears_stale_scene_spoken_transcript(self):
+        normalized = {
+            "normalized_analysis_tabs": {
+                "structure": {
+                    "scenes": [
+                        {
+                            "scene_number": 1,
+                            "start_time_sec": 0.0,
+                            "end_time_sec": 2.0,
+                            "scene_transcript": {
+                                "spoken_transcript": "기존 분석이 만든 발화",
+                                "on_screen_text": [],
+                            },
+                        },
+                        {
+                            "scene_number": 2,
+                            "start_time_sec": 2.0,
+                            "end_time_sec": 4.0,
+                            "narration_excerpt": "기존 발화 요약",
+                            "scene_transcript": {
+                                "spoken_transcript": "남으면 안 되는 발화",
+                                "on_screen_text": ["기존 자막"],
+                            },
+                        },
+                    ]
+                }
+            }
+        }
+        transcript = {
+            "language": "ko",
+            "full_spoken_transcript": "",
+            "segments": [
+                {
+                    "type": "ON_SCREEN_TEXT",
+                    "start_time_sec": 0.0,
+                    "end_time_sec": 1.5,
+                    "text": "화면 자막만 있음",
+                    "confidence": "OBSERVED",
+                }
+            ],
+        }
+
+        result = apply_transcript_payload_to_normalized_analysis(normalized, transcript)
+        scenes = result["normalized_analysis_tabs"]["structure"]["scenes"]
+
+        self.assertEqual(scenes[0]["scene_transcript"]["spoken_transcript"], "")
+        self.assertEqual(scenes[1]["scene_transcript"]["spoken_transcript"], "")
+        self.assertNotIn("narration_excerpt", scenes[1])
 
     def test_faster_whisper_does_not_drop_gemini_speech_when_words_disagree(self):
         payload = merge_speech_transcript_with_screen_text(

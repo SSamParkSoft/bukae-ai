@@ -79,7 +79,7 @@ class SceneScriptResolutionTest(unittest.TestCase):
         self.assertEqual(api_scene["display_script"], "첫 문장 두 번째 문장")
         self.assertNotIn("display_script_source", api_scene)
 
-    def test_falls_back_when_spoken_transcript_has_no_speech_evidence(self):
+    def test_subtitle_dominant_uses_subtitle_timeline_without_spoken_inference(self):
         normalized_payload = _normalized_payload([_scene(1, 0.0, 6.0, "기존 문장")], include_api=True)
         transcript_payload = _transcript_payload(
             [_segment(1, "ON_SCREEN_TEXT", 0.0, 6.0, "화면 자막만 있는 장면")]
@@ -104,9 +104,10 @@ class SceneScriptResolutionTest(unittest.TestCase):
         )
 
         scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
-        self.assertEqual(scene_transcript["display_script"], "기존 문장")
+        self.assertEqual(scene_transcript["spoken_transcript"], "")
+        self.assertEqual(scene_transcript["display_script"], "화면 자막만 있는 장면")
 
-    def test_allows_subtitle_text_as_spoken_when_speech_presence_is_confirmed(self):
+    def test_subtitle_dominant_does_not_promote_subtitle_to_spoken_even_with_speech_presence(self):
         normalized_payload = _normalized_payload([_scene(1, 20.0, 28.0, "기존 문장")], include_api=True)
         transcript_payload = _transcript_payload(
             [_segment(1, "ON_SCREEN_TEXT", 20.0, 28.0, "제가 입은 실물 핏은 다음 릴스에서 확인하세요")]
@@ -149,10 +150,10 @@ class SceneScriptResolutionTest(unittest.TestCase):
         )
 
         scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
-        self.assertEqual(scene_transcript["spoken_transcript"], "제가 입은 실물 핏은 다음 릴스에서 확인하세요")
+        self.assertEqual(scene_transcript["spoken_transcript"], "")
         self.assertEqual(scene_transcript["display_script"], "제가 입은 실물 핏은 다음 릴스에서 확인하세요")
 
-    def test_falls_back_when_subtitle_spoken_has_presence_but_no_recognition_overlap(self):
+    def test_subtitle_dominant_keeps_decorative_subtitle_out_of_spoken(self):
         normalized_payload = _normalized_payload([_scene(1, 0.0, 2.0, "기존 문장")], include_api=True)
         transcript_payload = _transcript_payload(
             [_segment(1, "ON_SCREEN_TEXT", 0.0, 2.0, "두구두구두구두구")]
@@ -186,8 +187,8 @@ class SceneScriptResolutionTest(unittest.TestCase):
         )
 
         scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
-        self.assertEqual(scene_transcript["spoken_transcript"], "기존 문장")
-        self.assertEqual(scene_transcript["display_script"], "기존 문장")
+        self.assertEqual(scene_transcript["spoken_transcript"], "")
+        self.assertEqual(scene_transcript["display_script"], "두구두구두구두구")
 
     def test_faster_whisper_word_evidence_uses_midpoint_for_scene_assignment(self):
         normalized_payload = _normalized_payload(
@@ -712,7 +713,7 @@ class SceneScriptResolutionTest(unittest.TestCase):
         self.assertFalse(second_transcript["spoken_transcript_inaccurate"])
         self.assertEqual(second_transcript["spoken_transcript"], "")
 
-    def test_marks_inference_even_when_retry_resolves_to_empty_spoken_transcript(self):
+    def test_subtitle_dominant_does_not_mark_inference_when_spoken_is_empty(self):
         normalized_payload = _normalized_payload([_scene(1, 0.0, 6.0, "기존 문장")], include_api=True)
         transcript_payload = _transcript_payload(
             [_segment(1, "ON_SCREEN_TEXT", 0.0, 6.0, "화면 자막만 있는 장면")]
@@ -755,8 +756,8 @@ class SceneScriptResolutionTest(unittest.TestCase):
 
         scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
         self.assertEqual(scene_transcript["spoken_transcript"], "")
-        self.assertTrue(scene_transcript["spoken_transcript_inference"])
-        self.assertIn("음성 인식 흐름", scene_transcript["spoken_transcript_inference_reason"])
+        self.assertFalse(scene_transcript["spoken_transcript_inference"])
+        self.assertEqual(scene_transcript["spoken_transcript_inference_reason"], "")
         self.assertFalse(scene_transcript["spoken_transcript_inaccurate"])
         self.assertEqual(scene_transcript["display_script"], "화면 자막만 있는 장면")
 
@@ -1445,7 +1446,7 @@ class SceneScriptResolutionTest(unittest.TestCase):
             normalized_payload=normalized_payload,
             transcript_payload=transcript_payload,
             model_name="gemini-test",
-            generate_resolution=lambda evidence: {"version": "scene_script_resolution.v1", "scenes": []},
+            generate_resolution=lambda evidence: self.fail("subtitle-dominant evidence must not call resolver LLM"),
         )
 
         first_scene = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
@@ -1790,7 +1791,7 @@ class SceneScriptResolutionTest(unittest.TestCase):
             "두 번째, 제품 제작 과정을 보여주는 콘텐츠. 제품 제작 과정에서 벌어진 사건, 사고, 극복 과정 등을 보여주는 콘텐츠죠.",
         )
 
-    def test_falls_back_when_spoken_transcript_uses_only_faster_whisper_words(self):
+    def test_subtitle_dominant_ignores_faster_whisper_words_for_spoken_transcript(self):
         normalized_payload = _normalized_payload([_scene(1, 0.0, 6.0, "기존 문장")], include_api=True)
         transcript_payload = _transcript_payload(
             [_segment(1, "ON_SCREEN_TEXT", 0.0, 6.0, "화면에 보인 자막")]
@@ -1818,8 +1819,8 @@ class SceneScriptResolutionTest(unittest.TestCase):
         )
 
         scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
-        self.assertEqual(scene_transcript["spoken_transcript"], "기존 문장")
-        self.assertEqual(scene_transcript["display_script"], "기존 문장")
+        self.assertEqual(scene_transcript["spoken_transcript"], "")
+        self.assertEqual(scene_transcript["display_script"], "화면에 보인 자막")
 
     def test_falls_back_when_display_script_uses_speech_text_not_subtitle_text(self):
         normalized_payload = _normalized_payload([_scene(1, 0.0, 6.0, "기존 문장")], include_api=True)

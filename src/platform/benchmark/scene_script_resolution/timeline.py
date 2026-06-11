@@ -26,24 +26,28 @@ def build_full_timeline_resolutions(
     if not scenes:
         return {}
 
+    subtitle_dominant = _is_subtitle_dominant(evidence)
     fw_words = _timed_words(evidence.get("speech_confirmation_segments"))
-    full_units = _align_narration_units(str(evidence.get("full_spoken_transcript") or "").strip(), fw_words)
-    resolution_units = _align_resolution_narration_units(resolutions, fw_words, scenes)
-    narration_units = _merge_narration_candidates(
-        resolution_units=resolution_units,
-        full_units=full_units,
-    )
-    if not narration_units:
-        narration_units = full_units
-    narration_units = _restore_fw_coverage_holes(narration_units, fw_words)
+    narration_units: list[dict[str, Any]] = []
+    if not subtitle_dominant:
+        full_units = _align_narration_units(str(evidence.get("full_spoken_transcript") or "").strip(), fw_words)
+        resolution_units = _align_resolution_narration_units(resolutions, fw_words, scenes)
+        narration_units = _merge_narration_candidates(
+            resolution_units=resolution_units,
+            full_units=full_units,
+        )
+        if not narration_units:
+            narration_units = full_units
+        narration_units = _restore_fw_coverage_holes(narration_units, fw_words)
     subtitle_units = _subtitle_units(evidence.get("subtitle_segments"))
-    if not subtitle_units and _is_subtitle_dominant(evidence):
+    if not subtitle_units and subtitle_dominant:
         subtitle_units = _full_screen_text_units(evidence, scenes)
 
     grouped: dict[int, dict[str, Any]] = {
         int(scene["scene_number"]): {"spoken_units": [], "on_screen_text": []}
         for scene in scenes
     }
+    scenes_by_number = {int(scene["scene_number"]): scene for scene in scenes}
     for unit in narration_units:
         owner = _assign_unit_scene(unit, scenes)
         if owner:
@@ -51,10 +55,11 @@ def build_full_timeline_resolutions(
     for unit in subtitle_units:
         owner = _assign_unit_scene(unit, scenes)
         if owner:
+            if _is_persistent_overlay_unit(unit, scenes_by_number.get(owner) or {}):
+                continue
             grouped.setdefault(owner, {"spoken": [], "on_screen_text": []})["on_screen_text"].append(unit["text"])
 
     timeline_resolutions: dict[int, dict[str, Any]] = {}
-    scenes_by_number = {int(scene["scene_number"]): scene for scene in scenes}
     for scene_number, values in grouped.items():
         spoken_units = sorted(values.get("spoken_units") or [], key=lambda unit: (unit["start"], unit["end"], unit["text"]))
         spoken_parts = _dedupe_contained_texts(
@@ -85,6 +90,17 @@ def _is_subtitle_dominant(evidence: dict[str, Any]) -> bool:
     return bool(evidence.get("full_on_screen_text")) and not evidence.get("subtitle_segments") and not evidence.get(
         "speech_confirmation_segments"
     ) and not str(evidence.get("full_spoken_transcript") or "").strip()
+
+
+def _is_persistent_overlay_unit(unit: dict[str, Any], scene: dict[str, Any]) -> bool:
+    text = normalized_compare_text(str(unit.get("text") or "").strip())
+    if not text:
+        return False
+    return text in {
+        normalized_compare_text(str(candidate or "").strip())
+        for candidate in scene.get("persistent_overlay_candidates") or []
+        if str(candidate or "").strip()
+    }
 
 
 def _full_screen_text_units(evidence: dict[str, Any], scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -235,7 +251,18 @@ def _scene_buckets(evidence: dict[str, Any]) -> list[dict[str, Any]]:
         end = _number(scene.get("end_time_sec"))
         if not scene_number or start is None or end is None or end <= start:
             continue
-        scenes.append({"scene_number": scene_number, "start": start, "end": end})
+        scenes.append(
+            {
+                "scene_number": scene_number,
+                "start": start,
+                "end": end,
+                "persistent_overlay_candidates": [
+                    str(candidate).strip()
+                    for candidate in scene.get("persistent_overlay_candidates") or []
+                    if str(candidate).strip()
+                ],
+            }
+        )
     return sorted(scenes, key=lambda scene: (scene["start"], scene["end"], scene["scene_number"]))
 
 

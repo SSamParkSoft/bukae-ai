@@ -335,8 +335,26 @@ class GeminiDirectBenchmarkAnalysisEngine:
                             video_input=subtitle_video_input,
                         )
                         narration_payload: dict[str, Any] | None = None
-                        narration_trace: dict[str, Any] = {"enabled": False, "status": "skipped"}
-                        if pipeline_route == "mixed_narration_subtitle":
+                        should_extract_narration = (
+                            pipeline_route == "mixed_narration_subtitle"
+                            and bool(speech_trace.get("speech_tail_reached"))
+                            and int(speech_trace.get("speech_unit_count") or 0)
+                            >= int(speech_trace.get("speech_unit_threshold") or 0)
+                        )
+                        narration_trace: dict[str, Any] = {
+                            "enabled": bool(should_extract_narration),
+                            "status": "skipped",
+                            "reason": "pipeline_route_is_subtitle_dominant"
+                            if pipeline_route != "mixed_narration_subtitle"
+                            else "speech_tail_or_unit_threshold_not_met",
+                            "pipeline_route": pipeline_route,
+                            "speech_unit_count": speech_trace.get("speech_unit_count"),
+                            "speech_unit_threshold": speech_trace.get("speech_unit_threshold"),
+                            "speech_tail_gap_sec": speech_trace.get("speech_tail_gap_sec"),
+                            "speech_tail_reached": speech_trace.get("speech_tail_reached"),
+                            "speech_tail_tolerance_sec": speech_trace.get("speech_tail_tolerance_sec"),
+                        }
+                        if should_extract_narration:
                             narration_payload, narration_trace = transcript_runner.extract_narration_with_timeout(
                                 model_name=model_name,
                                 video_part=video_part,
