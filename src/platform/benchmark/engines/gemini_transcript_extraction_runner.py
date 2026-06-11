@@ -175,6 +175,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
         video_input: GeminiVideoInputCandidate,
         prepared_source: PreparedBenchmarkSource | None = None,
         duration_sec: float | None = None,
+        clip_dir_name: str = "transcript_clips_subtitle",
     ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
         transcript_model_name = benchmark_transcript_model_name(model_name)
         started_at = time.perf_counter()
@@ -192,6 +193,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
                 timeout_seconds=timeout_seconds,
                 duration_sec=duration_sec,
                 chunk_ranges=chunk_ranges,
+                clip_dir_name=clip_dir_name,
                 prompt_builder=build_gemini_benchmark_subtitle_ocr_chunk_prompt,
                 compact_prompt_builder=build_gemini_benchmark_subtitle_ocr_compact_retry_prompt,
                 response_schema=GEMINI_BENCHMARK_SUBTITLE_OCR_RESPONSE_SCHEMA,
@@ -231,6 +233,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
         speech_trace: dict[str, Any] | None,
         prepared_source: PreparedBenchmarkSource | None = None,
         duration_sec: float | None = None,
+        clip_dir_name: str = "transcript_clips_narration",
     ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
         transcript_model_name = benchmark_transcript_model_name(model_name)
         started_at = time.perf_counter()
@@ -248,6 +251,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
                 timeout_seconds=timeout_seconds,
                 duration_sec=duration_sec,
                 chunk_ranges=chunk_ranges,
+                clip_dir_name=clip_dir_name,
                 prompt_builder=lambda **kwargs: build_gemini_benchmark_narration_chunk_prompt(
                     speech_payload=speech_payload,
                     speech_trace=speech_trace,
@@ -649,6 +653,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
         timeout_seconds: float,
         duration_sec: float | None,
         chunk_ranges: list[tuple[float, float]],
+        clip_dir_name: str = "transcript_clips",
         prompt_builder: Callable[..., str] = build_gemini_benchmark_transcript_chunk_prompt,
         compact_prompt_builder: Callable[..., str] = build_gemini_benchmark_transcript_compact_retry_prompt,
         response_schema: dict[str, Any] = GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_RESPONSE_SCHEMA,
@@ -670,6 +675,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
             duration_sec=duration_sec,
             project_id=context.project_id,
             benchmark_submission_id=context.benchmark_submission_id,
+            clip_dir_name=clip_dir_name,
         )
         chunk_count = max(1, len(chunk_input_plan.inputs))
 
@@ -796,6 +802,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
                                 duration_sec=duration_sec,
                                 timeout_seconds=timeout_seconds,
                                 failure_exc=exc,
+                                clip_dir_name=clip_dir_name,
                                 prompt_builder=prompt_builder,
                                 compact_prompt_builder=compact_prompt_builder,
                                 response_schema=response_schema,
@@ -912,6 +919,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
         duration_sec: float | None,
         timeout_seconds: float,
         failure_exc: BaseException,
+        clip_dir_name: str = "transcript_clips",
         prompt_builder: Callable[..., str] = build_gemini_benchmark_transcript_chunk_prompt,
         compact_prompt_builder: Callable[..., str] = build_gemini_benchmark_transcript_compact_retry_prompt,
         response_schema: dict[str, Any] = GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_RESPONSE_SCHEMA,
@@ -945,7 +953,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
             duration_sec=duration_sec,
             project_id=context.project_id,
             benchmark_submission_id=context.benchmark_submission_id,
-            clip_dir_name=f"transcript_clips_retry_{chunk_index:03d}",
+            clip_dir_name=f"{clip_dir_name}_retry_{chunk_index:03d}",
         )
         subrange_chunks: list[dict[str, Any]] = []
         subrange_traces: list[dict[str, Any]] = []
