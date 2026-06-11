@@ -366,7 +366,7 @@ def _is_adjacent_scene_pair(previous_scene: dict[str, Any], current_scene: dict[
     previous_end = _float_value(previous_scene.get("end_time_sec"))
     current_start = _float_value(current_scene.get("start_time_sec"))
     gap = current_start - previous_end
-    return -0.5 <= gap <= 3.0
+    return -0.25 <= gap <= 1.0
 
 
 def _structure_scenes(payload: dict[str, Any]) -> list[Any]:
