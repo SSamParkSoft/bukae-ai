@@ -65,6 +65,7 @@ class Settings(BaseSettings):
     benchmark_transcript_extraction_chunk_seconds: float = 20.0
     benchmark_transcript_extraction_chunk_overlap_seconds: float = 4.0
     benchmark_transcript_extraction_chunk_retry_max_attempts: int = 2
+    benchmark_transcript_extraction_subrange_retry_seconds: float = 8.0
     benchmark_transcript_extraction_clip_min_duration_seconds: float = 40.0
     benchmark_transcript_extraction_clip_timeout_seconds: float = 30.0
     benchmark_speech_transcription_provider: str = ""

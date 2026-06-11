@@ -41,6 +41,10 @@ from src.platform.benchmark.source_materializer import (
     cleanup_prepared_benchmark_source,
     prepare_benchmark_source,
 )
+from src.platform.benchmark.scene_transcript_sanitizer import sanitize_scene_transcript_repetition
+from src.platform.benchmark.scene_script_resolution import (
+    resolve_scene_display_scripts_from_transcript_evidence,
+)
 from src.platform.benchmark.transcript_extraction import (
     apply_transcript_payload_to_normalized_analysis,
     merge_speech_transcript_with_screen_text,
@@ -64,6 +68,7 @@ class GeminiDirectAnalysisResponseError(RuntimeError):
 
 
 _BENCHMARK_ANALYSIS_REPAIR_MAX_ATTEMPTS = 2
+_BENCHMARK_ANALYSIS_MAX_SCENE_DURATION_SEC = 10.0
 
 
 class GeminiDirectBenchmarkAnalysisEngine:
@@ -90,6 +95,24 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 normalized_payload,
                 transcript_payload,
             )
+            normalized_payload = await asyncio.to_thread(
+                resolve_scene_display_scripts_from_transcript_evidence,
+                normalized_payload=normalized_payload,
+                transcript_payload=transcript_payload,
+                model_name=model_name,
+                create_client=self._create_client,
+                close_client=self._close_client,
+                project_id=context.project_id,
+                benchmark_submission_id=context.benchmark_submission_id,
+            )
+        normalized_payload = sanitize_scene_transcript_repetition(normalized_payload)
+        self._emit_progress(
+            context,
+            stage="analysis_normalization",
+            stage_label="분석 결과를 바로 활용할 수 있는 형태로 준비하고 있습니다.",
+            stage_index=8,
+            percent=94,
+        )
         public_token_probe = {
             key: value
             for key, value in token_probe.items()
@@ -421,13 +444,6 @@ class GeminiDirectBenchmarkAnalysisEngine:
             if prepared_source is not None:
                 cleanup_prepared_benchmark_source(prepared_source)
             self._close_client(client)
-        self._emit_progress(
-            context,
-            stage="analysis_normalization",
-            stage_label="프론트 표시용 분석 결과를 정리하고 있습니다.",
-            stage_index=8,
-            percent=94,
-        )
         if parsed_payload is None:
             raise RuntimeError("Gemini benchmark analysis did not produce a parsed payload")
         return parsed_payload, {
@@ -524,7 +540,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
         self._emit_progress(
             context,
             stage="analysis_refinement",
-            stage_label="분석 결과를 프론트 표시 기준에 맞게 다듬고 있습니다.",
+            stage_label="부캐AI가 레퍼런스가 주목받은 흐름을 정리하고 있습니다.",
             stage_index=8,
             percent=82,
         )
@@ -547,7 +563,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
             self._emit_progress(
                 context,
                 stage="analysis_refinement",
-                stage_label="누락된 장면 흐름을 보강하고 있습니다.",
+                stage_label="장면마다 참고할 만한 표현을 자연스럽게 다듬고 있습니다.",
                 stage_index=8,
                 percent=84,
             )
@@ -575,7 +591,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
             self._emit_progress(
                 context,
                 stage="analysis_refinement",
-                stage_label="보강된 분석 결과를 정리하고 있습니다.",
+                stage_label="레퍼런스의 강점이 잘 드러나도록 문장을 정리하고 있습니다.",
                 stage_index=8,
                 percent=88,
             )
@@ -584,7 +600,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 source_url=context.source_url,
                 source_duration_sec=source_duration_sec,
             )
-            if _has_only_scene_count_issues(validation):
+            if _has_only_auto_splittable_scene_issues(validation):
                 candidate_payload = _expand_repaired_scenes_for_minimum_count(
                     payload=candidate_payload,
                     validation=validation,
@@ -662,6 +678,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
         stage_label: str,
         stage_index: int,
         percent: int,
+        metadata: dict[str, Any] | None = None,
     ) -> None:
         if context.progress_callback is None:
             return
@@ -860,10 +877,12 @@ def _build_benchmark_analysis_repair_prompt(
         "- coverage_start 실패가 있으면 영상 시작부 누락 scene을 앞에 추가하세요.\n"
         "- timeline_gap 실패가 있으면 끝 누락으로 처리하지 말고, 기존 앞/뒤 scene 사이에 빠진 중간 구간만 다시 관찰해서 scene을 삽입하세요.\n"
         "- timeline_gap 보정 시 기존 뒤쪽 scene을 앞으로 당겨 덮어쓰지 말고, 비어 있는 start/end 사이에 실제로 보이는 장면과 자막만 채우세요.\n"
+        f"- scene_duration 실패가 있으면 해당 scene을 실제 시간 흐름에 맞춰 {_BENCHMARK_ANALYSIS_MAX_SCENE_DURATION_SEC:g}초 이하 scene 여러 개로 분리하세요.\n"
         "- dense_scene 실패가 있으면 해당 scene 안에 몰린 자막/나레이션/행동 단계를 시간 순서대로 여러 scene으로 분리하세요.\n"
         "- scene_role은 hook, problem_setup, proof_or_demo, payoff, cta, resolution 중 하나만 쓰세요. context, intro, setup 같은 임의 라벨은 쓰지 마세요.\n"
         "- 앞에 이미 나온 문장을 이유 없이 뒤로 회귀시키지 마세요. 단, 영상 뒤에서 실제로 다시 나온 문장은 해당 뒤 구간에 유지하세요.\n"
         "- scene start_time_sec/end_time_sec는 0초부터 원본 영상 마지막 초까지 2초 이내 오차로 이어져야 합니다.\n"
+        f"- 모든 scene duration_sec는 {_BENCHMARK_ANALYSIS_MAX_SCENE_DURATION_SEC:g}초 이하여야 합니다.\n"
         "- 20초 이상 영상은 최소 3개, 30초 이상 영상은 최소 4개, 40초 이상 영상은 최소 6개, 60초 이상 영상은 최소 8개 scene으로 전체 흐름을 따라가야 합니다.\n"
         "- 관찰하지 않은 장면, 자막, 나레이션을 만들지 마세요.\n\n"
         "현재 scenes 요약:\n"
@@ -917,8 +936,9 @@ def _merge_repaired_scenes(
     return merged_payload
 
 
-def _has_only_scene_count_issues(validation: BenchmarkSceneValidationResult) -> bool:
-    return bool(validation.issues) and all(issue.kind == "scene_count" for issue in validation.issues)
+def _has_only_auto_splittable_scene_issues(validation: BenchmarkSceneValidationResult) -> bool:
+    issue_kinds = {issue.kind for issue in validation.issues}
+    return bool(issue_kinds) and issue_kinds <= {"scene_count", "scene_duration"}
 
 
 def _expand_repaired_scenes_for_minimum_count(
@@ -929,10 +949,13 @@ def _expand_repaired_scenes_for_minimum_count(
     required_count = _minimum_repair_scene_count(validation.duration_sec)
     scenes = _analysis_scenes(payload)
     if len(scenes) >= required_count:
-        return payload
+        if not any(_scene_duration_sec(scene) > _BENCHMARK_ANALYSIS_MAX_SCENE_DURATION_SEC for scene in scenes):
+            return payload
 
     expanded_scenes = [deepcopy(scene) for scene in scenes]
-    while len(expanded_scenes) < required_count:
+    while len(expanded_scenes) < required_count or any(
+        _scene_duration_sec(scene) > _BENCHMARK_ANALYSIS_MAX_SCENE_DURATION_SEC for scene in expanded_scenes
+    ):
         split_index = _longest_splittable_scene_index(expanded_scenes)
         if split_index is None:
             break

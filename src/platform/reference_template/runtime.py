@@ -54,7 +54,12 @@ def build_reference_template_preparation(context: dict[str, Any]) -> dict[str, A
         )
     analysis_raw_payload = dict(context.get("analysisRawPayload") or {})
     timeline = build_reference_timeline(analysis_raw_payload)
-    candidates = _normalize_llm_candidate_response(llm_response, timeline)
+    script_source_choice = _script_source_choice(context)
+    candidates = _normalize_llm_candidate_response(
+        llm_response,
+        timeline,
+        script_source_choice=script_source_choice,
+    )
     return _build_reference_template_payload(
         context=context,
         timeline=timeline,
@@ -66,8 +71,13 @@ def build_reference_template_preparation(context: dict[str, Any]) -> dict[str, A
 async def build_reference_template_preparation_async(context: dict[str, Any]) -> dict[str, Any]:
     analysis_raw_payload = dict(context.get("analysisRawPayload") or {})
     timeline = build_reference_timeline(analysis_raw_payload)
+    script_source_choice = _script_source_choice(context)
     llm_response = await _extract_template_candidates_with_llm(context=context, timeline=timeline)
-    candidates = _normalize_llm_candidate_response(llm_response, timeline)
+    candidates = _normalize_llm_candidate_response(
+        llm_response,
+        timeline,
+        script_source_choice=script_source_choice,
+    )
     if not candidates:
         raise ReferenceTemplateContractError("AI did not return usable reference template candidates")
     return _build_reference_template_payload(
@@ -87,6 +97,7 @@ def _build_reference_template_payload(
 ) -> dict[str, Any]:
     display_scenes = []
     active_candidates = candidates[:_MAX_DISPLAY_SLOTS]
+    script_source_choice = _script_source_choice(context)
     transition_by_scene = _transition_analysis_by_scene(context, dict(llm_response or {}))
     slots = [
         {
@@ -111,22 +122,18 @@ def _build_reference_template_payload(
         scene_id = f"reference_scene_{int(scene.get('scene_number') or index)}"
         scene_number = int(scene.get("scene_number") or index)
         transition = transition_by_scene.get(scene_number) or _default_transition_analysis()
-        subtitle_occurrences = _slot_occurrences_for_text(
+        active_field_name = _script_source_field_name(scene, script_source_choice)
+        active_text = _script_source_text(scene, script_source_choice)
+        active_occurrences = _slot_occurrences_for_text(
             scene_id=scene_id,
             scene_number=scene_number,
-            field_name=_display_field_name(scene),
-            text=scene.get("on_screen_text") or scene.get("display_script") or "",
+            field_name=active_field_name,
+            text=active_text,
             candidates=active_candidates,
         )
-        spoken_occurrences = _slot_occurrences_for_text(
-            scene_id=scene_id,
-            scene_number=scene_number,
-            field_name="spoken_transcript",
-            text=scene.get("spoken_transcript") or "",
-            candidates=active_candidates,
-        )
-        scene_occurrences = subtitle_occurrences + spoken_occurrences
+        scene_occurrences = active_occurrences
         slot_ids = _unique_ordered([occurrence.slot_id for occurrence in scene_occurrences])
+        active_body = _with_slot_placeholders(active_text, active_occurrences)
 
         display_scenes.append(
             {
@@ -134,14 +141,9 @@ def _build_reference_template_payload(
                 "sceneNumber": scene.get("scene_number") or index,
                 "timeRange": scene.get("time_range") or "",
                 "role": scene.get("role") or scene.get("scene_function") or "",
-                "subtitle": _with_slot_placeholders(
-                    scene.get("on_screen_text") or scene.get("display_script") or "",
-                    subtitle_occurrences,
-                ),
-                "spokenTranscript": _with_slot_placeholders(
-                    scene.get("spoken_transcript") or "",
-                    spoken_occurrences,
-                ),
+                "scriptSource": script_source_choice,
+                "subtitle": active_body,
+                "spokenTranscript": active_body if script_source_choice == "narration" else "",
                 "visualSummary": scene.get("visual_summary") or "",
                 "transition": transition,
                 "slotIds": slot_ids,
@@ -162,6 +164,7 @@ def _build_reference_template_payload(
     generation_context = {
         "version": REFERENCE_TEMPLATE_CONTRACT_VERSION,
         "templateIntent": "preserve_reference_subtitle_and_scene_flow_with_user_replacements",
+        "scriptSourceChoice": script_source_choice,
         "sceneOutline": _compact_scene_outline_for_template_context(display_scenes),
         "slotApplicationRule": (
             "Apply provided slot values as replacements for mapped source text. "
@@ -295,21 +298,109 @@ def _reference_template_payload(context: dict[str, Any]) -> dict[str, Any]:
 
     user_payload = context.get("referenceTemplatePayload") or context.get("reference_template_payload")
     if isinstance(user_payload, dict):
-        for key in (
-            "displayFramework",
-            "display_framework",
-            "generationContext",
-            "generation_context",
-            "replacementDirectives",
-            "replacement_directives",
-        ):
-            if key in user_payload and key not in payload:
-                payload[key] = user_payload[key]
-        payload_slots = list(payload.get("slots") or [])
-        custom_slots = list(user_payload.get("customSlots") or user_payload.get("custom_slots") or [])
-        if custom_slots:
-            payload["slots"] = payload_slots + custom_slots
+        payload = _merge_reference_template_payload_overrides(payload, user_payload)
     return payload
+
+
+def _merge_reference_template_payload_overrides(
+    payload: dict[str, Any],
+    user_payload: dict[str, Any],
+) -> dict[str, Any]:
+    merged = dict(payload)
+    user_display_framework = user_payload.get("displayFramework") or user_payload.get("display_framework")
+    final_script_scenes = user_payload.get("finalScriptScenes") or user_payload.get("final_script_scenes")
+    if user_display_framework is not None:
+        merged["displayFramework"] = _coerce_user_display_framework(
+            user_display_framework,
+            base_display_framework=payload.get("displayFramework") or payload.get("display_framework"),
+            final_script_scenes=final_script_scenes,
+        )
+
+    for key in (
+        "generationContext",
+        "generation_context",
+        "replacementDirectives",
+        "replacement_directives",
+    ):
+        if key in user_payload:
+            merged[key] = user_payload[key]
+    payload_slots = list(merged.get("slots") or [])
+    custom_slots = list(user_payload.get("customSlots") or user_payload.get("custom_slots") or [])
+    if custom_slots:
+        merged["slots"] = payload_slots + custom_slots
+    return merged
+
+
+def _coerce_user_display_framework(
+    value: Any,
+    *,
+    base_display_framework: Any,
+    final_script_scenes: Any,
+) -> dict[str, Any]:
+    base = dict(base_display_framework) if isinstance(base_display_framework, dict) else {}
+    base_scenes = list(base.get("scenes") or []) if isinstance(base.get("scenes"), list) else []
+    base_by_id = {
+        _string_value(scene.get("sceneId") or scene.get("scene_id"), ""): dict(scene)
+        for scene in base_scenes
+        if isinstance(scene, dict)
+    }
+    final_scripts_by_scene_id = {
+        _string_value(scene.get("sceneId") or scene.get("scene_id"), ""): _string_value(scene.get("script"), "")
+        for scene in list(final_script_scenes or [])
+        if isinstance(scene, dict)
+    }
+    raw_scenes = list(value.get("scenes") or []) if isinstance(value, dict) else list(value or []) if isinstance(value, list) else []
+    scenes: list[dict[str, Any]] = []
+    for index, raw_scene in enumerate(raw_scenes, start=1):
+        if not isinstance(raw_scene, dict):
+            continue
+        scene_id = _string_value(
+            raw_scene.get("sceneId") or raw_scene.get("scene_id") or raw_scene.get("blockId") or raw_scene.get("block_id"),
+            f"reference_scene_{index}",
+        )
+        base_scene = dict(base_by_id.get(scene_id) or {})
+        body = _string_value(
+            final_scripts_by_scene_id.get(scene_id)
+            or raw_scene.get("body")
+            or raw_scene.get("subtitle")
+            or raw_scene.get("spokenTranscript")
+            or raw_scene.get("spoken_transcript"),
+            "",
+        )
+        scene_number = _positive_int(
+            raw_scene.get("sceneNumber") or raw_scene.get("scene_number") or base_scene.get("sceneNumber"),
+            _scene_number_from_scene_id(scene_id, index),
+        )
+        scenes.append(
+            {
+                **base_scene,
+                "sceneId": scene_id,
+                "sceneNumber": scene_number,
+                "timeRange": _string_value(raw_scene.get("timeRange") or raw_scene.get("time_range") or base_scene.get("timeRange"), ""),
+                "role": _string_value(raw_scene.get("role") or raw_scene.get("title") or base_scene.get("role"), ""),
+                "subtitle": body,
+                "spokenTranscript": body,
+                "visualSummary": _string_value(
+                    raw_scene.get("visualSummary")
+                    or raw_scene.get("visual_summary")
+                    or base_scene.get("visualSummary")
+                    or base_scene.get("visual_summary"),
+                    "",
+                ),
+                "transition": raw_scene.get("transition") or base_scene.get("transition") or {},
+                "slotIds": list(raw_scene.get("slotIds") or raw_scene.get("slot_ids") or base_scene.get("slotIds") or []),
+            }
+        )
+    return {
+        "version": _string_value(base.get("version"), "reference_template.display_framework.v1"),
+        "summary": _string_value(base.get("summary"), ""),
+        "scenes": scenes,
+    }
+
+
+def _scene_number_from_scene_id(scene_id: str, fallback: int) -> int:
+    match = re.search(r"(\d+)$", scene_id)
+    return int(match.group(1)) if match else fallback
 
 
 def _slot_values(context: dict[str, Any]) -> dict[str, Any]:
@@ -397,7 +488,11 @@ async def _extract_template_candidates_with_llm(
                 timeout_seconds=_LLM_TIMEOUT_SECONDS,
             )
             candidates = list(response.get("candidates") or [])
-            if candidates and _normalize_llm_candidate_response(response, timeline):
+            if candidates and _normalize_llm_candidate_response(
+                response,
+                timeline,
+                script_source_choice=_script_source_choice(context),
+            ):
                 return response
             last_error = ReferenceTemplateContractError("AI candidate response had no usable candidates")
         except Exception as exc:
@@ -477,6 +572,8 @@ def _safe_confidence(value: Any) -> float:
 def _normalize_llm_candidate_response(
     response: dict[str, Any],
     timeline: list[dict[str, Any]],
+    *,
+    script_source_choice: str = "narration",
 ) -> list[_SlotCandidate]:
     raw_candidates = response.get("candidates") or response.get("slots") or []
     if not isinstance(raw_candidates, list):
@@ -486,7 +583,7 @@ def _normalize_llm_candidate_response(
     for raw in raw_candidates[:_MAX_LLM_CANDIDATES]:
         if not isinstance(raw, dict):
             continue
-        candidate = _candidate_from_llm_item(raw, timeline)
+        candidate = _candidate_from_llm_item(raw, timeline, script_source_choice=script_source_choice)
         if candidate is None:
             continue
         identity = (
@@ -504,7 +601,12 @@ def _normalize_llm_candidate_response(
     return sorted(normalized, key=lambda item: (item.scene_number, _field_priority(item.field_name), item.start))
 
 
-def _candidate_from_llm_item(raw: dict[str, Any], timeline: list[dict[str, Any]]) -> _SlotCandidate | None:
+def _candidate_from_llm_item(
+    raw: dict[str, Any],
+    timeline: list[dict[str, Any]],
+    *,
+    script_source_choice: str,
+) -> _SlotCandidate | None:
     original_text = _clean_candidate_text(raw.get("originalText") or raw.get("original_text") or raw.get("text"))
     label = _clean_candidate_text(raw.get("label") or raw.get("slotLabel") or raw.get("slot_label"))
     if not original_text or not label:
@@ -514,7 +616,12 @@ def _candidate_from_llm_item(raw: dict[str, Any], timeline: list[dict[str, Any]]
     if not scene:
         return None
     preferred_field = _normalize_field_name(raw.get("field") or raw.get("sourceField") or raw.get("source_field"))
-    located = _locate_candidate_in_scene(scene, original_text, preferred_field=preferred_field)
+    located = _locate_candidate_in_scene(
+        scene,
+        original_text,
+        preferred_field=preferred_field,
+        allowed_fields=_script_source_allowed_fields(script_source_choice),
+    )
     if located is None:
         return None
     field_name, start, end = located
@@ -536,9 +643,10 @@ def _locate_candidate_in_scene(
     original_text: str,
     *,
     preferred_field: str = "",
+    allowed_fields: tuple[str, ...] = ("spoken_transcript", "on_screen_text", "display_script"),
 ) -> tuple[str, int, int] | None:
-    field_names = [preferred_field] if preferred_field else []
-    field_names.extend(field for field in ("spoken_transcript", "on_screen_text", "display_script") if field not in field_names)
+    field_names = [preferred_field] if preferred_field and preferred_field in allowed_fields else []
+    field_names.extend(field for field in allowed_fields if field not in field_names)
     for field_name in field_names:
         text = _string_value(scene.get(field_name), "")
         if not text:
@@ -573,17 +681,25 @@ def _normalize_field_name(value: Any) -> str:
 
 
 def _reference_template_context_dump(*, context: dict[str, Any], timeline: list[dict[str, Any]]) -> str:
+    script_source_choice = _script_source_choice(context)
     payload = {
         "projectId": context.get("projectId"),
         "benchmarkAnalysisId": context.get("benchmarkAnalysisId"),
+        "scriptSourceChoice": script_source_choice,
         "videoTitle": _pick_title(context),
         "scenes": [
             {
                 "sceneNumber": int(scene.get("scene_number") or index),
                 "timeRange": scene.get("time_range") or "",
                 "role": scene.get("role") or scene.get("scene_function") or "",
-                "spokenTranscript": _clip(scene.get("spoken_transcript"), _PROMPT_SCENE_TEXT_LIMIT),
-                "onScreenText": _clip(scene.get("on_screen_text") or scene.get("display_script"), _PROMPT_SCENE_TEXT_LIMIT),
+                "spokenTranscript": _clip(
+                    _script_source_text(scene, script_source_choice) if script_source_choice == "narration" else "",
+                    _PROMPT_SCENE_TEXT_LIMIT,
+                ),
+                "onScreenText": _clip(
+                    _script_source_text(scene, script_source_choice) if script_source_choice == "subtitle" else "",
+                    _PROMPT_SCENE_TEXT_LIMIT,
+                ),
                 "visualSummary": _clip(scene.get("visual_summary"), 220),
             }
             for index, scene in enumerate(timeline[:_PROMPT_SCENE_LIMIT], start=1)
@@ -666,6 +782,36 @@ def _display_field_name(scene: dict[str, Any]) -> str:
     if _string_value(scene.get("display_script"), ""):
         return "display_script"
     return "on_screen_text"
+
+
+def _script_source_choice(context: dict[str, Any]) -> str:
+    intake = dict(context.get("intakeContext") or {})
+    value = _string_value(
+        context.get("scriptSourceChoice")
+        or context.get("script_source_choice")
+        or intake.get("scriptSourceChoice")
+        or intake.get("script_source_choice"),
+        "",
+    ).strip().lower()
+    return "subtitle" if value == "subtitle" else "narration"
+
+
+def _script_source_allowed_fields(script_source_choice: str) -> tuple[str, ...]:
+    if script_source_choice == "subtitle":
+        return ("on_screen_text", "display_script")
+    return ("spoken_transcript",)
+
+
+def _script_source_field_name(scene: dict[str, Any], script_source_choice: str) -> str:
+    if script_source_choice == "subtitle":
+        return _display_field_name(scene)
+    return "spoken_transcript"
+
+
+def _script_source_text(scene: dict[str, Any], script_source_choice: str) -> str:
+    if script_source_choice == "subtitle":
+        return _string_value(scene.get("on_screen_text") or scene.get("display_script"), "")
+    return _string_value(scene.get("spoken_transcript"), "")
 
 
 def _field_group(field_name: str) -> str:

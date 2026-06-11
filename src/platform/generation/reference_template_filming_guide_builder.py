@@ -48,6 +48,7 @@ def _build_reference_template_filming_guide(
 
     slots = {str(slot.get("slotId") or ""): dict(slot) for slot in list(reference_template.get("slots") or []) if isinstance(slot, dict)}
     replacement_directives = _reference_template_replacement_directives(reference_template)
+    context_transform_rules = _reference_template_context_transform_rules(reference_template)
     generated_scenes = []
     for index, scene in enumerate(scenes, start=1):
         scene_number = _positive_int(scene.get("sceneNumber"), index)
@@ -57,24 +58,36 @@ def _build_reference_template_filming_guide(
         duration_sec = round(max(0.5, end_sec - start_sec), 2)
         role = _string_value(scene.get("role"), "reference_scene")
         scene_slot_ids = list(scene.get("slotIds") or [])
+        scene_context_rules = _context_transform_rules_for_scene(
+            context_transform_rules,
+            scene_slot_ids=scene_slot_ids,
+        )
         visual_summary = _correct_korean_particles(_apply_template_slot_values(
             _string_value(scene.get("visualSummary"), ""),
             scene_slot_ids=scene_slot_ids,
             slots=slots,
         ))
         visual_summary = _apply_replacement_directives_to_text(visual_summary, replacement_directives)
+        visual_summary = _apply_context_transform_rules_to_text(visual_summary, scene_context_rules)
         narration = _correct_korean_particles(_apply_template_slot_values(
             _string_value(scene.get("spokenTranscript"), ""),
             scene_slot_ids=scene_slot_ids,
             slots=slots,
         ))
         narration = _apply_replacement_directives_to_text(narration, replacement_directives)
+        narration = _apply_context_transform_rules_to_text(narration, scene_context_rules)
         subtitle = _correct_korean_particles(_apply_template_slot_values(
             _string_value(scene.get("subtitle"), ""),
             scene_slot_ids=scene_slot_ids,
             slots=slots,
         ))
         subtitle = _apply_replacement_directives_to_text(subtitle, replacement_directives)
+        subtitle = _apply_context_transform_rules_to_text(subtitle, scene_context_rules)
+        transform_note = (
+            _reference_template_transform_note(scene_context_rules)
+            if visual_summary and not _is_script_like_visual_summary(visual_summary, subtitle, narration)
+            else ""
+        )
         subject = _reference_template_visual_subject(
             scene_number=scene_number,
             visual_summary=visual_summary,
@@ -99,7 +112,7 @@ def _build_reference_template_filming_guide(
                 "transition": _reference_template_transition_label(scene),
                 "reference_dimensions": ["reference_template"],
                 "proof_insertion": "",
-                "must_show": _reference_template_must_show(subject, visual_summary, subtitle, narration),
+                "must_show": _reference_template_must_show(subject, visual_summary, subtitle, narration, transform_note),
                 "must_say": [narration] if narration else [],
                 "emotion_target": "레퍼런스와 같은 장면 감정 유지",
                 "retention_trigger": subtitle or narration or "레퍼런스 자막 흐름 유지",
@@ -111,16 +124,17 @@ def _build_reference_template_filming_guide(
                 "planning_rationale": (
                     f"이 장면은 레퍼런스의 {scene_number}번 scene 순서와 시간대를 그대로 사용합니다. "
                     "자막과 나레이션은 사용자가 입력한 가변영역만 치환한 정본을 사용합니다. "
-                    "촬영가이드는 추가 창작보다 기존 분석의 visualSummary를 우선해 레퍼런스 화면 흐름을 보존합니다."
+                    "촬영가이드는 기존 분석의 visualSummary를 바탕으로 하되 사용자 치환 소재의 새 맥락으로 재해석합니다."
                 ),
                 "reference_mapping": (
                     f"reference scene {scene_number}의 visualSummary, subtitle, spokenTranscript를 "
-                    "사용자 슬롯 값만 바꾼 템플릿 scene으로 매핑합니다."
+                    "사용자 슬롯 값과 비주얼 맥락 변환 규칙을 적용한 템플릿 scene으로 매핑합니다."
                 ),
                 "director_note": _reference_template_director_note(
                     visual_summary=visual_summary,
                     subtitle=subtitle,
                     narration=narration,
+                    transform_note=transform_note,
                 ),
             }
         )
@@ -191,11 +205,114 @@ def _reference_template_replacement_directives(reference_template: dict[str, Any
             continue
         directives.append(
             {
+                "slotId": _string_value(raw.get("slotId") or raw.get("slot_id"), ""),
+                "label": _string_value(raw.get("label"), ""),
                 "originalText": original_text,
                 "replacementText": replacement_text,
             }
         )
     return directives
+
+
+def _reference_template_context_transform_rules(reference_template: dict[str, Any]) -> list[dict[str, str]]:
+    rules: list[dict[str, str]] = []
+    seen: set[tuple[str, str, str]] = set()
+
+    def add_rule(*, slot_id: str, label: str, original_text: str, replacement_text: str, source: str) -> None:
+        original = _string_value(original_text, "")
+        replacement = _string_value(replacement_text, "")
+        if not original or not replacement or original == replacement:
+            return
+        key = (slot_id, original, replacement)
+        if key in seen:
+            return
+        seen.add(key)
+        rules.append(
+            {
+                "slotId": slot_id,
+                "label": label,
+                "originalText": original,
+                "replacementText": replacement,
+                "source": source,
+                "visualInstruction": (
+                    f"원본 비주얼의 '{original}' 역할을 새 영상에서는 '{replacement}' 맥락으로 재해석하세요."
+                ),
+            }
+        )
+
+    for slot in list(reference_template.get("slots") or []):
+        if not isinstance(slot, dict):
+            continue
+        add_rule(
+            slot_id=_string_value(slot.get("slotId"), ""),
+            label=_string_value(slot.get("label"), ""),
+            original_text=_string_value(slot.get("originalText"), ""),
+            replacement_text=_string_value(slot.get("value"), ""),
+            source="slot_value",
+        )
+    for directive in _reference_template_replacement_directives(reference_template):
+        add_rule(
+            slot_id=_string_value(directive.get("slotId"), ""),
+            label=_string_value(directive.get("label"), ""),
+            original_text=_string_value(directive.get("originalText"), ""),
+            replacement_text=_string_value(directive.get("replacementText"), ""),
+            source="replacement_directive",
+        )
+    return rules
+
+
+def _context_transform_rules_for_scene(
+    rules: list[dict[str, str]],
+    *,
+    scene_slot_ids: list[Any],
+) -> list[dict[str, str]]:
+    slot_ids = {str(slot_id) for slot_id in scene_slot_ids if str(slot_id)}
+    if not slot_ids:
+        return rules[:8]
+    scene_rules = [
+        rule for rule in rules
+        if not rule.get("slotId") or rule.get("slotId") in slot_ids
+    ]
+    return scene_rules[:8]
+
+
+def _context_transform_rules_by_scene_number(
+    reference_template: dict[str, Any],
+    rules: list[dict[str, str]],
+) -> dict[int, list[dict[str, str]]]:
+    display_summary = dict(reference_template.get("displayFrameworkSummary") or {})
+    result: dict[int, list[dict[str, str]]] = {}
+    for index, scene in enumerate(list(display_summary.get("scenes") or []), start=1):
+        if not isinstance(scene, dict):
+            continue
+        scene_number = _positive_int(scene.get("sceneNumber"), index)
+        result[scene_number] = _context_transform_rules_for_scene(
+            rules,
+            scene_slot_ids=list(scene.get("slotIds") or []),
+        )
+    return result
+
+
+def _apply_context_transform_rules_to_text(text: str, rules: list[dict[str, str]]) -> str:
+    result = text
+    for rule in rules:
+        result = _replace_literal_outside_existing_replacement(
+            result,
+            original_text=_string_value(rule.get("originalText"), ""),
+            replacement_text=_string_value(rule.get("replacementText"), ""),
+        )
+    return result
+
+
+def _reference_template_transform_note(rules: list[dict[str, str]]) -> str:
+    replacements = [
+        str(rule.get("replacementText") or "")
+        for rule in rules
+        if rule.get("replacementText")
+    ]
+    if not replacements:
+        return ""
+    return "새 비주얼 맥락: " + ", ".join(dict.fromkeys(replacements[:4]))
 
 
 def _apply_replacement_directives_to_text(text: str, directives: list[dict[str, str]]) -> str:
@@ -204,7 +321,11 @@ def _apply_replacement_directives_to_text(text: str, directives: list[dict[str, 
         original_text = directive.get("originalText") or ""
         replacement_text = directive.get("replacementText") or ""
         if original_text and replacement_text:
-            result = result.replace(original_text, replacement_text)
+            result = _replace_literal_outside_existing_replacement(
+                result,
+                original_text=original_text,
+                replacement_text=replacement_text,
+            )
     return result
 
 
@@ -251,8 +372,45 @@ def _apply_template_slot_values(text: str, *, scene_slot_ids: list[Any], slots: 
         if label:
             result = result.replace(f"[{label}]", value)
         if original_text:
-            result = result.replace(original_text, value)
+            result = _replace_literal_outside_existing_replacement(
+                result,
+                original_text=original_text,
+                replacement_text=value,
+            )
     return result
+
+
+def _replace_literal_outside_existing_replacement(
+    text: str,
+    *,
+    original_text: str,
+    replacement_text: str,
+) -> str:
+    if not original_text or not replacement_text:
+        return text
+    if original_text not in replacement_text:
+        return _replace_literal_and_spacing_variant(text, original_text, replacement_text)
+
+    protected: list[str] = []
+
+    def protect(match: re.Match[str]) -> str:
+        protected.append(match.group(0))
+        return f"__BUKAE_REPLACEMENT_{len(protected) - 1}__"
+
+    result = re.sub(re.escape(replacement_text), protect, text)
+    result = _replace_literal_and_spacing_variant(result, original_text, replacement_text)
+    for index, value in enumerate(protected):
+        result = result.replace(f"__BUKAE_REPLACEMENT_{index}__", value)
+    return result
+
+
+def _replace_literal_and_spacing_variant(text: str, original_text: str, replacement_text: str) -> str:
+    result = text.replace(original_text, replacement_text)
+    compact_original = re.sub(r"\s+", "", original_text)
+    if len(compact_original) < 2:
+        return result
+    pattern = r"\s*".join(re.escape(char) for char in compact_original)
+    return re.sub(pattern, replacement_text, result)
 
 
 def _correct_korean_particles(text: str) -> str:
@@ -362,10 +520,12 @@ def _is_script_like_visual_summary(visual_summary: str, subtitle: str, narration
     )
 
 
-def _reference_template_must_show(subject: str, visual_summary: str, subtitle: str, narration: str) -> list[str]:
+def _reference_template_must_show(subject: str, visual_summary: str, subtitle: str, narration: str, transform_note: str = "") -> list[str]:
     values = [subject]
     if visual_summary and visual_summary != subject and not _is_script_like_visual_summary(visual_summary, subtitle, narration):
         values.append(visual_summary)
+    if transform_note:
+        values.append(transform_note)
     return values[:3]
 
 
@@ -456,6 +616,11 @@ def _reference_template_director_comment_prompt(
     filming_guide: dict[str, Any],
     reference_template: dict[str, Any],
 ) -> str:
+    context_transform_rules = _reference_template_context_transform_rules(reference_template)
+    context_rules_by_scene_number = _context_transform_rules_by_scene_number(
+        reference_template,
+        context_transform_rules,
+    )
     payload = {
         "instruction": {
             "goal": "씬별 AI 촬영감독 코멘트를 작성합니다.",
@@ -479,6 +644,7 @@ def _reference_template_director_comment_prompt(
             }
             for directive in _reference_template_replacement_directives(reference_template)
         ],
+        "contextTransformRules": context_transform_rules,
         "scenes": [
             {
                 "sceneNumber": scene.get("scene_number"),
@@ -494,6 +660,10 @@ def _reference_template_director_comment_prompt(
                 "currentDirectorNote": scene.get("director_note"),
                 "currentPlanningRationale": scene.get("planning_rationale"),
                 "currentReferenceMapping": scene.get("reference_mapping"),
+                "contextTransformRules": context_rules_by_scene_number.get(
+                    _positive_int(scene.get("scene_number"), 0),
+                    [],
+                ),
             }
             for scene in list(filming_guide.get("scenes") or [])
             if isinstance(scene, dict)
@@ -502,6 +672,9 @@ def _reference_template_director_comment_prompt(
     return (
         "아래 JSON을 보고 scenes 배열만 JSON schema에 맞춰 반환하세요. "
         "각 directorNote는 피사체, 구도, 손동작/표정, 자막 위치, 컷 길이, 전환 감각 중 최소 3가지를 포함하세요. "
+        "이 작업은 원본 레퍼런스의 비주얼 역할을 유지하되 사용자가 바꾼 slot 맥락으로 새 촬영 대상을 재해석하는 작업입니다. "
+        "contextTransformRules는 원본 비주얼 요소를 새 영상의 피사체/장소/소품/행동으로 옮기는 규칙입니다. "
+        "원본 비주얼이 버스정류장이고 새 값이 지하철이면, 촬영 코멘트는 지하철역/개찰구/플랫폼 같은 새 맥락의 실제 시각 요소를 제안하세요. "
         "replacementDirectives의 originalText는 원본 레퍼런스 표현이므로 절대 다시 쓰지 말고 replacementText로 치환하세요. "
         "planningRationale은 왜 이 장면이 필요한지 레퍼런스 구조와 사용자 치환 소재를 연결해 1-2문장으로 설명하세요. "
         "referenceMapping은 원본 장면의 어떤 작동 원리를 새 소재로 옮겼는지 짧게 쓰세요. "
@@ -572,12 +745,14 @@ def _merge_reference_template_director_comment(
     return updated
 
 
-def _reference_template_director_note(*, visual_summary: str, subtitle: str, narration: str) -> str:
+def _reference_template_director_note(*, visual_summary: str, subtitle: str, narration: str, transform_note: str = "") -> str:
     visual = visual_summary or "원본 레퍼런스와 같은 화면 구도"
     line = subtitle or narration
     subtitle_note = f"자막은 '{line}' 문장이 읽히도록 원본과 같은 위치와 호흡으로 고정합니다." if line else "자막은 원본과 같은 위치와 호흡으로 고정합니다."
+    transform_sentence = f" {transform_note}." if transform_note else ""
     return (
         f"{visual}을 기준으로 피사체 배치와 컷 길이를 맞춥니다. "
+        f"{transform_sentence}"
         f"{subtitle_note} "
         "새 장면을 추가하지 말고, 사용자 입력으로 치환된 소재만 화면 안에서 바꿔 촬영하세요."
     )

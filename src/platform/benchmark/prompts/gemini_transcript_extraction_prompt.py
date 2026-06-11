@@ -15,20 +15,16 @@ GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_PROMPT = """
 - 들리는 발화는 SPEECH segment로 분리합니다.
 - 화면에 보이는 자막/문구는 ON_SCREEN_TEXT segment로 분리합니다.
 - 화면에 보이는 문장을 사람이 말한 것처럼 추정하지 않습니다.
-- 화면 자막/문구가 보이지만 같은 문장이 실제 음성으로 들리지 않으면 반드시 ON_SCREEN_TEXT로만 기록합니다.
-- BGM 위에 자막만 있는 영상은 narration이 아니라 subtitle입니다.
+- 화면 자막/문구가 보이지만 같은 문장이 실제 음성으로 들리지 않으면 반드시 ON_SCREEN_TEXT로만 기록하고 SPEECH로 복사하지 않습니다.
 - 발화가 길면 의미 단위로 여러 segment로 나눕니다.
 - 가능한 한 원문 순서와 표현을 유지합니다.
 - 불명확한 발화는 들리는 만큼만 쓰고 confidence를 PARTIAL로 둡니다.
 - BGM, 효과음, 무음은 텍스트 segment로 만들지 않습니다.
 - 말이 없고 화면 텍스트만 있으면 full_spoken_transcript는 빈 문자열입니다.
 - 화면 텍스트가 여러 번 등장해도 의미가 다른 문구면 모두 포함합니다.
-- 의미 있는 사람 발화/나레이션이 있으면 script_source는 "narration"입니다.
-- script_source="narration"은 실제 음성으로 들리는 문장이 확인될 때만 사용합니다.
-- BGM, 효과음, 환경음, 웃음, 짧은 감탄, 리듬성 반복만 있고 의미 있는 발화가 없으면 script_source는 "narration"이 아닙니다.
-- 의미 있는 발화가 없고 화면 자막/문구가 내용을 전달하면 script_source는 "subtitle"입니다.
-- 의미 있는 발화와 화면 텍스트가 모두 없으면 script_source는 "none"입니다.
-- 판단이 불확실하면 script_source는 "uncertain"으로 두고 script_source_reason에 이유를 씁니다.
+- 하단 primary caption zone의 텍스트는 ON_SCREEN_TEXT 추출에서 우선 근거입니다. 하단만 보라는 뜻은 아니며, 화면의 다른 의미 있는 텍스트도 full_on_screen_text에 보존합니다.
+- 음성이 불명확하면 SPEECH는 들리는 만큼만 PARTIAL로 쓰거나 빈 문자열로 둡니다. 자막을 읽어서 spoken transcript를 채우지 않습니다.
+- 상단/중앙 제목, 인물 라벨, 계정명, UI 텍스트는 전체 화면 텍스트로 보존하되, 하단 primary caption이나 의미 있는 발화보다 scene 대표 스크립트 근거로 우선하지 않습니다.
 - start_time_sec, end_time_sec는 가능한 한 영상 타임라인 기준 초 단위로 씁니다.
 - 시간을 확신하기 어렵더라도 순서를 유지하고 합리적인 근사값을 씁니다.
 - 전체 발화는 segments의 SPEECH text를 순서대로 이어 만든 참조용 필드입니다.
@@ -38,15 +34,13 @@ GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_PROMPT = """
 - 반복 발화가 실제 콘텐츠이면 대표 문장과 "..."을 남기고 notes에 "반복 발화로 축약"이라고 씁니다.
 - 불확실한 반복을 원문처럼 길게 복원하려고 하지 말고 confidence를 PARTIAL로 둡니다.
 - full_spoken_transcript는 segments에 없는 문장을 새로 추가하지 않습니다.
+- SPEECH와 ON_SCREEN_TEXT가 같은 내용으로 보이더라도 실제 음성이 확인된 경우에만 SPEECH에 남깁니다.
 
 출력 스키마:
 - version: "benchmark_transcript.v2"
 - language: "ko"
 - full_spoken_transcript: 영상 전체에서 들리는 발화/나레이션을 순서대로 이어 쓴 문자열
 - full_on_screen_text: 영상 전체 화면 텍스트 배열
-- script_source: 원본 영상의 의미 전달 스크립트 출처. narration, subtitle, none, uncertain 중 하나
-- script_source_confidence: 출처 판단 확신도. high, medium, low 중 하나
-- script_source_reason: BGM/효과음/감탄과 의미 있는 발화를 구분한 짧은 판단 근거
 - segments: speech/text segment 배열
 
 segment 규칙:
@@ -138,15 +132,6 @@ GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_RESPONSE_SCHEMA: dict[str, Any] = {
         "language": {"type": "string"},
         "full_spoken_transcript": {"type": "string"},
         "full_on_screen_text": {"type": "array", "items": {"type": "string"}},
-        "script_source": {
-            "type": "string",
-            "enum": ["narration", "subtitle", "none", "uncertain"],
-        },
-        "script_source_confidence": {
-            "type": "string",
-            "enum": ["high", "medium", "low"],
-        },
-        "script_source_reason": {"type": "string"},
         "segments": {
             "type": "array",
             "items": {
@@ -183,9 +168,6 @@ GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_RESPONSE_SCHEMA: dict[str, Any] = {
         "language",
         "full_spoken_transcript",
         "full_on_screen_text",
-        "script_source",
-        "script_source_confidence",
-        "script_source_reason",
         "segments",
     ],
 }

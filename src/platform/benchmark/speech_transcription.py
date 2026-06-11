@@ -44,30 +44,16 @@ def transcribe_benchmark_speech_with_faster_whisper(video_path: Path) -> tuple[d
         raise BenchmarkSpeechTranscriptionError(str(exc)) from exc
 
     segments = []
-    for index, segment in enumerate(raw_segments, 1):
-        text = str(getattr(segment, "text", "") or "").strip()
-        if not text:
-            continue
-        segments.append(
-            {
-                "index": index,
-                "start_time_sec": round(float(getattr(segment, "start", 0.0) or 0.0), 3),
-                "end_time_sec": round(float(getattr(segment, "end", 0.0) or 0.0), 3),
-                "type": "SPEECH",
-                "text": text,
-                "confidence": "OBSERVED",
-                "notes": "faster-whisper",
-            }
-        )
+    for segment in raw_segments:
+        segments.extend(_segments_from_faster_whisper_segment(segment))
+    for index, segment in enumerate(segments, 1):
+        segment["index"] = index
 
     language = str(getattr(info, "language", "") or "").strip() or "ko"
     payload = normalize_benchmark_transcript_payload(
         {
             "version": "benchmark_transcript.v2",
             "language": language,
-            "script_source": "narration" if segments else "none",
-            "script_source_confidence": "high" if segments else "low",
-            "script_source_reason": "speech extracted by faster-whisper",
             "segments": segments,
         }
     )
@@ -83,9 +69,57 @@ def transcribe_benchmark_speech_with_faster_whisper(video_path: Path) -> tuple[d
         "vad_filter": vad_filter,
         "language": language,
         "segment_count": len(segments),
+        "word_timestamp_segments": any(str(segment.get("notes") or "") == "faster-whisper-word" for segment in segments),
         "latency_ms": int((time.perf_counter() - started_at) * 1000),
     }
     return payload, trace
+
+
+def _segments_from_faster_whisper_segment(segment: Any) -> list[dict[str, Any]]:
+    word_segments = _word_segments_from_faster_whisper_segment(segment)
+    if word_segments:
+        return word_segments
+    text = str(getattr(segment, "text", "") or "").strip()
+    if not text:
+        return []
+    return [
+        {
+            "index": 0,
+            "start_time_sec": round(float(getattr(segment, "start", 0.0) or 0.0), 3),
+            "end_time_sec": round(float(getattr(segment, "end", 0.0) or 0.0), 3),
+            "type": "SPEECH",
+            "text": text,
+            "confidence": "OBSERVED",
+            "notes": "faster-whisper",
+        }
+    ]
+
+
+def _word_segments_from_faster_whisper_segment(segment: Any) -> list[dict[str, Any]]:
+    words = list(getattr(segment, "words", None) or [])
+    output = []
+    for word in words:
+        text = str(getattr(word, "word", "") or "").strip()
+        start = getattr(word, "start", None)
+        end = getattr(word, "end", None)
+        if not text or start is None or end is None:
+            continue
+        start_sec = float(start)
+        end_sec = float(end)
+        if end_sec <= start_sec:
+            continue
+        output.append(
+            {
+                "index": 0,
+                "start_time_sec": round(start_sec, 3),
+                "end_time_sec": round(end_sec, 3),
+                "type": "SPEECH",
+                "text": text,
+                "confidence": "OBSERVED",
+                "notes": "faster-whisper-word",
+            }
+        )
+    return output
 
 
 @lru_cache(maxsize=4)
@@ -115,6 +149,7 @@ def _transcribe(
                 batch_size=batch_size,
                 vad_filter=vad_filter,
                 beam_size=beam_size,
+                word_timestamps=True,
             )
         except TypeError:
             pass
@@ -122,4 +157,5 @@ def _transcribe(
         str(video_path),
         vad_filter=vad_filter,
         beam_size=beam_size,
+        word_timestamps=True,
     )

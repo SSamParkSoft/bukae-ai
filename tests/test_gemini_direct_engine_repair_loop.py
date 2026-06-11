@@ -274,11 +274,57 @@ class GeminiDirectEngineRepairLoopTest(unittest.TestCase):
         )
 
         scenes = result["normalized_analysis_tabs"]["structure"]["scenes"]
-        self.assertEqual(len(scenes), 8)
+        self.assertEqual(len(scenes), 12)
         self.assertAlmostEqual(scenes[-1]["end_time_sec"], 116.766667, places=3)
-        self.assertEqual([scene["scene_number"] for scene in scenes], list(range(1, 9)))
+        self.assertEqual([scene["scene_number"] for scene in scenes], list(range(1, 13)))
         self.assertEqual(client.models.call_count, 1)
         self.assertIn("coverage_end", client.models.last_prompt)
+
+    def test_splits_repaired_scenes_when_only_scene_duration_validation_remains(self):
+        initial_payload = _sample_payload()
+        initial_payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 57.816281
+        initial_payload["normalized_analysis_tabs"]["structure"]["scenes"] = _timeline_scenes(
+            end_time_sec=48,
+            scene_count=5,
+        )
+        repaired_payload = _sample_payload()
+        repaired_payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 57.816281
+        repaired_payload["normalized_analysis_tabs"]["structure"]["scenes"] = [
+            _scene(scene_number=1, start_time_sec=0, end_time_sec=7),
+            _scene(scene_number=2, start_time_sec=7, end_time_sec=14),
+            _scene(scene_number=3, start_time_sec=14, end_time_sec=29),
+            _scene(scene_number=4, start_time_sec=29, end_time_sec=35),
+            _scene(scene_number=5, start_time_sec=35, end_time_sec=42),
+            _scene(scene_number=6, start_time_sec=42, end_time_sec=48),
+            _scene(scene_number=7, start_time_sec=48, end_time_sec=54),
+            _scene(scene_number=8, start_time_sec=54, end_time_sec=57.816281),
+        ]
+        client = _FakeClient(repaired_payload)
+        context = BenchmarkAnalysisEngineContext(
+            project_id="project-1",
+            benchmark_submission_id="submission-1",
+            source_url="https://www.instagram.com/p/demo/",
+            platform_type="INSTAGRAM",
+        )
+
+        result = GeminiDirectBenchmarkAnalysisEngine()._repair_analysis_payload_if_needed(
+            client=client,
+            model_name="gemini-test",
+            video_part=types.Part(text="video"),
+            config=None,
+            parsed_payload=initial_payload,
+            context=context,
+            source_duration_sec=57.816281,
+            stage_timings=[],
+        )
+
+        scenes = result["normalized_analysis_tabs"]["structure"]["scenes"]
+        self.assertEqual(len(scenes), 9)
+        self.assertTrue(all(scene["duration_sec"] <= 10 for scene in scenes))
+        self.assertAlmostEqual(scenes[-1]["end_time_sec"], 57.816281, places=3)
+        self.assertEqual([scene["scene_number"] for scene in scenes], list(range(1, 10)))
+        self.assertEqual(client.models.call_count, 1)
+        self.assertIn("scene_duration", client.models.last_prompt)
 
     def test_retries_repair_when_hard_timeline_validation_still_fails(self):
         initial_payload = _sample_payload()
@@ -329,6 +375,32 @@ class GeminiDirectEngineRepairLoopTest(unittest.TestCase):
 class _FakeClient:
     def __init__(self, payload):
         self.models = _FakeModels(payload)
+
+
+def _scene(*, scene_number: int, start_time_sec: float, end_time_sec: float) -> dict:
+    scene = _timeline_scenes(end_time_sec=end_time_sec - start_time_sec, scene_count=1)[0]
+    duration_sec = round(end_time_sec - start_time_sec, 3)
+    scene.update(
+        {
+            "scene_number": scene_number,
+            "start_time_sec": start_time_sec,
+            "end_time_sec": end_time_sec,
+            "duration_sec": duration_sec,
+            "time_range": f"00:{int(start_time_sec):02d}-00:{int(end_time_sec):02d}",
+            "scene_point": f"{scene_number}번 장면",
+            "visual_summary": f"{scene_number}번 장면",
+            "narration_excerpt": f"{scene_number}번 설명",
+        }
+    )
+    scene["scene_transcript"] = {
+        "spoken_transcript": f"{scene_number}번 설명",
+        "on_screen_text": [f"{scene_number}번 자막"],
+        "display_script": f"{scene_number}번 설명",
+        "transcript_availability": "PRESENT",
+        "confidence": "OBSERVED",
+        "notes": "",
+    }
+    return scene
 
 
 class _FakeModels:

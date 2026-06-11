@@ -91,6 +91,92 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("sceneOutline", result["generationContext"])
         self.assertNotIn("analysisRawPayload", result["generationContext"])
 
+    def test_preparation_uses_selected_subtitle_source_for_slots(self):
+        result = build_reference_template_preparation(
+            {
+                "scriptSourceChoice": "subtitle",
+                "referenceTemplateCandidates": [
+                    _candidate(1, "화면 자막 훅", "자막 훅", field="on_screen_text"),
+                    _candidate(1, "나레이션 훅", "나레이션 훅", field="spoken_transcript"),
+                ],
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [
+                            {
+                                "sceneNumber": 1,
+                                "spokenTranscript": "나레이션 훅으로 시작합니다.",
+                                "onScreenText": "화면 자막 훅",
+                            }
+                        ]
+                    }
+                },
+            }
+        )
+
+        scene = result["displayFramework"]["scenes"][0]
+        self.assertEqual(scene["scriptSource"], "subtitle")
+        self.assertIn("[자막 훅]", scene["subtitle"])
+        self.assertEqual(scene["spokenTranscript"], "")
+        self.assertEqual([slot["originalText"] for slot in result["slots"]], ["화면 자막 훅"])
+        self.assertEqual(result["sourceMappings"][0]["field"], "on_screen_text")
+
+    def test_preparation_uses_selected_narration_source_for_slots(self):
+        result = build_reference_template_preparation(
+            {
+                "scriptSourceChoice": "narration",
+                "referenceTemplateCandidates": [
+                    _candidate(1, "화면 자막 훅", "자막 훅", field="on_screen_text"),
+                    _candidate(1, "나레이션 훅", "나레이션 훅", field="spoken_transcript"),
+                ],
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [
+                            {
+                                "sceneNumber": 1,
+                                "spokenTranscript": "나레이션 훅으로 시작합니다.",
+                                "onScreenText": "화면 자막 훅",
+                            }
+                        ]
+                    }
+                },
+            }
+        )
+
+        scene = result["displayFramework"]["scenes"][0]
+        self.assertEqual(scene["scriptSource"], "narration")
+        self.assertIn("[나레이션 훅]", scene["subtitle"])
+        self.assertIn("[나레이션 훅]", scene["spokenTranscript"])
+        self.assertEqual([slot["originalText"] for slot in result["slots"]], ["나레이션 훅"])
+        self.assertEqual(result["sourceMappings"][0]["field"], "spoken_transcript")
+
+    async def test_async_preparation_prompt_limits_candidates_to_selected_source(self):
+        response = {"candidates": [_candidate(1, "화면 자막 훅", "자막 훅", field="on_screen_text")]}
+        with patch(
+            "src.platform.reference_template.runtime.llm_client.generate_json_structured_async",
+            new=AsyncMock(return_value=response),
+        ) as generate_json:
+            await build_reference_template_preparation_async(
+                {
+                    "scriptSourceChoice": "subtitle",
+                    "analysisRawPayload": {
+                        "benchmark_scene_transcripts": {
+                            "scenes": [
+                                {
+                                    "sceneNumber": 1,
+                                    "spokenTranscript": "나레이션 훅으로 시작합니다.",
+                                    "onScreenText": "화면 자막 훅",
+                                }
+                            ]
+                        }
+                    },
+                }
+            )
+
+        prompt = generate_json.await_args.kwargs["prompt"]
+        self.assertIn('"scriptSourceChoice": "subtitle"', prompt)
+        self.assertIn("화면 자막 훅", prompt)
+        self.assertNotIn("나레이션 훅", prompt)
+
     def test_reference_template_preparation_preserves_scene_transition_analysis(self):
         result = build_reference_template_preparation(
             {
@@ -690,6 +776,148 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("남친", " ".join(scene["must_show"]))
         self.assertNotIn("남친", scene["director_note"])
 
+    def test_generation_runtime_uses_latest_frontend_reference_template_payload(self):
+        preparation = build_reference_template_preparation(
+            {
+                "referenceTemplateCandidates": [
+                    _candidate(1, "재킷", "제품명"),
+                    _candidate(2, "팬츠", "제품명"),
+                    _candidate(2, "맛집", "핵심 상황"),
+                    _candidate(2, "3일", "핵심 상황"),
+                ],
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [
+                            {
+                                "sceneNumber": 1,
+                                "timeRange": "0.0s - 4.0s",
+                                "spokenTranscript": "첫 번째는 재킷. 특가까지 확인하세요.",
+                                "onScreenText": "첫 번째는 재킷. 특가까지 확인하세요.",
+                                "visualSummary": "재킷 이미지를 화면 중앙에 보여주는 장면",
+                            },
+                            {
+                                "sceneNumber": 2,
+                                "timeRange": "4.0s - 8.0s",
+                                "spokenTranscript": "두 번째는 팬츠. 지금부터 딱 맛집 안에 3일.",
+                                "onScreenText": "두 번째는 팬츠. 지금부터 딱 맛집 안에 3일.",
+                                "visualSummary": "팬츠 이미지를 화면 중앙에 보여주는 장면",
+                            },
+                        ]
+                    }
+                },
+            }
+        )
+        slot_ids = {slot["originalText"]: slot["slotId"] for slot in preparation["slots"]}
+
+        result = render_generation_result(
+            {
+                "selectedCreationMode": "reference_template",
+                "referenceTemplate": preparation,
+                "referenceTemplatePayload": {
+                    "displayFramework": [
+                        {
+                            "blockId": "reference_scene_1",
+                            "title": "proof_or_demo",
+                            "body": "첫 번째는 [제품명]. 특가까지 확인하세요.",
+                            "slotIds": [slot_ids["재킷"]],
+                        },
+                        {
+                            "blockId": "reference_scene_2",
+                            "title": "proof_or_demo",
+                            "body": "두 번째는 [제품명]. 지금부터 딱 [핵심 상황] 안에 [핵심 상황].",
+                            "slotIds": [
+                                slot_ids["팬츠"],
+                                slot_ids["맛집"],
+                                slot_ids["3일"],
+                            ],
+                        },
+                    ],
+                    "finalScriptScenes": [
+                        {
+                            "sceneId": "reference_scene_1",
+                            "title": "proof_or_demo",
+                            "script": "첫 번째는 가방. 특가까지 확인하세요.",
+                        },
+                        {
+                            "sceneId": "reference_scene_2",
+                            "title": "proof_or_demo",
+                            "script": "두 번째는 반지. 지금부터 딱 선물 맛집 안에 3일.",
+                        },
+                    ],
+                    "slotValues": {
+                        slot_ids["재킷"]: "가방",
+                        slot_ids["팬츠"]: "반지",
+                        slot_ids["맛집"]: "선물 맛집",
+                    },
+                    "replacementDirectives": [
+                        {
+                            "slotId": slot_ids["팬츠"],
+                            "label": "제품명",
+                            "originalText": "팬츠",
+                            "replacementText": "반지",
+                            "source": "ai",
+                            "applyTo": ["script", "visualGuide", "directorComment"],
+                        },
+                        {
+                            "slotId": slot_ids["맛집"],
+                            "label": "핵심 상황",
+                            "originalText": "맛집",
+                            "replacementText": "선물 맛집",
+                            "source": "ai",
+                            "applyTo": ["script", "visualGuide", "directorComment"],
+                        },
+                    ],
+                },
+            }
+        )
+
+        scene = result["guideContent"]["filming_guide"]["scenes"][1]
+        self.assertEqual(scene["narration"], "두 번째는 반지. 지금부터 딱 선물 맛집 안에 3일.")
+        self.assertEqual(scene["subtitle_text"], "두 번째는 반지. 지금부터 딱 선물 맛집 안에 3일.")
+        self.assertNotIn("팬츠", scene["narration"])
+        self.assertNotIn("맛집 안에 맛집", scene["narration"])
+        self.assertIn("반지", scene["subject"])
+        self.assertIn("반지", " ".join(scene["must_show"]))
+        self.assertNotIn("팬츠 이미지", scene["subject"])
+        self.assertNotIn("팬츠 이미지", " ".join(scene["must_show"]))
+        self.assertNotIn("레퍼런스 2번 장면", scene["subject"])
+
+    def test_generation_runtime_reinterprets_reference_visuals_with_slot_context(self):
+        preparation = build_reference_template_preparation(
+            {
+                "referenceTemplateCandidates": [_candidate(1, "버스정류장", "장소")],
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [
+                            {
+                                "sceneNumber": 1,
+                                "timeRange": "0.0s - 3.0s",
+                                "spokenTranscript": "버스정류장에서 기다리는 장면입니다.",
+                                "onScreenText": "버스정류장에서 기다리는 장면입니다.",
+                                "visualSummary": "버스 정류장 앞에서 인물이 휴대폰을 들고 서 있는 모습",
+                            }
+                        ]
+                    }
+                },
+            }
+        )
+        slot_id = preparation["slots"][0]["slotId"]
+
+        result = render_generation_result(
+            {
+                "selectedCreationMode": "reference_template",
+                "referenceTemplate": preparation,
+                "referenceTemplateSlotValues": {slot_id: "지하철역"},
+            }
+        )
+
+        scene = result["guideContent"]["filming_guide"]["scenes"][0]
+        self.assertIn("지하철역", scene["subject"])
+        self.assertIn("지하철역", " ".join(scene["must_show"]))
+        self.assertIn("새 비주얼 맥락: 지하철역", scene["director_note"])
+        self.assertNotIn("버스 정류장", scene["subject"])
+        self.assertNotIn("버스정류장", scene["director_note"])
+
     def test_generation_runtime_flattens_multi_item_stringified_subtitle_lists(self):
         preparation = build_reference_template_preparation(
             {
@@ -775,6 +1003,11 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(scene["reference_mapping"], response["scenes"][0]["referenceMapping"])
         self.assertEqual(scene["emotion_target"], response["scenes"][0]["emotionTarget"])
         self.assertEqual(scene["subtitle_text"], "크리에이터 준비만 1년 했는데 이걸 이제야 발견함.")
+        prompt = generate_json.await_args.kwargs["prompt"]
+        self.assertIn("contextTransformRules", prompt)
+        self.assertIn("원본 레퍼런스의 비주얼 역할", prompt)
+        self.assertIn("취업준비", prompt)
+        self.assertIn("크리에이터 준비", prompt)
 
     async def test_async_generation_keeps_reference_template_fallback_when_director_comment_llm_fails(self):
         preparation = build_reference_template_preparation(

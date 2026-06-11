@@ -35,6 +35,7 @@ _DENSE_SCENE_FRAGMENT_THRESHOLD = 6
 _DENSE_LONG_SCENE_MIN_DURATION_SEC = 20.0
 _DENSE_LONG_SCENE_FRAGMENT_THRESHOLD = 4
 _DENSE_SCENE_TEXT_CHAR_THRESHOLD = 220
+_SCENE_MAX_DURATION_SEC = 10.0
 
 
 @dataclass(frozen=True)
@@ -440,7 +441,7 @@ def _normalize_scene_transcript(value: Any) -> dict[str, Any]:
     }
     if not result["display_script"]:
         result["display_script"] = _join_sentence_parts(
-            [result["spoken_transcript"], *result["on_screen_text"]]
+            result["on_screen_text"]
         )
     if result["transcript_availability"] == "PRESENT" and not (
         result["spoken_transcript"] or result["on_screen_text"]
@@ -535,6 +536,9 @@ def _validate_normalized_scene_contract(
             )
 
     for scene in scenes:
+        max_duration_issue = _max_duration_scene_issue(scene)
+        if max_duration_issue is not None:
+            issues.append(max_duration_issue)
         density_issue = _dense_scene_issue(scene)
         if density_issue is not None:
             issues.append(density_issue)
@@ -567,6 +571,25 @@ def _analysis_duration_sec(tabs: dict[str, Any], scenes: list[dict[str, Any]]) -
 
 def _scenes_by_time(scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return sorted(scenes, key=lambda scene: (_number(scene.get("start_time_sec")), _number(scene.get("scene_number"))))
+
+
+def _max_duration_scene_issue(scene: dict[str, Any]) -> BenchmarkSceneValidationIssue | None:
+    duration_sec = _number(scene.get("duration_sec"))
+    if duration_sec <= _SCENE_MAX_DURATION_SEC:
+        return None
+    scene_number = int(_number(scene.get("scene_number")) or 0) or None
+    return BenchmarkSceneValidationIssue(
+        kind="scene_duration",
+        message=(
+            "normalized_analysis_tabs.structure.scenes has a scene longer than the maximum allowed duration; "
+            f"scene_number={scene_number} duration_sec={round(duration_sec, 3)} "
+            f"max_duration_sec={_SCENE_MAX_DURATION_SEC}"
+        ),
+        scene_number=scene_number,
+        start_time_sec=_number(scene.get("start_time_sec")),
+        end_time_sec=_number(scene.get("end_time_sec")),
+        expected_time_sec=_SCENE_MAX_DURATION_SEC,
+    )
 
 
 def _dense_scene_issue(scene: dict[str, Any]) -> BenchmarkSceneValidationIssue | None:
@@ -835,37 +858,7 @@ def _visible_analysis_texts(tabs: dict[str, Any]) -> list[str]:
 
 
 def _normalize_pacing(value: Any) -> str:
-    text = _string(value).lower()
-    mapping = {
-        "fast": "fast",
-        "fast-paced": "fast",
-        "fast_paced": "fast",
-        "quick": "fast",
-        "빠름": "fast",
-        "빠른": "fast",
-        "빠른 전개": "fast",
-        "빠른 템포": "fast",
-        "빠른 컷": "fast",
-        "빠른 컷 전환": "fast",
-        "medium": "medium",
-        "mid": "medium",
-        "moderate": "medium",
-        "중간": "medium",
-        "보통": "medium",
-        "중간 템포": "medium",
-        "보통 템포": "medium",
-        "slow": "slow",
-        "slow-paced": "slow",
-        "slow_paced": "slow",
-        "느림": "slow",
-        "느린": "slow",
-        "느린 전개": "slow",
-        "느린 템포": "slow",
-    }
-    normalized = mapping.get(text)
-    if not normalized:
-        raise GeminiFrontendAnalysisNormalizationError(f"unsupported pacing value: {value}")
-    return normalized
+    return _string(value)
 
 
 def _normalize_hook_range(value: Any) -> str:
