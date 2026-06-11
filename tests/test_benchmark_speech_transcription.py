@@ -38,6 +38,9 @@ class BenchmarkSpeechTranscriptionTest(unittest.TestCase):
 
         self.assertTrue(trace["word_timestamp_segments"])
         self.assertEqual(trace["segment_count"], 9)
+        self.assertEqual(trace["faster_whisper_segment_count"], 9)
+        self.assertEqual(trace["faster_whisper_segments"][0]["text"], "유니클로")
+        self.assertEqual(trace["faster_whisper_segments"][0]["notes"], "faster-whisper-word")
         self.assertTrue(model.calls[0][1]["word_timestamps"])
         self.assertEqual(payload["segments"][0]["start_time_sec"], 1.81)
         self.assertEqual(payload["segments"][0]["end_time_sec"], 2.15)

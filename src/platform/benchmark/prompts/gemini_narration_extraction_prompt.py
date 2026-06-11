@@ -61,13 +61,19 @@ def build_gemini_benchmark_narration_extraction_prompt(
     speech_trace: dict[str, Any] | None = None,
 ) -> str:
     safe_payload = make_json_safe(speech_payload or {})
-    safe_trace = make_json_safe(speech_trace or {})
+    safe_trace = make_json_safe(_speech_trace_for_prompt(speech_trace or {}))
     return (
         f"{_BASE_PROMPT}\n\n"
         "faster-whisper 발화 신호 JSON:\n"
         f"{json.dumps({'trace': safe_trace, 'payload': safe_payload}, ensure_ascii=False, separators=(',', ':'))}\n\n"
         "다시 강조합니다: 위 JSON의 text는 단어 정답이 아닙니다. 시간대, 발화 지속, 문장 수 신호로만 사용하세요."
     )
+
+
+def _speech_trace_for_prompt(value: dict[str, Any]) -> dict[str, Any]:
+    trace = dict(value)
+    trace.pop("faster_whisper_segments", None)
+    return trace
 
 
 GEMINI_BENCHMARK_NARRATION_RESPONSE_SCHEMA: dict[str, Any] = {

@@ -69,6 +69,8 @@ def transcribe_benchmark_speech_with_faster_whisper(video_path: Path) -> tuple[d
         "vad_filter": vad_filter,
         "language": language,
         "segment_count": len(segments),
+        "faster_whisper_segment_count": len(segments),
+        "faster_whisper_segments": [dict(segment) for segment in segments],
         "word_timestamp_segments": any(str(segment.get("notes") or "") == "faster-whisper-word" for segment in segments),
         "latency_ms": int((time.perf_counter() - started_at) * 1000),
     }
