@@ -70,6 +70,60 @@ def build_gemini_benchmark_narration_extraction_prompt(
     )
 
 
+def build_gemini_benchmark_narration_chunk_prompt(
+    *,
+    speech_payload: dict[str, Any] | None,
+    speech_trace: dict[str, Any] | None = None,
+    start_time_sec: float,
+    end_time_sec: float,
+    local_clip: bool = False,
+    original_start_time_sec: float | None = None,
+    original_end_time_sec: float | None = None,
+) -> str:
+    base = build_gemini_benchmark_narration_extraction_prompt(
+        speech_payload=speech_payload,
+        speech_trace=speech_trace,
+    )
+    if local_clip:
+        original_start = float(original_start_time_sec or 0.0)
+        original_end = float(original_end_time_sec or original_start)
+        return (
+            f"{base}\n\n"
+            "추가 범위 제한:\n"
+            f"- 이번 호출 영상은 원본 영상의 {original_start:.1f}초부터 {original_end:.1f}초까지를 실제로 잘라낸 clip입니다.\n"
+            f"- 이 clip 안에서 실제로 들리는 발화만 {start_time_sec:.1f}초부터 {end_time_sec:.1f}초까지 문장 단위로 복원합니다.\n"
+            "- start_time_sec와 end_time_sec는 반드시 clip 내부 0초 기준 상대 시간으로 작성합니다.\n"
+            "- 원본 전체 영상 기준 시간이 아니라 clip 기준 시간을 씁니다. 서버가 원본 시간으로 보정합니다.\n"
+            "- clip 밖에서만 들리는 발화나 화면 문구는 포함하지 않습니다.\n"
+            "- 구간 경계에 걸친 문장은 들리는 만큼만 포함하고 confidence를 PARTIAL로 둡니다.\n"
+        )
+    return (
+        f"{base}\n\n"
+        "추가 범위 제한:\n"
+        f"- 이번 호출에서는 영상 전체가 아니라 {start_time_sec:.1f}초부터 {end_time_sec:.1f}초까지의 구간만 나레이션 추출합니다.\n"
+        "- start_time_sec와 end_time_sec는 반드시 전체 영상 기준 절대 시간으로 작성합니다.\n"
+        "- 지정 구간 밖에서만 들리는 발화나 화면 문구는 포함하지 않습니다.\n"
+        "- 구간 경계에 걸친 문장은 들리는 만큼만 포함하고 confidence를 PARTIAL로 둡니다.\n"
+    )
+
+
+def build_gemini_benchmark_narration_compact_retry_prompt(
+    *,
+    speech_payload: dict[str, Any] | None,
+    speech_trace: dict[str, Any] | None = None,
+    start_time_sec: float,
+    end_time_sec: float,
+    failure_excerpt: str,
+) -> str:
+    return (
+        f"{build_gemini_benchmark_narration_extraction_prompt(speech_payload=speech_payload, speech_trace=speech_trace)}\n\n"
+        "추가 재시도 지시:\n"
+        f"- 이전 나레이션 추출 호출이 출력 길이 문제로 실패했습니다. 실패 단서: {str(failure_excerpt)[:900]}\n"
+        f"- {start_time_sec:.1f}초부터 {end_time_sec:.1f}초까지 실제로 들리는 발화만 다시 추출합니다.\n"
+        "- 화면 텍스트 OCR은 이 호출의 책임이 아닙니다. 자막 목록을 만들지 마세요.\n"
+    )
+
+
 def _speech_trace_for_prompt(value: dict[str, Any]) -> dict[str, Any]:
     trace = dict(value)
     trace.pop("faster_whisper_segments", None)
@@ -126,5 +180,7 @@ GEMINI_BENCHMARK_NARRATION_RESPONSE_SCHEMA: dict[str, Any] = {
 
 __all__ = [
     "GEMINI_BENCHMARK_NARRATION_RESPONSE_SCHEMA",
+    "build_gemini_benchmark_narration_chunk_prompt",
+    "build_gemini_benchmark_narration_compact_retry_prompt",
     "build_gemini_benchmark_narration_extraction_prompt",
 ]

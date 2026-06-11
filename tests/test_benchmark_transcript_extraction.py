@@ -827,6 +827,151 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
             self.assertEqual([commands[0][commands[0].index("-ss") + 1], commands[1][commands[1].index("-ss") + 1]], ["0.000", "16.000"])
             self.assertTrue(all(chunk_input.video_input.local_path.exists() for chunk_input in chunk_inputs))
 
+    def test_subtitle_ocr_uses_chunked_ocr_prompt_for_long_video(self):
+        class FakeRunner(GeminiBenchmarkTranscriptExtractionRunner):
+            def __init__(self):
+                super().__init__(
+                    create_client=lambda: None,
+                    close_client=lambda _client: None,
+                    parse_response_payload=GeminiDirectBenchmarkAnalysisEngine._parse_response_payload,
+                    emit_progress=lambda *_args, **_kwargs: None,
+                    analysis_response_error_type=GeminiDirectAnalysisResponseError,
+                )
+                self.prompts = []
+
+            def _generate_transcript_extraction_response(self, **kwargs):
+                self.prompts.append(kwargs["prompt_text"])
+                index = len(self.prompts)
+                return SimpleNamespace(
+                    parsed={
+                        "version": "benchmark_transcript.v2",
+                        "language": "ko",
+                        "full_spoken_transcript": "",
+                        "full_on_screen_text": [f"자막 {index}"],
+                        "script_source": "subtitle",
+                        "script_source_confidence": "high",
+                        "script_source_reason": "OCR chunk",
+                        "segments": [
+                            {
+                                "index": 1,
+                                "start_time_sec": float(index),
+                                "end_time_sec": float(index) + 0.5,
+                                "type": "ON_SCREEN_TEXT",
+                                "text": f"자막 {index}",
+                                "confidence": "OBSERVED",
+                                "notes": "",
+                                "subtitle_role": "speech_caption",
+                                "is_overlay": False,
+                                "overlay_type": "none",
+                            }
+                        ],
+                    },
+                    text='{"segments":[]}',
+                    candidates=[SimpleNamespace(finish_reason=SimpleNamespace(name="STOP"))],
+                    usage_metadata=None,
+                )
+
+        runner = FakeRunner()
+        context = BenchmarkAnalysisEngineContext(
+            project_id="project-a",
+            benchmark_submission_id="submission-a",
+            source_url="https://example.test/video",
+        )
+
+        with (
+            patch.object(settings, "benchmark_transcript_extraction_chunk_seconds", 20.0),
+            patch.object(settings, "benchmark_transcript_extraction_chunk_overlap_seconds", 0.5),
+            patch(
+                "src.platform.benchmark.engines.gemini_transcript_extraction_runner.emit_gemini_observability_event_sync"
+            ),
+        ):
+            payload, trace = runner.extract_subtitle_ocr_with_timeout(
+                model_name="gemini-test",
+                video_part=object(),
+                context=context,
+                video_input=GeminiVideoInputCandidate(method="direct_url", file_uri="https://example.test/video.mp4"),
+                duration_sec=45.0,
+            )
+
+        self.assertTrue(trace["chunked"])
+        self.assertEqual(len(runner.prompts), 3)
+        self.assertTrue(all("muted video 화면 텍스트 OCR 엔진" in prompt for prompt in runner.prompts))
+        self.assertTrue(all("segment type은 항상 ON_SCREEN_TEXT" in prompt for prompt in runner.prompts))
+        self.assertFalse(any("실제 사람이 말한 발화/나레이션" in prompt for prompt in runner.prompts))
+        self.assertEqual(payload["full_spoken_transcript"], "")
+
+    def test_narration_uses_chunked_narration_prompt_for_long_video(self):
+        class FakeRunner(GeminiBenchmarkTranscriptExtractionRunner):
+            def __init__(self):
+                super().__init__(
+                    create_client=lambda: None,
+                    close_client=lambda _client: None,
+                    parse_response_payload=GeminiDirectBenchmarkAnalysisEngine._parse_response_payload,
+                    emit_progress=lambda *_args, **_kwargs: None,
+                    analysis_response_error_type=GeminiDirectAnalysisResponseError,
+                )
+                self.prompts = []
+
+            def _generate_transcript_extraction_response(self, **kwargs):
+                self.prompts.append(kwargs["prompt_text"])
+                index = len(self.prompts)
+                return SimpleNamespace(
+                    parsed={
+                        "version": "benchmark_transcript.v2",
+                        "language": "ko",
+                        "full_spoken_transcript": f"발화 {index}",
+                        "full_on_screen_text": [],
+                        "script_source": "narration",
+                        "script_source_confidence": "high",
+                        "script_source_reason": "narration chunk",
+                        "segments": [
+                            {
+                                "index": 1,
+                                "start_time_sec": float(index),
+                                "end_time_sec": float(index) + 0.5,
+                                "type": "SPEECH",
+                                "text": f"발화 {index}",
+                                "confidence": "OBSERVED",
+                                "notes": "",
+                            }
+                        ],
+                    },
+                    text='{"segments":[]}',
+                    candidates=[SimpleNamespace(finish_reason=SimpleNamespace(name="STOP"))],
+                    usage_metadata=None,
+                )
+
+        runner = FakeRunner()
+        context = BenchmarkAnalysisEngineContext(
+            project_id="project-a",
+            benchmark_submission_id="submission-a",
+            source_url="https://example.test/video",
+        )
+
+        with (
+            patch.object(settings, "benchmark_transcript_extraction_chunk_seconds", 20.0),
+            patch.object(settings, "benchmark_transcript_extraction_chunk_overlap_seconds", 0.5),
+            patch(
+                "src.platform.benchmark.engines.gemini_transcript_extraction_runner.emit_gemini_observability_event_sync"
+            ),
+        ):
+            payload, trace = runner.extract_narration_with_timeout(
+                model_name="gemini-test",
+                video_part=object(),
+                context=context,
+                video_input=GeminiVideoInputCandidate(method="direct_url", file_uri="https://example.test/video.mp4"),
+                speech_payload={"segments": []},
+                speech_trace={"speech_unit_count": 10},
+                duration_sec=45.0,
+            )
+
+        self.assertTrue(trace["chunked"])
+        self.assertEqual(len(runner.prompts), 3)
+        self.assertTrue(all("나레이션 추출 엔진" in prompt for prompt in runner.prompts))
+        self.assertTrue(all("segment type은 항상 SPEECH" in prompt for prompt in runner.prompts))
+        self.assertFalse(any("full_on_screen_text: segments의 text" in prompt for prompt in runner.prompts))
+        self.assertEqual(payload["full_on_screen_text"], [])
+
     def test_local_clip_inputs_start_at_configured_duration_threshold(self):
         with TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

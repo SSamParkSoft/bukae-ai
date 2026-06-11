@@ -69,6 +69,53 @@ segment 필수 필드:
 """.strip()
 
 
+def build_gemini_benchmark_subtitle_ocr_chunk_prompt(
+    *,
+    start_time_sec: float,
+    end_time_sec: float,
+    local_clip: bool = False,
+    original_start_time_sec: float | None = None,
+    original_end_time_sec: float | None = None,
+) -> str:
+    if local_clip:
+        original_start = float(original_start_time_sec or 0.0)
+        original_end = float(original_end_time_sec or original_start)
+        return (
+            f"{GEMINI_BENCHMARK_SUBTITLE_OCR_EXTRACTION_PROMPT}\n\n"
+            "추가 범위 제한:\n"
+            f"- 이번 호출 영상은 원본 muted 영상의 {original_start:.1f}초부터 {original_end:.1f}초까지를 실제로 잘라낸 clip입니다.\n"
+            f"- 이 clip 안에서만 실제로 보이는 화면 텍스트를 {start_time_sec:.1f}초부터 {end_time_sec:.1f}초까지 OCR합니다.\n"
+            "- start_time_sec와 end_time_sec는 반드시 clip 내부 0초 기준 상대 시간으로 작성합니다.\n"
+            "- 원본 전체 영상 기준 시간이 아니라 clip 기준 시간을 씁니다. 서버가 원본 시간으로 보정합니다.\n"
+            "- clip 밖에서 등장하는 화면 텍스트는 추정하거나 포함하지 않습니다.\n"
+            "- 구간 경계에 걸친 자막은 보이는 만큼만 포함하고 confidence를 PARTIAL로 둡니다.\n"
+        )
+    return (
+        f"{GEMINI_BENCHMARK_SUBTITLE_OCR_EXTRACTION_PROMPT}\n\n"
+        "추가 범위 제한:\n"
+        f"- 이번 호출에서는 muted 영상 전체가 아니라 {start_time_sec:.1f}초부터 {end_time_sec:.1f}초까지의 구간만 OCR합니다.\n"
+        "- start_time_sec와 end_time_sec는 반드시 전체 영상 기준 절대 시간으로 작성합니다.\n"
+        "- 지정 구간 밖에서만 등장하는 화면 텍스트는 포함하지 않습니다.\n"
+        "- 구간 경계에 걸친 자막은 보이는 만큼만 포함하고 confidence를 PARTIAL로 둡니다.\n"
+    )
+
+
+def build_gemini_benchmark_subtitle_ocr_compact_retry_prompt(
+    *,
+    start_time_sec: float,
+    end_time_sec: float,
+    failure_excerpt: str,
+) -> str:
+    return (
+        f"{GEMINI_BENCHMARK_SUBTITLE_OCR_EXTRACTION_PROMPT}\n\n"
+        "추가 재시도 지시:\n"
+        f"- 이전 OCR 호출이 출력 길이 문제로 실패했습니다. 실패 단서: {str(failure_excerpt)[:900]}\n"
+        f"- {start_time_sec:.1f}초부터 {end_time_sec:.1f}초까지의 화면 텍스트만 다시 OCR합니다.\n"
+        "- 의미 없이 반복되는 장식/목록/동일 텍스트는 OCR 규칙에 따라 5~6글자와 \"...\"로 줄입니다.\n"
+        "- 그래도 실제로 보이는 서로 다른 자막 이벤트는 누락하지 않습니다.\n"
+    )
+
+
 GEMINI_BENCHMARK_SUBTITLE_OCR_RESPONSE_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
@@ -139,4 +186,6 @@ GEMINI_BENCHMARK_SUBTITLE_OCR_RESPONSE_SCHEMA: dict[str, Any] = {
 __all__ = [
     "GEMINI_BENCHMARK_SUBTITLE_OCR_EXTRACTION_PROMPT",
     "GEMINI_BENCHMARK_SUBTITLE_OCR_RESPONSE_SCHEMA",
+    "build_gemini_benchmark_subtitle_ocr_chunk_prompt",
+    "build_gemini_benchmark_subtitle_ocr_compact_retry_prompt",
 ]
