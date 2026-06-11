@@ -255,6 +255,8 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertIn("별도 segment로 남깁니다", prompt)
         self.assertIn("semantic filtering이나 dedupe를 하지 않습니다", prompt)
         self.assertIn("OCR 단계에서는 보이는 텍스트를 최대한 보존합니다", prompt)
+        self.assertIn("5~6글자만 남긴 뒤", prompt)
+        self.assertIn('"..."로 줄입니다', prompt)
 
     def test_faster_whisper_confirms_gemini_speech_without_replacing_text(self):
         payload = merge_speech_transcript_with_screen_text(
