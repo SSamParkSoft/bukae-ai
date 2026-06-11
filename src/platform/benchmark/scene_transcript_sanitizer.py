@@ -411,7 +411,7 @@ def _append_note(value: Any, note: str) -> str:
 def _clean_spacing(value: str) -> str:
     text = " ".join(_string(value).split())
     text = re.sub(r"\s+([,.!?。！？…])", r"\1", text)
-    text = re.sub(r"([,.!?。！？…]){2,}", r"\1", text)
+    text = re.sub(r"([,!?。！？…]){2,}", r"\1", text)
     return text.strip(" ,")
 
 

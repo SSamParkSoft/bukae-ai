@@ -597,6 +597,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
     ) -> dict[str, Any]:
         if not isinstance(parsed_payload.get("normalized_analysis_tabs"), dict):
             return parsed_payload
+        parsed_payload = sanitize_scene_transcript_repetition(parsed_payload)
 
         self._emit_progress(
             context,
@@ -645,10 +646,12 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 config=config,
             )
             candidate_payload = self._parse_response_payload(response)
+            candidate_payload = sanitize_scene_transcript_repetition(candidate_payload)
             candidate_payload = _merge_repaired_scenes(
                 original_payload=repaired_payload,
                 candidate_payload=candidate_payload,
             )
+            candidate_payload = sanitize_scene_transcript_repetition(candidate_payload)
             self._emit_progress(
                 context,
                 stage="analysis_refinement",

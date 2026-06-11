@@ -66,6 +66,23 @@ class SceneTranscriptSanitizerTest(unittest.TestCase):
         self.assertEqual(scene["display_script"], "아 아 정말 열렸네요.")
         self.assertEqual(scene["notes"], "")
 
+    def test_collapses_long_character_repetition_in_narration_excerpt(self):
+        payload = _payload(
+            [
+                _scene(1, 0.0, 5.0, "오" * 300),
+                _scene(2, 5.0, 10.0, "다음 화면으로 넘어갑니다."),
+            ],
+            include_api_scenes=True,
+        )
+
+        sanitized = sanitize_scene_transcript_repetition(payload)
+
+        scene = sanitized["normalized_analysis_tabs"]["structure"]["scenes"][0]
+        api_scene = sanitized["benchmark_scene_transcripts"]["scenes"][0]
+        self.assertEqual(scene["narration_excerpt"], "오오오오오...")
+        self.assertEqual(scene["scene_transcript"]["spoken_transcript"], "오오오오오...")
+        self.assertEqual(api_scene["spoken_transcript"], "오오오오오...")
+
     def test_sanitizes_existing_api_scene_transcripts(self):
         payload = _payload(
             [
