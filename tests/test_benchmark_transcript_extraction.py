@@ -157,7 +157,7 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(scenes[0]["scene_transcript"]["overlay_text"], ["계속 뜨는 브랜드"])
         self.assertEqual(scenes[1]["scene_transcript"]["on_screen_text"], ["장면 자막"])
 
-    def test_faster_whisper_speech_replaces_gemini_speech_but_keeps_screen_text(self):
+    def test_legacy_speech_merge_helper_keeps_screen_text(self):
         payload = merge_speech_transcript_with_screen_text(
             screen_text_payload={
                 "language": "ko",
@@ -204,35 +204,16 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
             },
         )
 
-    def test_short_video_faster_whisper_runs_and_keeps_gemini_screen_text(self):
+    def test_speech_probe_routes_mixed_when_unit_count_reaches_threshold(self):
         runner = self._transcript_runner()
+        source_path = Path(__file__)
         prepared_source = PreparedBenchmarkSource(
-            mode="local_file",
-            file_uri="file:///tmp/source.mp4",
-            mime_type="video/mp4",
-            local_path=Path("/tmp/source.mp4"),
+            mode="downloaded-video",
+            file_uri=str(source_path),
+            mime_type="video/webm",
+            local_path=source_path,
             duration_sec=4.0,
         )
-        transcript_payload = {
-            "language": "ko",
-            "script_source": "narration",
-            "segments": [
-                {
-                    "type": "SPEECH",
-                    "start_time_sec": 2.4,
-                    "end_time_sec": 3.8,
-                    "text": "어 맞아 정답",
-                    "confidence": "OBSERVED",
-                },
-                {
-                    "type": "ON_SCREEN_TEXT",
-                    "start_time_sec": 0.0,
-                    "end_time_sec": 4.0,
-                    "text": "하고싶은거 30분째 못 맞추다가 맞혔을 때",
-                    "confidence": "OBSERVED",
-                },
-            ],
-        }
         speech_payload = {
             "language": "ko",
             "script_source": "narration",
@@ -261,15 +242,14 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
             ],
         }
 
-        with patch("src.platform.benchmark.speech_transcription.settings.benchmark_speech_transcription_provider", "faster-whisper"), \
+        with patch("src.platform.benchmark.engines.gemini_transcript_extraction_runner.is_faster_whisper_enabled", return_value=True), \
              patch("src.platform.benchmark.engines.gemini_transcript_extraction_runner.settings.benchmark_short_video_speech_transcription_max_seconds", 10.0), \
+             patch("src.platform.benchmark.engines.gemini_transcript_extraction_runner.settings.benchmark_speech_probe_unit_threshold", 3), \
              patch(
                  "src.platform.benchmark.engines.gemini_transcript_extraction_runner.transcribe_benchmark_speech_with_faster_whisper",
                  return_value=(normalize_benchmark_transcript_payload(speech_payload), {"status": "success"}),
              ) as transcribe:
-            merged_payload, trace = runner.replace_speech_transcript_with_faster_whisper(
-                transcript_payload=transcript_payload,
-                transcript_trace={"enabled": True, "status": "success"},
+            speech_result, trace = runner.probe_speech_with_faster_whisper(
                 prepared_source=prepared_source,
                 context=BenchmarkAnalysisEngineContext(
                     project_id="project-1",
@@ -280,13 +260,14 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
                 ),
             )
 
-        transcribe.assert_called_once_with(Path("/tmp/source.mp4"))
-        self.assertEqual(merged_payload["full_spoken_transcript"], "안한게 뭐가 있지? 커플링 어 맞아 정답")
-        self.assertEqual(merged_payload["full_on_screen_text"], ["하고싶은거 30분째 못 맞추다가 맞혔을 때"])
-        self.assertEqual(trace["speech_transcription"]["status"], "success")
-        self.assertEqual(trace["speech_transcription"]["duration_sec"], 4.0)
+        transcribe.assert_called_once_with(source_path)
+        self.assertIsNotNone(speech_result)
+        self.assertEqual(trace["status"], "success")
+        self.assertEqual(trace["speech_unit_count"], 3)
+        self.assertEqual(trace["speech_unit_threshold"], 3)
+        self.assertEqual(trace["pipeline_route"], "mixed_narration_subtitle")
 
-    def test_faster_whisper_is_skipped_when_source_exceeds_short_video_limit(self):
+    def test_speech_probe_is_skipped_when_source_exceeds_short_video_limit(self):
         runner = self._transcript_runner()
         prepared_source = PreparedBenchmarkSource(
             mode="local_file",
@@ -296,14 +277,12 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
             duration_sec=10.1,
         )
 
-        with patch("src.platform.benchmark.speech_transcription.settings.benchmark_speech_transcription_provider", "faster_whisper"), \
+        with patch("src.platform.benchmark.engines.gemini_transcript_extraction_runner.is_faster_whisper_enabled", return_value=True), \
              patch("src.platform.benchmark.engines.gemini_transcript_extraction_runner.settings.benchmark_short_video_speech_transcription_max_seconds", 10.0), \
              patch(
                  "src.platform.benchmark.engines.gemini_transcript_extraction_runner.transcribe_benchmark_speech_with_faster_whisper",
              ) as transcribe:
-            payload, trace = runner.replace_speech_transcript_with_faster_whisper(
-                transcript_payload={"segments": []},
-                transcript_trace={"enabled": True, "status": "success"},
+            payload, trace = runner.probe_speech_with_faster_whisper(
                 prepared_source=prepared_source,
                 context=BenchmarkAnalysisEngineContext(
                     project_id="project-1",
@@ -315,12 +294,13 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
             )
 
         transcribe.assert_not_called()
-        self.assertEqual(payload, {"segments": []})
-        self.assertEqual(trace["speech_transcription"]["status"], "skipped")
+        self.assertIsNone(payload)
+        self.assertEqual(trace["status"], "skipped")
         self.assertEqual(
-            trace["speech_transcription"]["reason"],
+            trace["reason"],
             "source duration exceeds short video speech transcription limit",
         )
+        self.assertEqual(trace["pipeline_route"], "subtitle_dominant")
 
     def test_compact_retry_prompt_includes_failure_hint_and_hard_limits(self):
         prompt = build_gemini_benchmark_transcript_compact_retry_prompt(

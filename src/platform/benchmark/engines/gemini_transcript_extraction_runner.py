@@ -68,7 +68,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
         context: BenchmarkAnalysisEngineContext,
     ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
         if not is_faster_whisper_enabled():
-            return None, _skip_faster_whisper(
+            return _skip_speech_probe(
                 transcript_payload=None,
                 transcript_trace={"enabled": False, "status": "disabled"},
                 context=context,
@@ -81,7 +81,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
         max_duration_sec = max(0.0, float(settings.benchmark_short_video_speech_transcription_max_seconds or 0.0))
         speech_path = getattr(source_video_asset, "local_path", None) or prepared_source.local_path
         if max_duration_sec <= 0.0:
-            return None, _skip_faster_whisper(
+            return _skip_speech_probe(
                 transcript_payload=None,
                 transcript_trace={"enabled": True, "provider": "faster_whisper"},
                 context=context,
@@ -96,7 +96,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
                 if duration_sec > max_duration_sec
                 else "local video source is unavailable"
             )
-            return None, _skip_faster_whisper(
+            return _skip_speech_probe(
                 transcript_payload=None,
                 transcript_trace={"enabled": True, "provider": "faster_whisper"},
                 context=context,
@@ -1083,6 +1083,35 @@ def _skip_faster_whisper(
             duration_sec=duration_sec,
             max_duration_sec=max_duration_sec,
         ),
+    }
+
+
+def _skip_speech_probe(
+    *,
+    transcript_payload: dict[str, Any] | None,
+    transcript_trace: dict[str, Any],
+    context: BenchmarkAnalysisEngineContext,
+    reason: str,
+    duration_sec: float | None,
+    max_duration_sec: float,
+    local_path_present: bool,
+) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    payload, trace = _skip_faster_whisper(
+        transcript_payload=transcript_payload,
+        transcript_trace=transcript_trace,
+        context=context,
+        reason=reason,
+        duration_sec=duration_sec,
+        max_duration_sec=max_duration_sec,
+        local_path_present=local_path_present,
+    )
+    return payload, {
+        **trace,
+        "status": "skipped",
+        "reason": reason,
+        "pipeline_route": "subtitle_dominant",
+        "speech_unit_count": 0,
+        "speech_unit_threshold": benchmark_speech_probe_unit_threshold(),
     }
 
 
