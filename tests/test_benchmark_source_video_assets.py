@@ -24,11 +24,14 @@ class BenchmarkSourceVideoAssetsTest(unittest.TestCase):
             }
         }
         asset = BenchmarkSourceVideoAsset(
-            public_url="https://signed.example/source_video.mp4",
-            storage_key="users/user-1/projects/project-1/benchmark/submissions/submission-1/source_video.mp4",
+            public_url="https://signed.example/source.webm",
+            storage_key="users/user-1/projects/project-1/benchmark/submissions/submission-1/video/source.webm",
             bucket="bukae-project-artifacts",
-            content_type="video/mp4",
+            content_type="video/webm",
             status="ready",
+            muted_ocr_public_url="https://signed.example/muted_ocr.webm",
+            muted_ocr_storage_key="users/user-1/projects/project-1/benchmark/submissions/submission-1/video/muted_ocr.webm",
+            muted_ocr_content_type="video/webm",
         )
 
         result = attach_source_video_asset_to_analysis_raw_payload(raw, asset)
@@ -40,8 +43,11 @@ class BenchmarkSourceVideoAssetsTest(unittest.TestCase):
         self.assertEqual(video["content_type"], asset.content_type)
         self.assertEqual(result["source_asset"]["storage_key"], asset.storage_key)
         self.assertEqual(result["source_asset"]["public_url"], asset.public_url)
+        self.assertEqual(result["source_asset"]["muted_ocr_storage_key"], asset.muted_ocr_storage_key)
         self.assertEqual(result["benchmark_assets"]["source_video"]["storage_key"], asset.storage_key)
         self.assertEqual(result["benchmark_assets"]["source_video"]["status"], "ready")
+        self.assertEqual(result["benchmark_assets"]["muted_ocr_video"]["storage_key"], asset.muted_ocr_storage_key)
+        self.assertEqual(result["benchmark_assets"]["muted_ocr_video"]["status"], "ready")
 
     def test_create_source_video_asset_uploads_local_video_to_project_prefix(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -54,23 +60,29 @@ class BenchmarkSourceVideoAssetsTest(unittest.TestCase):
                 local_path=video_path,
             )
 
+            def fake_ffmpeg_run(command, **_kwargs):
+                output_path = Path(command[-1])
+                output_path.write_bytes(b"webm")
+
+            upload_calls = []
+
             def fake_upload(*, local_path, storage_key, content_type):
-                self.assertEqual(local_path, video_path)
-                self.assertEqual(content_type, "video/mp4")
-                self.assertEqual(
-                    storage_key,
-                    "users/user-1/projects/project-1/benchmark/submissions/submission-1/source_video.mp4",
-                )
+                upload_calls.append((local_path.name, storage_key, content_type))
+                self.assertIn(local_path.name, {"source.webm", "muted_ocr.webm"})
+                self.assertEqual(content_type, "video/webm")
                 return SimpleNamespace(
                     bucket="bukae-project-artifacts",
                     storage_key=storage_key,
-                    signed_url="https://signed.example/source_video.mp4",
+                    signed_url=f"https://signed.example/{local_path.name}",
                     content_type=content_type,
                 )
 
             with patch(
                 "src.platform.benchmark.source_video_assets.is_supabase_storage_configured",
                 return_value=True,
+            ), patch(
+                "src.platform.benchmark.source_video_assets.subprocess.run",
+                side_effect=fake_ffmpeg_run,
             ), patch(
                 "src.platform.benchmark.source_video_assets.upload_file_to_supabase_storage",
                 side_effect=fake_upload,
@@ -83,11 +95,17 @@ class BenchmarkSourceVideoAssetsTest(unittest.TestCase):
                 )
 
         self.assertIsNotNone(asset)
-        self.assertEqual(asset.public_url, "https://signed.example/source_video.mp4")
+        self.assertEqual(asset.public_url, "https://signed.example/source.webm")
         self.assertEqual(
             asset.storage_key,
-            "users/user-1/projects/project-1/benchmark/submissions/submission-1/source_video.mp4",
+            "users/user-1/projects/project-1/benchmark/submissions/submission-1/video/source.webm",
         )
+        self.assertEqual(
+            asset.muted_ocr_storage_key,
+            "users/user-1/projects/project-1/benchmark/submissions/submission-1/video/muted_ocr.webm",
+        )
+        self.assertEqual(upload_calls[0][0], "source.webm")
+        self.assertEqual(upload_calls[1][0], "muted_ocr.webm")
         self.assertEqual(asset.status, "ready")
 
     def test_create_source_video_asset_uses_proxy_when_local_video_is_too_large(self):
@@ -107,13 +125,13 @@ class BenchmarkSourceVideoAssetsTest(unittest.TestCase):
                 Path(command[-1]).write_bytes(b"proxy")
 
             def fake_upload(*, local_path, storage_key, content_type):
-                self.assertEqual(local_path.name, "source.supabase-proxy.mp4")
-                self.assertEqual(content_type, "video/mp4")
-                self.assertTrue(storage_key.endswith("/source_video.mp4"))
+                self.assertIn(local_path.name, {"source.webm", "source_prepared.webm", "muted_ocr.webm"})
+                self.assertEqual(content_type, "video/webm")
+                self.assertTrue(storage_key.endswith("/video/source.webm") or storage_key.endswith("/video/muted_ocr.webm"))
                 return SimpleNamespace(
                     bucket="bukae-project-artifacts",
                     storage_key=storage_key,
-                    signed_url="https://signed.example/source_video.mp4",
+                    signed_url=f"https://signed.example/{local_path.name}",
                     content_type=content_type,
                 )
 
@@ -138,8 +156,9 @@ class BenchmarkSourceVideoAssetsTest(unittest.TestCase):
                 )
 
         self.assertIsNotNone(asset)
-        self.assertEqual(asset.content_type, "video/mp4")
-        self.assertTrue(asset.storage_key.endswith("/source_video.mp4"))
+        self.assertEqual(asset.content_type, "video/webm")
+        self.assertTrue(asset.storage_key.endswith("/video/source.webm"))
+        self.assertTrue(asset.muted_ocr_storage_key.endswith("/video/muted_ocr.webm"))
 
     def test_create_source_video_asset_raises_when_proxy_is_still_too_large(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
