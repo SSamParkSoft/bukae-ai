@@ -288,7 +288,16 @@ def _build_api_scene_transcript(
 ) -> dict[str, Any]:
     ordered_group = _order_segments_for_display(group)
     speech = [segment["text"] for segment in ordered_group if segment["type"] == "SPEECH"]
-    screen_text = [segment["text"] for segment in ordered_group if segment["type"] == "ON_SCREEN_TEXT"]
+    screen_text = [
+        segment["text"]
+        for segment in ordered_group
+        if segment["type"] == "ON_SCREEN_TEXT" and not bool(segment.get("is_overlay"))
+    ]
+    overlay_text = [
+        segment["text"]
+        for segment in ordered_group
+        if segment["type"] == "ON_SCREEN_TEXT" and bool(segment.get("is_overlay"))
+    ]
     spoken_transcript = _join_texts_preserving_repeats(speech, separator=" ")
     display_script = _join_texts_preserving_repeats(screen_text, separator=", ")
     speech_recognition_transcript = _speech_recognition_transcript_for_range(transcript, start=start, end=end)
@@ -305,6 +314,7 @@ def _build_api_scene_transcript(
         "spoken_transcript": spoken_transcript,
         "speech_recognition_transcript": speech_recognition_transcript,
         "on_screen_text": screen_text,
+        "overlay_text": overlay_text,
         "script": script,
         "display_script": display_script,
         "transcript_availability": "PRESENT" if (spoken_transcript or display_script) else "NO_SPEECH_OR_TEXT",
