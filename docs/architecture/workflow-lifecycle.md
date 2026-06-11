@@ -16,6 +16,10 @@
 2. 레퍼런스 영상 분석
   - 다운로드, OCR, STT, 비전 분석을 수행한다.
   - 분석 구조가 깨지면 구조적 복구 가능 여부를 판단하고, 의미 품질은 LLM 계약으로 다룬다.
+  - benchmark 영상은 분석용 `source.webm`과 OCR용 `muted_ocr.webm`으로 분리해 저장한다.
+  - faster-whisper speech probe를 먼저 실행해 자막 중심 영상과 나레이션+자막 영상을 분기한다.
+  - 자막 OCR LLM은 muted video에서 화면 텍스트만 추출하고, 나레이션 LLM은 source video와 FW 발화 신호로 실제 발화만 추출한다.
+  - 최종 scene transcript는 자막 timeline과 나레이션 timeline을 scene에 배정해 만든다. 자막으로 spoken을 수정하거나 나레이션으로 on-screen text를 생성하지 않는다.
 3. 초기 제약조건 반영
   - 카테고리, 길이, 촬영 제약, 플랫폼을 저장한다.
 4. pt.1 fast 질문 생성

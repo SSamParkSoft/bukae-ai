@@ -43,6 +43,120 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(transcript_chunk_progress_percent(0, 3), 64)
         self.assertEqual(transcript_chunk_progress_percent(3, 3), 76)
 
+    def test_normalizer_preserves_subtitle_role_and_overlay_contract(self):
+        payload = normalize_benchmark_transcript_payload(
+            {
+                "script_source": "subtitle",
+                "segments": [
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 0,
+                        "end_time_sec": 10,
+                        "text": "대학내일",
+                        "confidence": "OBSERVED",
+                        "subtitle_role": "brand_or_source",
+                        "is_overlay": True,
+                        "overlay_type": "persistent",
+                    }
+                ],
+            }
+        )
+
+        segment = payload["segments"][0]
+        self.assertEqual(segment["subtitle_role"], "brand_or_source")
+        self.assertTrue(segment["is_overlay"])
+        self.assertEqual(segment["overlay_type"], "persistent")
+
+    def test_speech_probe_routes_subtitle_dominant_below_threshold(self):
+        runner = self._transcript_runner()
+        source_path = Path(__file__)
+        prepared_source = PreparedBenchmarkSource(
+            mode="downloaded-video",
+            file_uri=str(source_path),
+            mime_type="video/webm",
+            local_path=source_path,
+            duration_sec=3.0,
+        )
+        speech_payload = {
+            "language": "ko",
+            "script_source": "narration",
+            "segments": [
+                {"type": "SPEECH", "start_time_sec": 0, "end_time_sec": 1, "text": "하나", "confidence": "OBSERVED"}
+            ],
+        }
+
+        with patch("src.platform.benchmark.engines.gemini_transcript_extraction_runner.is_faster_whisper_enabled", return_value=True), \
+             patch("src.platform.benchmark.engines.gemini_transcript_extraction_runner.settings.benchmark_short_video_speech_transcription_max_seconds", 10), \
+             patch("src.platform.benchmark.engines.gemini_transcript_extraction_runner.settings.benchmark_speech_probe_unit_threshold", 7), \
+             patch(
+                 "src.platform.benchmark.engines.gemini_transcript_extraction_runner.transcribe_benchmark_speech_with_faster_whisper",
+                 return_value=(normalize_benchmark_transcript_payload(speech_payload), {"status": "success"}),
+             ):
+            _, trace = runner.probe_speech_with_faster_whisper(
+                prepared_source=prepared_source,
+                context=BenchmarkAnalysisEngineContext(
+                    project_id="project",
+                    benchmark_submission_id="submission",
+                    source_url="https://example.com/video",
+                    platform_type="INSTAGRAM",
+                ),
+            )
+
+        self.assertEqual(trace["speech_unit_count"], 1)
+        self.assertEqual(trace["speech_unit_threshold"], 7)
+        self.assertEqual(trace["pipeline_route"], "subtitle_dominant")
+
+    def test_scene_orchestration_assigns_speech_by_first_scene_and_separates_overlay(self):
+        normalized = {
+            "normalized_analysis_tabs": {
+                "structure": {
+                    "scenes": [
+                        {"scene_number": 1, "start_time_sec": 0.0, "end_time_sec": 5.0, "scene_transcript": {}},
+                        {"scene_number": 2, "start_time_sec": 5.0, "end_time_sec": 10.0, "scene_transcript": {}},
+                    ]
+                }
+            }
+        }
+        transcript = normalize_benchmark_transcript_payload(
+            {
+                "script_source": "narration",
+                "segments": [
+                    {"type": "SPEECH", "start_time_sec": 1.0, "end_time_sec": 1.5, "text": "첫 문장", "confidence": "OBSERVED"},
+                    {"type": "SPEECH", "start_time_sec": 2.0, "end_time_sec": 2.5, "text": "둘째 문장", "confidence": "OBSERVED"},
+                    {"type": "SPEECH", "start_time_sec": 3.0, "end_time_sec": 3.5, "text": "셋째 문장", "confidence": "OBSERVED"},
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 1.0,
+                        "end_time_sec": 9.0,
+                        "text": "계속 뜨는 브랜드",
+                        "confidence": "OBSERVED",
+                        "subtitle_role": "brand_or_source",
+                        "is_overlay": True,
+                        "overlay_type": "persistent",
+                    },
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 6.0,
+                        "end_time_sec": 7.0,
+                        "text": "장면 자막",
+                        "confidence": "OBSERVED",
+                        "subtitle_role": "speech_caption",
+                        "is_overlay": False,
+                        "overlay_type": "none",
+                    },
+                ],
+            }
+        )
+
+        result = apply_transcript_payload_to_normalized_analysis(normalized, transcript)
+        scenes = result["normalized_analysis_tabs"]["structure"]["scenes"]
+
+        self.assertEqual(scenes[0]["scene_transcript"]["spoken_transcript"], "첫 문장 둘째 문장")
+        self.assertEqual(scenes[1]["scene_transcript"]["spoken_transcript"], "셋째 문장")
+        self.assertEqual(scenes[0]["scene_transcript"]["on_screen_text"], [])
+        self.assertEqual(scenes[0]["scene_transcript"]["overlay_text"], ["계속 뜨는 브랜드"])
+        self.assertEqual(scenes[1]["scene_transcript"]["on_screen_text"], ["장면 자막"])
+
     def test_faster_whisper_speech_replaces_gemini_speech_but_keeps_screen_text(self):
         payload = merge_speech_transcript_with_screen_text(
             screen_text_payload={

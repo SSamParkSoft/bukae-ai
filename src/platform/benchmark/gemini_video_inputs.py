@@ -44,14 +44,17 @@ class GeminiVideoInputCandidateBuilder:
         ):
             add(GeminiVideoInputCandidate(method="youtube_url", file_uri=str(source_url or "").strip()))
 
-        if prepared_source.local_path is not None and bool(settings.gemini_inline_video_input_enabled):
+        source_asset_local_path = getattr(source_video_asset, "local_path", None)
+        inline_local_path = source_asset_local_path if source_asset_local_path is not None else prepared_source.local_path
+        inline_mime_type = str(getattr(source_video_asset, "content_type", "") or prepared_source.mime_type)
+        if inline_local_path is not None and bool(settings.gemini_inline_video_input_enabled):
             max_inline_bytes = max(0, int(settings.gemini_inline_video_max_bytes or 0))
-            if max_inline_bytes > 0 and self._file_size_bytes(prepared_source.local_path) <= max_inline_bytes:
+            if max_inline_bytes > 0 and self._file_size_bytes(inline_local_path) <= max_inline_bytes:
                 add(
                     GeminiVideoInputCandidate(
                         method="inline_data",
-                        mime_type=prepared_source.mime_type,
-                        local_path=prepared_source.local_path,
+                        mime_type=inline_mime_type,
+                        local_path=inline_local_path,
                     )
                 )
 
@@ -94,7 +97,7 @@ class GeminiVideoInputCandidateBuilder:
 
 class GeminiVideoPartFactory:
     def build(self, *, video_input: GeminiVideoInputCandidate) -> Any:
-        if video_input.method in {"inline_data", "inline_clip_data"}:
+        if video_input.method in {"inline_data", "inline_clip_data", "inline_muted_ocr_data"}:
             if video_input.local_path is None:
                 raise RuntimeError("Gemini inline input requires local_path")
             return self._inline_video_part(local_path=video_input.local_path, mime_type=video_input.mime_type)

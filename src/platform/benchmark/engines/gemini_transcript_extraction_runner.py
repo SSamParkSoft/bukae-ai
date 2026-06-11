@@ -14,6 +14,14 @@ from src.platform.benchmark.prompts.gemini_transcript_extraction_prompt import (
     build_gemini_benchmark_transcript_chunk_prompt,
     build_gemini_benchmark_transcript_compact_retry_prompt,
 )
+from src.platform.benchmark.prompts.gemini_narration_extraction_prompt import (
+    GEMINI_BENCHMARK_NARRATION_RESPONSE_SCHEMA,
+    build_gemini_benchmark_narration_extraction_prompt,
+)
+from src.platform.benchmark.prompts.gemini_subtitle_ocr_extraction_prompt import (
+    GEMINI_BENCHMARK_SUBTITLE_OCR_EXTRACTION_PROMPT,
+    GEMINI_BENCHMARK_SUBTITLE_OCR_RESPONSE_SCHEMA,
+)
 from src.platform.benchmark.source_materializer import PreparedBenchmarkSource
 from src.platform.benchmark.speech_transcription import (
     BenchmarkSpeechTranscriptionError,
@@ -51,6 +59,226 @@ class GeminiBenchmarkTranscriptExtractionRunner:
         self._parse_response_payload = parse_response_payload
         self._emit_progress = emit_progress
         self._analysis_response_error_type = analysis_response_error_type
+
+    def probe_speech_with_faster_whisper(
+        self,
+        *,
+        prepared_source: PreparedBenchmarkSource,
+        source_video_asset: Any = None,
+        context: BenchmarkAnalysisEngineContext,
+    ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+        if not is_faster_whisper_enabled():
+            return None, _skip_faster_whisper(
+                transcript_payload=None,
+                transcript_trace={"enabled": False, "status": "disabled"},
+                context=context,
+                reason="speech transcription provider is not faster_whisper",
+                duration_sec=_duration_sec(prepared_source.duration_sec),
+                max_duration_sec=max(0.0, float(settings.benchmark_short_video_speech_transcription_max_seconds or 0.0)),
+                local_path_present=prepared_source.local_path is not None,
+            )
+        duration_sec = _duration_sec(prepared_source.duration_sec)
+        max_duration_sec = max(0.0, float(settings.benchmark_short_video_speech_transcription_max_seconds or 0.0))
+        speech_path = getattr(source_video_asset, "local_path", None) or prepared_source.local_path
+        if max_duration_sec <= 0.0:
+            return None, _skip_faster_whisper(
+                transcript_payload=None,
+                transcript_trace={"enabled": True, "provider": "faster_whisper"},
+                context=context,
+                reason="short video speech transcription is disabled",
+                duration_sec=duration_sec,
+                max_duration_sec=max_duration_sec,
+                local_path_present=speech_path is not None,
+            )
+        if duration_sec is None or duration_sec > max_duration_sec or speech_path is None:
+            reason = "source duration is unavailable" if duration_sec is None else (
+                "source duration exceeds short video speech transcription limit"
+                if duration_sec > max_duration_sec
+                else "local video source is unavailable"
+            )
+            return None, _skip_faster_whisper(
+                transcript_payload=None,
+                transcript_trace={"enabled": True, "provider": "faster_whisper"},
+                context=context,
+                reason=reason,
+                duration_sec=duration_sec,
+                max_duration_sec=max_duration_sec,
+                local_path_present=speech_path is not None,
+            )
+
+        self._emit_progress(
+            context,
+            stage="speech_probe",
+            stage_label="영상의 음성 흐름을 먼저 확인하고 있습니다.",
+            stage_index=3,
+            percent=34,
+        )
+        try:
+            speech_payload, speech_trace = transcribe_benchmark_speech_with_faster_whisper(speech_path)
+            speech_unit_count = len(speech_payload.get("segments") or [])
+            threshold = benchmark_speech_probe_unit_threshold()
+            route = "mixed_narration_subtitle" if speech_unit_count >= threshold else "subtitle_dominant"
+            return speech_payload, {
+                **speech_trace,
+                "speech_unit_count": speech_unit_count,
+                "speech_unit_threshold": threshold,
+                "pipeline_route": route,
+                "source_local_path": str(speech_path),
+            }
+        except BenchmarkSpeechTranscriptionError as exc:
+            logger.warning(
+                "[GeminiDirectBenchmarkAnalysisEngine] faster-whisper speech probe failed "
+                f"project_id={context.project_id} benchmark_submission_id={context.benchmark_submission_id} "
+                f"type={type(exc).__name__} detail={exc}"
+            )
+            return None, {
+                "enabled": True,
+                "provider": "faster_whisper",
+                "status": "failed",
+                "reason": str(exc),
+                "pipeline_route": "subtitle_dominant",
+                "speech_unit_count": 0,
+                "speech_unit_threshold": benchmark_speech_probe_unit_threshold(),
+            }
+
+    def extract_subtitle_ocr_with_timeout(
+        self,
+        *,
+        model_name: str,
+        video_part: Any,
+        context: BenchmarkAnalysisEngineContext,
+        video_input: GeminiVideoInputCandidate,
+    ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+        return self._extract_single_transcript_payload(
+            model_name=benchmark_transcript_model_name(model_name),
+            video_part=video_part,
+            context=context,
+            video_input=video_input,
+            prompt_text=GEMINI_BENCHMARK_SUBTITLE_OCR_EXTRACTION_PROMPT,
+            response_schema=GEMINI_BENCHMARK_SUBTITLE_OCR_RESPONSE_SCHEMA,
+            prompt_name="benchmark_subtitle_ocr_extraction",
+            mode="benchmark_subtitle_ocr_extraction",
+            stage="subtitle_extraction",
+            stage_label="화면 자막만 분리해서 추출하고 있습니다.",
+            percent=48,
+        )
+
+    def extract_narration_with_timeout(
+        self,
+        *,
+        model_name: str,
+        video_part: Any,
+        context: BenchmarkAnalysisEngineContext,
+        video_input: GeminiVideoInputCandidate,
+        speech_payload: dict[str, Any] | None,
+        speech_trace: dict[str, Any] | None,
+    ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+        prompt_text = build_gemini_benchmark_narration_extraction_prompt(
+            speech_payload=speech_payload,
+            speech_trace=speech_trace,
+        )
+        return self._extract_single_transcript_payload(
+            model_name=benchmark_transcript_model_name(model_name),
+            video_part=video_part,
+            context=context,
+            video_input=video_input,
+            prompt_text=prompt_text,
+            response_schema=GEMINI_BENCHMARK_NARRATION_RESPONSE_SCHEMA,
+            prompt_name="benchmark_narration_extraction",
+            mode="benchmark_narration_extraction",
+            stage="narration_extraction",
+            stage_label="나레이션 문장을 추출하고 있습니다.",
+            percent=58,
+        )
+
+    def _extract_single_transcript_payload(
+        self,
+        *,
+        model_name: str,
+        video_part: Any,
+        context: BenchmarkAnalysisEngineContext,
+        video_input: GeminiVideoInputCandidate,
+        prompt_text: str,
+        response_schema: dict[str, Any],
+        prompt_name: str,
+        mode: str,
+        stage: str,
+        stage_label: str,
+        percent: int,
+    ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+        started_at = time.perf_counter()
+        timeout_seconds = max(1.0, float(settings.benchmark_transcript_extraction_timeout_seconds or 45.0))
+        self._emit_progress(
+            context,
+            stage=stage,
+            stage_label=stage_label,
+            stage_index=4,
+            percent=percent,
+        )
+        executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix=mode.replace("_", "-"))
+        future = executor.submit(
+            self._generate_transcript_extraction_response,
+            model_name=model_name,
+            video_part=video_part,
+            prompt_text=prompt_text,
+            response_schema=response_schema,
+        )
+        try:
+            response = future.result(timeout=timeout_seconds)
+            payload = normalize_benchmark_transcript_payload(self._parse_response_payload(response))
+            trace = {
+                "enabled": True,
+                "status": "success",
+                "mode": mode,
+                "model": model_name,
+                "response_char_count": len(str(getattr(response, "text", "") or "")),
+                "finish_reason": finish_reason(response),
+                "latency_ms": int((time.perf_counter() - started_at) * 1000),
+                "segment_count": len(payload.get("segments") or []),
+                **usage_payload(response),
+            }
+            emit_gemini_observability_event_sync(
+                event_name="llm:call_complete",
+                model_name=model_name,
+                model_route="benchmark",
+                prompt_name=prompt_name,
+                usage_metadata=getattr(response, "usage_metadata", None),
+                latency_ms=int(trace["latency_ms"]),
+                finish_reason=finish_reason(response),
+                validation_status="passed",
+                payload_summary={
+                    "mode": mode,
+                    "project_id": context.project_id,
+                    "benchmark_submission_id": context.benchmark_submission_id,
+                    "source_platform": context.platform_type,
+                    "input_method": video_input.method,
+                    "segment_count": len(payload.get("segments") or []),
+                },
+            )
+            return payload, trace
+        except FutureTimeoutError as exc:
+            future.cancel()
+            return None, self._record_transcript_extraction_failure(
+                exc,
+                context=context,
+                model_name=model_name,
+                video_input=video_input,
+                started_at=started_at,
+                status="timeout",
+                timeout_seconds=timeout_seconds,
+            )
+        except Exception as exc:
+            return None, self._record_transcript_extraction_failure(
+                exc,
+                context=context,
+                model_name=model_name,
+                video_input=video_input,
+                started_at=started_at,
+                status=transcript_failure_status(exc),
+                timeout_seconds=timeout_seconds,
+            )
+        finally:
+            executor.shutdown(wait=False, cancel_futures=True)
 
     def extract_with_timeout(
         self,
@@ -679,6 +907,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
         model_name: str,
         video_part: Any,
         prompt_text: str,
+        response_schema: dict[str, Any] | None = None,
     ) -> Any:
         transcript_client = self._create_client()
         try:
@@ -693,7 +922,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
                 temperature=0.0,
                 max_output_tokens=benchmark_transcript_extraction_max_output_tokens(),
                 response_mime_type="application/json",
-                response_schema=GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_RESPONSE_SCHEMA,
+                response_schema=response_schema or GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_RESPONSE_SCHEMA,
                 thinking_config=thinking_config,
             )
             return transcript_client.models.generate_content(
@@ -781,6 +1010,10 @@ def benchmark_transcript_model_name(fallback_model_name: str) -> str:
 
 def benchmark_transcript_extraction_max_output_tokens() -> int:
     return max(1024, int(settings.benchmark_transcript_extraction_max_output_tokens or 12000))
+
+
+def benchmark_speech_probe_unit_threshold() -> int:
+    return max(1, int(getattr(settings, "benchmark_speech_probe_unit_threshold", 7) or 7))
 
 
 def transcript_chunk_failure_trace(

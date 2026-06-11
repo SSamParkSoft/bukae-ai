@@ -75,6 +75,7 @@ class Settings(BaseSettings):
     benchmark_faster_whisper_beam_size: int = 5
     benchmark_faster_whisper_batch_size: int = 8
     benchmark_faster_whisper_vad_filter: bool = True
+    benchmark_speech_probe_unit_threshold: int = 7
     benchmark_source_max_duration_seconds: float = 180.0
     benchmark_source_duration_limit_tolerance_seconds: float = 1.0
     benchmark_source_duration_probe_timeout_seconds: float = 30.0
