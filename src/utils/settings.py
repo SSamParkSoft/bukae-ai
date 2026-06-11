@@ -86,7 +86,7 @@ class Settings(BaseSettings):
     benchmark_source_video_asset_proxy_enabled: bool = True
     benchmark_source_video_asset_proxy_max_dimension: int = 720
     benchmark_source_video_asset_proxy_crf: int = 30
-    benchmark_source_video_asset_proxy_timeout_seconds: float = 90.0
+    benchmark_source_video_asset_proxy_timeout_seconds: float = 180.0
     benchmark_local_download_providers: str = "gallery-dl,yt-dlp"
     instagram_source_provider: str = "apify"
     apify_token: str = ""
