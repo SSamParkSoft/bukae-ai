@@ -60,7 +60,10 @@ class BenchmarkSourceVideoAssetsTest(unittest.TestCase):
                 local_path=video_path,
             )
 
+            ffmpeg_commands = []
+
             def fake_ffmpeg_run(command, **_kwargs):
+                ffmpeg_commands.append(command)
                 output_path = Path(command[-1])
                 output_path.write_bytes(b"webm")
 
@@ -106,6 +109,13 @@ class BenchmarkSourceVideoAssetsTest(unittest.TestCase):
         )
         self.assertEqual(upload_calls[0][0], "source.webm")
         self.assertEqual(upload_calls[1][0], "muted_ocr.webm")
+        self.assertEqual(len(ffmpeg_commands), 2)
+        self.assertIn("libvpx", ffmpeg_commands[0])
+        self.assertIn("realtime", ffmpeg_commands[0])
+        self.assertNotIn("libvpx-vp9", ffmpeg_commands[0])
+        self.assertIn("-c:v", ffmpeg_commands[1])
+        self.assertIn("copy", ffmpeg_commands[1])
+        self.assertIn("-an", ffmpeg_commands[1])
         self.assertEqual(asset.status, "ready")
 
     def test_create_source_video_asset_uses_proxy_when_local_video_is_too_large(self):

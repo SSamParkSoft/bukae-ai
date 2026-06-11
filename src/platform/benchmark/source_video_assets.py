@@ -125,13 +125,11 @@ def _prepare_source_video_upload_paths(
         local_path=local_path,
         project_id=project_id,
         benchmark_submission_id=benchmark_submission_id,
-        muted=False,
     )
-    muted_webm_path = _create_source_webm_asset(
-        local_path=local_path,
+    muted_webm_path = _create_muted_webm_asset(
+        source_webm_path=source_webm_path,
         project_id=project_id,
         benchmark_submission_id=benchmark_submission_id,
-        muted=True,
     )
     max_upload_bytes = int(settings.benchmark_source_video_asset_max_upload_bytes or 0)
     for label, path in {"source": source_webm_path, "muted_ocr": muted_webm_path}.items():
@@ -153,10 +151,8 @@ def _create_source_webm_asset(
     local_path: Path,
     project_id: str,
     benchmark_submission_id: str,
-    muted: bool,
 ) -> Path:
-    output_name = "muted_ocr.webm" if muted else "source.webm"
-    output_path = local_path.with_name(output_name)
+    output_path = local_path.with_name("source.webm")
     if output_path == local_path:
         output_path = local_path.with_name("source_prepared.webm")
     _unlink_quietly(output_path)
@@ -175,18 +171,26 @@ def _create_source_webm_asset(
         "-vf",
         scale_filter,
         "-c:v",
-        "libvpx-vp9",
+        "libvpx",
         "-deadline",
-        "good",
+        "realtime",
         "-cpu-used",
-        "4",
+        "8",
         "-crf",
         str(crf),
+        "-b:v",
+        "1000k",
+        "-threads",
+        "0",
+        "-map",
+        "0:a?",
+        "-c:a",
+        "libopus",
+        "-b:a",
+        "64k",
+        "-ac",
+        "1",
     ]
-    if muted:
-        command.append("-an")
-    else:
-        command.extend(["-map", "0:a?", "-c:a", "libopus", "-b:a", "64k", "-ac", "1"])
     command.append(str(output_path))
 
     try:
@@ -214,7 +218,58 @@ def _create_source_webm_asset(
     logger.info(
         "[BenchmarkSourceVideo] webm 영상 생성 완료 "
         f"project_id={project_id} benchmark_submission_id={benchmark_submission_id} "
-        f"muted={muted} output_path={output_path} bytes={_file_size_bytes(output_path)}"
+        f"output_path={output_path} bytes={_file_size_bytes(output_path)}"
+    )
+    return output_path
+
+
+def _create_muted_webm_asset(
+    *,
+    source_webm_path: Path,
+    project_id: str,
+    benchmark_submission_id: str,
+) -> Path:
+    output_path = source_webm_path.with_name("muted_ocr.webm")
+    _unlink_quietly(output_path)
+    timeout_seconds = max(1.0, float(settings.benchmark_source_video_asset_proxy_timeout_seconds or 90.0))
+    command = [
+        "ffmpeg",
+        "-y",
+        "-i",
+        str(source_webm_path),
+        "-map",
+        "0:v:0",
+        "-c:v",
+        "copy",
+        "-an",
+        str(output_path),
+    ]
+    try:
+        subprocess.run(
+            command,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=timeout_seconds,
+        )
+    except FileNotFoundError as exc:
+        raise BenchmarkSourceVideoAssetTooLargeError(
+            "benchmark_source_video_asset_too_large: ffmpeg is required to create muted webm source assets"
+        ) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise BenchmarkSourceVideoAssetTooLargeError(
+            "benchmark_source_video_asset_too_large: ffmpeg timed out while creating muted webm source assets"
+        ) from exc
+    except subprocess.CalledProcessError as exc:
+        stderr = " ".join(str(exc.stderr or "").split())
+        raise BenchmarkSourceVideoAssetTooLargeError(
+            f"benchmark_source_video_asset_too_large: ffmpeg failed to create muted webm source assets: {stderr[:240]}"
+        ) from exc
+
+    logger.info(
+        "[BenchmarkSourceVideo] muted webm 영상 생성 완료 "
+        f"project_id={project_id} benchmark_submission_id={benchmark_submission_id} "
+        f"output_path={output_path} bytes={_file_size_bytes(output_path)}"
     )
     return output_path
 
