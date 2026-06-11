@@ -430,6 +430,47 @@ class GeminiDirectEngineRepairLoopTest(unittest.TestCase):
         self.assertEqual(client.models.call_count, 2)
         self.assertIn("coverage_end", client.models.last_prompt)
 
+    def test_sanitizes_repeated_scene_text_before_building_repair_prompt(self):
+        repeated = "오" * 300
+        initial_payload = _sample_payload()
+        initial_payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 45
+        initial_payload["normalized_analysis_tabs"]["structure"]["scenes"] = [
+            _scene(scene_number=1, start_time_sec=0, end_time_sec=10),
+            _scene(scene_number=2, start_time_sec=10, end_time_sec=45),
+        ]
+        packed_scene = initial_payload["normalized_analysis_tabs"]["structure"]["scenes"][1]
+        packed_scene["narration_excerpt"] = repeated
+        packed_scene["scene_transcript"]["spoken_transcript"] = repeated
+        packed_scene["scene_transcript"]["display_script"] = repeated
+
+        repaired_payload = _sample_payload()
+        repaired_payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 45
+        repaired_payload["normalized_analysis_tabs"]["structure"]["scenes"] = _timeline_scenes(
+            end_time_sec=45,
+            scene_count=6,
+        )
+        client = _FakeClient(repaired_payload)
+        context = BenchmarkAnalysisEngineContext(
+            project_id="project-1",
+            benchmark_submission_id="submission-1",
+            source_url="https://www.tiktok.com/@demo/video/1",
+            platform_type="TIKTOK",
+        )
+
+        GeminiDirectBenchmarkAnalysisEngine()._repair_analysis_payload_if_needed(
+            client=client,
+            model_name="gemini-test",
+            video_part=types.Part(text="video"),
+            config=None,
+            parsed_payload=initial_payload,
+            context=context,
+            source_duration_sec=45,
+            stage_timings=[],
+        )
+
+        self.assertIn("오오오오오...", client.models.last_prompt)
+        self.assertNotIn("오" * 50, client.models.last_prompt)
+
 
 class _FakeClient:
     def __init__(self, payload):
