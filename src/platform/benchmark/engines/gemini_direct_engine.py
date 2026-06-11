@@ -5,6 +5,7 @@ import json
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from copy import deepcopy
 from json import JSONDecodeError
 from typing import Any
@@ -350,12 +351,20 @@ class GeminiDirectBenchmarkAnalysisEngine:
                         }
                         subtitle_video_part = GeminiVideoPartFactory().build(video_input=subtitle_video_input)
                         if should_extract_narration:
+                            parallel_context = _without_progress_callback(context)
+                            self._emit_progress(
+                                context,
+                                stage="transcript_parallel_extraction",
+                                stage_label="화면 자막과 나레이션을 동시에 분리하고 있습니다.",
+                                stage_index=6,
+                                percent=48,
+                            )
                             with ThreadPoolExecutor(max_workers=2, thread_name_prefix="benchmark-transcript") as executor:
                                 subtitle_future = executor.submit(
                                     transcript_runner.extract_subtitle_ocr_with_timeout,
                                     model_name=model_name,
                                     video_part=subtitle_video_part,
-                                    context=context,
+                                    context=parallel_context,
                                     video_input=subtitle_video_input,
                                     prepared_source=prepared_source,
                                     duration_sec=prepared_source.duration_sec,
@@ -365,7 +374,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                                     transcript_runner.extract_narration_with_timeout,
                                     model_name=model_name,
                                     video_part=video_part,
-                                    context=context,
+                                    context=parallel_context,
                                     video_input=video_input,
                                     speech_payload=speech_payload,
                                     speech_trace=speech_trace,
@@ -375,6 +384,13 @@ class GeminiDirectBenchmarkAnalysisEngine:
                                 )
                                 subtitle_payload, subtitle_trace = subtitle_future.result()
                                 narration_payload, narration_trace = narration_future.result()
+                            self._emit_progress(
+                                context,
+                                stage="transcript_parallel_extracted",
+                                stage_label="화면 자막과 나레이션 분리를 완료했습니다.",
+                                stage_index=6,
+                                percent=58,
+                            )
                         else:
                             subtitle_payload, subtitle_trace = transcript_runner.extract_subtitle_ocr_with_timeout(
                                 model_name=model_name,
@@ -888,6 +904,12 @@ def _finish_reason(response: Any | None) -> str:
     first_candidate = candidates[0]
     finish_reason = getattr(first_candidate, "finish_reason", "") or ""
     return str(getattr(finish_reason, "name", finish_reason) or "")
+
+
+def _without_progress_callback(context: BenchmarkAnalysisEngineContext) -> BenchmarkAnalysisEngineContext:
+    if context.progress_callback is None:
+        return context
+    return replace(context, progress_callback=None)
 
 
 def _benchmark_analysis_max_output_tokens() -> int:
