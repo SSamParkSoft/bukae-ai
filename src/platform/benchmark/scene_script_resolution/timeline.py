@@ -12,8 +12,8 @@ _MIN_UNIT_MATCHED_TERMS = 2
 _MIN_UNIT_MATCH_RATIO = 0.35
 _OWNERSHIP_STRONG_OVERLAP_RATIO = 0.6
 _OWNERSHIP_CLOSE_RATIO_DELTA = 0.1
-_MAX_MATCHED_WORD_GAP_SEC = 4.0
-_SCENE_MATCH_WINDOW_PADDING_SEC = 3.0
+_MAX_MATCHED_WORD_GAP_SEC = 2.0
+_SCENE_MATCH_WINDOW_PADDING_SEC = 1.0
 _MIN_FW_HOLE_WORDS = 4
 _MIN_FW_HOLE_DURATION_SEC = 1.0
 
@@ -198,30 +198,48 @@ def _remove_adjacent_spoken_overlaps(timeline_resolutions: dict[int, dict[str, A
                 trimmed_previous = _remove_suffix_words(previous_text, overlap)
                 if previous_scene_number in timeline_resolutions:
                     timeline_resolutions[previous_scene_number]["spoken_transcript"] = trimmed_previous
+            elif _should_trim_previous_duplicate_tail(previous_text, current_text):
+                trimmed_previous = _remove_last_sentence(previous_text)
+                if previous_scene_number in timeline_resolutions:
+                    timeline_resolutions[previous_scene_number]["spoken_transcript"] = trimmed_previous
             else:
                 trimmed_current = _remove_prefix_words(current_text, overlap)
                 if scene_number in timeline_resolutions:
                     timeline_resolutions[scene_number]["spoken_transcript"] = trimmed_current
         elif _has_adjacent_duplicate_sentence(previous_text, current_text):
-            trimmed_current = _remove_first_sentence(current_text)
-            if scene_number in timeline_resolutions:
-                timeline_resolutions[scene_number]["spoken_transcript"] = trimmed_current
+            if _should_trim_previous_duplicate_tail(previous_text, current_text):
+                trimmed_previous = _remove_last_sentence(previous_text)
+                if previous_scene_number in timeline_resolutions:
+                    timeline_resolutions[previous_scene_number]["spoken_transcript"] = trimmed_previous
+            else:
+                trimmed_current = _remove_first_sentence(current_text)
+                if scene_number in timeline_resolutions:
+                    timeline_resolutions[scene_number]["spoken_transcript"] = trimmed_current
         previous_scene_number = scene_number
 
 
+def _should_trim_previous_duplicate_tail(previous_text: str, current_text: str) -> bool:
+    previous_sentences = _sentences(previous_text)
+    if len(previous_sentences) <= 1:
+        return False
+    return _sentences_match(previous_sentences[-1], _first_sentence(current_text))
+
+
 def _has_adjacent_duplicate_sentence(previous_text: str, current_text: str) -> bool:
-    previous_sentence = _last_sentence(previous_text)
-    current_sentence = _first_sentence(current_text)
-    if not previous_sentence or not current_sentence:
+    return _sentences_match(_last_sentence(previous_text), _first_sentence(current_text))
+
+
+def _sentences_match(left: str, right: str) -> bool:
+    if not left or not right:
         return False
-    previous_normalized = normalized_compare_text(previous_sentence)
-    current_normalized = normalized_compare_text(current_sentence)
-    if len(previous_normalized) < 8 or len(current_normalized) < 8:
+    left_normalized = normalized_compare_text(left)
+    right_normalized = normalized_compare_text(right)
+    if len(left_normalized) < 8 or len(right_normalized) < 8:
         return False
-    shorter, longer = sorted([previous_normalized, current_normalized], key=len)
+    shorter, longer = sorted([left_normalized, right_normalized], key=len)
     if shorter in longer and len(shorter) / max(1, len(longer)) >= 0.55:
         return True
-    return SequenceMatcher(None, previous_normalized, current_normalized).ratio() >= 0.82
+    return SequenceMatcher(None, left_normalized, right_normalized).ratio() >= 0.82
 
 
 def _adjacent_overlap_word_count(previous_text: str, current_text: str) -> int:
@@ -272,6 +290,13 @@ def _remove_first_sentence(value: str) -> str:
     if len(sentences) <= 1:
         return ""
     return _join_text(sentences[1:])
+
+
+def _remove_last_sentence(value: str) -> str:
+    sentences = _sentences(value)
+    if len(sentences) <= 1:
+        return ""
+    return _join_text(sentences[:-1])
 
 
 def _normalized_words(words: list[str]) -> list[str]:

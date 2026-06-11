@@ -4,6 +4,8 @@ from copy import deepcopy
 import re
 from typing import Any
 
+from src.utils.settings import settings
+
 
 _SEGMENT_TYPES = {"SPEECH", "ON_SCREEN_TEXT"}
 _CONFIDENCE_VALUES = {"OBSERVED", "PARTIAL", "UNAVAILABLE"}
@@ -25,11 +27,10 @@ _REPETITION_MIN_REPEAT_COUNT = 3
 _REPETITION_KEEP_COUNT = 2
 _REPETITION_MAX_NGRAM_WORDS = 8
 _OVERLAP_DUPLICATE_MIN_RATIO = 0.3
-_OVERLAP_DUPLICATE_START_TOLERANCE_SEC = 1.2
+_OVERLAP_DUPLICATE_START_TOLERANCE_SEC = 0.65
 _TEXT_SIMILARITY_THRESHOLD = 0.82
 _BOUNDARY_JOIN_MAX_GAP_SEC = 0.8
-_BOUNDARY_NEAR_EDGE_SEC = 5.0
-_ADJACENT_TEXT_OVERLAP_MAX_GAP_SEC = 1.0
+_ADJACENT_TEXT_OVERLAP_MAX_GAP_SEC = 0.65
 _ADJACENT_TEXT_OVERLAP_MIN_WORDS = 4
 _ADJACENT_TEXT_OVERLAP_MIN_SIMILARITY = 0.72
 _SCENE_TRANSCRIPT_TEXT_LIMIT = 260
@@ -1155,14 +1156,19 @@ def _near_chunk_start(segment: dict[str, Any]) -> bool:
     chunk_start = _number(segment.get("chunk_start_sec"))
     if chunk_start is None:
         return False
-    return float(segment["start_time_sec"]) - chunk_start <= _BOUNDARY_NEAR_EDGE_SEC
+    return float(segment["start_time_sec"]) - chunk_start <= _boundary_near_edge_sec()
 
 
 def _near_chunk_end(segment: dict[str, Any]) -> bool:
     chunk_end = _number(segment.get("chunk_end_sec"))
     if chunk_end is None:
         return False
-    return chunk_end - float(segment["end_time_sec"]) <= _BOUNDARY_NEAR_EDGE_SEC
+    return chunk_end - float(segment["end_time_sec"]) <= _boundary_near_edge_sec()
+
+
+def _boundary_near_edge_sec() -> float:
+    overlap = float(settings.benchmark_transcript_extraction_chunk_overlap_seconds or 0.0)
+    return min(1.0, max(0.5, overlap + 0.25))
 
 
 def _chunk_center_score(segment: dict[str, Any]) -> float:
