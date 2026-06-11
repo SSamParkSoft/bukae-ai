@@ -179,15 +179,19 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
 
         self.assertEqual(scenes[0]["scene_transcript"]["spoken_transcript"], "첫 문장 둘째 문장")
         self.assertEqual(scenes[1]["scene_transcript"]["spoken_transcript"], "셋째 문장")
-        self.assertEqual(scenes[0]["scene_transcript"]["on_screen_text"], [])
+        self.assertEqual(scenes[0]["scene_transcript"]["on_screen_text"], ["계속 뜨는 브랜드"])
         self.assertEqual(scenes[0]["scene_transcript"]["overlay_text"], ["계속 뜨는 브랜드"])
-        self.assertEqual(scenes[1]["scene_transcript"]["on_screen_text"], ["장면 자막"])
+        self.assertEqual(scenes[0]["scene_transcript"]["display_script"], "")
+        self.assertEqual(scenes[1]["scene_transcript"]["on_screen_text"], ["계속 뜨는 브랜드", "계속 뜨는 브랜드 장면 자막"])
         self.assertEqual(scenes[1]["scene_transcript"]["overlay_text"], ["계속 뜨는 브랜드"])
+        self.assertEqual(scenes[1]["scene_transcript"]["display_script"], "장면 자막")
         api_scenes = result["benchmark_scene_transcripts"]["scenes"]
-        self.assertEqual(api_scenes[0]["on_screen_text"], [])
+        self.assertEqual(api_scenes[0]["on_screen_text"], ["계속 뜨는 브랜드"])
         self.assertEqual(api_scenes[0]["overlay_text"], ["계속 뜨는 브랜드"])
-        self.assertEqual(api_scenes[1]["on_screen_text"], ["장면 자막"])
+        self.assertEqual(api_scenes[0]["display_script"], "")
+        self.assertEqual(api_scenes[1]["on_screen_text"], ["계속 뜨는 브랜드", "계속 뜨는 브랜드 장면 자막"])
         self.assertEqual(api_scenes[1]["overlay_text"], ["계속 뜨는 브랜드"])
+        self.assertEqual(api_scenes[1]["display_script"], "장면 자막")
 
     def test_transcript_chunk_retry_progress_stays_inside_current_chunk_window(self):
         self.assertEqual(transcript_chunk_retry_progress_percent(1, 2, subchunk_index=1, subchunk_count=3), 66)
