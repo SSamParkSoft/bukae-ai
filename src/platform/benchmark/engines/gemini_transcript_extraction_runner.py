@@ -230,12 +230,14 @@ class GeminiBenchmarkTranscriptExtractionRunner:
         )
         try:
             response = future.result(timeout=timeout_seconds)
-            payload = normalize_benchmark_transcript_payload(self._parse_response_payload(response))
+            raw_payload = self._parse_response_payload(response)
+            payload = normalize_benchmark_transcript_payload(raw_payload)
             trace = {
                 "enabled": True,
                 "status": "success",
                 "mode": mode,
                 "model": model_name,
+                "raw_payload": raw_payload,
                 "response_char_count": len(str(getattr(response, "text", "") or "")),
                 "finish_reason": finish_reason(response),
                 "latency_ms": int((time.perf_counter() - started_at) * 1000),

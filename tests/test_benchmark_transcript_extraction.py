@@ -193,6 +193,40 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(api_scenes[1]["overlay_text"], ["계속 뜨는 브랜드"])
         self.assertEqual(api_scenes[1]["display_script"], "장면 자막")
 
+    def test_scene_on_screen_text_keeps_all_assigned_items_beyond_display_limit(self):
+        normalized = {
+            "normalized_analysis_tabs": {
+                "structure": {
+                    "scenes": [
+                        {"scene_number": 1, "start_time_sec": 0.0, "end_time_sec": 10.0, "scene_transcript": {}},
+                    ]
+                }
+            }
+        }
+        transcript = normalize_benchmark_transcript_payload(
+            {
+                "script_source": "subtitle",
+                "segments": [
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": index,
+                        "end_time_sec": index + 0.2,
+                        "text": text,
+                        "confidence": "OBSERVED",
+                        "subtitle_role": "speech_caption",
+                        "is_overlay": False,
+                    }
+                    for index, text in enumerate(["첫째", "둘째", "셋째", "넷째", "다섯째", "여섯째", "ㄷㅂ ㄷㅂ"], 1)
+                ],
+            }
+        )
+
+        result = apply_transcript_payload_to_normalized_analysis(normalized, transcript)
+        scene = result["benchmark_scene_transcripts"]["scenes"][0]
+
+        self.assertEqual(scene["on_screen_text"], ["첫째", "둘째", "셋째", "넷째", "다섯째", "여섯째", "ㄷㅂ ㄷㅂ"])
+        self.assertEqual(scene["display_script"], "첫째, 둘째, 셋째, 넷째, 다섯째, 여섯째, ㄷㅂ ㄷㅂ")
+
     def test_transcript_chunk_retry_progress_stays_inside_current_chunk_window(self):
         self.assertEqual(transcript_chunk_retry_progress_percent(1, 2, subchunk_index=1, subchunk_count=3), 66)
         self.assertEqual(transcript_chunk_retry_progress_percent(1, 2, subchunk_index=3, subchunk_count=3), 68)
