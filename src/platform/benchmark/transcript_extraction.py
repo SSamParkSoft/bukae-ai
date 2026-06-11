@@ -157,9 +157,18 @@ def apply_transcript_payload_to_normalized_analysis(
     tabs = dict(payload.get("normalized_analysis_tabs") or {})
     structure = dict(tabs.get("structure") or {})
     scenes = list(structure.get("scenes") or tabs.get("scenes") or [])
+    transcript_has_speech = bool(
+        _string(transcript.get("full_spoken_transcript"))
+        or [
+            segment
+            for segment in transcript["segments"]
+            if isinstance(segment, dict) and segment.get("type") == "SPEECH" and _string(segment.get("text"))
+        ]
+    )
     merged_scenes = _merge_analysis_scene_transcripts(
         scenes,
         transcript["segments"],
+        transcript_has_speech=transcript_has_speech,
     )
     if structure.get("scenes") or "structure" in tabs:
         structure["scenes"] = merged_scenes
@@ -518,10 +527,16 @@ def _scene_context_by_index(analysis_scenes: list[Any], *, index: int) -> dict[s
 def _merge_analysis_scene_transcripts(
     scenes: list[Any],
     segments: list[dict[str, Any]],
+    *,
+    transcript_has_speech: bool = True,
 ) -> list[Any]:
     assigned_segments = _assign_segments_to_best_analysis_scene(scenes, segments)
     return [
-        _merge_scene_transcript(scene, assigned_segments.get(index, []))
+        _merge_scene_transcript(
+            scene,
+            assigned_segments.get(index, []),
+            transcript_has_speech=transcript_has_speech,
+        )
         for index, scene in enumerate(scenes)
     ]
 
@@ -647,7 +662,12 @@ def _best_overlap_scene_index(
     return best_index
 
 
-def _merge_scene_transcript(scene: Any, segments: list[dict[str, Any]]) -> Any:
+def _merge_scene_transcript(
+    scene: Any,
+    segments: list[dict[str, Any]],
+    *,
+    transcript_has_speech: bool = True,
+) -> Any:
     if not isinstance(scene, dict):
         return scene
     result = dict(scene)
@@ -669,6 +689,13 @@ def _merge_scene_transcript(scene: Any, segments: list[dict[str, Any]]) -> Any:
 
     if not speech and not screen_text and not overlay_text:
         if existing:
+            if not transcript_has_speech:
+                existing["spoken_transcript"] = ""
+                existing["spoken_transcript_inference"] = False
+                existing["spoken_transcript_inference_reason"] = ""
+                existing["spoken_transcript_inaccurate"] = False
+                existing["spoken_transcript_inaccurate_reason"] = ""
+                result.pop("narration_excerpt", None)
             display_script = _join_texts_preserving_repeats(
                 _string_list(existing.get("on_screen_text")),
                 separator=", ",

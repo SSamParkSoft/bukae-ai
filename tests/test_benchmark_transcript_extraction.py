@@ -345,6 +345,55 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
             [("ON_SCREEN_TEXT", "오늘만 50% 할인")],
         )
 
+    def test_subtitle_only_transcript_clears_stale_scene_spoken_transcript(self):
+        normalized = {
+            "normalized_analysis_tabs": {
+                "structure": {
+                    "scenes": [
+                        {
+                            "scene_number": 1,
+                            "start_time_sec": 0.0,
+                            "end_time_sec": 2.0,
+                            "scene_transcript": {
+                                "spoken_transcript": "기존 분석이 만든 발화",
+                                "on_screen_text": [],
+                            },
+                        },
+                        {
+                            "scene_number": 2,
+                            "start_time_sec": 2.0,
+                            "end_time_sec": 4.0,
+                            "narration_excerpt": "기존 발화 요약",
+                            "scene_transcript": {
+                                "spoken_transcript": "남으면 안 되는 발화",
+                                "on_screen_text": ["기존 자막"],
+                            },
+                        },
+                    ]
+                }
+            }
+        }
+        transcript = {
+            "language": "ko",
+            "full_spoken_transcript": "",
+            "segments": [
+                {
+                    "type": "ON_SCREEN_TEXT",
+                    "start_time_sec": 0.0,
+                    "end_time_sec": 1.5,
+                    "text": "화면 자막만 있음",
+                    "confidence": "OBSERVED",
+                }
+            ],
+        }
+
+        result = apply_transcript_payload_to_normalized_analysis(normalized, transcript)
+        scenes = result["normalized_analysis_tabs"]["structure"]["scenes"]
+
+        self.assertEqual(scenes[0]["scene_transcript"]["spoken_transcript"], "")
+        self.assertEqual(scenes[1]["scene_transcript"]["spoken_transcript"], "")
+        self.assertNotIn("narration_excerpt", scenes[1])
+
     def test_faster_whisper_does_not_drop_gemini_speech_when_words_disagree(self):
         payload = merge_speech_transcript_with_screen_text(
             screen_text_payload={
