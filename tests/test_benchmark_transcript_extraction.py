@@ -132,6 +132,8 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
             )
 
         self.assertEqual(trace["speech_unit_count"], 1)
+        self.assertEqual(trace["faster_whisper_segment_count"], 1)
+        self.assertEqual(trace["faster_whisper_segments"][0]["text"], "하나")
         self.assertEqual(trace["speech_unit_threshold"], 7)
         self.assertEqual(trace["pipeline_route"], "subtitle_dominant")
 
@@ -538,6 +540,12 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertIsNotNone(speech_result)
         self.assertEqual(trace["status"], "success")
         self.assertEqual(trace["speech_unit_count"], 3)
+        self.assertEqual(trace["faster_whisper_segment_count"], 3)
+        self.assertEqual([segment["text"] for segment in trace["faster_whisper_segments"]], [
+            "안한게 뭐가 있지?",
+            "커플링",
+            "어 맞아 정답",
+        ])
         self.assertEqual(trace["speech_unit_threshold"], 3)
         self.assertEqual(trace["pipeline_route"], "mixed_narration_subtitle")
 

@@ -120,11 +120,18 @@ class GeminiBenchmarkTranscriptExtractionRunner:
         )
         try:
             speech_payload, speech_trace = transcribe_benchmark_speech_with_faster_whisper(speech_path)
-            speech_unit_count = len(speech_payload.get("segments") or [])
+            faster_whisper_segments = [
+                dict(segment)
+                for segment in (speech_trace.get("faster_whisper_segments") or speech_payload.get("segments") or [])
+                if isinstance(segment, dict)
+            ]
+            speech_unit_count = len(faster_whisper_segments)
             threshold = benchmark_speech_probe_unit_threshold()
             route = "mixed_narration_subtitle" if speech_unit_count >= threshold else "subtitle_dominant"
             return speech_payload, {
                 **speech_trace,
+                "faster_whisper_segment_count": speech_unit_count,
+                "faster_whisper_segments": faster_whisper_segments,
                 "speech_unit_count": speech_unit_count,
                 "speech_unit_threshold": threshold,
                 "pipeline_route": route,
