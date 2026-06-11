@@ -8,7 +8,7 @@ GEMINI_BENCHMARK_SUBTITLE_OCR_EXTRACTION_PROMPT = """
 입력 영상은 소리가 제거된 muted video입니다. 소리를 들었다고 가정하지 마세요.
 
 목표:
-- 화면에 실제로 보이는 텍스트만 timeline으로 추출합니다.
+- 화면에 실제로 보이는 텍스트 이벤트를 빠짐없이 timeline으로 추출합니다.
 - 발화/나레이션을 추론하지 않습니다.
 - 들렸을 법한 문장을 만들지 않습니다.
 - JSON으로만 답합니다.
@@ -18,8 +18,15 @@ GEMINI_BENCHMARK_SUBTITLE_OCR_EXTRACTION_PROMPT = """
 - full_spoken_transcript는 항상 빈 문자열입니다.
 - script_source는 화면 텍스트가 있으면 "subtitle", 없으면 "none"입니다.
 - 화면에 보이지 않는 문장을 생성하지 마세요.
-- 같은 텍스트가 장문/조각으로 중복 잡히면 화면에서 더 자연스럽게 읽히는 단위 하나만 남깁니다.
+- 짧게 지나가는 자막, 초성, 비속어, 별명, 반응 자막, 괄호 리액션, 문장 조각도 버리지 말고 남깁니다.
+- 0.5초 미만으로 노출된 텍스트도 읽을 수 있으면 segment로 남깁니다.
+- 읽기가 애매하면 추측해서 완성하지 말고, 화면에서 보이는 글자만 text에 쓰고 confidence=PARTIAL로 표시합니다.
+- 같은 텍스트처럼 보여도 노출 시간이 다르거나 위치/문맥이 다르면 별도 segment로 남깁니다.
+- 장문 자막과 조각 자막이 모두 화면에 실제로 보이면 둘 다 남깁니다. 의미가 겹친다는 이유로 삭제하지 마세요.
+- 중복 제거, 압축, 선별은 후처리 단계의 책임입니다. OCR 단계에서는 보이는 텍스트를 최대한 보존합니다.
+- 단, 같은 글자/단어가 의미 없이 길게 연속 반복되는 OCR 텍스트는 전부 쓰지 말고 5~6글자만 남긴 뒤 "..."로 줄입니다. 예: "ㅋㅋㅋㅋㅋㅋㅋㅋㅋㅋ" -> "ㅋㅋㅋㅋㅋ..."
 - start_time_sec, end_time_sec는 화면 노출 시간 기준 초 단위입니다.
+- 전체 영상을 처음부터 끝까지 시간순으로 훑고, 새 자막이 등장하거나 기존 자막이 바뀌는 순간마다 segment를 만듭니다.
 
 role 분류:
 - speech_caption: 실제 발화를 받아쓴 것으로 보이는 자막
@@ -42,7 +49,7 @@ overlay 검수:
 - version: "benchmark_transcript.v2"
 - language: "ko"
 - full_spoken_transcript: ""
-- full_on_screen_text: 화면 텍스트를 등장 순서대로 나열한 배열
+- full_on_screen_text: segments의 text를 등장 순서대로 나열한 배열. semantic filtering이나 dedupe를 하지 않습니다.
 - script_source: "subtitle" 또는 "none"
 - script_source_confidence: high, medium, low 중 하나
 - script_source_reason: 화면 텍스트 추출 여부와 overlay 판단 기준 요약

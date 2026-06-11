@@ -21,6 +21,9 @@ from src.platform.benchmark.prompts.gemini_transcript_extraction_prompt import (
     build_gemini_benchmark_transcript_chunk_prompt,
     build_gemini_benchmark_transcript_compact_retry_prompt,
 )
+from src.platform.benchmark.prompts.gemini_subtitle_ocr_extraction_prompt import (
+    GEMINI_BENCHMARK_SUBTITLE_OCR_EXTRACTION_PROMPT,
+)
 from src.platform.benchmark.source_materializer import PreparedBenchmarkSource
 from src.platform.benchmark.transcript_chunk_inputs import TranscriptChunkInputBuilder
 from src.platform.benchmark.transcript_extraction import (
@@ -242,6 +245,18 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertIn("하단 primary caption zone", prompt)
         self.assertIn("하단만 보라는 뜻은 아니며", prompt)
         self.assertIn("full_on_screen_text에 보존", prompt)
+
+    def test_subtitle_ocr_prompt_preserves_short_partial_and_repeated_text_events(self):
+        prompt = GEMINI_BENCHMARK_SUBTITLE_OCR_EXTRACTION_PROMPT
+
+        self.assertIn("짧게 지나가는 자막", prompt)
+        self.assertIn("0.5초 미만", prompt)
+        self.assertIn("confidence=PARTIAL", prompt)
+        self.assertIn("별도 segment로 남깁니다", prompt)
+        self.assertIn("semantic filtering이나 dedupe를 하지 않습니다", prompt)
+        self.assertIn("OCR 단계에서는 보이는 텍스트를 최대한 보존합니다", prompt)
+        self.assertIn("5~6글자만 남긴 뒤", prompt)
+        self.assertIn('"..."로 줄입니다', prompt)
 
     def test_faster_whisper_confirms_gemini_speech_without_replacing_text(self):
         payload = merge_speech_transcript_with_screen_text(
