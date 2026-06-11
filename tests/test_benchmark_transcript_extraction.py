@@ -885,6 +885,61 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
             self.assertEqual([commands[0][commands[0].index("-ss") + 1], commands[1][commands[1].index("-ss") + 1]], ["0.000", "16.000"])
             self.assertTrue(all(chunk_input.video_input.local_path.exists() for chunk_input in chunk_inputs))
 
+    def test_retry_clip_inputs_do_not_delete_parent_chunk_clips(self):
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source_path = root / "source.mp4"
+            source_path.write_bytes(b"fake video")
+            prepared_source = PreparedBenchmarkSource(
+                mode="downloaded-video",
+                file_uri=str(source_path),
+                mime_type="video/mp4",
+                local_path=source_path,
+                cleanup_dir=root,
+                duration_sec=80.0,
+            )
+
+            def fake_run(command, **_kwargs):
+                Path(command[-1]).write_bytes(b"fake clip")
+                return SimpleNamespace(returncode=0)
+
+            with patch(
+                "src.platform.benchmark.transcript_chunk_inputs.subprocess.run",
+                side_effect=fake_run,
+            ):
+                parent_plan = TranscriptChunkInputBuilder().build(
+                    prepared_source=prepared_source,
+                    fallback_video_input=GeminiVideoInputCandidate(
+                        method="inline_data",
+                        local_path=source_path,
+                        mime_type="video/mp4",
+                    ),
+                    chunk_ranges=[(0.0, 20.0), (19.5, 39.5), (39.0, 59.0), (58.5, 78.5)],
+                    duration_sec=80.0,
+                    project_id="project-a",
+                    benchmark_submission_id="submission-a",
+                )
+                fourth_parent_clip = parent_plan.inputs[3].video_input.local_path
+                self.assertTrue(fourth_parent_clip.exists())
+
+                retry_plan = TranscriptChunkInputBuilder().build(
+                    prepared_source=prepared_source,
+                    fallback_video_input=GeminiVideoInputCandidate(
+                        method="inline_data",
+                        local_path=source_path,
+                        mime_type="video/mp4",
+                    ),
+                    chunk_ranges=[(39.0, 47.0), (47.0, 55.0), (55.0, 59.0)],
+                    duration_sec=80.0,
+                    project_id="project-a",
+                    benchmark_submission_id="submission-a",
+                    clip_dir_name="transcript_clips_retry_003",
+                )
+
+            self.assertTrue(fourth_parent_clip.exists())
+            self.assertTrue(all(chunk_input.video_input.local_path.exists() for chunk_input in retry_plan.inputs))
+            self.assertNotEqual(parent_plan.cleanup_dir, retry_plan.cleanup_dir)
+
     def test_subtitle_ocr_uses_chunked_ocr_prompt_for_long_video(self):
         class FakeRunner(GeminiBenchmarkTranscriptExtractionRunner):
             def __init__(self):
