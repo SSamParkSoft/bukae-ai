@@ -59,6 +59,7 @@ from src.platform.benchmark.transcript_extraction import (
     apply_transcript_payload_to_normalized_analysis,
     merge_speech_transcript_with_screen_text,
 )
+from src.platform.benchmark.workflow_logging import log_benchmark_workflow
 from src.platform.observability.ai_events import emit_gemini_observability_event_sync
 from src.utils.concurrency import thread_concurrency_limit
 from src.utils.runtime_logger import logger
@@ -81,6 +82,16 @@ class GeminiDirectBenchmarkAnalysisEngine:
             or settings.gemini_quality_model_name
             or settings.gemini_model_name
         )
+        log_benchmark_workflow(
+            logger,
+            message="벤치마크 분석 workflow 실행",
+            step="analysis_start",
+            project_id=context.project_id,
+            benchmark_submission_id=context.benchmark_submission_id,
+            model=model_name,
+            source_url=context.source_url,
+            platform_type=context.platform_type,
+        )
         raw_payload, token_probe = await asyncio.to_thread(
             self._analyze_sync_with_limiter,
             context=context,
@@ -93,9 +104,26 @@ class GeminiDirectBenchmarkAnalysisEngine:
             source_duration_sec=_optional_float(token_probe.get("source_duration_sec")),
         )
         if isinstance(transcript_payload, dict):
+            log_benchmark_workflow(
+                logger,
+                message="자막/나레이션 추출 결과를 분석 payload에 반영 실행",
+                step="transcript_apply_start",
+                project_id=context.project_id,
+                benchmark_submission_id=context.benchmark_submission_id,
+                pipeline_route=transcript_payload.get("pipeline_route"),
+                segment_count=len(transcript_payload.get("segments") or []),
+            )
             normalized_payload = apply_transcript_payload_to_normalized_analysis(
                 normalized_payload,
                 transcript_payload,
+            )
+            log_benchmark_workflow(
+                logger,
+                message="씬별 자막/나레이션 문장 배정 실행",
+                step="scene_script_resolution_start",
+                project_id=context.project_id,
+                benchmark_submission_id=context.benchmark_submission_id,
+                pipeline_route=transcript_payload.get("pipeline_route"),
             )
             normalized_payload = await asyncio.to_thread(
                 resolve_scene_display_scripts_from_transcript_evidence,
@@ -106,6 +134,18 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 close_client=self._close_client,
                 project_id=context.project_id,
                 benchmark_submission_id=context.benchmark_submission_id,
+            )
+            log_benchmark_workflow(
+                logger,
+                message="씬별 자막/나레이션 문장 배정 완료",
+                step="scene_script_resolution_complete",
+                project_id=context.project_id,
+                benchmark_submission_id=context.benchmark_submission_id,
+                pipeline_route=transcript_payload.get("pipeline_route"),
+                scene_count=len(
+                    ((normalized_payload.get("normalizedAnalysisTabs") or {}).get("structure") or {}).get("scenes")
+                    or []
+                ),
             )
         normalized_payload = sanitize_scene_transcript_repetition(normalized_payload)
         self._emit_progress(
@@ -126,6 +166,14 @@ class GeminiDirectBenchmarkAnalysisEngine:
             source_url=context.source_url,
             token_probe=public_token_probe,
         )
+        log_benchmark_workflow(
+            logger,
+            message="분석 raw payload 생성 실행",
+            step="analysis_raw_payload_build",
+            project_id=context.project_id,
+            benchmark_submission_id=context.benchmark_submission_id,
+            has_transcript_payload=isinstance(transcript_payload, dict),
+        )
         if isinstance(transcript_payload, dict):
             analysis_raw_payload["benchmark_transcript"] = transcript_payload
         if isinstance(subtitle_ocr_raw_payload, dict):
@@ -143,6 +191,16 @@ class GeminiDirectBenchmarkAnalysisEngine:
             "[GeminiDirectBenchmarkAnalysisEngine] benchmark 분석 완료 "
             f"project_id={context.project_id} benchmark_submission_id={context.benchmark_submission_id} "
             f"model={model_name} elapsed_ms={elapsed_ms} input_tokens={token_probe.get('input_token_count')}"
+        )
+        log_benchmark_workflow(
+            logger,
+            message="벤치마크 분석 workflow 완료",
+            step="analysis_complete",
+            project_id=context.project_id,
+            benchmark_submission_id=context.benchmark_submission_id,
+            model=model_name,
+            elapsed_ms=elapsed_ms,
+            input_tokens=token_probe.get("input_token_count"),
         )
         return BenchmarkAnalysisEngineResult(
             analysis_version=str(normalized_payload.get("analysisVersion") or "temporal.benchmark.v3"),
@@ -189,6 +247,15 @@ class GeminiDirectBenchmarkAnalysisEngine:
         stage_timings: list[dict[str, Any]] = []
         try:
             source_started_at = time.perf_counter()
+            log_benchmark_workflow(
+                logger,
+                message="레퍼런스 원본 영상 준비 실행",
+                step="source_materialization_start",
+                project_id=context.project_id,
+                benchmark_submission_id=context.benchmark_submission_id,
+                source_url=context.source_url,
+                platform_type=context.platform_type,
+            )
             self._emit_progress(
                 context,
                 stage="source_materialization",
@@ -201,6 +268,15 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 platform_type=context.platform_type,
                 project_id=context.project_id,
                 benchmark_submission_id=context.benchmark_submission_id,
+            )
+            log_benchmark_workflow(
+                logger,
+                message="레퍼런스 원본 영상 준비 완료",
+                step="source_materialization_complete",
+                project_id=context.project_id,
+                benchmark_submission_id=context.benchmark_submission_id,
+                source_mode=prepared_source.mode,
+                duration_sec=prepared_source.duration_sec,
             )
             self._emit_progress(
                 context,
@@ -234,12 +310,32 @@ class GeminiDirectBenchmarkAnalysisEngine:
             pipeline_route = "subtitle_dominant"
             if settings.benchmark_transcript_extraction_enabled:
                 transcript_runner = self._transcript_extraction_runner()
+                log_benchmark_workflow(
+                    logger,
+                    message="음성 신호 기반 영상 타입 판단 실행",
+                    step="speech_probe_start",
+                    project_id=context.project_id,
+                    benchmark_submission_id=context.benchmark_submission_id,
+                )
                 speech_payload, speech_trace = transcript_runner.probe_speech_with_faster_whisper(
                     prepared_source=prepared_source,
                     source_video_asset=source_video_asset,
                     context=context,
                 )
                 pipeline_route = str(speech_trace.get("pipeline_route") or "subtitle_dominant")
+                log_benchmark_workflow(
+                    logger,
+                    message="나레이션 영상으로 판단" if pipeline_route == "mixed_narration_subtitle" else "자막 중심 영상으로 판단",
+                    step="pipeline_route_decision",
+                    project_id=context.project_id,
+                    benchmark_submission_id=context.benchmark_submission_id,
+                    pipeline_route=pipeline_route,
+                    route_decision=pipeline_route,
+                    speech_unit_count=speech_trace.get("speech_unit_count"),
+                    speech_unit_threshold=speech_trace.get("speech_unit_threshold"),
+                    speech_tail_reached=speech_trace.get("speech_tail_reached"),
+                    speech_tail_gap_sec=speech_trace.get("speech_tail_gap_sec"),
+                )
                 self._emit_progress(
                     context,
                     stage="pipeline_routing",
@@ -352,6 +448,14 @@ class GeminiDirectBenchmarkAnalysisEngine:
                         subtitle_video_part = GeminiVideoPartFactory().build(video_input=subtitle_video_input)
                         if should_extract_narration:
                             parallel_context = _without_progress_callback(context)
+                            log_benchmark_workflow(
+                                logger,
+                                message="자막 OCR과 나레이션 추출 병렬 실행",
+                                step="transcript_parallel_extraction_start",
+                                project_id=context.project_id,
+                                benchmark_submission_id=context.benchmark_submission_id,
+                                pipeline_route=pipeline_route,
+                            )
                             self._emit_progress(
                                 context,
                                 stage="transcript_parallel_extraction",
@@ -384,6 +488,18 @@ class GeminiDirectBenchmarkAnalysisEngine:
                                 )
                                 subtitle_payload, subtitle_trace = subtitle_future.result()
                                 narration_payload, narration_trace = narration_future.result()
+                            log_benchmark_workflow(
+                                logger,
+                                message="자막 OCR과 나레이션 추출 병렬 완료",
+                                step="transcript_parallel_extraction_complete",
+                                project_id=context.project_id,
+                                benchmark_submission_id=context.benchmark_submission_id,
+                                pipeline_route=pipeline_route,
+                                subtitle_status=subtitle_trace.get("status"),
+                                narration_status=narration_trace.get("status"),
+                                subtitle_segment_count=len((subtitle_payload or {}).get("segments") or []),
+                                narration_segment_count=len((narration_payload or {}).get("segments") or []),
+                            )
                             self._emit_progress(
                                 context,
                                 stage="transcript_parallel_extracted",
@@ -392,6 +508,15 @@ class GeminiDirectBenchmarkAnalysisEngine:
                                 percent=58,
                             )
                         else:
+                            log_benchmark_workflow(
+                                logger,
+                                message="자막 중심 영상으로 자막 OCR 단독 추출 실행",
+                                step="subtitle_only_extraction_start",
+                                project_id=context.project_id,
+                                benchmark_submission_id=context.benchmark_submission_id,
+                                pipeline_route=pipeline_route,
+                                narration_skip_reason=narration_trace.get("reason"),
+                            )
                             subtitle_payload, subtitle_trace = transcript_runner.extract_subtitle_ocr_with_timeout(
                                 model_name=model_name,
                                 video_part=subtitle_video_part,
@@ -400,6 +525,16 @@ class GeminiDirectBenchmarkAnalysisEngine:
                                 prepared_source=prepared_source,
                                 duration_sec=prepared_source.duration_sec,
                                 clip_dir_name="transcript_clips_subtitle",
+                            )
+                            log_benchmark_workflow(
+                                logger,
+                                message="자막 OCR 단독 추출 완료",
+                                step="subtitle_only_extraction_complete",
+                                project_id=context.project_id,
+                                benchmark_submission_id=context.benchmark_submission_id,
+                                pipeline_route=pipeline_route,
+                                subtitle_status=subtitle_trace.get("status"),
+                                subtitle_segment_count=len((subtitle_payload or {}).get("segments") or []),
                             )
                         transcript_payload = merge_speech_transcript_with_screen_text(
                             screen_text_payload=subtitle_payload,
@@ -416,6 +551,17 @@ class GeminiDirectBenchmarkAnalysisEngine:
                             "narration_extraction": narration_trace,
                             "speech_source": "narration_llm" if narration_payload else "none",
                         }
+                        log_benchmark_workflow(
+                            logger,
+                            message="자막/나레이션 추출 결과 병합 완료",
+                            step="transcript_merge_complete",
+                            project_id=context.project_id,
+                            benchmark_submission_id=context.benchmark_submission_id,
+                            pipeline_route=pipeline_route,
+                            transcript_status=transcript_trace.get("status"),
+                            speech_source=transcript_trace.get("speech_source"),
+                            segment_count=len((transcript_payload or {}).get("segments") or []),
+                        )
                     self._emit_progress(
                         context,
                         stage="gemini_generate_content",
@@ -424,6 +570,16 @@ class GeminiDirectBenchmarkAnalysisEngine:
                         percent=58,
                     )
                     generation_started_at = time.perf_counter()
+                    log_benchmark_workflow(
+                        logger,
+                        message="Gemini 메인 벤치마크 분석 요청 실행",
+                        step="gemini_analysis_request_start",
+                        project_id=context.project_id,
+                        benchmark_submission_id=context.benchmark_submission_id,
+                        model=model_name,
+                        input_method=video_input.method,
+                        pipeline_route=pipeline_route,
+                    )
                     response = self._generate_benchmark_response_with_retry(
                         client=client,
                         model_name=model_name,
@@ -464,6 +620,18 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 f"finish_reason={_finish_reason(response)} usage={_json_log_payload(_usage_payload(response))} "
                 f"transcript_status={transcript_trace.get('status', 'disabled')} "
                 f"input_method={selected_input_method}"
+            )
+            log_benchmark_workflow(
+                logger,
+                message="Gemini 메인 벤치마크 분석 응답 수신",
+                step="gemini_analysis_response_received",
+                project_id=context.project_id,
+                benchmark_submission_id=context.benchmark_submission_id,
+                model=model_name,
+                input_method=selected_input_method,
+                transcript_status=transcript_trace.get("status", "disabled"),
+                response_chars=len(str(getattr(response, "text", "") or "")),
+                finish_reason=_finish_reason(response),
             )
             stage_timings.append(
                 _stage_timing(
@@ -612,6 +780,14 @@ class GeminiDirectBenchmarkAnalysisEngine:
             source_duration_sec=source_duration_sec,
         )
         if validation.passed:
+            log_benchmark_workflow(
+                logger,
+                message="장면 구조 검증 통과",
+                step="analysis_scene_validation_passed",
+                project_id=context.project_id,
+                benchmark_submission_id=context.benchmark_submission_id,
+                scene_count=len(_analysis_scenes(parsed_payload)),
+            )
             return parsed_payload
 
         repaired_payload = parsed_payload

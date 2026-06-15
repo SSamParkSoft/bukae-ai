@@ -1,14 +1,23 @@
+import importlib.util
 import json
 import logging
 import unittest
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+from src.platform.benchmark.workflow_logging import log_benchmark_workflow
 from src.utils.logging_config import (
     BukaeConsoleFormatter,
     BukaeJsonFormatter,
     configure_runtime_logging,
 )
 from src.utils.settings import settings
+
+_PRETTY_STREAM_PATH = Path(__file__).resolve().parents[1] / "scripts" / "pretty_json_log_stream.py"
+_PRETTY_STREAM_SPEC = importlib.util.spec_from_file_location("pretty_json_log_stream", _PRETTY_STREAM_PATH)
+pretty_json_log_stream = importlib.util.module_from_spec(_PRETTY_STREAM_SPEC)
+assert _PRETTY_STREAM_SPEC.loader is not None
+_PRETTY_STREAM_SPEC.loader.exec_module(pretty_json_log_stream)
 
 
 class LoggingConfigTest(unittest.TestCase):
@@ -78,6 +87,55 @@ class LoggingConfigTest(unittest.TestCase):
         self.assertEqual(payload["duration_ms"], 123.45)
         self.assertFalse(payload["retryable"])
         self.assertEqual(payload["payload"], {"stage": "completed"})
+
+    def test_benchmark_workflow_log_extra_is_json_serializable(self):
+        logger = logging.getLogger("benchmark-workflow-test")
+        record = None
+
+        class CaptureHandler(logging.Handler):
+            def emit(self, captured_record: logging.LogRecord) -> None:
+                nonlocal record
+                record = captured_record
+
+        handler = CaptureHandler()
+        logger.handlers = [handler]
+        logger.propagate = False
+        logger.setLevel(logging.INFO)
+
+        log_benchmark_workflow(
+            logger,
+            message="나레이션 영상으로 판단",
+            step="pipeline_route_decision",
+            project_id="project-1",
+            benchmark_submission_id="submission-1",
+            pipeline_route="mixed_narration_subtitle",
+        )
+
+        self.assertIsNotNone(record)
+        line = BukaeJsonFormatter().format(record)
+        payload = json.loads(line)
+        self.assertTrue(payload["benchmark_workflow"])
+        self.assertEqual(payload["benchmark_step"], "pipeline_route_decision")
+        self.assertEqual(payload["pipeline_route"], "mixed_narration_subtitle")
+        self.assertIn("나레이션 영상으로 판단", payload["message"])
+
+    def test_pretty_stream_renders_benchmark_workflow_green(self):
+        line = json.dumps(
+            {
+                "timestamp": "2026-06-15T16:00:00+09:00",
+                "level": "INFO",
+                "logger": "BukaeWorker",
+                "message": "[BenchmarkWorkflow] 나레이션 영상으로 판단",
+                "benchmark_workflow": True,
+                "benchmark_step": "pipeline_route_decision",
+            },
+            ensure_ascii=False,
+        )
+
+        rendered = pretty_json_log_stream._render_json_line(line, True)
+
+        self.assertIn("\033[1;32m", rendered)
+        self.assertIn("나레이션 영상으로 판단", rendered)
 
     def test_configure_runtime_logging_uses_json_formatter_when_enabled(self):
         root_logger = MagicMock()

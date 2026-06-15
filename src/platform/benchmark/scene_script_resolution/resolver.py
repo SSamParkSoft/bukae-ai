@@ -6,6 +6,7 @@ from collections.abc import Callable
 from copy import deepcopy
 from typing import Any
 
+from src.platform.benchmark.scene_script_resolution.display_coverage_repair import repair_display_coverage
 from src.platform.benchmark.scene_script_resolution.evidence import (
     build_scene_script_resolution_evidence,
     normalized_compare_text,
@@ -21,8 +22,10 @@ from src.platform.benchmark.scene_script_resolution.sentence_units import build_
 from src.platform.benchmark.scene_script_resolution.timeline import build_full_timeline_resolutions
 from src.platform.benchmark.scene_script_resolution.unit_coverage_validator import (
     build_sentence_assignment_retry_input,
+    validate_display_unit_coverage,
     validate_unit_coverage,
 )
+from src.platform.benchmark.workflow_logging import log_benchmark_workflow
 
 SceneScriptResolutionGenerator = Callable[[dict[str, Any]], dict[str, Any]]
 _SCENE_SCRIPT_RESOLUTION_MAX_ATTEMPTS = 2
@@ -50,15 +53,47 @@ def resolve_scene_display_scripts_from_transcript_evidence(
     if not evidence.get("scenes"):
         return normalized_payload
     if _is_subtitle_dominant_evidence(evidence):
+        _log_scene_workflow(
+            message="자막 중심 영상으로 씬 타임라인 배정 실행",
+            step="subtitle_dominant_timeline_start",
+            project_id=project_id,
+            benchmark_submission_id=benchmark_submission_id,
+            pipeline_route=evidence.get("pipeline_route"),
+            scene_count=len(evidence.get("scenes") or []),
+        )
         timeline_resolutions = build_full_timeline_resolutions(
             evidence=evidence,
             resolutions={},
         )
         if timeline_resolutions:
-            return _apply_resolutions(normalized_payload, timeline_resolutions)
+            timeline_resolutions = _repair_display_coverage_if_needed(
+                resolutions=timeline_resolutions,
+                evidence=evidence,
+                project_id=project_id,
+                benchmark_submission_id=benchmark_submission_id,
+            )
+            resolved_payload = _apply_resolutions(normalized_payload, timeline_resolutions)
+            _attach_transcript_unit_trace(resolved_payload, evidence, timeline_resolutions)
+            _log_scene_workflow(
+                message="자막 중심 영상 씬 타임라인 배정 완료",
+                step="subtitle_dominant_timeline_complete",
+                project_id=project_id,
+                benchmark_submission_id=benchmark_submission_id,
+                pipeline_route=evidence.get("pipeline_route"),
+                scene_count=len(timeline_resolutions),
+            )
+            return resolved_payload
         return normalized_payload
 
     try:
+        _log_scene_workflow(
+            message="나레이션 영상 씬별 문장 배정 LLM 실행",
+            step="mixed_scene_resolution_start",
+            project_id=project_id,
+            benchmark_submission_id=benchmark_submission_id,
+            pipeline_route=evidence.get("pipeline_route"),
+            scene_count=len(evidence.get("scenes") or []),
+        )
         resolutions = _generate_validated_resolutions(
             evidence=evidence,
             model_name=model_name,
@@ -79,6 +114,15 @@ def resolve_scene_display_scripts_from_transcript_evidence(
     resolved_payload = _apply_resolutions(normalized_payload, resolutions)
     _attach_transcript_unit_trace(resolved_payload, evidence, resolutions)
     _attach_scene_script_resolution_debug(resolved_payload, evidence)
+    _log_scene_workflow(
+        message="나레이션 영상 씬별 문장 배정 완료",
+        step="mixed_scene_resolution_complete",
+        project_id=project_id,
+        benchmark_submission_id=benchmark_submission_id,
+        pipeline_route=evidence.get("pipeline_route"),
+        scene_count=len(resolutions),
+        unassigned_count=len((evidence.get("_unit_coverage_validation") or {}).get("unassigned_sentences") or []),
+    )
     return resolved_payload
 
 
@@ -165,6 +209,14 @@ def _generate_validated_resolutions(
                 close_client=close_client,
                 generate_resolution=generate_resolution,
                 response_history=response_history,
+                project_id=project_id,
+                benchmark_submission_id=benchmark_submission_id,
+            )
+            resolutions = _repair_display_coverage_if_needed(
+                resolutions=resolutions,
+                evidence=evidence,
+                project_id=project_id,
+                benchmark_submission_id=benchmark_submission_id,
             )
             _set_scene_script_resolution_debug(
                 evidence=evidence,
@@ -219,6 +271,12 @@ def _generate_validated_resolutions(
                         evidence=evidence,
                         spoken_scene_numbers=spoken_scene_numbers,
                         display_scene_numbers=display_scene_numbers,
+                    )
+                    resolutions = _repair_display_coverage_if_needed(
+                        resolutions=resolutions,
+                        evidence=evidence,
+                        project_id=project_id,
+                        benchmark_submission_id=benchmark_submission_id,
                     )
                     _set_scene_script_resolution_debug(
                         evidence=evidence,
@@ -280,12 +338,34 @@ def _retry_sentence_coverage_if_needed(
     close_client: Callable[[Any], None] | None,
     generate_resolution: SceneScriptResolutionGenerator | None,
     response_history: list[dict[str, Any]],
+    project_id: str = "",
+    benchmark_submission_id: str = "",
 ) -> dict[int, dict[str, Any]]:
     sentence_units = _sentence_units_for_evidence(evidence)
     coverage_scenes = _coverage_scenes(evidence=evidence, resolutions=resolutions)
     route = str(evidence.get("pipeline_route") or "")
     primary_field = "display" if route == "subtitle_dominant" else "spoken"
+    coverage_label = "자막" if primary_field == "display" else "나레이션"
+    _log_scene_workflow(
+        message=f"{coverage_label} 문장 coverage 실행",
+        step="unit_coverage_validation_start",
+        project_id=project_id,
+        benchmark_submission_id=benchmark_submission_id,
+        pipeline_route=route,
+        primary_field=primary_field,
+        scene_count=len(coverage_scenes),
+        sentence_count=len(sentence_units),
+    )
     if not _has_primary_assignment_basis(resolutions=resolutions, primary_field=primary_field):
+        _log_scene_workflow(
+            message=f"{coverage_label} 문장 ID 근거가 없어 coverage 스킵",
+            step="unit_coverage_validation_skipped",
+            project_id=project_id,
+            benchmark_submission_id=benchmark_submission_id,
+            pipeline_route=route,
+            primary_field=primary_field,
+            reason="primary_assignment_basis_missing",
+        )
         return resolutions
     coverage = validate_unit_coverage(
         route=route,
@@ -294,7 +374,27 @@ def _retry_sentence_coverage_if_needed(
     )
     evidence["_unit_coverage_validation"] = coverage
     if not coverage.get("has_failures") or not coverage.get("unassigned_sentences"):
+        _log_scene_workflow(
+            message=f"{coverage_label} 문장 coverage 완료",
+            step="unit_coverage_validation_passed",
+            project_id=project_id,
+            benchmark_submission_id=benchmark_submission_id,
+            pipeline_route=route,
+            primary_field=primary_field,
+            unassigned_count=0,
+            duplicate_count=len(coverage.get("duplicate_sentences") or []),
+        )
         return resolutions
+    _log_scene_workflow(
+        message=f"{coverage_label} 문장 누락 발견, 재배정 retry 실행",
+        step="unit_coverage_retry_start",
+        project_id=project_id,
+        benchmark_submission_id=benchmark_submission_id,
+        pipeline_route=route,
+        primary_field=primary_field,
+        unassigned_count=len(coverage.get("unassigned_sentences") or []),
+        duplicate_count=len(coverage.get("duplicate_sentences") or []),
+    )
     retry_input = build_sentence_assignment_retry_input(
         route=str(coverage.get("route") or evidence.get("pipeline_route") or ""),
         primary_field=str(coverage.get("primary_field") or "spoken"),
@@ -336,9 +436,169 @@ def _retry_sentence_coverage_if_needed(
     )
     if updated_coverage.get("duplicate_sentences"):
         evidence["_unit_coverage_validation"] = updated_coverage
+        _log_scene_workflow(
+            message=f"{coverage_label} 문장 재배정 retry 결과 중복 발견, 이전 결과 유지",
+            step="unit_coverage_retry_rejected",
+            project_id=project_id,
+            benchmark_submission_id=benchmark_submission_id,
+            pipeline_route=route,
+            primary_field=primary_field,
+            duplicate_count=len(updated_coverage.get("duplicate_sentences") or []),
+            unassigned_count=len(updated_coverage.get("unassigned_sentences") or []),
+        )
         return resolutions
     evidence["_unit_coverage_validation"] = updated_coverage
+    _log_scene_workflow(
+        message=f"{coverage_label} 문장 coverage 완료",
+        step="unit_coverage_retry_complete",
+        project_id=project_id,
+        benchmark_submission_id=benchmark_submission_id,
+        pipeline_route=route,
+        primary_field=primary_field,
+        duplicate_count=len(updated_coverage.get("duplicate_sentences") or []),
+        unassigned_count=len(updated_coverage.get("unassigned_sentences") or []),
+    )
     return updated
+
+
+def _repair_display_coverage_if_needed(
+    *,
+    resolutions: dict[int, dict[str, Any]],
+    evidence: dict[str, Any],
+    project_id: str = "",
+    benchmark_submission_id: str = "",
+) -> dict[int, dict[str, Any]]:
+    sentence_units = _sentence_units_for_evidence(evidence)
+    route = str(evidence.get("pipeline_route") or "")
+    scenes = _coverage_scenes(evidence=evidence, resolutions=resolutions)
+    _log_scene_workflow(
+        message="자막 유닛 coverage 실행",
+        step="display_coverage_start",
+        project_id=project_id,
+        benchmark_submission_id=benchmark_submission_id,
+        pipeline_route=route,
+        primary_field="display",
+        scene_count=len(scenes),
+    )
+    if not _has_primary_assignment_basis(resolutions=resolutions, primary_field="display"):
+        _log_scene_workflow(
+            message="자막 유닛 ID 근거가 없어 coverage 스킵",
+            step="display_coverage_skipped",
+            project_id=project_id,
+            benchmark_submission_id=benchmark_submission_id,
+            pipeline_route=route,
+            primary_field="display",
+            reason="display_assignment_basis_missing",
+        )
+        return resolutions
+    coverage = validate_display_unit_coverage(
+        route=route,
+        scenes=scenes,
+        display_units=list(evidence.get("display_units") or []),
+        display_sentence_units=sentence_units.get("display") or [],
+    )
+    evidence["_display_unit_coverage_validation"] = coverage
+    if not coverage.get("has_failures"):
+        _log_scene_workflow(
+            message="자막 유닛 coverage 완료",
+            step="display_coverage_complete",
+            project_id=project_id,
+            benchmark_submission_id=benchmark_submission_id,
+            pipeline_route=route,
+            primary_field="display",
+            missing_count=0,
+            duplicate_count=0,
+        )
+        return resolutions
+
+    _log_scene_workflow(
+        message="자막 유닛 누락 발견, 배정 보정 실행",
+        step="display_coverage_missing",
+        project_id=project_id,
+        benchmark_submission_id=benchmark_submission_id,
+        pipeline_route=route,
+        primary_field="display",
+        missing_count=len(coverage.get("missing_units") or []),
+        duplicate_count=len(coverage.get("duplicate_units") or []),
+        affected_scene_numbers=coverage.get("affected_scene_numbers") or [],
+    )
+    repaired_scenes = repair_display_coverage(
+        route=route,
+        scenes=scenes,
+        display_units=list(evidence.get("display_units") or []),
+        display_sentence_units=sentence_units.get("display") or [],
+        coverage=coverage,
+    )
+    repaired_resolutions = _apply_display_repair_scenes(
+        resolutions=resolutions,
+        repaired_scenes=repaired_scenes,
+    )
+    updated_coverage = validate_display_unit_coverage(
+        route=route,
+        scenes=_coverage_scenes(evidence=evidence, resolutions=repaired_resolutions),
+        display_units=list(evidence.get("display_units") or []),
+        display_sentence_units=sentence_units.get("display") or [],
+    )
+    evidence["_display_unit_coverage_validation"] = updated_coverage
+    if updated_coverage.get("duplicate_units"):
+        _log_scene_workflow(
+            message="자막 유닛 배정 보정 결과 중복 발견, 이전 결과 유지",
+            step="display_coverage_repair_rejected",
+            project_id=project_id,
+            benchmark_submission_id=benchmark_submission_id,
+            pipeline_route=route,
+            primary_field="display",
+            missing_count=len(updated_coverage.get("missing_units") or []),
+            duplicate_count=len(updated_coverage.get("duplicate_units") or []),
+            affected_scene_numbers=updated_coverage.get("affected_scene_numbers") or [],
+        )
+        return resolutions
+    _log_scene_workflow(
+        message="자막 유닛 배정 보정 완료",
+        step="display_coverage_repair_complete",
+        project_id=project_id,
+        benchmark_submission_id=benchmark_submission_id,
+        pipeline_route=route,
+        primary_field="display",
+        missing_count=len(updated_coverage.get("missing_units") or []),
+        duplicate_count=len(updated_coverage.get("duplicate_units") or []),
+        affected_scene_numbers=updated_coverage.get("affected_scene_numbers") or [],
+    )
+    _log_scene_workflow(
+        message="자막 유닛 coverage 완료",
+        step="display_coverage_complete",
+        project_id=project_id,
+        benchmark_submission_id=benchmark_submission_id,
+        pipeline_route=route,
+        primary_field="display",
+        missing_count=len(updated_coverage.get("missing_units") or []),
+        duplicate_count=len(updated_coverage.get("duplicate_units") or []),
+    )
+    return repaired_resolutions
+
+
+def _apply_display_repair_scenes(
+    *,
+    resolutions: dict[int, dict[str, Any]],
+    repaired_scenes: list[dict[str, Any]],
+) -> dict[int, dict[str, Any]]:
+    result = deepcopy(resolutions)
+    for scene in repaired_scenes:
+        scene_number = _int(scene.get("scene_number"))
+        if scene_number is None or scene_number not in result:
+            continue
+        resolution = dict(result[scene_number])
+        resolution["display_script"] = str(scene.get("display_script") or "").strip()
+        resolution["display_unit_ids"] = _unit_ids(scene.get("display_unit_ids"))
+        resolution["display_sentence_ids"] = _unit_ids(scene.get("display_sentence_ids"))
+        if isinstance(scene.get("on_screen_text"), list):
+            resolution["on_screen_text"] = [
+                str(text).strip()
+                for text in scene.get("on_screen_text") or []
+                if str(text).strip()
+            ]
+        result[scene_number] = resolution
+    return result
 
 
 def _has_primary_assignment_basis(
@@ -454,8 +714,13 @@ def _coverage_scenes(
                 "time_range": scene.get("time_range"),
                 "start_time_sec": scene.get("start_time_sec"),
                 "end_time_sec": scene.get("end_time_sec"),
+                "spoken_transcript": str(resolution.get("spoken_transcript") or scene.get("spoken_transcript") or "").strip(),
+                "spoken_unit_ids": _unit_ids(resolution.get("spoken_unit_ids") or scene.get("spoken_unit_ids")),
                 "spoken_sentence_ids": _unit_ids(resolution.get("spoken_sentence_ids")),
+                "display_script": str(resolution.get("display_script") or scene.get("display_script") or "").strip(),
+                "display_unit_ids": _unit_ids(resolution.get("display_unit_ids") or scene.get("display_unit_ids")),
                 "display_sentence_ids": _unit_ids(resolution.get("display_sentence_ids")),
+                "on_screen_text": list(resolution.get("on_screen_text") or scene.get("on_screen_text") or []),
             }
         )
     return scenes
@@ -603,6 +868,7 @@ def _compact_unit_catalog(units: Any) -> list[dict[str, Any]]:
                 "preferred_scene_number": unit.get("preferred_scene_number"),
                 "type": unit.get("type"),
                 "index": unit.get("index"),
+                "is_overlay": unit.get("is_overlay"),
             }
         )
     return compacted
@@ -1102,6 +1368,29 @@ def _unit_ids(value: Any) -> list[str]:
         ids.append(unit_id)
         seen.add(unit_id)
     return ids
+
+
+def _log_scene_workflow(
+    *,
+    message: str,
+    step: str,
+    project_id: str = "",
+    benchmark_submission_id: str = "",
+    **metadata: Any,
+) -> None:
+    try:
+        from src.utils.runtime_logger import logger
+
+        log_benchmark_workflow(
+            logger,
+            message=message,
+            step=step,
+            project_id=project_id,
+            benchmark_submission_id=benchmark_submission_id,
+            **metadata,
+        )
+    except Exception:
+        return
 
 
 def _log_inference_retry_requested(

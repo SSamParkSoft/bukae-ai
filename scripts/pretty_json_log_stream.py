@@ -9,7 +9,6 @@ import os
 import sys
 from typing import Any
 
-
 RESET = "\033[0m"
 FAINT = "\033[2m"
 RED = "\033[1;31m"
@@ -17,6 +16,7 @@ YELLOW = "\033[1;33m"
 BLUE = "\033[34m"
 CYAN = "\033[36m"
 MAGENTA = "\033[35m"
+GREEN = "\033[1;32m"
 
 
 LEVEL_COLORS = {
@@ -46,6 +46,13 @@ CONTEXT_KEYS = (
     "failureCategory",
     "trace_id",
     "traceId",
+    "benchmark_step",
+    "pipeline_route",
+    "primary_field",
+    "route_decision",
+    "segment_count",
+    "scene_count",
+    "unassigned_count",
 )
 
 
@@ -102,6 +109,8 @@ def _render_json_line(line: str, color: bool) -> str:
     if payload.get("stack_info"):
         rendered = f"{rendered}\n{_paint(_stringify(payload['stack_info']), RED, color)}"
 
+    if payload.get("benchmark_workflow") is True or "[BenchmarkWorkflow]" in rendered:
+        color_code = GREEN
     if "[GeminiClient]" in rendered:
         rendered = rendered.replace("[GeminiClient]", _paint("[GeminiClient]", MAGENTA, color))
     if "Project workflow signal 처리 실패" in rendered:
@@ -130,7 +139,10 @@ def main() -> int:
         try:
             print(_render_json_line(line, color), flush=True)
         except json.JSONDecodeError:
-            print(line, flush=True)
+            if "[BenchmarkWorkflow]" in line:
+                print(_paint(line, GREEN, color), flush=True)
+            else:
+                print(line, flush=True)
     return 0
 
 

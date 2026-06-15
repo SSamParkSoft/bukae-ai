@@ -102,6 +102,94 @@ def build_sentence_assignment_retry_input(
     }
 
 
+def validate_display_unit_coverage(
+    *,
+    route: str,
+    scenes: list[dict[str, Any]],
+    display_units: list[dict[str, Any]],
+    display_sentence_units: list[dict[str, Any]],
+) -> dict[str, Any]:
+    expected_units = [
+        unit
+        for unit in display_units
+        if _text(unit.get("unit_id")) and _text(unit.get("text")) and not bool(unit.get("is_overlay"))
+    ]
+    assigned = [
+        {
+            "unit_id": _text(unit_id),
+            "scene_number": _int(scene.get("scene_number")),
+        }
+        for scene in scenes
+        for unit_id in (scene.get("display_unit_ids") or [])
+        if _text(unit_id)
+    ]
+    counts = Counter(item["unit_id"] for item in assigned)
+    sentence_by_unit_id = _display_sentence_by_unit_id(display_sentence_units)
+
+    missing_units = []
+    for unit in expected_units:
+        unit_id = _text(unit.get("unit_id"))
+        if counts.get(unit_id, 0) > 0:
+            continue
+        sentence = sentence_by_unit_id.get(unit_id) or {}
+        candidates = _candidate_scene_numbers(sentence or unit, scenes)
+        missing_units.append(
+            {
+                "field": "display",
+                "unit_id": unit_id,
+                "text": _text(unit.get("text")),
+                "start_time_sec": unit.get("start_time_sec"),
+                "end_time_sec": unit.get("end_time_sec"),
+                "sentence_id": _text(sentence.get("sentence_id")),
+                "sentence_text": _text(sentence.get("text")),
+                "sentence_unit_ids": list(sentence.get("unit_ids") or []),
+                "candidate_scene_numbers": candidates,
+                "reason": "missing_display_unit_assignment",
+            }
+        )
+
+    duplicates = []
+    for unit_id, count in counts.items():
+        if count <= 1:
+            continue
+        duplicates.append(
+            {
+                "field": "display",
+                "unit_id": unit_id,
+                "reason": "duplicate_display_unit_assignment",
+                "use_count": count,
+                "scene_numbers": [
+                    item["scene_number"]
+                    for item in assigned
+                    if item["unit_id"] == unit_id and item["scene_number"] is not None
+                ],
+            }
+        )
+
+    affected_scene_numbers = sorted(
+        {
+            int(number)
+            for item in missing_units
+            for number in item.get("candidate_scene_numbers", [])
+            if _number(number) is not None
+        }
+        | {
+            int(number)
+            for item in duplicates
+            for number in item.get("scene_numbers", [])
+            if _number(number) is not None
+        }
+    )
+    return {
+        "route": _route(route),
+        "primary_field": "display",
+        "missing_units": missing_units,
+        "duplicate_units": duplicates,
+        "affected_scene_numbers": affected_scene_numbers,
+        "has_failures": bool(missing_units or duplicates),
+    }
+
+
 def _unassigned_sentence(
     field: str,
     sentence: dict[str, Any],
@@ -153,6 +241,18 @@ def _is_ignorable_sentence(sentence: dict[str, Any], *, field: str) -> bool:
     return bool(units) and all(bool(unit.get("is_overlay")) for unit in units)
 
 
+def _display_sentence_by_unit_id(sentences: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    result: dict[str, dict[str, Any]] = {}
+    for sentence in sentences:
+        if not isinstance(sentence, dict):
+            continue
+        for unit_id in sentence.get("unit_ids") or []:
+            normalized = _text(unit_id)
+            if normalized:
+                result[normalized] = sentence
+    return result
+
+
 def _route(value: str) -> str:
     route = str(value or "").strip().lower()
     return route or "mixed_narration_subtitle"
@@ -168,3 +268,7 @@ def _number(value: Any) -> float | None:
         return float(value)
     except (TypeError, ValueError):
         return None
+
+
+def _text(value: Any) -> str:
+    return str(value or "").strip()
