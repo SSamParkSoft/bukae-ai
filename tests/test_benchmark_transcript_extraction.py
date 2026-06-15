@@ -5,6 +5,8 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from google.genai import types
+
 from src.platform.benchmark.engines.base import BenchmarkAnalysisEngineContext
 from src.platform.benchmark.engines.gemini_direct_engine import (
     GeminiDirectAnalysisResponseError,
@@ -282,6 +284,42 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertIn("하단 primary caption zone", prompt)
         self.assertIn("하단만 보라는 뜻은 아니며", prompt)
         self.assertIn("full_on_screen_text에 보존", prompt)
+
+    def test_transcript_extraction_disables_thinking_config(self):
+        class FakeModels:
+            def __init__(self):
+                self.config = None
+
+            def generate_content(self, **kwargs):
+                self.config = kwargs["config"]
+                return SimpleNamespace(
+                    parsed={"version": "benchmark_transcript.v2", "segments": []},
+                    text='{"segments":[]}',
+                    candidates=[SimpleNamespace(finish_reason=SimpleNamespace(name="STOP"))],
+                    usage_metadata=None,
+                )
+
+        class FakeClient:
+            def __init__(self):
+                self.models = FakeModels()
+
+        fake_client = FakeClient()
+        runner = GeminiBenchmarkTranscriptExtractionRunner(
+            create_client=lambda: fake_client,
+            close_client=lambda _client: None,
+            parse_response_payload=GeminiDirectBenchmarkAnalysisEngine._parse_response_payload,
+            emit_progress=lambda *_args, **_kwargs: None,
+            analysis_response_error_type=GeminiDirectAnalysisResponseError,
+        )
+
+        with patch.object(settings, "benchmark_analysis_thinking_level", "low"):
+            runner._generate_transcript_extraction_response(
+                model_name="gemini-3.1-flash-lite",
+                video_part=types.Part(text="video-placeholder"),
+                prompt_text="{}",
+            )
+
+        self.assertIsNone(getattr(fake_client.models.config, "thinking_config", None))
 
     def test_subtitle_ocr_prompt_preserves_short_partial_and_repeated_text_events(self):
         prompt = GEMINI_BENCHMARK_SUBTITLE_OCR_EXTRACTION_PROMPT

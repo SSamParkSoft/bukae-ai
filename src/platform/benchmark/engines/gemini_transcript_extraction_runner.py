@@ -1454,7 +1454,6 @@ class GeminiBenchmarkTranscriptExtractionRunner:
     ) -> Any:
         transcript_client = self._create_client()
         try:
-            thinking_config, _ = benchmark_analysis_thinking_config(model_name)
             contents = types.Content(
                 parts=[
                     video_part,
@@ -1466,7 +1465,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
                 max_output_tokens=benchmark_transcript_extraction_max_output_tokens(),
                 response_mime_type="application/json",
                 response_schema=response_schema or GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_RESPONSE_SCHEMA,
-                thinking_config=thinking_config,
+                thinking_config=None,
             )
             return transcript_client.models.generate_content(
                 model=model_name,
