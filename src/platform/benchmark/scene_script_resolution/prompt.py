@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 from __future__ import annotations
 
 import json
@@ -51,11 +52,16 @@ AI추론 모드 수정 지시:
 너는 숏폼 레퍼런스 분석 결과의 자막 탭 문장을 정리하는 편집자다.
 아래 scene별 evidence에는 분리 추출된 전체 나레이션(speech_full_text), 전체 화면 자막(subtitle_full_text),
 시간 확인용 일부 후보(speech_candidates/subtitle_candidates), 그리고 음성 인식 확인 신호(speech_presence_signal)가 있다.
+각 scene에는 서버가 만든 spoken_unit_candidates/display_unit_candidates가 있고, unit_id는 각각 s_###/d_### 형식이다.
 
 목표:
 - 각 scene의 spoken_transcript와 display_script를 독립적으로 정리한다.
 - spoken_transcript는 speech_full_text/speech_candidates 기반 나레이션 문장만 사용한다.
 - display_script는 subtitle_full_text/subtitle_candidates 기반 화면 자막 문장만 사용한다.
+- spoken_transcript를 만들 때 사용한 spoken_unit_candidates의 unit_id를 spoken_unit_ids에 넣는다.
+- display_script를 만들 때 사용한 display_unit_candidates의 unit_id를 display_unit_ids에 넣는다.
+- unit_id는 입력에 제공된 값만 사용하고 새로 만들지 않는다.
+- 문장 끝맺음, 띄어쓰기, 조사 보정은 허용하지만 선택한 unit_id들의 의미 범위 밖 문장을 추가하지 않는다.
 - candidates만 보지 말고 speech_full_text/subtitle_full_text 전체를 기준으로 판단한다.
 - speech_presence_signal.present가 true면 해당 scene 또는 영상 구간에 실제 발화가 있었고 발화 흐름이 이어진다는 강한 신호로 본다.
 - speech_presence_signal.scope가 scene_local이면 후보의 start_time_sec/end_time_sec가 현재 scene과 겹친다는 뜻이다. 이 경우 후보 text의 단어 정확도는 낮게 보되, 해당 시간대에 어떤 순서의 발화가 있었는지는 강하게 신뢰한다.
@@ -70,6 +76,7 @@ AI추론 모드 수정 지시:
 - speech_full_text에만 있는 문장을 display_script에 넣지 않는다.
 - subtitle_full_text에만 있는 문장은 원칙적으로 spoken_transcript에 넣지 않는다. 예외는 speech_presence_signal.present가 true라 실제 발화 가능성이 확인되는 경우뿐이다.
 - 해당 source가 없으면 해당 필드는 빈 문자열로 둔다.
+- 해당 source가 없으면 해당 unit id 배열은 빈 배열로 둔다.
 - persistent_overlay_candidates는 고정 오버레이이므로 display_script에 넣지 않는다.
 - 문장 순서와 원래 말맛을 최대한 보존한다. 과하게 요약하거나 새 문장을 만들지 않는다.
 

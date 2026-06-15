@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-from copy import deepcopy
 import re
+from copy import deepcopy
 from typing import Any
 
 from src.utils.settings import settings
-
 
 _SEGMENT_TYPES = {"SPEECH", "ON_SCREEN_TEXT"}
 _CONFIDENCE_VALUES = {"OBSERVED", "PARTIAL", "UNAVAILABLE"}
@@ -52,7 +51,10 @@ _WEAK_SPEECH_PATTERNS = (
 
 def normalize_benchmark_transcript_payload(raw_payload: dict[str, Any] | None) -> dict[str, Any]:
     payload = dict(raw_payload or {})
-    segments = [_normalize_segment(segment, index) for index, segment in enumerate(_map_list(payload.get("segments")), 1)]
+    segments = [
+        _normalize_segment(segment, index)
+        for index, segment in enumerate(_map_list(payload.get("segments")), 1)
+    ]
     segments = [segment for segment in segments if segment["text"]]
     segments.sort(key=lambda item: (item["start_time_sec"], item["end_time_sec"], item["index"]))
     segments = _merge_adjacent_repeated_segments(segments)
@@ -80,8 +82,16 @@ def normalize_benchmark_transcript_payload(raw_payload: dict[str, Any] | None) -
             "segment_count": len(segments),
             "source": "normalizer",
         },
-        **({"pipeline_route": _string(payload.get("pipeline_route"))} if _string(payload.get("pipeline_route")) else {}),
-        **({"coverage_report": dict(payload.get("coverage_report") or {})} if isinstance(payload.get("coverage_report"), dict) else {}),
+        **(
+            {"pipeline_route": _string(payload.get("pipeline_route"))}
+            if _string(payload.get("pipeline_route"))
+            else {}
+        ),
+        **(
+            {"coverage_report": dict(payload.get("coverage_report") or {})}
+            if isinstance(payload.get("coverage_report"), dict)
+            else {}
+        ),
     }
     speech_confirmation_segments = [
         segment
@@ -314,7 +324,11 @@ def _build_api_scene_transcript(
     display_script = _join_texts_preserving_repeats(display_text, separator=", ")
     speech_recognition_transcript = _speech_recognition_transcript_for_range(transcript, start=start, end=end)
     speech_recognition_evidence = _speech_recognition_evidence_for_range(transcript, start=start, end=end)
-    script = display_script if _is_weak_speech(spoken_transcript) and display_script else spoken_transcript or display_script
+    script = (
+        display_script
+        if _is_weak_speech(spoken_transcript) and display_script
+        else spoken_transcript or display_script
+    )
     return {
         "scene_number": index,
         "scene_role": _string(context_scene.get("scene_role")),
@@ -564,7 +578,6 @@ def _assign_segments_to_best_analysis_scene(
     if not timed_scenes:
         return assigned
 
-    speech_counts: dict[int, int] = {}
     for segment in segments:
         segment_start = _number(segment.get("start_time_sec"))
         segment_end = _number(segment.get("end_time_sec"))
@@ -577,9 +590,7 @@ def _assign_segments_to_best_analysis_scene(
             if scene_index is None:
                 scene_index = _best_overlap_scene_index(timed_scenes, segment_start, segment_end)
             if scene_index is not None:
-                scene_index = _scene_index_with_speech_capacity(timed_scenes, scene_index, speech_counts)
                 assigned.setdefault(scene_index, []).append(segment)
-                speech_counts[scene_index] = speech_counts.get(scene_index, 0) + 1
             continue
 
         if bool(segment.get("is_overlay")):
@@ -619,24 +630,6 @@ def _first_scene_index_for_segment_start(
         if scene_start <= segment_start < scene_end:
             return scene_index
     return None
-
-
-def _scene_index_with_speech_capacity(
-    timed_scenes: list[tuple[int, float, float]],
-    scene_index: int,
-    speech_counts: dict[int, int],
-) -> int:
-    if speech_counts.get(scene_index, 0) < 2:
-        return scene_index
-    ordered_indices = [index for index, _, _ in timed_scenes]
-    try:
-        start_position = ordered_indices.index(scene_index)
-    except ValueError:
-        return scene_index
-    for next_index in ordered_indices[start_position + 1:]:
-        if speech_counts.get(next_index, 0) < 2:
-            return next_index
-    return scene_index
 
 
 def _best_overlap_scene_index(
@@ -891,7 +884,11 @@ def _normalize_chunk(chunk: dict[str, Any], fallback_index: int) -> dict[str, An
     retry_depth = _first_number(source.get("retry_depth"), raw_payload.get("retry_depth"))
     parent_start = _first_number(source.get("parent_start_time_sec"), raw_payload.get("parent_start_time_sec"))
     parent_end = _first_number(source.get("parent_end_time_sec"), raw_payload.get("parent_end_time_sec"))
-    chunk_start = _first_number(source.get("start_time_sec"), source.get("chunk_start_sec"), raw_payload.get("chunk_start_sec"))
+    chunk_start = _first_number(
+        source.get("start_time_sec"),
+        source.get("chunk_start_sec"),
+        raw_payload.get("chunk_start_sec"),
+    )
     chunk_end = _first_number(source.get("end_time_sec"), source.get("chunk_end_sec"), raw_payload.get("chunk_end_sec"))
     clipped = bool(source.get("clipped") or raw_payload.get("clipped"))
     payload = normalize_benchmark_transcript_payload(raw_payload)
@@ -956,7 +953,11 @@ def _filter_non_owned_replayed_chunk_segments(
         filtered_chunk["segments"] = kept_segments
         filtered_chunks.append(filtered_chunk)
         if chunk_end is not None:
-            previous_covered_end = max(previous_covered_end, chunk_end) if previous_covered_end is not None else chunk_end
+            previous_covered_end = (
+                max(previous_covered_end, chunk_end)
+                if previous_covered_end is not None
+                else chunk_end
+            )
 
     return filtered_chunks, dropped_count
 
@@ -981,7 +982,12 @@ def _chunk_sort_key(chunk: dict[str, Any]) -> tuple[float, int, int, int]:
     chunk_index = int(_number(chunk.get("chunk_index")) or 0)
     parent_chunk_index = int(_number(chunk.get("parent_chunk_index")) or chunk_index)
     subchunk_index = int(_number(chunk.get("subchunk_index")) or 0)
-    return (float(chunk_start if chunk_start is not None else chunk_index), parent_chunk_index, subchunk_index, chunk_index)
+    return (
+        float(chunk_start if chunk_start is not None else chunk_index),
+        parent_chunk_index,
+        subchunk_index,
+        chunk_index,
+    )
 
 
 def _offset_local_chunk_segment_if_needed(
@@ -1067,7 +1073,10 @@ def _time_ranges_are_duplicate_candidates(left: dict[str, Any], right: dict[str,
     right_end = float(right["end_time_sec"])
     overlap = max(0.0, min(left_end, right_end) - max(left_start, right_start))
     shortest = max(0.1, min(left_end - left_start, right_end - right_start))
-    return overlap / shortest >= _OVERLAP_DUPLICATE_MIN_RATIO or abs(left_start - right_start) <= _OVERLAP_DUPLICATE_START_TOLERANCE_SEC
+    return (
+        overlap / shortest >= _OVERLAP_DUPLICATE_MIN_RATIO
+        or abs(left_start - right_start) <= _OVERLAP_DUPLICATE_START_TOLERANCE_SEC
+    )
 
 
 def _merge_duplicate_segments(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]:
@@ -1423,7 +1432,10 @@ def _collapse_repeated_text(value: str) -> str:
                 == phrase_words
             ):
                 repeat_count += 1
-            if repeat_count >= _REPETITION_MIN_REPEAT_COUNT and repeat_count * ngram_size > best_repeat_count * best_ngram_size:
+            if (
+                repeat_count >= _REPETITION_MIN_REPEAT_COUNT
+                and repeat_count * ngram_size > best_repeat_count * best_ngram_size
+            ):
                 best_ngram_size = ngram_size
                 best_repeat_count = repeat_count
 

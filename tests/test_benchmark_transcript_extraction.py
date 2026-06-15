@@ -1,5 +1,5 @@
-import unittest
 import time
+import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -18,16 +18,17 @@ from src.platform.benchmark.engines.gemini_transcript_extraction_runner import (
     transcript_chunk_retry_progress_percent,
 )
 from src.platform.benchmark.gemini_video_inputs import GeminiVideoInputCandidate
+from src.platform.benchmark.prompts.gemini_subtitle_ocr_extraction_prompt import (
+    GEMINI_BENCHMARK_SUBTITLE_OCR_EXTRACTION_PROMPT,
+)
 from src.platform.benchmark.prompts.gemini_transcript_extraction_prompt import (
     build_gemini_benchmark_transcript_chunk_prompt,
     build_gemini_benchmark_transcript_compact_retry_prompt,
 )
-from src.platform.benchmark.prompts.gemini_subtitle_ocr_extraction_prompt import (
-    GEMINI_BENCHMARK_SUBTITLE_OCR_EXTRACTION_PROMPT,
-)
 from src.platform.benchmark.source_materializer import PreparedBenchmarkSource
 from src.platform.benchmark.transcript_chunk_inputs import TranscriptChunkInputBuilder
 from src.platform.benchmark.transcript_extraction import (
+    _assign_segments_to_best_analysis_scene,
     apply_transcript_payload_to_normalized_analysis,
     merge_benchmark_transcript_chunks,
     merge_speech_transcript_with_screen_text,
@@ -68,6 +69,22 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(events[0]["stage"], "transcript_subrange_retry")
         self.assertEqual(events[0]["percent"], 76)
         self.assertNotIn("metadata", events[0])
+
+    def test_transcript_segments_are_not_spread_by_scene_speech_capacity(self):
+        scenes = [
+            {"scene_number": 1, "start_time_sec": 0.0, "end_time_sec": 10.0},
+            {"scene_number": 2, "start_time_sec": 10.0, "end_time_sec": 20.0},
+        ]
+        segments = [
+            {"type": "SPEECH", "start_time_sec": 1.0, "end_time_sec": 2.0, "text": "첫 발화"},
+            {"type": "SPEECH", "start_time_sec": 3.0, "end_time_sec": 4.0, "text": "둘째 발화"},
+            {"type": "SPEECH", "start_time_sec": 5.0, "end_time_sec": 6.0, "text": "셋째 발화"},
+        ]
+
+        assigned = _assign_segments_to_best_analysis_scene(scenes, segments)
+
+        self.assertEqual([segment["text"] for segment in assigned[0]], ["첫 발화", "둘째 발화", "셋째 발화"])
+        self.assertNotIn(1, assigned)
 
     def test_parallel_transcript_context_removes_progress_callback(self):
         events = []
@@ -155,7 +172,7 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertTrue(trace["speech_tail_reached"])
         self.assertEqual(trace["pipeline_route"], "subtitle_dominant")
 
-    def test_scene_orchestration_assigns_speech_by_first_scene_and_separates_overlay(self):
+    def test_scene_orchestration_keeps_speech_in_time_scene_and_separates_overlay(self):
         normalized = {
             "normalized_analysis_tabs": {
                 "structure": {
@@ -200,8 +217,8 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         result = apply_transcript_payload_to_normalized_analysis(normalized, transcript)
         scenes = result["normalized_analysis_tabs"]["structure"]["scenes"]
 
-        self.assertEqual(scenes[0]["scene_transcript"]["spoken_transcript"], "첫 문장 둘째 문장")
-        self.assertEqual(scenes[1]["scene_transcript"]["spoken_transcript"], "셋째 문장")
+        self.assertEqual(scenes[0]["scene_transcript"]["spoken_transcript"], "첫 문장 둘째 문장 셋째 문장")
+        self.assertEqual(scenes[1]["scene_transcript"]["spoken_transcript"], "")
         self.assertEqual(scenes[0]["scene_transcript"]["on_screen_text"], ["계속 뜨는 브랜드"])
         self.assertEqual(scenes[0]["scene_transcript"]["overlay_text"], ["계속 뜨는 브랜드"])
         self.assertEqual(scenes[0]["scene_transcript"]["display_script"], "")

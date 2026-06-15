@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from difflib import SequenceMatcher
 import re
+from difflib import SequenceMatcher
 from typing import Any
 
 from src.platform.benchmark.scene_script_resolution.evidence import normalized_compare_text
@@ -58,11 +58,16 @@ def build_full_timeline_resolutions(
         if owner:
             if _is_persistent_overlay_unit(unit, scenes_by_number.get(owner) or {}):
                 continue
-            grouped.setdefault(owner, {"spoken": [], "on_screen_text": []})["on_screen_text"].append(unit["text"])
+            grouped.setdefault(owner, {"spoken_units": [], "on_screen_text": []})["on_screen_text"].append(
+                unit
+            )
 
     timeline_resolutions: dict[int, dict[str, Any]] = {}
     for scene_number, values in grouped.items():
-        spoken_units = sorted(values.get("spoken_units") or [], key=lambda unit: (unit["start"], unit["end"], unit["text"]))
+        spoken_units = sorted(
+            values.get("spoken_units") or [],
+            key=lambda unit: (unit["start"], unit["end"], unit["text"]),
+        )
         spoken_parts = _dedupe_contained_texts(
             [str(unit.get("text") or "").strip() for unit in spoken_units if str(unit.get("text") or "").strip()]
         )
@@ -73,12 +78,27 @@ def build_full_timeline_resolutions(
             fw_words=fw_words,
         )
         spoken = _join_text([prefix, *spoken_parts] if prefix else spoken_parts)
-        on_screen_text = _dedupe_texts(values.get("on_screen_text") or [])
+        display_units = sorted(
+            values.get("on_screen_text") or [],
+            key=lambda unit: (unit.get("start") or 0.0, unit.get("end") or 0.0, unit.get("text") or ""),
+        )
+        on_screen_text = _dedupe_texts(str(unit.get("text") or "").strip() for unit in display_units)
         display_script = _join_text(on_screen_text)
+        spoken_unit_ids = _unit_ids(spoken_units)
+        display_unit_ids = _unit_ids(display_units)
         if spoken or on_screen_text:
             timeline_resolutions[scene_number] = {
                 **({"spoken_transcript": spoken} if spoken else {}),
-                **({"on_screen_text": on_screen_text, "display_script": display_script} if on_screen_text else {}),
+                **({"spoken_unit_ids": spoken_unit_ids} if spoken_unit_ids else {}),
+                **(
+                    {
+                        "on_screen_text": on_screen_text,
+                        "display_script": display_script,
+                        **({"display_unit_ids": display_unit_ids} if display_unit_ids else {}),
+                    }
+                    if on_screen_text
+                    else {}
+                ),
             }
     _remove_adjacent_spoken_overlaps(timeline_resolutions, scenes)
     return timeline_resolutions
@@ -183,7 +203,10 @@ def _missing_fw_prefix_for_scene(
     return _join_text(list(reversed(prefix_words_reversed)))
 
 
-def _remove_adjacent_spoken_overlaps(timeline_resolutions: dict[int, dict[str, Any]], scenes: list[dict[str, Any]]) -> None:
+def _remove_adjacent_spoken_overlaps(
+    timeline_resolutions: dict[int, dict[str, Any]],
+    scenes: list[dict[str, Any]],
+) -> None:
     previous_scene_number = 0
     for scene in scenes:
         scene_number = int(scene["scene_number"])
@@ -391,7 +414,10 @@ def _align_narration_units(candidate_full: str, fw_words: list[dict[str, Any]]) 
     return units
 
 
-def _restore_fw_coverage_holes(narration_units: list[dict[str, Any]], fw_words: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _restore_fw_coverage_holes(
+    narration_units: list[dict[str, Any]],
+    fw_words: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
     if not narration_units or not fw_words:
         return narration_units
     repaired_units = [_restore_internal_fw_hole(unit, fw_words) for unit in narration_units]
@@ -403,7 +429,11 @@ def _restore_fw_coverage_holes(narration_units: list[dict[str, Any]], fw_words: 
     ]
     return sorted(
         [*repaired_units, *hole_units],
-        key=lambda unit: (_number(unit.get("start")) or 0.0, _number(unit.get("end")) or 0.0, str(unit.get("text") or "")),
+        key=lambda unit: (
+            _number(unit.get("start")) or 0.0,
+            _number(unit.get("end")) or 0.0,
+            str(unit.get("text") or ""),
+        ),
     )
 
 
@@ -445,7 +475,11 @@ def _merge_narration_candidates(
 
     return sorted(
         merged_units,
-        key=lambda unit: (_number(unit.get("start")) or 0.0, _number(unit.get("end")) or 0.0, str(unit.get("text") or "")),
+        key=lambda unit: (
+            _number(unit.get("start")) or 0.0,
+            _number(unit.get("end")) or 0.0,
+            str(unit.get("text") or ""),
+        ),
     )
 
 
@@ -480,7 +514,7 @@ def _restore_internal_fw_hole(unit: dict[str, Any], fw_words: list[dict[str, Any
     )
     if len(matched_indices) < 2:
         return unit
-    for previous_index, next_index in zip(matched_indices, matched_indices[1:]):
+    for previous_index, next_index in zip(matched_indices, matched_indices[1:], strict=False):
         run = list(range(previous_index + 1, next_index))
         if _is_meaningful_fw_hole(run, fw_words):
             start_index = matched_indices[0]
@@ -573,7 +607,11 @@ def _align_narration_units_with_cursor(
     return units, cursor
 
 
-def _match_sentence_to_fw_words(sentence: str, fw_words: list[dict[str, Any]], cursor: int) -> tuple[int, int, int, int, list[int]] | None:
+def _match_sentence_to_fw_words(
+    sentence: str,
+    fw_words: list[dict[str, Any]],
+    cursor: int,
+) -> tuple[int, int, int, int, list[int]] | None:
     terms = _terms(sentence)
     if not terms:
         return None
@@ -615,7 +653,11 @@ def _trim_matches_after_large_time_gap(
         current_word = fw_words[match[1]]
         previous_end = _number(previous_word.get("end"))
         current_start = _number(current_word.get("start"))
-        if previous_end is not None and current_start is not None and current_start - previous_end > _MAX_MATCHED_WORD_GAP_SEC:
+        if (
+            previous_end is not None
+            and current_start is not None
+            and current_start - previous_end > _MAX_MATCHED_WORD_GAP_SEC
+        ):
             break
         kept.append(match)
     return kept
@@ -670,8 +712,27 @@ def _subtitle_units(raw_segments: Any) -> list[dict[str, Any]]:
         end = _number(segment.get("end_time_sec"))
         if not text or start is None or end is None or end <= start:
             continue
-        units.append({"text": text, "start": start, "end": end})
+        unit = {"text": text, "start": start, "end": end}
+        unit_id = str(segment.get("unit_id") or "").strip()
+        if unit_id:
+            unit["unit_id"] = unit_id
+        preferred_scene_number = _int(segment.get("preferred_scene_number"))
+        if preferred_scene_number:
+            unit["preferred_scene_number"] = preferred_scene_number
+        units.append(unit)
     return sorted(units, key=lambda unit: (unit["start"], unit["end"], unit["text"]))
+
+
+def _unit_ids(units: list[dict[str, Any]]) -> list[str]:
+    ids = []
+    seen = set()
+    for unit in units:
+        unit_id = str(unit.get("unit_id") or "").strip()
+        if not unit_id or unit_id in seen:
+            continue
+        ids.append(unit_id)
+        seen.add(unit_id)
+    return ids
 
 
 def _assign_unit_scene(unit: dict[str, Any], scenes: list[dict[str, Any]]) -> int:
@@ -736,7 +797,11 @@ def _sentences(value: str) -> list[str]:
 
 
 def _terms(value: str) -> list[str]:
-    return [normalized_compare_text(match.group(0)) for match in _WORD_RE.finditer(str(value or "")) if normalized_compare_text(match.group(0))]
+    return [
+        normalized_compare_text(match.group(0))
+        for match in _WORD_RE.finditer(str(value or ""))
+        if normalized_compare_text(match.group(0))
+    ]
 
 
 def _join_text(values: list[str]) -> str:

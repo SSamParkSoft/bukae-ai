@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from copy import deepcopy
 import json
 import re
-from typing import Any, Callable
+from collections.abc import Callable
+from copy import deepcopy
+from typing import Any
 
 from src.platform.benchmark.scene_script_resolution.evidence import (
     build_scene_script_resolution_evidence,
@@ -92,7 +93,6 @@ def _generate_validated_resolutions(
     initial_validation_error = ""
     initial_validation_snapshot: dict[str, Any] = {}
     inference_scene_numbers: set[int] = set()
-    initial_response_payload: dict[str, Any] = {}
     last_response_payload: dict[str, Any] = {}
     attempts = 1 if generate_resolution is not None else _SCENE_SCRIPT_RESOLUTION_MAX_ATTEMPTS
     for attempt in range(attempts):
@@ -116,8 +116,6 @@ def _generate_validated_resolutions(
                 validation_snapshot=validation_snapshot,
                 inference_mode=inference_mode,
             )
-            if not inference_mode:
-                initial_response_payload = response_payload
             last_response_payload = response_payload
             if inference_mode:
                 _log_inference_response_received(
@@ -196,7 +194,10 @@ def _generate_validated_resolutions(
     raise SceneScriptResolutionValidationError(validation_error or "scene script resolution validation failed")
 
 
-def _coerce_unvalidated_resolutions(response_payload: dict[str, Any], evidence: dict[str, Any]) -> dict[int, dict[str, Any]]:
+def _coerce_unvalidated_resolutions(
+    response_payload: dict[str, Any],
+    evidence: dict[str, Any],
+) -> dict[int, dict[str, Any]]:
     evidence_scene_numbers = {
         int(scene.get("scene_number") or 0)
         for scene in evidence.get("scenes") or []
@@ -213,7 +214,9 @@ def _coerce_unvalidated_resolutions(response_payload: dict[str, Any], evidence: 
             continue
         resolutions[scene_number] = {
             "spoken_transcript": str(scene.get("spoken_transcript") or "").strip(),
+            "spoken_unit_ids": _unit_ids(scene.get("spoken_unit_ids")),
             "display_script": str(scene.get("display_script") or "").strip(),
+            "display_unit_ids": _unit_ids(scene.get("display_unit_ids")),
             "reason": str(scene.get("reason") or "").strip(),
             "confidence": str(scene.get("confidence") or "PARTIAL").strip() or "PARTIAL",
         }
@@ -258,6 +261,10 @@ def _apply_fw_scene_local_spoken_corrections(
                 resolution["spoken_transcript"] = timeline_resolution["spoken_transcript"]
             if "display_script" in timeline_resolution:
                 resolution["display_script"] = timeline_resolution["display_script"]
+            if "spoken_unit_ids" in timeline_resolution:
+                resolution["spoken_unit_ids"] = timeline_resolution["spoken_unit_ids"]
+            if "display_unit_ids" in timeline_resolution:
+                resolution["display_unit_ids"] = timeline_resolution["display_unit_ids"]
             if "on_screen_text" in timeline_resolution:
                 resolution["on_screen_text"] = timeline_resolution["on_screen_text"]
             resolution["spoken_transcript_inaccurate"] = False
@@ -304,7 +311,13 @@ def _correct_spoken_transcript_with_fw_flow(candidate_spoken: str, scene_evidenc
     kept_chunks: list[str] = []
     first_kept_index: int | None = None
     for index, chunk in enumerate(chunks):
-        if _is_trailing_boundary_fragment(chunk, index=index, chunks=chunks, fw_candidates=fw_candidates, scene_evidence=scene_evidence):
+        if _is_trailing_boundary_fragment(
+            chunk,
+            index=index,
+            chunks=chunks,
+            fw_candidates=fw_candidates,
+            scene_evidence=scene_evidence,
+        ):
             continue
         if _spoken_chunk_matches_fw_flow(chunk, fw_text):
             if first_kept_index is None:
@@ -415,7 +428,9 @@ def _fw_scene_local_candidates(scene_evidence: dict[str, Any]) -> list[dict[str,
     ]
 
 
-def _combined_validation_error(errors: list[SceneScriptResolutionValidationError]) -> SceneScriptResolutionValidationError:
+def _combined_validation_error(
+    errors: list[SceneScriptResolutionValidationError],
+) -> SceneScriptResolutionValidationError:
     if not errors:
         return SceneScriptResolutionValidationError("scene script resolution validation failed")
     first_snapshot = _validation_snapshot_from_error(errors[0])
@@ -563,16 +578,20 @@ def _apply_resolution_to_api_scene(scene: Any, resolutions: dict[int, dict[str, 
 def _apply_resolution_fields(target: dict[str, Any], resolution: dict[str, Any]) -> None:
     display_script = str(resolution.get("display_script") or "").strip()
     spoken_transcript = str(resolution.get("spoken_transcript") or "").strip()
+    spoken_unit_ids = _unit_ids(resolution.get("spoken_unit_ids"))
+    display_unit_ids = _unit_ids(resolution.get("display_unit_ids"))
     inference = bool(resolution.get("spoken_transcript_inference"))
     inference_reason = str(resolution.get("spoken_transcript_inference_reason") or "").strip()
     inaccurate = bool(resolution.get("spoken_transcript_inaccurate"))
     inaccurate_reason = str(resolution.get("spoken_transcript_inaccurate_reason") or "").strip()
     target["spoken_transcript"] = spoken_transcript
+    target["spoken_unit_ids"] = spoken_unit_ids
     target["spoken_transcript_inference"] = inference
     target["spoken_transcript_inference_reason"] = inference_reason if inference else ""
     target["spoken_transcript_inaccurate"] = inaccurate
     target["spoken_transcript_inaccurate_reason"] = inaccurate_reason if inaccurate else ""
     target["display_script"] = display_script
+    target["display_unit_ids"] = display_unit_ids
     target["script"] = display_script
     if isinstance(resolution.get("on_screen_text"), list):
         target["on_screen_text"] = [
@@ -608,6 +627,20 @@ def _strip_json_markdown(text: str) -> str:
     return stripped
 
 
+def _unit_ids(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    ids = []
+    seen = set()
+    for item in value:
+        unit_id = str(item or "").strip()
+        if not unit_id or unit_id in seen:
+            continue
+        ids.append(unit_id)
+        seen.add(unit_id)
+    return ids
+
+
 def _log_inference_retry_requested(
     *,
     project_id: str,
@@ -620,17 +653,28 @@ def _log_inference_retry_requested(
 
         speech_presence = dict(validation_snapshot.get("speech_presence") or {})
         candidates = speech_presence.get("candidates") if isinstance(speech_presence.get("candidates"), list) else []
+        target_scene_numbers = json.dumps(
+            validation_snapshot.get("target_scene_numbers") or [],
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        fw_candidates = json.dumps(candidates, ensure_ascii=False, separators=(",", ":"))
+        spoken_validation_units = json.dumps(
+            validation_snapshot.get("spoken_validation_units") or [],
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
         logger.warning(
             "[SceneScriptResolution] AI inference retry requested "
             f"project_id={project_id} benchmark_submission_id={benchmark_submission_id} "
             f"scene_number={validation_snapshot.get('scene_number')} "
-            f"target_scene_numbers={json.dumps(validation_snapshot.get('target_scene_numbers') or [], ensure_ascii=False, separators=(',', ':'))} "
+            f"target_scene_numbers={target_scene_numbers} "
             f"failure_count={len(validation_snapshot.get('validation_failures') or [])} "
             f"time_range={validation_snapshot.get('time_range')} "
             f"reason={validation_snapshot.get('reason')} detail={validation_error} "
             f"fw_scope={speech_presence.get('scope')} fw_candidate_count={len(candidates)} "
-            f"fw_candidates={json.dumps(candidates, ensure_ascii=False, separators=(',', ':'))} "
-            f"spoken_validation_units={json.dumps(validation_snapshot.get('spoken_validation_units') or [], ensure_ascii=False, separators=(',', ':'))}"
+            f"fw_candidates={fw_candidates} "
+            f"spoken_validation_units={spoken_validation_units}"
         )
     except Exception:
         return
@@ -649,14 +693,20 @@ def _log_inference_generation_started(
 
         speech_presence = dict(validation_snapshot.get("speech_presence") or {})
         candidates = speech_presence.get("candidates") if isinstance(speech_presence.get("candidates"), list) else []
+        target_scene_numbers = json.dumps(
+            sorted(inference_scene_numbers),
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        fw_candidates = json.dumps(candidates, ensure_ascii=False, separators=(",", ":"))
         logger.warning(
             "[SceneScriptResolution] AI inference generation started "
             f"project_id={project_id} benchmark_submission_id={benchmark_submission_id} "
-            f"target_scene_numbers={json.dumps(sorted(inference_scene_numbers), ensure_ascii=False, separators=(',', ':'))} "
+            f"target_scene_numbers={target_scene_numbers} "
             f"failed_scene_number={validation_snapshot.get('scene_number')} "
             f"time_range={validation_snapshot.get('time_range')} "
             f"detail={validation_error} fw_scope={speech_presence.get('scope')} "
-            f"fw_candidates={json.dumps(candidates, ensure_ascii=False, separators=(',', ':'))}"
+            f"fw_candidates={fw_candidates}"
         )
     except Exception:
         return
@@ -672,11 +722,21 @@ def _log_inference_response_received(
     try:
         from src.utils.runtime_logger import logger
 
+        target_scene_numbers = json.dumps(
+            sorted(inference_scene_numbers),
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        response_scenes = json.dumps(
+            _response_scene_summaries(response_payload),
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
         logger.warning(
             "[SceneScriptResolution] AI inference response received "
             f"project_id={project_id} benchmark_submission_id={benchmark_submission_id} "
-            f"target_scene_numbers={json.dumps(sorted(inference_scene_numbers), ensure_ascii=False, separators=(',', ':'))} "
-            f"response_scenes={json.dumps(_response_scene_summaries(response_payload), ensure_ascii=False, separators=(',', ':'))}"
+            f"target_scene_numbers={target_scene_numbers} "
+            f"response_scenes={response_scenes}"
         )
     except Exception:
         return
@@ -694,17 +754,28 @@ def _log_inference_validation_failed(
 
         speech_presence = dict(validation_snapshot.get("speech_presence") or {})
         candidates = speech_presence.get("candidates") if isinstance(speech_presence.get("candidates"), list) else []
+        target_scene_numbers = json.dumps(
+            validation_snapshot.get("target_scene_numbers") or [],
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        fw_candidates = json.dumps(candidates, ensure_ascii=False, separators=(",", ":"))
+        spoken_validation_units = json.dumps(
+            validation_snapshot.get("spoken_validation_units") or [],
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
         logger.warning(
             "[SceneScriptResolution] AI inference validation failed "
             f"project_id={project_id} benchmark_submission_id={benchmark_submission_id} "
             f"scene_number={validation_snapshot.get('scene_number')} "
-            f"target_scene_numbers={json.dumps(validation_snapshot.get('target_scene_numbers') or [], ensure_ascii=False, separators=(',', ':'))} "
+            f"target_scene_numbers={target_scene_numbers} "
             f"failure_count={len(validation_snapshot.get('validation_failures') or [])} "
             f"time_range={validation_snapshot.get('time_range')} "
             f"reason={validation_snapshot.get('reason')} detail={validation_error} "
             f"fw_scope={speech_presence.get('scope')} fw_candidate_count={len(candidates)} "
-            f"fw_candidates={json.dumps(candidates, ensure_ascii=False, separators=(',', ':'))} "
-            f"spoken_validation_units={json.dumps(validation_snapshot.get('spoken_validation_units') or [], ensure_ascii=False, separators=(',', ':'))}"
+            f"fw_candidates={fw_candidates} "
+            f"spoken_validation_units={spoken_validation_units}"
         )
     except Exception:
         return
@@ -727,26 +798,52 @@ def _log_inference_result(
         result_summaries = [
             {
                 "scene_number": scene_number,
-                "spoken_transcript": _clip_for_log(str(resolutions.get(scene_number, {}).get("spoken_transcript") or ""), 180),
-                "display_script": _clip_for_log(str(resolutions.get(scene_number, {}).get("display_script") or ""), 180),
+                "spoken_transcript": _clip_for_log(
+                    str(resolutions.get(scene_number, {}).get("spoken_transcript") or ""),
+                    180,
+                ),
+                "display_script": _clip_for_log(
+                    str(resolutions.get(scene_number, {}).get("display_script") or ""),
+                    180,
+                ),
                 "ai_inference": bool(resolutions.get(scene_number, {}).get("spoken_transcript_inference")),
                 "inaccurate": bool(resolutions.get(scene_number, {}).get("spoken_transcript_inaccurate")),
             }
             for scene_number in sorted(scene_numbers)
         ]
+        final_failed_scene_numbers = json.dumps(
+            sorted(inaccurate_scene_numbers or set()),
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        final_failure_summaries = json.dumps(
+            _validation_failure_summaries(final_validation_snapshot),
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        final_failed_candidate_spoken = _clip_for_log(
+            str(final_validation_snapshot.get("candidate_spoken_transcript") or ""),
+            180,
+        )
+        final_spoken_validation_units = json.dumps(
+            final_validation_snapshot.get("spoken_validation_units") or [],
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        results = json.dumps(result_summaries, ensure_ascii=False, separators=(",", ":"))
         logger.warning(
             "[SceneScriptResolution] AI inference result "
             f"project_id={project_id} benchmark_submission_id={benchmark_submission_id} "
             f"status={status} initial_failed_scene={initial_validation_snapshot.get('scene_number')} "
             f"initial_time_range={initial_validation_snapshot.get('time_range')} "
             f"final_failed_scene={final_validation_snapshot.get('scene_number') or ''} "
-            f"final_failed_scene_numbers={json.dumps(sorted(inaccurate_scene_numbers or set()), ensure_ascii=False, separators=(',', ':'))} "
+            f"final_failed_scene_numbers={final_failed_scene_numbers} "
             f"final_time_range={final_validation_snapshot.get('time_range') or ''} "
             f"final_failure_reason={final_validation_snapshot.get('reason') or ''} "
-            f"final_failure_summaries={json.dumps(_validation_failure_summaries(final_validation_snapshot), ensure_ascii=False, separators=(',', ':'))} "
-            f"final_failed_candidate_spoken={_clip_for_log(str(final_validation_snapshot.get('candidate_spoken_transcript') or ''), 180)} "
-            f"final_spoken_validation_units={json.dumps(final_validation_snapshot.get('spoken_validation_units') or [], ensure_ascii=False, separators=(',', ':'))} "
-            f"results={json.dumps(result_summaries, ensure_ascii=False, separators=(',', ':'))}"
+            f"final_failure_summaries={final_failure_summaries} "
+            f"final_failed_candidate_spoken={final_failed_candidate_spoken} "
+            f"final_spoken_validation_units={final_spoken_validation_units} "
+            f"results={results}"
         )
     except Exception:
         return

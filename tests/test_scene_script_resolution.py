@@ -79,6 +79,189 @@ class SceneScriptResolutionTest(unittest.TestCase):
         self.assertEqual(api_scene["display_script"], "첫 문장 두 번째 문장")
         self.assertNotIn("display_script_source", api_scene)
 
+    def test_evidence_builds_server_owned_unit_ids(self):
+        normalized_payload = _normalized_payload(
+            [
+                _scene(1, 0.0, 3.0, "첫 장면"),
+                _scene(2, 3.0, 6.0, "둘째 장면"),
+            ],
+            include_api=True,
+        )
+        transcript_payload = _transcript_payload(
+            [
+                _segment(1, "SPEECH", 0.0, 1.0, "첫 발화"),
+                _segment(2, "ON_SCREEN_TEXT", 0.0, 1.0, "첫 자막"),
+                _segment(3, "SPEECH", 3.0, 4.0, "둘째 발화"),
+            ]
+        )
+        transcript_payload["speech_confirmation_segments"] = [
+            _fw_word(1, "첫", 0.0, 0.2),
+            _fw_word(2, "발화", 0.2, 0.5),
+        ]
+
+        evidence = build_scene_script_resolution_evidence(
+            normalized_payload=normalized_payload,
+            transcript_payload=transcript_payload,
+        )
+
+        self.assertEqual([unit["unit_id"] for unit in evidence["speech_units"]], ["s_001", "s_002"])
+        self.assertEqual([unit["unit_id"] for unit in evidence["display_units"]], ["d_001"])
+        self.assertEqual([unit["unit_id"] for unit in evidence["fw_word_units"]], ["w_001", "w_002"])
+        self.assertEqual(evidence["scenes"][0]["spoken_unit_candidates"][0]["unit_id"], "s_001")
+        self.assertEqual(evidence["scenes"][0]["display_unit_candidates"][0]["unit_id"], "d_001")
+
+    def test_near_timed_spoken_and_display_units_share_scene_candidate(self):
+        normalized_payload = _normalized_payload(
+            [
+                _scene(1, 0.0, 5.0, "첫 장면"),
+                _scene(2, 5.0, 10.0, "둘째 장면"),
+            ],
+            include_api=True,
+        )
+        transcript_payload = _transcript_payload(
+            [
+                _segment(1, "SPEECH", 4.7, 6.1, "본인이 빵꾸냈겠지."),
+                _segment(2, "ON_SCREEN_TEXT", 4.8, 6.0, "본인이 빵꾸냈겠지"),
+            ]
+        )
+
+        evidence = build_scene_script_resolution_evidence(
+            normalized_payload=normalized_payload,
+            transcript_payload=transcript_payload,
+        )
+
+        spoken_unit = evidence["speech_units"][0]
+        display_unit = evidence["display_units"][0]
+        self.assertEqual(spoken_unit["preferred_scene_number"], display_unit["preferred_scene_number"])
+        preferred_scene = spoken_unit["preferred_scene_number"]
+        scene = next(item for item in evidence["scenes"] if item["scene_number"] == preferred_scene)
+        self.assertIn("s_001", [unit["unit_id"] for unit in scene["spoken_unit_candidates"]])
+        self.assertIn("d_001", [unit["unit_id"] for unit in scene["display_unit_candidates"]])
+
+    def test_resolution_unit_ids_are_preserved_in_structure_and_api_scene_transcripts(self):
+        normalized_payload = _normalized_payload([_scene(1, 0.0, 4.0, "기존 문장")], include_api=True)
+        transcript_payload = _transcript_payload(
+            [
+                _segment(1, "SPEECH", 0.0, 2.0, "실제 발화"),
+                _segment(2, "ON_SCREEN_TEXT", 0.0, 2.0, "실제 자막"),
+            ]
+        )
+
+        resolved = resolve_scene_display_scripts_from_transcript_evidence(
+            normalized_payload=normalized_payload,
+            transcript_payload=transcript_payload,
+            model_name="gemini-test",
+            generate_resolution=lambda evidence: {
+                "version": "scene_script_resolution.v1",
+                "scenes": [
+                    {
+                        "scene_number": 1,
+                        "spoken_transcript": "실제 발화",
+                        "spoken_unit_ids": ["s_001"],
+                        "display_script": "실제 자막",
+                        "display_unit_ids": ["d_001"],
+                        "reason": "unit 기반 정리",
+                        "confidence": "OBSERVED",
+                    }
+                ],
+            },
+        )
+
+        scene_transcript = resolved["normalized_analysis_tabs"]["structure"]["scenes"][0]["scene_transcript"]
+        self.assertEqual(scene_transcript["spoken_unit_ids"], ["s_001"])
+        self.assertEqual(scene_transcript["display_unit_ids"], ["d_001"])
+        api_scene = resolved["benchmark_scene_transcripts"]["scenes"][0]
+        self.assertEqual(api_scene["spoken_unit_ids"], ["s_001"])
+        self.assertEqual(api_scene["display_unit_ids"], ["d_001"])
+
+    def test_rejects_duplicate_unit_ownership_across_scenes(self):
+        evidence = {
+            "scenes": [
+                {
+                    "scene_number": 1,
+                    "speech_full_text": "반복 발화",
+                    "speech_candidates": [{"text": "반복 발화"}],
+                    "spoken_unit_candidates": [{"unit_id": "s_001", "text": "반복 발화"}],
+                    "subtitle_full_text": "",
+                    "subtitle_candidates": [],
+                    "display_unit_candidates": [],
+                    "speech_presence_signal": {"present": False},
+                },
+                {
+                    "scene_number": 2,
+                    "speech_full_text": "반복 발화",
+                    "speech_candidates": [{"text": "반복 발화"}],
+                    "spoken_unit_candidates": [{"unit_id": "s_001", "text": "반복 발화"}],
+                    "subtitle_full_text": "",
+                    "subtitle_candidates": [],
+                    "display_unit_candidates": [],
+                    "speech_presence_signal": {"present": False},
+                },
+            ]
+        }
+        response = {
+            "version": "scene_script_resolution.v1",
+            "scenes": [
+                {
+                    "scene_number": 1,
+                    "spoken_transcript": "반복 발화",
+                    "spoken_unit_ids": ["s_001"],
+                    "display_script": "",
+                    "display_unit_ids": [],
+                    "reason": "",
+                    "confidence": "OBSERVED",
+                },
+                {
+                    "scene_number": 2,
+                    "spoken_transcript": "반복 발화",
+                    "spoken_unit_ids": ["s_001"],
+                    "display_script": "",
+                    "display_unit_ids": [],
+                    "reason": "",
+                    "confidence": "OBSERVED",
+                },
+            ],
+        }
+
+        with self.assertRaises(SceneScriptResolutionValidationError):
+            validate_scene_script_resolution(response_payload=response, evidence=evidence)
+
+    def test_rejects_text_outside_selected_unit_ids(self):
+        evidence = {
+            "scenes": [
+                {
+                    "scene_number": 1,
+                    "speech_full_text": "선택 발화 추가 발화",
+                    "speech_candidates": [{"text": "선택 발화"}, {"text": "추가 발화"}],
+                    "spoken_unit_candidates": [
+                        {"unit_id": "s_001", "text": "선택 발화"},
+                        {"unit_id": "s_002", "text": "추가 발화"},
+                    ],
+                    "subtitle_full_text": "",
+                    "subtitle_candidates": [],
+                    "display_unit_candidates": [],
+                    "speech_presence_signal": {"present": False},
+                }
+            ]
+        }
+        response = {
+            "version": "scene_script_resolution.v1",
+            "scenes": [
+                {
+                    "scene_number": 1,
+                    "spoken_transcript": "선택 발화 추가 발화",
+                    "spoken_unit_ids": ["s_001"],
+                    "display_script": "",
+                    "display_unit_ids": [],
+                    "reason": "",
+                    "confidence": "OBSERVED",
+                }
+            ],
+        }
+
+        with self.assertRaises(SceneScriptResolutionValidationError):
+            validate_scene_script_resolution(response_payload=response, evidence=evidence)
+
     def test_subtitle_dominant_uses_subtitle_timeline_without_spoken_inference(self):
         normalized_payload = _normalized_payload([_scene(1, 0.0, 6.0, "기존 문장")], include_api=True)
         transcript_payload = _transcript_payload(
