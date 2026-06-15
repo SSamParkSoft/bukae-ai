@@ -6,7 +6,6 @@ from collections.abc import Callable
 from copy import deepcopy
 from typing import Any
 
-from src.platform.benchmark.scene_script_resolution.display_coverage_repair import repair_display_coverage
 from src.platform.benchmark.scene_script_resolution.evidence import (
     build_scene_script_resolution_evidence,
     normalized_compare_text,
@@ -22,6 +21,7 @@ from src.platform.benchmark.scene_script_resolution.sentence_units import build_
 from src.platform.benchmark.scene_script_resolution.spoken_layout_repair import repair_spoken_scene_layout
 from src.platform.benchmark.scene_script_resolution.timeline import build_full_timeline_resolutions
 from src.platform.benchmark.scene_script_resolution.unit_coverage_validator import (
+    build_display_unit_assignment_retry_input,
     build_sentence_assignment_retry_input,
     validate_display_unit_coverage,
     validate_unit_coverage,
@@ -67,9 +67,14 @@ def resolve_scene_display_scripts_from_transcript_evidence(
             resolutions={},
         )
         if timeline_resolutions:
-            timeline_resolutions = _repair_display_coverage_if_needed(
+            timeline_resolutions = _retry_display_coverage_if_needed(
                 resolutions=timeline_resolutions,
                 evidence=evidence,
+                model_name=model_name,
+                create_client=create_client,
+                close_client=close_client,
+                generate_resolution=generate_resolution,
+                response_history=[],
                 project_id=project_id,
                 benchmark_submission_id=benchmark_submission_id,
             )
@@ -219,9 +224,14 @@ def _generate_validated_resolutions(
                 project_id=project_id,
                 benchmark_submission_id=benchmark_submission_id,
             )
-            resolutions = _repair_display_coverage_if_needed(
+            resolutions = _retry_display_coverage_if_needed(
                 resolutions=resolutions,
                 evidence=evidence,
+                model_name=model_name,
+                create_client=create_client,
+                close_client=close_client,
+                generate_resolution=generate_resolution,
+                response_history=response_history,
                 project_id=project_id,
                 benchmark_submission_id=benchmark_submission_id,
             )
@@ -285,9 +295,14 @@ def _generate_validated_resolutions(
                         project_id=project_id,
                         benchmark_submission_id=benchmark_submission_id,
                     )
-                    resolutions = _repair_display_coverage_if_needed(
+                    resolutions = _retry_display_coverage_if_needed(
                         resolutions=resolutions,
                         evidence=evidence,
+                        model_name=model_name,
+                        create_client=create_client,
+                        close_client=close_client,
+                        generate_resolution=generate_resolution,
+                        response_history=response_history,
                         project_id=project_id,
                         benchmark_submission_id=benchmark_submission_id,
                     )
@@ -474,10 +489,15 @@ def _retry_sentence_coverage_if_needed(
     return updated
 
 
-def _repair_display_coverage_if_needed(
+def _retry_display_coverage_if_needed(
     *,
     resolutions: dict[int, dict[str, Any]],
     evidence: dict[str, Any],
+    model_name: str,
+    create_client: Callable[[], Any] | None,
+    close_client: Callable[[Any], None] | None,
+    generate_resolution: SceneScriptResolutionGenerator | None,
+    response_history: list[dict[str, Any]],
     project_id: str = "",
     benchmark_submission_id: str = "",
 ) -> dict[int, dict[str, Any]]:
@@ -525,8 +545,8 @@ def _repair_display_coverage_if_needed(
         return resolutions
 
     _log_scene_workflow(
-        message="자막 유닛 누락 발견, 배정 보정 실행",
-        step="display_coverage_missing",
+        message="자막 유닛 누락/중복 발견, LLM 재배정 retry 실행",
+        step="display_coverage_retry_start",
         project_id=project_id,
         benchmark_submission_id=benchmark_submission_id,
         pipeline_route=route,
@@ -535,28 +555,51 @@ def _repair_display_coverage_if_needed(
         duplicate_count=len(coverage.get("duplicate_units") or []),
         affected_scene_numbers=coverage.get("affected_scene_numbers") or [],
     )
-    repaired_scenes = repair_display_coverage(
+    retry_input = build_display_unit_assignment_retry_input(
         route=route,
         scenes=scenes,
         display_units=list(evidence.get("display_units") or []),
         display_sentence_units=sentence_units.get("display") or [],
         coverage=coverage,
     )
-    repaired_resolutions = _apply_display_repair_scenes(
+    evidence.setdefault("_display_unit_assignment_retry_inputs", []).append(retry_input)
+    retry_evidence = dict(evidence)
+    retry_evidence["display_unit_assignment_retry"] = retry_input
+    response_payload = _generate_resolution_payload(
+        evidence=retry_evidence,
+        model_name=model_name,
+        create_client=create_client,
+        close_client=close_client,
+        generate_resolution=generate_resolution,
+        validation_error="display unit coverage failed",
+        validation_snapshot={"display_unit_assignment_retry": retry_input},
+        inference_mode=True,
+    )
+    response_history.append(
+        _compact_scene_response_attempt(
+            response_payload=response_payload,
+            attempt=len(response_history) + 1,
+            inference_mode=True,
+        )
+    )
+    evidence.setdefault("_display_unit_assignment_retry_outputs", []).append(_compact_scene_response(response_payload))
+    updated_resolutions = _apply_display_assignment_response(
         resolutions=resolutions,
-        repaired_scenes=repaired_scenes,
+        response_payload=response_payload,
+        display_units=list(evidence.get("display_units") or []),
+        display_sentence_units=sentence_units.get("display") or [],
     )
     updated_coverage = validate_display_unit_coverage(
         route=route,
-        scenes=_coverage_scenes(evidence=evidence, resolutions=repaired_resolutions),
+        scenes=_coverage_scenes(evidence=evidence, resolutions=updated_resolutions),
         display_units=list(evidence.get("display_units") or []),
         display_sentence_units=sentence_units.get("display") or [],
     )
     evidence["_display_unit_coverage_validation"] = updated_coverage
-    if updated_coverage.get("duplicate_units"):
+    if updated_coverage.get("has_failures"):
         _log_scene_workflow(
-            message="자막 유닛 배정 보정 결과 중복 발견, 이전 결과 유지",
-            step="display_coverage_repair_rejected",
+            message="자막 유닛 LLM 재배정 결과 검증 실패, 이전 결과 유지",
+            step="display_coverage_retry_rejected",
             project_id=project_id,
             benchmark_submission_id=benchmark_submission_id,
             pipeline_route=route,
@@ -567,8 +610,8 @@ def _repair_display_coverage_if_needed(
         )
         return resolutions
     _log_scene_workflow(
-        message="자막 유닛 배정 보정 완료",
-        step="display_coverage_repair_complete",
+        message="자막 유닛 LLM 재배정 완료",
+        step="display_coverage_retry_complete",
         project_id=project_id,
         benchmark_submission_id=benchmark_submission_id,
         pipeline_route=route,
@@ -587,7 +630,7 @@ def _repair_display_coverage_if_needed(
         missing_count=len(updated_coverage.get("missing_units") or []),
         duplicate_count=len(updated_coverage.get("duplicate_units") or []),
     )
-    return repaired_resolutions
+    return updated_resolutions
 
 
 def _repair_spoken_layout_if_needed(
@@ -663,26 +706,53 @@ def _repair_spoken_layout_if_needed(
     return result
 
 
-def _apply_display_repair_scenes(
+def _apply_display_assignment_response(
     *,
     resolutions: dict[int, dict[str, Any]],
-    repaired_scenes: list[dict[str, Any]],
+    response_payload: dict[str, Any],
+    display_units: list[dict[str, Any]],
+    display_sentence_units: list[dict[str, Any]],
 ) -> dict[int, dict[str, Any]]:
     result = deepcopy(resolutions)
-    for scene in repaired_scenes:
+    unit_by_id = _unit_by_id(display_units)
+    sentence_by_id = _sentence_by_id(display_sentence_units)
+    for scene in response_payload.get("scenes") or []:
+        if not isinstance(scene, dict):
+            continue
         scene_number = _int(scene.get("scene_number"))
         if scene_number is None or scene_number not in result:
             continue
-        resolution = dict(result[scene_number])
-        resolution["display_script"] = str(scene.get("display_script") or "").strip()
-        resolution["display_unit_ids"] = _unit_ids(scene.get("display_unit_ids"))
-        resolution["display_sentence_ids"] = _unit_ids(scene.get("display_sentence_ids"))
-        if isinstance(scene.get("on_screen_text"), list):
-            resolution["on_screen_text"] = [
-                str(text).strip()
-                for text in scene.get("on_screen_text") or []
-                if str(text).strip()
+        has_display_unit_ids = isinstance(scene.get("display_unit_ids"), list)
+        has_display_sentence_ids = isinstance(scene.get("display_sentence_ids"), list)
+        if not has_display_unit_ids and not has_display_sentence_ids:
+            continue
+        display_unit_ids = _unit_ids(scene.get("display_unit_ids"))
+        display_sentence_ids = _unit_ids(scene.get("display_sentence_ids"))
+        if not display_unit_ids and display_sentence_ids:
+            display_unit_ids = [
+                unit_id
+                for sentence_id in display_sentence_ids
+                for unit_id in sentence_by_id.get(sentence_id, {}).get("unit_ids", [])
+                if str(unit_id).strip()
             ]
+        selected_units = [unit_by_id[unit_id] for unit_id in display_unit_ids if unit_id in unit_by_id]
+        display_text = " ".join(
+            str(unit.get("text") or "").strip()
+            for unit in selected_units
+            if str(unit.get("text") or "").strip()
+        ).strip()
+        resolution = dict(result[scene_number])
+        resolution["display_script"] = display_text
+        resolution["display_unit_ids"] = _dedupe_ids(display_unit_ids)
+        resolution["display_sentence_ids"] = _sentence_ids_for_unit_ids(
+            display_sentence_units,
+            resolution["display_unit_ids"],
+        )
+        resolution["on_screen_text"] = [
+            str(unit.get("text") or "").strip()
+            for unit in selected_units
+            if str(unit.get("text") or "").strip()
+        ]
         result[scene_number] = resolution
     return result
 
@@ -764,7 +834,11 @@ def _apply_sentence_ids_to_resolution(
     sentence_by_id: dict[str, dict[str, Any]],
 ) -> None:
     selected = [sentence_by_id[sentence_id] for sentence_id in sentence_ids if sentence_id in sentence_by_id]
-    text = " ".join(str(sentence.get("text") or "").strip() for sentence in selected if str(sentence.get("text") or "").strip())
+    text = " ".join(
+        str(sentence.get("text") or "").strip()
+        for sentence in selected
+        if str(sentence.get("text") or "").strip()
+    )
     unit_ids = [
         unit_id
         for sentence in selected
@@ -800,7 +874,9 @@ def _coverage_scenes(
                 "time_range": scene.get("time_range"),
                 "start_time_sec": scene.get("start_time_sec"),
                 "end_time_sec": scene.get("end_time_sec"),
-                "spoken_transcript": str(resolution.get("spoken_transcript") or scene.get("spoken_transcript") or "").strip(),
+                "spoken_transcript": str(
+                    resolution.get("spoken_transcript") or scene.get("spoken_transcript") or ""
+                ).strip(),
                 "spoken_unit_ids": _unit_ids(resolution.get("spoken_unit_ids") or scene.get("spoken_unit_ids")),
                 "spoken_sentence_ids": _unit_ids(resolution.get("spoken_sentence_ids")),
                 "display_script": str(resolution.get("display_script") or scene.get("display_script") or "").strip(),
@@ -844,6 +920,14 @@ def _sentence_by_id(sentences: list[dict[str, Any]]) -> dict[str, dict[str, Any]
     }
 
 
+def _unit_by_id(units: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    return {
+        str(unit.get("unit_id")): unit
+        for unit in units
+        if str(unit.get("unit_id") or "").strip()
+    }
+
+
 def _dedupe_ids(values: list[Any]) -> list[str]:
     result = []
     seen = set()
@@ -862,11 +946,18 @@ def _attach_transcript_unit_trace(
     resolutions: dict[int, dict[str, Any]],
 ) -> None:
     sentence_units = _sentence_units_for_evidence(evidence)
-    coverage = evidence.get("_unit_coverage_validation") if isinstance(evidence.get("_unit_coverage_validation"), dict) else {}
+    coverage = (
+        evidence.get("_unit_coverage_validation")
+        if isinstance(evidence.get("_unit_coverage_validation"), dict)
+        else {}
+    )
+    primary_field = coverage.get("primary_field") or (
+        "display" if _is_subtitle_dominant_evidence(evidence) else "spoken"
+    )
     payload["benchmark_transcript_unit_trace"] = {
         "version": "benchmark_transcript_unit_trace.v1",
         "route": str(evidence.get("pipeline_route") or "").strip(),
-        "primary_field": str(coverage.get("primary_field") or ("display" if _is_subtitle_dominant_evidence(evidence) else "spoken")),
+        "primary_field": str(primary_field),
         "raw_units": {
             "speech": _compact_unit_catalog(evidence.get("speech_units")),
             "display": _compact_unit_catalog(evidence.get("display_units")),
@@ -876,6 +967,9 @@ def _attach_transcript_unit_trace(
         "unassigned_sentences": list(coverage.get("unassigned_sentences") or []),
         "retry_inputs": list(evidence.get("_sentence_assignment_retry_inputs") or []),
         "retry_outputs": list(evidence.get("_sentence_assignment_retry_outputs") or []),
+        "display_unit_coverage": evidence.get("_display_unit_coverage_validation") or {},
+        "display_retry_inputs": list(evidence.get("_display_unit_assignment_retry_inputs") or []),
+        "display_retry_outputs": list(evidence.get("_display_unit_assignment_retry_outputs") or []),
     }
 
 

@@ -102,6 +102,89 @@ def build_sentence_assignment_retry_input(
     }
 
 
+def build_display_unit_assignment_retry_input(
+    *,
+    route: str,
+    scenes: list[dict[str, Any]],
+    display_units: list[dict[str, Any]],
+    display_sentence_units: list[dict[str, Any]],
+    coverage: dict[str, Any],
+) -> dict[str, Any]:
+    affected_numbers = sorted(
+        {
+            int(number)
+            for item in list(coverage.get("missing_units") or []) + list(coverage.get("duplicate_units") or [])
+            for number in list(item.get("candidate_scene_numbers") or []) + list(item.get("scene_numbers") or [])
+            if _number(number) is not None
+        }
+    )
+    if not affected_numbers:
+        affected_numbers = _fallback_scene_numbers(scenes)
+    unit_by_id = {
+        _text(unit.get("unit_id")): unit
+        for unit in display_units
+        if _text(unit.get("unit_id"))
+    }
+    sentence_by_unit_id = _display_sentence_by_unit_id(display_sentence_units)
+    candidate_scenes = []
+    for scene in scenes:
+        scene_number = _int(scene.get("scene_number"))
+        if scene_number is None or scene_number not in affected_numbers:
+            continue
+        current_unit_ids = [_text(unit_id) for unit_id in scene.get("display_unit_ids") or [] if _text(unit_id)]
+        candidate_scenes.append(
+            {
+                "scene_number": scene_number,
+                "time_range": scene.get("time_range"),
+                "start_time_sec": scene.get("start_time_sec"),
+                "end_time_sec": scene.get("end_time_sec"),
+                "spoken_transcript": _text(scene.get("spoken_transcript")),
+                "current_display_script": _text(scene.get("display_script")),
+                "current_display_unit_ids": current_unit_ids,
+                "current_display_units": [
+                    _compact_display_unit(unit_by_id.get(unit_id) or {"unit_id": unit_id})
+                    for unit_id in current_unit_ids
+                ],
+            }
+        )
+    relevant_unit_ids = _dedupe(
+        [
+            _text(item.get("unit_id"))
+            for item in list(coverage.get("missing_units") or []) + list(coverage.get("duplicate_units") or [])
+            if _text(item.get("unit_id"))
+        ]
+        + [
+            unit_id
+            for scene in candidate_scenes
+            for unit_id in scene.get("current_display_unit_ids") or []
+        ]
+    )
+    return {
+        "route": _route(route),
+        "primary_field": "display",
+        "candidate_scenes": candidate_scenes,
+        "missing_units": list(coverage.get("missing_units") or []),
+        "duplicate_units": list(coverage.get("duplicate_units") or []),
+        "display_units": [
+            {
+                **_compact_display_unit(unit_by_id.get(unit_id) or {"unit_id": unit_id}),
+                "sentence_id": _text(sentence_by_unit_id.get(unit_id, {}).get("sentence_id")),
+                "sentence_text": _text(sentence_by_unit_id.get(unit_id, {}).get("text")),
+            }
+            for unit_id in relevant_unit_ids
+        ],
+        "rules": [
+            "Assign display_unit_ids by scene. The LLM decides scene assignment; server only validates ids.",
+            "Use only provided d_### unit ids. Do not invent text or ids.",
+            "Each non-overlay display_unit_id must appear in exactly one returned scene.",
+            "A scene may contain many display units and many display sentences.",
+            "Use spoken_transcript, current_display_units, unit timing, and candidate scene ranges as references.",
+            "Do not move a long unrelated display sequence into the first short scene just to satisfy coverage.",
+            "Return display_unit_ids for every changed candidate scene.",
+        ],
+    }
+
+
 def validate_display_unit_coverage(
     *,
     route: str,
@@ -250,6 +333,28 @@ def _display_sentence_by_unit_id(sentences: list[dict[str, Any]]) -> dict[str, d
             normalized = _text(unit_id)
             if normalized:
                 result[normalized] = sentence
+    return result
+
+
+def _compact_display_unit(unit: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "unit_id": _text(unit.get("unit_id")),
+        "text": _text(unit.get("text")),
+        "start_time_sec": unit.get("start_time_sec"),
+        "end_time_sec": unit.get("end_time_sec"),
+        "is_overlay": bool(unit.get("is_overlay")),
+    }
+
+
+def _dedupe(values: list[str]) -> list[str]:
+    result: list[str] = []
+    seen: set[str] = set()
+    for value in values:
+        normalized = _text(value)
+        if not normalized or normalized in seen:
+            continue
+        result.append(normalized)
+        seen.add(normalized)
     return result
 
 

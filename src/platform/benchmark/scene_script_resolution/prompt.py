@@ -15,6 +15,7 @@ def build_scene_script_resolution_prompt(
     evidence_json = json.dumps(evidence, ensure_ascii=False, separators=(",", ":"))
     validation_guidance = ""
     sentence_assignment_guidance = ""
+    display_unit_assignment_guidance = ""
     if isinstance(evidence.get("sentence_assignment_retry"), dict):
         retry_json = json.dumps(
             evidence.get("sentence_assignment_retry") or {},
@@ -35,6 +36,28 @@ def build_scene_script_resolution_prompt(
 - 응답 scene에는 spoken_sentence_ids/display_sentence_ids를 포함한다.
 
 sentence_assignment_retry:
+{retry_json}
+""".rstrip()
+    if isinstance(evidence.get("display_unit_assignment_retry"), dict):
+        retry_json = json.dumps(
+            evidence.get("display_unit_assignment_retry") or {},
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        display_unit_assignment_guidance = f"""
+
+자막 유닛 재배정 모드:
+- 아래 display_unit_assignment_retry는 원문 OCR에서 추출됐지만 최종 scene display_unit_ids에 빠졌거나 중복 배정된 d_### 유닛을 포함한다.
+- 이 모드에서 scene 배정 판단은 LLM이 한다. 서버는 결과의 id 누락/중복만 검증한다.
+- candidate_scenes의 spoken_transcript/current_display_units와 display_units의 시간 흐름을 함께 보고 어느 scene에 들어갈지 다시 정한다.
+- 한 scene에는 여러 display_unit_id가 들어갈 수 있고, 한 문장/구절이 여러 unit으로 구성될 수 있다.
+- 각 non-overlay display_unit_id는 정확히 한 scene에만 들어가야 한다.
+- 입력에 없는 d_### id를 만들지 말고, 입력 unit의 의미 범위 밖 문장을 추가하지 않는다.
+- 짧은 앞 scene에 긴 자막 흐름을 몰아넣지 말고, scene 시간대와 문장 흐름이 맞는 곳에 배정한다.
+- 응답 scene에는 display_unit_ids를 포함한다. 가능하면 display_sentence_ids도 함께 포함한다.
+- spoken_transcript/spoken_unit_ids는 이 retry의 수정 대상이 아니면 기존 흐름을 유지한다.
+
+display_unit_assignment_retry:
 {retry_json}
 """.rstrip()
     if inference_mode:
@@ -109,6 +132,7 @@ AI추론 모드 수정 지시:
 {evidence_json}
 {validation_guidance}
 {sentence_assignment_guidance}
+{display_unit_assignment_guidance}
 """.strip()
 
 
