@@ -54,6 +54,32 @@ class SceneScriptResolutionTest(unittest.TestCase):
             ],
         )
 
+    def test_build_sentence_units_splits_spoken_unit_by_sentence_boundary(self):
+        result = build_sentence_units(
+            speech_units=[
+                {
+                    "unit_id": "s_011",
+                    "text": "쉽게 피곤하고 활력이 감소하고 자신감 저하가 된다면 기선제압을 하기가 쉽지 않을텐데요. 알파 스위치로 일상속 세포에너지 밸런스를 관리해주면 운동 퍼포먼스를 높일 수 있습니다.",
+                    "start_time_sec": 55.0,
+                    "end_time_sec": 70.0,
+                }
+            ],
+            display_units=[],
+        )
+
+        self.assertEqual([item["sentence_id"] for item in result["spoken"]], ["ss_001", "ss_002"])
+        self.assertEqual([item["unit_ids"] for item in result["spoken"]], [["s_011"], ["s_011"]])
+        self.assertEqual(
+            result["spoken"][0]["text"],
+            "쉽게 피곤하고 활력이 감소하고 자신감 저하가 된다면 기선제압을 하기가 쉽지 않을텐데요.",
+        )
+        self.assertEqual(
+            result["spoken"][1]["text"],
+            "알파 스위치로 일상속 세포에너지 밸런스를 관리해주면 운동 퍼포먼스를 높일 수 있습니다.",
+        )
+        self.assertEqual(result["spoken"][0]["start_time_sec"], 55.0)
+        self.assertEqual(result["spoken"][1]["end_time_sec"], 70.0)
+
     def test_build_sentence_units_groups_display_units_until_sentence_boundary(self):
         result = build_sentence_units(
             speech_units=[],
@@ -368,6 +394,84 @@ class SceneScriptResolutionTest(unittest.TestCase):
         self.assertEqual(trace["primary_field"], "spoken")
         self.assertEqual(trace["retry_inputs"][0]["unassigned_sentences"][0]["sentence_id"], "ss_002")
         self.assertEqual(trace["unassigned_sentences"], [])
+
+    def test_mixed_route_spoken_layout_repair_moves_second_sentence_to_empty_scene(self):
+        normalized_payload = _normalized_payload(
+            [
+                _scene(7, 55.0, 65.0, "자신감 저하가 된다면 기선제압을 하기가 쉽지 않을텐데요."),
+                _scene(8, 65.0, 70.0, ""),
+                _scene(9, 70.0, 76.0, "포지션 분배를 잘 하셔서 기선제압과 승리 모두 다 가져가시기 바라겠습니다."),
+            ],
+            include_api=True,
+        )
+        transcript_payload = _transcript_payload(
+            [
+                _segment(
+                    1,
+                    "SPEECH",
+                    55.0,
+                    70.0,
+                    "쉽게 피곤하고 활력이 감소하고 자신감 저하가 된다면 기선제압을 하기가 쉽지 않을텐데요. 알파 스위치로 일상속 세포에너지 밸런스를 관리해주면 운동 퍼포먼스를 높일 수 있습니다.",
+                ),
+                _segment(2, "SPEECH", 70.5, 76.0, "포지션 분배를 잘 하셔서 기선제압과 승리 모두 다 가져가시기 바라겠습니다."),
+                _segment(3, "ON_SCREEN_TEXT", 55.0, 60.0, "쉽게 피곤하고 활력이 감소하고 자신감 저하가 된다면 기선제압을 하기가 쉽지 않을텐데요."),
+                _segment(4, "ON_SCREEN_TEXT", 65.0, 70.0, "알파 스위치로 일상속 세포에너지 밸런스를 관리해주면 운동 퍼포먼스를 높일 수 있습니다."),
+                _segment(5, "ON_SCREEN_TEXT", 70.5, 76.0, "포지션 분배를 잘 하셔서 기선제압과 승리 모두 다 가져가시기 바라겠습니다."),
+            ]
+        )
+        transcript_payload["pipeline_route"] = "mixed_narration_subtitle"
+
+        resolved = resolve_scene_display_scripts_from_transcript_evidence(
+            normalized_payload=normalized_payload,
+            transcript_payload=transcript_payload,
+            model_name="gemini-test",
+            generate_resolution=lambda evidence: {
+                "version": "scene_script_resolution.v1",
+                "scenes": [
+                    {
+                        "scene_number": 7,
+                        "spoken_transcript": "쉽게 피곤하고 활력이 감소하고 자신감 저하가 된다면 기선제압을 하기가 쉽지 않을텐데요. 알파 스위치로 일상속 세포에너지 밸런스를 관리해주면 운동 퍼포먼스를 높일 수 있습니다.",
+                        "spoken_unit_ids": ["s_001"],
+                        "display_script": "쉽게 피곤하고 활력이 감소하고 자신감 저하가 된다면 기선제압을 하기가 쉽지 않을텐데요.",
+                        "display_unit_ids": ["d_001"],
+                        "reason": "초기 배정",
+                        "confidence": "OBSERVED",
+                    },
+                    {
+                        "scene_number": 8,
+                        "spoken_transcript": "",
+                        "spoken_unit_ids": [],
+                        "display_script": "",
+                        "display_unit_ids": [],
+                        "reason": "초기 빈 씬",
+                        "confidence": "PARTIAL",
+                    },
+                    {
+                        "scene_number": 9,
+                        "spoken_transcript": "포지션 분배를 잘 하셔서 기선제압과 승리 모두 다 가져가시기 바라겠습니다.",
+                        "spoken_unit_ids": ["s_002"],
+                        "display_script": "포지션 분배를 잘 하셔서 기선제압과 승리 모두 다 가져가시기 바라겠습니다.",
+                        "display_unit_ids": ["d_003"],
+                        "reason": "초기 배정",
+                        "confidence": "OBSERVED",
+                    },
+                ],
+            },
+        )
+
+        api_scenes = {
+            scene["scene_number"]: scene
+            for scene in resolved["benchmark_scene_transcripts"]["scenes"]
+        }
+        self.assertEqual(api_scenes[7]["spoken_sentence_ids"], ["ss_001"])
+        self.assertEqual(api_scenes[8]["spoken_sentence_ids"], ["ss_002"])
+        self.assertIn("쉽게 피곤하고", api_scenes[7]["spoken_transcript"])
+        self.assertNotIn("알파 스위치로", api_scenes[7]["spoken_transcript"])
+        self.assertIn("알파 스위치로", api_scenes[8]["spoken_transcript"])
+        self.assertEqual(api_scenes[8]["display_unit_ids"], ["d_002"])
+        self.assertIn("알파 스위치로", api_scenes[8]["display_script"])
+        trace = resolved["benchmark_transcript_unit_trace"]
+        self.assertEqual(trace["scene_assignments"][1]["spoken_sentence_ids"], ["ss_002"])
 
     def test_applies_llm_resolution_to_structure_and_api_scene_transcripts(self):
         normalized_payload = _normalized_payload(
