@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 
 _SENTENCE_ENDINGS = (".", "?", "!", "。", "！", "？", "…", "다.", "요.", "니다.", "습니다.")
+_SPOKEN_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?。！？…])\s+|\n+")
 
 
 def build_sentence_units(
@@ -23,16 +25,57 @@ def _spoken_sentence_units(units: list[dict[str, Any]]) -> list[dict[str, Any]]:
         unit_id = _text(unit.get("unit_id"))
         if not text or not unit_id:
             continue
-        sentences.append(
-            {
-                "sentence_id": f"ss_{len(sentences) + 1:03d}",
-                "unit_ids": [unit_id],
-                "text": text,
-                "start_time_sec": _number(unit.get("start_time_sec")),
-                "end_time_sec": _number(unit.get("end_time_sec")),
-            }
+        parts = _split_spoken_sentences(text)
+        ranges = _split_time_ranges(
+            start=_number(unit.get("start_time_sec")),
+            end=_number(unit.get("end_time_sec")),
+            parts=parts,
         )
+        for part, time_range in zip(parts, ranges, strict=False):
+            sentences.append(
+                {
+                    "sentence_id": f"ss_{len(sentences) + 1:03d}",
+                    "unit_ids": [unit_id],
+                    "text": part,
+                    "start_time_sec": time_range[0],
+                    "end_time_sec": time_range[1],
+                }
+            )
     return sentences
+
+
+def _split_spoken_sentences(text: str) -> list[str]:
+    parts = [
+        part.strip()
+        for part in _SPOKEN_SENTENCE_SPLIT_RE.split(text.strip())
+        if part.strip()
+    ]
+    return parts or [text.strip()]
+
+
+def _split_time_ranges(
+    *,
+    start: float | None,
+    end: float | None,
+    parts: list[str],
+) -> list[tuple[float | None, float | None]]:
+    if not parts:
+        return []
+    if start is None or end is None or end <= start or len(parts) == 1:
+        return [(start, end) for _ in parts]
+
+    total_weight = sum(max(len(part), 1) for part in parts)
+    duration = end - start
+    cursor = start
+    ranges: list[tuple[float | None, float | None]] = []
+    for index, part in enumerate(parts):
+        if index == len(parts) - 1:
+            part_end = end
+        else:
+            part_end = cursor + duration * (max(len(part), 1) / total_weight)
+        ranges.append((round(cursor, 3), round(part_end, 3)))
+        cursor = part_end
+    return ranges
 
 
 def _display_sentence_units(units: list[dict[str, Any]]) -> list[dict[str, Any]]:

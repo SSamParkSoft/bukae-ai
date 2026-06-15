@@ -1680,6 +1680,21 @@ git -C /Users/phw/bukae-ai commit -m "[bukae-ai] feat: 벤치마크 라우트 wo
 
 ---
 
+## Phase 2C: Spoken Sentence Layout Repair
+
+Use this when mixed narration results pass coverage but still leave an empty scene because multiple spoken sentences were attached to the previous scene.
+
+- [x] Split spoken raw units into sentence units at sentence boundaries when one `s_###` contains multiple complete sentences.
+- [x] Preserve the raw `s_###` trace while exposing separate `ss_###` sentence IDs.
+- [x] In mixed route, keep spoken as the primary layout basis.
+- [x] Prefer one spoken sentence per scene.
+- [x] Allow multiple spoken sentences in one scene only when they are short and the merged span stays within 10 seconds.
+- [x] Trigger deterministic spoken layout repair only when a non-short multi-sentence scene is followed by an empty spoken scene.
+- [x] Run display coverage after spoken layout repair so missing display units are aligned against the repaired spoken scene text.
+- [x] Emit green workflow logs for spoken layout validation and repair.
+
+---
+
 ## Final Verification
 
 Run AI worker checks:

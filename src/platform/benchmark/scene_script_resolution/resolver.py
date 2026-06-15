@@ -19,6 +19,7 @@ from src.platform.benchmark.scene_script_resolution.scene_evidence_validator imp
 )
 from src.platform.benchmark.scene_script_resolution.schema import SCENE_SCRIPT_RESOLUTION_RESPONSE_SCHEMA
 from src.platform.benchmark.scene_script_resolution.sentence_units import build_sentence_units
+from src.platform.benchmark.scene_script_resolution.spoken_layout_repair import repair_spoken_scene_layout
 from src.platform.benchmark.scene_script_resolution.timeline import build_full_timeline_resolutions
 from src.platform.benchmark.scene_script_resolution.unit_coverage_validator import (
     build_sentence_assignment_retry_input,
@@ -212,6 +213,12 @@ def _generate_validated_resolutions(
                 project_id=project_id,
                 benchmark_submission_id=benchmark_submission_id,
             )
+            resolutions = _repair_spoken_layout_if_needed(
+                resolutions=resolutions,
+                evidence=evidence,
+                project_id=project_id,
+                benchmark_submission_id=benchmark_submission_id,
+            )
             resolutions = _repair_display_coverage_if_needed(
                 resolutions=resolutions,
                 evidence=evidence,
@@ -271,6 +278,12 @@ def _generate_validated_resolutions(
                         evidence=evidence,
                         spoken_scene_numbers=spoken_scene_numbers,
                         display_scene_numbers=display_scene_numbers,
+                    )
+                    resolutions = _repair_spoken_layout_if_needed(
+                        resolutions=resolutions,
+                        evidence=evidence,
+                        project_id=project_id,
+                        benchmark_submission_id=benchmark_submission_id,
                     )
                     resolutions = _repair_display_coverage_if_needed(
                         resolutions=resolutions,
@@ -577,6 +590,79 @@ def _repair_display_coverage_if_needed(
     return repaired_resolutions
 
 
+def _repair_spoken_layout_if_needed(
+    *,
+    resolutions: dict[int, dict[str, Any]],
+    evidence: dict[str, Any],
+    project_id: str = "",
+    benchmark_submission_id: str = "",
+) -> dict[int, dict[str, Any]]:
+    route = str(evidence.get("pipeline_route") or "")
+    if _is_subtitle_dominant_evidence(evidence):
+        return resolutions
+    sentence_units = _sentence_units_for_evidence(evidence)
+    scenes = _coverage_scenes(evidence=evidence, resolutions=resolutions)
+    _log_scene_workflow(
+        message="나레이션 문장 씬 배정 기준 검사 실행",
+        step="spoken_layout_validation_start",
+        project_id=project_id,
+        benchmark_submission_id=benchmark_submission_id,
+        pipeline_route=route,
+        primary_field="spoken",
+        scene_count=len(scenes),
+    )
+    repaired_scenes, repair_result = repair_spoken_scene_layout(
+        route=route,
+        scenes=scenes,
+        sentence_units=sentence_units.get("spoken") or [],
+    )
+    evidence["_spoken_layout_repair"] = repair_result
+    if not repair_result.get("changed"):
+        _log_scene_workflow(
+            message="나레이션 문장 씬 배정 기준 검사 완료",
+            step="spoken_layout_validation_complete",
+            project_id=project_id,
+            benchmark_submission_id=benchmark_submission_id,
+            pipeline_route=route,
+            primary_field="spoken",
+            changed=False,
+            reason=repair_result.get("reason"),
+        )
+        return resolutions
+
+    _log_scene_workflow(
+        message="나레이션 문장 씬 배정 기준 보정 실행",
+        step="spoken_layout_repair_start",
+        project_id=project_id,
+        benchmark_submission_id=benchmark_submission_id,
+        pipeline_route=route,
+        primary_field="spoken",
+        start_scene_number=repair_result.get("start_scene_number"),
+        sentence_ids=repair_result.get("sentence_ids") or [],
+    )
+    result = deepcopy(resolutions)
+    for scene in repaired_scenes:
+        scene_number = _int(scene.get("scene_number"))
+        if scene_number is None or scene_number not in result:
+            continue
+        resolution = dict(result[scene_number])
+        resolution["spoken_transcript"] = str(scene.get("spoken_transcript") or "").strip()
+        resolution["spoken_unit_ids"] = _unit_ids(scene.get("spoken_unit_ids"))
+        resolution["spoken_sentence_ids"] = _unit_ids(scene.get("spoken_sentence_ids"))
+        result[scene_number] = resolution
+    _log_scene_workflow(
+        message="나레이션 문장 씬 배정 기준 보정 완료",
+        step="spoken_layout_repair_complete",
+        project_id=project_id,
+        benchmark_submission_id=benchmark_submission_id,
+        pipeline_route=route,
+        primary_field="spoken",
+        start_scene_number=repair_result.get("start_scene_number"),
+        sentence_ids=repair_result.get("sentence_ids") or [],
+    )
+    return result
+
+
 def _apply_display_repair_scenes(
     *,
     resolutions: dict[int, dict[str, Any]],
@@ -739,15 +825,14 @@ def _sentence_units_for_evidence(evidence: dict[str, Any]) -> dict[str, list[dic
 
 
 def _sentence_ids_for_unit_ids(sentences: list[dict[str, Any]], unit_ids: list[str]) -> list[str]:
-    remaining = set(unit_ids)
+    unit_set = set(unit_ids)
     selected: list[str] = []
     for sentence in sentences:
         sentence_unit_ids = {str(unit_id) for unit_id in sentence.get("unit_ids") or []}
-        if sentence_unit_ids and sentence_unit_ids.issubset(remaining):
+        if sentence_unit_ids and sentence_unit_ids.issubset(unit_set):
             sentence_id = str(sentence.get("sentence_id") or "").strip()
             if sentence_id:
                 selected.append(sentence_id)
-            remaining -= sentence_unit_ids
     return selected
 
 
