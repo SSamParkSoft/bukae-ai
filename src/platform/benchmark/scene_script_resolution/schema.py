@@ -15,8 +15,16 @@ SCENE_SCRIPT_RESOLUTION_RESPONSE_SCHEMA = {
                         "type": "array",
                         "items": {"type": "string"},
                     },
+                    "spoken_sentence_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                    },
                     "display_script": {"type": "string"},
                     "display_unit_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                    },
+                    "display_sentence_ids": {
                         "type": "array",
                         "items": {"type": "string"},
                     },

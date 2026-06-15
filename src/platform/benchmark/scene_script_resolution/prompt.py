@@ -14,6 +14,29 @@ def build_scene_script_resolution_prompt(
 ) -> str:
     evidence_json = json.dumps(evidence, ensure_ascii=False, separators=(",", ":"))
     validation_guidance = ""
+    sentence_assignment_guidance = ""
+    if isinstance(evidence.get("sentence_assignment_retry"), dict):
+        retry_json = json.dumps(
+            evidence.get("sentence_assignment_retry") or {},
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        sentence_assignment_guidance = f"""
+
+문장 유닛 재배정 모드:
+- 아래 sentence_assignment_retry는 원문에서 추출됐지만 최종 scene에 배정되지 않은 문장/구절을 포함한다.
+- route가 mixed_narration_subtitle이면 primary_field=spoken 문장을 먼저 후보 scene에 다시 배정한다.
+- route가 subtitle_dominant이면 primary_field=display 문장을 후보 scene에 다시 배정한다. 이 경우 나레이션을 기다리거나 spoken을 기준으로 삼지 않는다.
+- candidate_scenes의 current_sentences와 unassigned_sentences를 함께 보고 후보 scene 안에서 다시 나눈다.
+- 한 scene에는 여러 sentence_id가 들어갈 수 있다.
+- 각 sentence_id는 중복 없이 최대 한 번만 사용한다.
+- 제공된 문장/구절은 명시적으로 ignored가 아닌 한 빠짐없이 사용한다.
+- 가능한 문장 경계에서 scene을 나누고, scene 길이는 원래 time_range 흐름을 유지한다.
+- 응답 scene에는 spoken_sentence_ids/display_sentence_ids를 포함한다.
+
+sentence_assignment_retry:
+{retry_json}
+""".rstrip()
     if inference_mode:
         snapshot_json = json.dumps(validation_snapshot or {}, ensure_ascii=False, separators=(",", ":"))
         constraints_json = json.dumps(
@@ -85,6 +108,7 @@ AI추론 모드 수정 지시:
 입력 evidence:
 {evidence_json}
 {validation_guidance}
+{sentence_assignment_guidance}
 """.strip()
 
 
