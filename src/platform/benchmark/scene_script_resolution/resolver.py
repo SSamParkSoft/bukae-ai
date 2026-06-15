@@ -11,17 +11,17 @@ from src.platform.benchmark.scene_script_resolution.evidence import (
     normalized_compare_text,
 )
 from src.platform.benchmark.scene_script_resolution.prompt import build_scene_script_resolution_prompt
+from src.platform.benchmark.scene_script_resolution.scene_evidence_validator import (
+    SceneScriptResolutionValidationError,
+    collect_scene_script_resolution_validation_errors,
+    validate_scene_script_resolution,
+)
 from src.platform.benchmark.scene_script_resolution.schema import SCENE_SCRIPT_RESOLUTION_RESPONSE_SCHEMA
 from src.platform.benchmark.scene_script_resolution.sentence_units import build_sentence_units
 from src.platform.benchmark.scene_script_resolution.timeline import build_full_timeline_resolutions
 from src.platform.benchmark.scene_script_resolution.unit_coverage_validator import (
     build_sentence_assignment_retry_input,
     validate_unit_coverage,
-)
-from src.platform.benchmark.scene_script_resolution.scene_evidence_validator import (
-    SceneScriptResolutionValidationError,
-    collect_scene_script_resolution_validation_errors,
-    validate_scene_script_resolution,
 )
 
 SceneScriptResolutionGenerator = Callable[[dict[str, Any]], dict[str, Any]]
