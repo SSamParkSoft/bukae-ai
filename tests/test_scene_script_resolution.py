@@ -12,15 +12,251 @@ from src.platform.benchmark.scene_script_resolution.resolver import (
     _apply_field_scoped_corrections,
     _correct_spoken_transcript_with_fw_flow,
 )
-from src.platform.benchmark.scene_script_resolution.timeline import build_full_timeline_resolutions
-from src.platform.benchmark.scene_script_resolution.validator import (
+from src.platform.benchmark.scene_script_resolution.scene_evidence_validator import (
     SceneScriptResolutionValidationError,
     collect_scene_script_resolution_validation_errors,
     validate_scene_script_resolution,
 )
+from src.platform.benchmark.scene_script_resolution.sentence_units import build_sentence_units
+from src.platform.benchmark.scene_script_resolution.timeline import build_full_timeline_resolutions
+from src.platform.benchmark.scene_script_resolution.unit_coverage_validator import (
+    build_sentence_assignment_retry_input,
+    validate_unit_coverage,
+)
 
 
 class SceneScriptResolutionTest(unittest.TestCase):
+    def test_build_sentence_units_preserves_spoken_unit_as_sentence(self):
+        result = build_sentence_units(
+            speech_units=[
+                {
+                    "unit_id": "s_011",
+                    "text": "알파 스위치로 일상속 세포에너지 밸런스를 관리해주면 혈행 활력 컨디션, 회복감을 높여주어 운동 퍼포먼스를 높일 수 있어 에너지 있는 모습으로 기선제압을 할 수 있습니다.",
+                    "start_time_sec": 58.78,
+                    "end_time_sec": 70.79,
+                }
+            ],
+            display_units=[],
+        )
+
+        self.assertEqual(
+            result["spoken"],
+            [
+                {
+                    "sentence_id": "ss_001",
+                    "unit_ids": ["s_011"],
+                    "text": "알파 스위치로 일상속 세포에너지 밸런스를 관리해주면 혈행 활력 컨디션, 회복감을 높여주어 운동 퍼포먼스를 높일 수 있어 에너지 있는 모습으로 기선제압을 할 수 있습니다.",
+                    "start_time_sec": 58.78,
+                    "end_time_sec": 70.79,
+                }
+            ],
+        )
+
+    def test_build_sentence_units_groups_display_units_until_sentence_boundary(self):
+        result = build_sentence_units(
+            speech_units=[],
+            display_units=[
+                {"unit_id": "d_011", "text": "필수 연출로는", "start_time_sec": 10.0, "end_time_sec": 11.0, "is_overlay": False},
+                {"unit_id": "d_012", "text": "모든 선수들이", "start_time_sec": 11.0, "end_time_sec": 12.0, "is_overlay": False},
+                {"unit_id": "d_013", "text": "심각한 표정으로", "start_time_sec": 12.0, "end_time_sec": 13.0, "is_overlay": False},
+                {"unit_id": "d_014", "text": "다 모여 있을 때", "start_time_sec": 13.0, "end_time_sec": 14.0, "is_overlay": False},
+                {"unit_id": "d_015", "text": "자석은 한 번이 아니라", "start_time_sec": 14.0, "end_time_sec": 16.0, "is_overlay": False},
+                {"unit_id": "d_016", "text": "여러 번 옮겨야 하고", "start_time_sec": 16.0, "end_time_sec": 17.5, "is_overlay": False},
+                {"unit_id": "d_017", "text": "검지 손가락은", "start_time_sec": 17.5, "end_time_sec": 18.5, "is_overlay": False},
+                {"unit_id": "d_018", "text": "과장해서 사용합니다.", "start_time_sec": 18.5, "end_time_sec": 20.3, "is_overlay": False},
+            ],
+        )
+
+        self.assertEqual(result["display"][0]["sentence_id"], "ds_001")
+        self.assertEqual(
+            result["display"][0]["unit_ids"],
+            ["d_011", "d_012", "d_013", "d_014", "d_015", "d_016", "d_017", "d_018"],
+        )
+        self.assertTrue(result["display"][0]["text"].endswith("과장해서 사용합니다."))
+
+    def test_unit_coverage_mixed_route_reports_unassigned_spoken_sentence_with_candidate_scenes(self):
+        result = validate_unit_coverage(
+            route="mixed_narration_subtitle",
+            scenes=[
+                {
+                    "scene_number": 7,
+                    "time_range": "00:55 - 01:05",
+                    "start_time_sec": 55.0,
+                    "end_time_sec": 65.0,
+                    "spoken_sentence_ids": ["ss_010"],
+                    "display_sentence_ids": [],
+                },
+                {
+                    "scene_number": 8,
+                    "time_range": "01:05 - 01:10",
+                    "start_time_sec": 65.0,
+                    "end_time_sec": 70.0,
+                    "spoken_sentence_ids": [],
+                    "display_sentence_ids": [],
+                },
+                {
+                    "scene_number": 9,
+                    "time_range": "01:10 - 01:16",
+                    "start_time_sec": 70.0,
+                    "end_time_sec": 76.0,
+                    "spoken_sentence_ids": ["ss_012"],
+                    "display_sentence_ids": [],
+                },
+            ],
+            sentence_units={
+                "spoken": [
+                    {"sentence_id": "ss_010", "text": "자신감 저하가 된다면 기선제압을 하기가 쉽지 않을텐데요.", "start_time_sec": 51.0, "end_time_sec": 59.0},
+                    {"sentence_id": "ss_011", "text": "알파 스위치로 일상속 세포에너지 밸런스를 관리해주면 혈행 활력 컨디션, 회복감을 높여주어 운동 퍼포먼스를 높일 수 있어 에너지 있는 모습으로 기선제압을 할 수 있습니다.", "start_time_sec": 58.78, "end_time_sec": 70.79},
+                    {"sentence_id": "ss_012", "text": "포지션 분배를 잘 하셔서 기선제압과 승리 모두 다 가져가시기 바라겠습니다.", "start_time_sec": 70.95, "end_time_sec": 75.87},
+                ],
+                "display": [],
+            },
+        )
+
+        self.assertEqual(result["primary_field"], "spoken")
+        self.assertEqual(result["unassigned_sentences"][0]["sentence_id"], "ss_011")
+        self.assertEqual(result["unassigned_sentences"][0]["candidate_scene_numbers"], [7, 8, 9])
+
+    def test_unit_coverage_subtitle_dominant_reports_display_not_spoken_as_primary(self):
+        result = validate_unit_coverage(
+            route="subtitle_dominant",
+            scenes=[
+                {
+                    "scene_number": 1,
+                    "time_range": "00:00 - 00:05",
+                    "start_time_sec": 0.0,
+                    "end_time_sec": 5.0,
+                    "spoken_sentence_ids": [],
+                    "display_sentence_ids": [],
+                }
+            ],
+            sentence_units={
+                "spoken": [
+                    {"sentence_id": "ss_001", "text": "짧은 소리", "start_time_sec": 0.5, "end_time_sec": 1.0}
+                ],
+                "display": [
+                    {"sentence_id": "ds_001", "text": "자막으로 진행되는 영상입니다.", "start_time_sec": 0.0, "end_time_sec": 4.0}
+                ],
+            },
+        )
+
+        self.assertEqual(result["primary_field"], "display")
+        self.assertEqual([item["sentence_id"] for item in result["unassigned_sentences"]], ["ds_001"])
+
+    def test_build_sentence_assignment_retry_input_includes_current_and_unassigned_sentences(self):
+        retry_input = build_sentence_assignment_retry_input(
+            route="mixed_narration_subtitle",
+            primary_field="spoken",
+            scenes=[
+                {"scene_number": 7, "time_range": "00:55 - 01:05", "spoken_sentence_ids": ["ss_010"]},
+                {"scene_number": 8, "time_range": "01:05 - 01:10", "spoken_sentence_ids": []},
+                {"scene_number": 9, "time_range": "01:10 - 01:16", "spoken_sentence_ids": ["ss_012"]},
+            ],
+            sentence_units={
+                "spoken": [
+                    {"sentence_id": "ss_010", "text": "자신감 저하가 된다면 기선제압을 하기가 쉽지 않을텐데요."},
+                    {"sentence_id": "ss_011", "text": "알파 스위치로 일상속 세포에너지 밸런스를 관리해주면 혈행 활력 컨디션, 회복감을 높여주어 운동 퍼포먼스를 높일 수 있어 에너지 있는 모습으로 기선제압을 할 수 있습니다."},
+                    {"sentence_id": "ss_012", "text": "포지션 분배를 잘 하셔서 기선제압과 승리 모두 다 가져가시기 바라겠습니다."},
+                ],
+                "display": [],
+            },
+            unassigned_sentences=[
+                {"field": "spoken", "sentence_id": "ss_011", "candidate_scene_numbers": [7, 8, 9]}
+            ],
+        )
+
+        self.assertEqual(retry_input["route"], "mixed_narration_subtitle")
+        self.assertEqual(retry_input["primary_field"], "spoken")
+        self.assertEqual([scene["scene_number"] for scene in retry_input["candidate_scenes"]], [7, 8, 9])
+        self.assertEqual(retry_input["candidate_scenes"][1]["current_sentences"], [])
+        self.assertEqual(retry_input["unassigned_sentences"][0]["sentence_id"], "ss_011")
+
+    def test_mixed_route_coverage_retry_assigns_unassigned_spoken_sentence_to_one_scene(self):
+        normalized_payload = _normalized_payload(
+            [
+                _scene(7, 55.0, 65.0, "자신감 저하가 된다면 기선제압을 하기가 쉽지 않을텐데요."),
+                _scene(8, 65.0, 70.0, ""),
+                _scene(9, 70.0, 76.0, "포지션 분배를 잘 하셔서 기선제압과 승리 모두 다 가져가시기 바라겠습니다."),
+            ],
+            include_api=True,
+        )
+        transcript_payload = _transcript_payload(
+            [
+                _segment(1, "SPEECH", 51.0, 59.0, "자신감 저하가 된다면 기선제압을 하기가 쉽지 않을텐데요."),
+                _segment(
+                    2,
+                    "SPEECH",
+                    58.78,
+                    70.79,
+                    "알파 스위치로 일상속 세포에너지 밸런스를 관리해주면 혈행 활력 컨디션, 회복감을 높여주어 운동 퍼포먼스를 높일 수 있어 에너지 있는 모습으로 기선제압을 할 수 있습니다.",
+                ),
+                _segment(3, "SPEECH", 70.95, 75.87, "포지션 분배를 잘 하셔서 기선제압과 승리 모두 다 가져가시기 바라겠습니다."),
+            ]
+        )
+        transcript_payload["pipeline_route"] = "mixed_narration_subtitle"
+
+        def generate_resolution(evidence):
+            if evidence.get("sentence_assignment_retry"):
+                return {
+                    "version": "scene_script_resolution.v1",
+                    "scenes": [
+                        {"scene_number": 7, "spoken_sentence_ids": ["ss_001"], "display_sentence_ids": [], "spoken_transcript": "", "display_script": "", "reason": "문장 유지", "confidence": "OBSERVED"},
+                        {"scene_number": 8, "spoken_sentence_ids": ["ss_002"], "display_sentence_ids": [], "spoken_transcript": "", "display_script": "", "reason": "누락 문장 배정", "confidence": "OBSERVED"},
+                        {"scene_number": 9, "spoken_sentence_ids": ["ss_003"], "display_sentence_ids": [], "spoken_transcript": "", "display_script": "", "reason": "문장 유지", "confidence": "OBSERVED"},
+                    ],
+                }
+            return {
+                "version": "scene_script_resolution.v1",
+                "scenes": [
+                    {
+                        "scene_number": 7,
+                        "spoken_transcript": "자신감 저하가 된다면 기선제압을 하기가 쉽지 않을텐데요.",
+                        "spoken_unit_ids": ["s_001"],
+                        "display_script": "",
+                        "display_unit_ids": [],
+                        "reason": "초기 배정",
+                        "confidence": "OBSERVED",
+                    },
+                    {
+                        "scene_number": 8,
+                        "spoken_transcript": "",
+                        "spoken_unit_ids": [],
+                        "display_script": "",
+                        "display_unit_ids": [],
+                        "reason": "초기 배정 누락",
+                        "confidence": "OBSERVED",
+                    },
+                    {
+                        "scene_number": 9,
+                        "spoken_transcript": "포지션 분배를 잘 하셔서 기선제압과 승리 모두 다 가져가시기 바라겠습니다.",
+                        "spoken_unit_ids": ["s_003"],
+                        "display_script": "",
+                        "display_unit_ids": [],
+                        "reason": "초기 배정",
+                        "confidence": "OBSERVED",
+                    },
+                ],
+            }
+
+        resolved = resolve_scene_display_scripts_from_transcript_evidence(
+            normalized_payload=normalized_payload,
+            transcript_payload=transcript_payload,
+            model_name="gemini-test",
+            generate_resolution=generate_resolution,
+        )
+
+        api_scenes = {
+            scene["scene_number"]: scene
+            for scene in resolved["benchmark_scene_transcripts"]["scenes"]
+        }
+        self.assertEqual(api_scenes[8]["spoken_sentence_ids"], ["ss_002"])
+        self.assertEqual(api_scenes[8]["spoken_unit_ids"], ["s_002"])
+        self.assertIn("알파 스위치로", api_scenes[8]["spoken_transcript"])
+        trace = resolved["benchmark_transcript_unit_trace"]
+        self.assertEqual(trace["primary_field"], "spoken")
+        self.assertEqual(trace["retry_inputs"][0]["unassigned_sentences"][0]["sentence_id"], "ss_002")
+        self.assertEqual(trace["unassigned_sentences"], [])
+
     def test_applies_llm_resolution_to_structure_and_api_scene_transcripts(self):
         normalized_payload = _normalized_payload(
             [

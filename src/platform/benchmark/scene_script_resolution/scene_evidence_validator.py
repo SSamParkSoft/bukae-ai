@@ -228,8 +228,10 @@ def _validate_scene_payload(
     return scene_number, {
         "spoken_transcript": spoken_transcript,
         "spoken_unit_ids": spoken_unit_ids,
+        "spoken_sentence_ids": _unit_ids(scene.get("spoken_sentence_ids")),
         "display_script": display_script,
         "display_unit_ids": display_unit_ids,
+        "display_sentence_ids": _unit_ids(scene.get("display_sentence_ids")),
         "reason": _string(scene.get("reason")),
         "confidence": _confidence(scene.get("confidence")),
     }

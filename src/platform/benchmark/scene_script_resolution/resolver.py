@@ -11,12 +11,17 @@ from src.platform.benchmark.scene_script_resolution.evidence import (
     normalized_compare_text,
 )
 from src.platform.benchmark.scene_script_resolution.prompt import build_scene_script_resolution_prompt
-from src.platform.benchmark.scene_script_resolution.schema import SCENE_SCRIPT_RESOLUTION_RESPONSE_SCHEMA
-from src.platform.benchmark.scene_script_resolution.timeline import build_full_timeline_resolutions
-from src.platform.benchmark.scene_script_resolution.validator import (
+from src.platform.benchmark.scene_script_resolution.scene_evidence_validator import (
     SceneScriptResolutionValidationError,
     collect_scene_script_resolution_validation_errors,
     validate_scene_script_resolution,
+)
+from src.platform.benchmark.scene_script_resolution.schema import SCENE_SCRIPT_RESOLUTION_RESPONSE_SCHEMA
+from src.platform.benchmark.scene_script_resolution.sentence_units import build_sentence_units
+from src.platform.benchmark.scene_script_resolution.timeline import build_full_timeline_resolutions
+from src.platform.benchmark.scene_script_resolution.unit_coverage_validator import (
+    build_sentence_assignment_retry_input,
+    validate_unit_coverage,
 )
 
 SceneScriptResolutionGenerator = Callable[[dict[str, Any]], dict[str, Any]]
@@ -72,6 +77,7 @@ def resolve_scene_display_scripts_from_transcript_evidence(
         return normalized_payload
 
     resolved_payload = _apply_resolutions(normalized_payload, resolutions)
+    _attach_transcript_unit_trace(resolved_payload, evidence, resolutions)
     _attach_scene_script_resolution_debug(resolved_payload, evidence)
     return resolved_payload
 
@@ -150,6 +156,16 @@ def _generate_validated_resolutions(
                 response_payload=response_payload,
                 evidence=evidence,
             )
+            _attach_sentence_assignments_to_resolutions(resolutions=resolutions, evidence=evidence)
+            resolutions = _retry_sentence_coverage_if_needed(
+                resolutions=resolutions,
+                evidence=evidence,
+                model_name=model_name,
+                create_client=create_client,
+                close_client=close_client,
+                generate_resolution=generate_resolution,
+                response_history=response_history,
+            )
             _set_scene_script_resolution_debug(
                 evidence=evidence,
                 response_payload=response_payload,
@@ -193,6 +209,7 @@ def _generate_validated_resolutions(
             if attempt >= attempts - 1:
                 if inference_mode and inference_scene_numbers and last_response_payload:
                     resolutions = _coerce_unvalidated_resolutions(last_response_payload, evidence)
+                    _attach_sentence_assignments_to_resolutions(resolutions=resolutions, evidence=evidence)
                     spoken_scene_numbers, display_scene_numbers = _field_scene_numbers_from_validation_error(exc)
                     if not spoken_scene_numbers and not display_scene_numbers:
                         spoken_scene_numbers = set(inference_scene_numbers)
@@ -244,12 +261,272 @@ def _coerce_unvalidated_resolutions(
         resolutions[scene_number] = {
             "spoken_transcript": str(scene.get("spoken_transcript") or "").strip(),
             "spoken_unit_ids": _unit_ids(scene.get("spoken_unit_ids")),
+            "spoken_sentence_ids": _unit_ids(scene.get("spoken_sentence_ids")),
             "display_script": str(scene.get("display_script") or "").strip(),
             "display_unit_ids": _unit_ids(scene.get("display_unit_ids")),
+            "display_sentence_ids": _unit_ids(scene.get("display_sentence_ids")),
             "reason": str(scene.get("reason") or "").strip(),
             "confidence": str(scene.get("confidence") or "PARTIAL").strip() or "PARTIAL",
         }
     return resolutions
+
+
+def _retry_sentence_coverage_if_needed(
+    *,
+    resolutions: dict[int, dict[str, Any]],
+    evidence: dict[str, Any],
+    model_name: str,
+    create_client: Callable[[], Any] | None,
+    close_client: Callable[[Any], None] | None,
+    generate_resolution: SceneScriptResolutionGenerator | None,
+    response_history: list[dict[str, Any]],
+) -> dict[int, dict[str, Any]]:
+    sentence_units = _sentence_units_for_evidence(evidence)
+    coverage_scenes = _coverage_scenes(evidence=evidence, resolutions=resolutions)
+    route = str(evidence.get("pipeline_route") or "")
+    primary_field = "display" if route == "subtitle_dominant" else "spoken"
+    if not _has_primary_assignment_basis(resolutions=resolutions, primary_field=primary_field):
+        return resolutions
+    coverage = validate_unit_coverage(
+        route=route,
+        scenes=coverage_scenes,
+        sentence_units=sentence_units,
+    )
+    evidence["_unit_coverage_validation"] = coverage
+    if not coverage.get("has_failures") or not coverage.get("unassigned_sentences"):
+        return resolutions
+    retry_input = build_sentence_assignment_retry_input(
+        route=str(coverage.get("route") or evidence.get("pipeline_route") or ""),
+        primary_field=str(coverage.get("primary_field") or "spoken"),
+        scenes=coverage_scenes,
+        sentence_units=sentence_units,
+        unassigned_sentences=list(coverage.get("unassigned_sentences") or []),
+    )
+    evidence.setdefault("_sentence_assignment_retry_inputs", []).append(retry_input)
+    retry_evidence = dict(evidence)
+    retry_evidence["sentence_assignment_retry"] = retry_input
+    response_payload = _generate_resolution_payload(
+        evidence=retry_evidence,
+        model_name=model_name,
+        create_client=create_client,
+        close_client=close_client,
+        generate_resolution=generate_resolution,
+        validation_error="sentence unit coverage failed",
+        validation_snapshot={"sentence_assignment_retry": retry_input},
+        inference_mode=True,
+    )
+    response_history.append(
+        _compact_scene_response_attempt(
+            response_payload=response_payload,
+            attempt=len(response_history) + 1,
+            inference_mode=True,
+        )
+    )
+    evidence.setdefault("_sentence_assignment_retry_outputs", []).append(_compact_scene_response(response_payload))
+    updated = _apply_sentence_assignment_response(
+        resolutions=resolutions,
+        response_payload=response_payload,
+        sentence_units=sentence_units,
+        primary_field=str(coverage.get("primary_field") or "spoken"),
+    )
+    updated_coverage = validate_unit_coverage(
+        route=str(evidence.get("pipeline_route") or ""),
+        scenes=_coverage_scenes(evidence=evidence, resolutions=updated),
+        sentence_units=sentence_units,
+    )
+    if updated_coverage.get("duplicate_sentences"):
+        evidence["_unit_coverage_validation"] = updated_coverage
+        return resolutions
+    evidence["_unit_coverage_validation"] = updated_coverage
+    return updated
+
+
+def _has_primary_assignment_basis(
+    *,
+    resolutions: dict[int, dict[str, Any]],
+    primary_field: str,
+) -> bool:
+    sentence_key = f"{primary_field}_sentence_ids"
+    unit_key = "display_unit_ids" if primary_field == "display" else "spoken_unit_ids"
+    return any(
+        _unit_ids(resolution.get(sentence_key)) or _unit_ids(resolution.get(unit_key))
+        for resolution in resolutions.values()
+    )
+
+
+def _attach_sentence_assignments_to_resolutions(
+    *,
+    resolutions: dict[int, dict[str, Any]],
+    evidence: dict[str, Any],
+) -> None:
+    sentence_units = _sentence_units_for_evidence(evidence)
+    for resolution in resolutions.values():
+        if not _unit_ids(resolution.get("spoken_sentence_ids")):
+            resolution["spoken_sentence_ids"] = _sentence_ids_for_unit_ids(
+                sentence_units.get("spoken") or [],
+                _unit_ids(resolution.get("spoken_unit_ids")),
+            )
+        if not _unit_ids(resolution.get("display_sentence_ids")):
+            resolution["display_sentence_ids"] = _sentence_ids_for_unit_ids(
+                sentence_units.get("display") or [],
+                _unit_ids(resolution.get("display_unit_ids")),
+            )
+
+
+def _apply_sentence_assignment_response(
+    *,
+    resolutions: dict[int, dict[str, Any]],
+    response_payload: dict[str, Any],
+    sentence_units: dict[str, list[dict[str, Any]]],
+    primary_field: str,
+) -> dict[int, dict[str, Any]]:
+    result = deepcopy(resolutions)
+    spoken_by_id = _sentence_by_id(sentence_units.get("spoken") or [])
+    display_by_id = _sentence_by_id(sentence_units.get("display") or [])
+    for value in response_payload.get("scenes") or []:
+        if not isinstance(value, dict):
+            continue
+        scene_number = _int(value.get("scene_number"))
+        if not scene_number or scene_number not in result:
+            continue
+        resolution = dict(result[scene_number])
+        spoken_sentence_ids = _unit_ids(value.get("spoken_sentence_ids"))
+        display_sentence_ids = _unit_ids(value.get("display_sentence_ids"))
+        if primary_field == "spoken" and spoken_sentence_ids:
+            _apply_sentence_ids_to_resolution(
+                resolution=resolution,
+                field="spoken",
+                sentence_ids=spoken_sentence_ids,
+                sentence_by_id=spoken_by_id,
+            )
+        if primary_field == "display" and display_sentence_ids:
+            _apply_sentence_ids_to_resolution(
+                resolution=resolution,
+                field="display",
+                sentence_ids=display_sentence_ids,
+                sentence_by_id=display_by_id,
+            )
+        result[scene_number] = resolution
+    return result
+
+
+def _apply_sentence_ids_to_resolution(
+    *,
+    resolution: dict[str, Any],
+    field: str,
+    sentence_ids: list[str],
+    sentence_by_id: dict[str, dict[str, Any]],
+) -> None:
+    selected = [sentence_by_id[sentence_id] for sentence_id in sentence_ids if sentence_id in sentence_by_id]
+    text = " ".join(str(sentence.get("text") or "").strip() for sentence in selected if str(sentence.get("text") or "").strip())
+    unit_ids = [
+        unit_id
+        for sentence in selected
+        for unit_id in sentence.get("unit_ids", [])
+        if str(unit_id).strip()
+    ]
+    if field == "spoken":
+        resolution["spoken_sentence_ids"] = sentence_ids
+        resolution["spoken_unit_ids"] = _dedupe_ids(unit_ids)
+        resolution["spoken_transcript"] = text
+    else:
+        resolution["display_sentence_ids"] = sentence_ids
+        resolution["display_unit_ids"] = _dedupe_ids(unit_ids)
+        resolution["display_script"] = text
+
+
+def _coverage_scenes(
+    *,
+    evidence: dict[str, Any],
+    resolutions: dict[int, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    scenes = []
+    for scene in evidence.get("scenes") or []:
+        if not isinstance(scene, dict):
+            continue
+        scene_number = _int(scene.get("scene_number"))
+        if not scene_number:
+            continue
+        resolution = resolutions.get(scene_number) or {}
+        scenes.append(
+            {
+                "scene_number": scene_number,
+                "time_range": scene.get("time_range"),
+                "start_time_sec": scene.get("start_time_sec"),
+                "end_time_sec": scene.get("end_time_sec"),
+                "spoken_sentence_ids": _unit_ids(resolution.get("spoken_sentence_ids")),
+                "display_sentence_ids": _unit_ids(resolution.get("display_sentence_ids")),
+            }
+        )
+    return scenes
+
+
+def _sentence_units_for_evidence(evidence: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    existing = evidence.get("_sentence_units")
+    if isinstance(existing, dict):
+        return existing
+    sentence_units = build_sentence_units(
+        speech_units=list(evidence.get("speech_units") or []),
+        display_units=list(evidence.get("display_units") or []),
+    )
+    evidence["_sentence_units"] = sentence_units
+    return sentence_units
+
+
+def _sentence_ids_for_unit_ids(sentences: list[dict[str, Any]], unit_ids: list[str]) -> list[str]:
+    remaining = set(unit_ids)
+    selected: list[str] = []
+    for sentence in sentences:
+        sentence_unit_ids = {str(unit_id) for unit_id in sentence.get("unit_ids") or []}
+        if sentence_unit_ids and sentence_unit_ids.issubset(remaining):
+            sentence_id = str(sentence.get("sentence_id") or "").strip()
+            if sentence_id:
+                selected.append(sentence_id)
+            remaining -= sentence_unit_ids
+    return selected
+
+
+def _sentence_by_id(sentences: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    return {
+        str(sentence.get("sentence_id")): sentence
+        for sentence in sentences
+        if str(sentence.get("sentence_id") or "").strip()
+    }
+
+
+def _dedupe_ids(values: list[Any]) -> list[str]:
+    result = []
+    seen = set()
+    for value in values:
+        unit_id = str(value or "").strip()
+        if not unit_id or unit_id in seen:
+            continue
+        result.append(unit_id)
+        seen.add(unit_id)
+    return result
+
+
+def _attach_transcript_unit_trace(
+    payload: dict[str, Any],
+    evidence: dict[str, Any],
+    resolutions: dict[int, dict[str, Any]],
+) -> None:
+    sentence_units = _sentence_units_for_evidence(evidence)
+    coverage = evidence.get("_unit_coverage_validation") if isinstance(evidence.get("_unit_coverage_validation"), dict) else {}
+    payload["benchmark_transcript_unit_trace"] = {
+        "version": "benchmark_transcript_unit_trace.v1",
+        "route": str(evidence.get("pipeline_route") or "").strip(),
+        "primary_field": str(coverage.get("primary_field") or ("display" if _is_subtitle_dominant_evidence(evidence) else "spoken")),
+        "raw_units": {
+            "speech": _compact_unit_catalog(evidence.get("speech_units")),
+            "display": _compact_unit_catalog(evidence.get("display_units")),
+        },
+        "sentence_units": sentence_units,
+        "scene_assignments": _coverage_scenes(evidence=evidence, resolutions=resolutions),
+        "unassigned_sentences": list(coverage.get("unassigned_sentences") or []),
+        "retry_inputs": list(evidence.get("_sentence_assignment_retry_inputs") or []),
+        "retry_outputs": list(evidence.get("_sentence_assignment_retry_outputs") or []),
+    }
 
 
 def _set_scene_script_resolution_debug(
@@ -296,8 +573,10 @@ def _compact_scene_response(response_payload: dict[str, Any]) -> dict[str, Any]:
                 "scene_number": scene.get("scene_number"),
                 "spoken_transcript": str(scene.get("spoken_transcript") or "").strip(),
                 "spoken_unit_ids": _unit_ids(scene.get("spoken_unit_ids")),
+                "spoken_sentence_ids": _unit_ids(scene.get("spoken_sentence_ids")),
                 "display_script": str(scene.get("display_script") or "").strip(),
                 "display_unit_ids": _unit_ids(scene.get("display_unit_ids")),
+                "display_sentence_ids": _unit_ids(scene.get("display_sentence_ids")),
                 "confidence": str(scene.get("confidence") or "").strip(),
             }
             for scene in response_payload.get("scenes") or []
@@ -563,6 +842,13 @@ def _number(value: Any) -> float | None:
         return None
 
 
+def _int(value: Any) -> int:
+    try:
+        return int(float(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
 def _fw_scene_local_candidates(scene_evidence: dict[str, Any]) -> list[dict[str, Any]]:
     signal = scene_evidence.get("speech_presence_signal")
     if not isinstance(signal, dict):
@@ -753,18 +1039,22 @@ def _apply_resolution_fields(target: dict[str, Any], resolution: dict[str, Any])
     spoken_transcript = str(resolution.get("spoken_transcript") or "").strip()
     spoken_unit_ids = _unit_ids(resolution.get("spoken_unit_ids"))
     display_unit_ids = _unit_ids(resolution.get("display_unit_ids"))
+    spoken_sentence_ids = _unit_ids(resolution.get("spoken_sentence_ids"))
+    display_sentence_ids = _unit_ids(resolution.get("display_sentence_ids"))
     inference = bool(resolution.get("spoken_transcript_inference"))
     inference_reason = str(resolution.get("spoken_transcript_inference_reason") or "").strip()
     inaccurate = bool(resolution.get("spoken_transcript_inaccurate"))
     inaccurate_reason = str(resolution.get("spoken_transcript_inaccurate_reason") or "").strip()
     target["spoken_transcript"] = spoken_transcript
     target["spoken_unit_ids"] = spoken_unit_ids
+    target["spoken_sentence_ids"] = spoken_sentence_ids
     target["spoken_transcript_inference"] = inference
     target["spoken_transcript_inference_reason"] = inference_reason if inference else ""
     target["spoken_transcript_inaccurate"] = inaccurate
     target["spoken_transcript_inaccurate_reason"] = inaccurate_reason if inaccurate else ""
     target["display_script"] = display_script
     target["display_unit_ids"] = display_unit_ids
+    target["display_sentence_ids"] = display_sentence_ids
     target["script"] = display_script
     if isinstance(resolution.get("on_screen_text"), list):
         target["on_screen_text"] = [
