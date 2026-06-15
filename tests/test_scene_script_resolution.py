@@ -6,6 +6,7 @@ from unittest.mock import patch
 from src.platform.benchmark.scene_script_resolution import (
     resolve_scene_display_scripts_from_transcript_evidence,
 )
+from src.platform.benchmark.scene_script_resolution.display_coverage_repair import repair_display_coverage
 from src.platform.benchmark.scene_script_resolution.evidence import build_scene_script_resolution_evidence
 from src.platform.benchmark.scene_script_resolution.prompt import build_scene_script_resolution_prompt
 from src.platform.benchmark.scene_script_resolution.resolver import (
@@ -21,6 +22,7 @@ from src.platform.benchmark.scene_script_resolution.sentence_units import build_
 from src.platform.benchmark.scene_script_resolution.timeline import build_full_timeline_resolutions
 from src.platform.benchmark.scene_script_resolution.unit_coverage_validator import (
     build_sentence_assignment_retry_input,
+    validate_display_unit_coverage,
     validate_unit_coverage,
 )
 
@@ -142,6 +144,116 @@ class SceneScriptResolutionTest(unittest.TestCase):
 
         self.assertEqual(result["primary_field"], "display")
         self.assertEqual([item["sentence_id"] for item in result["unassigned_sentences"]], ["ds_001"])
+
+    def test_display_unit_coverage_finds_missing_units_in_mixed_route(self):
+        coverage = validate_display_unit_coverage(
+            route="mixed_narration_subtitle",
+            scenes=[
+                {
+                    "scene_number": 2,
+                    "time_range": "00:05 - 00:15",
+                    "start_time_sec": 5.0,
+                    "end_time_sec": 15.0,
+                    "display_unit_ids": ["d_007", "d_008", "d_009", "d_010"],
+                    "spoken_transcript": "연출 담당 전술 자석판을 꺼내 펼쳐서 행동으로 기선제압하는 담당입니다.",
+                },
+                {
+                    "scene_number": 3,
+                    "time_range": "00:15 - 00:25",
+                    "start_time_sec": 15.0,
+                    "end_time_sec": 25.0,
+                    "display_unit_ids": ["d_015"],
+                    "spoken_transcript": "필수 연출로는 모든 선수들이 심각한 표정으로 다 모여있을 때 자석은 한 번이 아니라 여러 번 옮겨야 하고",
+                },
+            ],
+            display_units=[
+                {"unit_id": "d_007", "text": "연출 담당", "start_time_sec": 5.0, "end_time_sec": 6.0},
+                {"unit_id": "d_008", "text": "전술 자석판을 꺼내 펼쳐서", "start_time_sec": 6.0, "end_time_sec": 7.5},
+                {"unit_id": "d_009", "text": "행동으로 기선 제압하는", "start_time_sec": 7.5, "end_time_sec": 9.0},
+                {"unit_id": "d_010", "text": "담당입니다.", "start_time_sec": 9.0, "end_time_sec": 10.0},
+                {"unit_id": "d_011", "text": "필수 연출로는", "start_time_sec": 10.0, "end_time_sec": 11.0},
+                {"unit_id": "d_012", "text": "모든 선수들이", "start_time_sec": 11.0, "end_time_sec": 12.0},
+                {"unit_id": "d_013", "text": "심각한 표정으로", "start_time_sec": 12.0, "end_time_sec": 13.0},
+                {"unit_id": "d_014", "text": "다 모여 있을 때", "start_time_sec": 13.0, "end_time_sec": 14.0},
+                {"unit_id": "d_015", "text": "자석은 한 번이 아니라", "start_time_sec": 14.0, "end_time_sec": 16.0},
+            ],
+            display_sentence_units=[
+                {
+                    "sentence_id": "ds_002",
+                    "unit_ids": ["d_011", "d_012", "d_013", "d_014", "d_015"],
+                    "text": "필수 연출로는 모든 선수들이 심각한 표정으로 다 모여 있을 때 자석은 한 번이 아니라",
+                    "start_time_sec": 10.0,
+                    "end_time_sec": 16.0,
+                }
+            ],
+        )
+
+        self.assertTrue(coverage["has_failures"])
+        self.assertEqual(
+            [item["unit_id"] for item in coverage["missing_units"]],
+            ["d_011", "d_012", "d_013", "d_014"],
+        )
+        self.assertEqual(coverage["affected_scene_numbers"], [2, 3])
+
+    def test_display_coverage_repair_aligns_missing_units_to_spoken_scene(self):
+        repaired = repair_display_coverage(
+            route="mixed_narration_subtitle",
+            scenes=[
+                {
+                    "scene_number": 2,
+                    "time_range": "00:05 - 00:15",
+                    "start_time_sec": 5.0,
+                    "end_time_sec": 15.0,
+                    "spoken_transcript": "연출 담당 전술 자석판을 꺼내 펼쳐서 행동으로 기선제압하는 담당입니다.",
+                    "display_unit_ids": ["d_007", "d_008", "d_009", "d_010"],
+                    "display_script": "연출 담당 전술 자석판을 꺼내 펼쳐서 행동으로 기선 제압하는 담당입니다.",
+                },
+                {
+                    "scene_number": 3,
+                    "time_range": "00:15 - 00:25",
+                    "start_time_sec": 15.0,
+                    "end_time_sec": 25.0,
+                    "spoken_transcript": "필수 연출로는 모든 선수들이 심각한 표정으로 다 모여있을 때 자석은 한 번이 아니라 여러 번 옮겨야 하고",
+                    "display_unit_ids": ["d_015"],
+                    "display_script": "자석은 한 번이 아니라",
+                },
+            ],
+            display_units=[
+                {"unit_id": "d_007", "text": "연출 담당", "start_time_sec": 5.0, "end_time_sec": 6.0},
+                {"unit_id": "d_008", "text": "전술 자석판을 꺼내 펼쳐서", "start_time_sec": 6.0, "end_time_sec": 7.5},
+                {"unit_id": "d_009", "text": "행동으로 기선 제압하는", "start_time_sec": 7.5, "end_time_sec": 9.0},
+                {"unit_id": "d_010", "text": "담당입니다.", "start_time_sec": 9.0, "end_time_sec": 10.0},
+                {"unit_id": "d_011", "text": "필수 연출로는", "start_time_sec": 10.0, "end_time_sec": 11.0},
+                {"unit_id": "d_012", "text": "모든 선수들이", "start_time_sec": 11.0, "end_time_sec": 12.0},
+                {"unit_id": "d_013", "text": "심각한 표정으로", "start_time_sec": 12.0, "end_time_sec": 13.0},
+                {"unit_id": "d_014", "text": "다 모여 있을 때", "start_time_sec": 13.0, "end_time_sec": 14.0},
+                {"unit_id": "d_015", "text": "자석은 한 번이 아니라", "start_time_sec": 14.0, "end_time_sec": 16.0},
+            ],
+            display_sentence_units=[
+                {
+                    "sentence_id": "ds_002",
+                    "unit_ids": ["d_011", "d_012", "d_013", "d_014", "d_015"],
+                    "text": "필수 연출로는 모든 선수들이 심각한 표정으로 다 모여 있을 때 자석은 한 번이 아니라",
+                    "start_time_sec": 10.0,
+                    "end_time_sec": 16.0,
+                }
+            ],
+            coverage={
+                "missing_units": [
+                    {"unit_id": "d_011"},
+                    {"unit_id": "d_012"},
+                    {"unit_id": "d_013"},
+                    {"unit_id": "d_014"},
+                ],
+                "affected_scene_numbers": [2, 3],
+            },
+        )
+
+        scene_2 = next(scene for scene in repaired if scene["scene_number"] == 2)
+        scene_3 = next(scene for scene in repaired if scene["scene_number"] == 3)
+        self.assertEqual(scene_2["display_unit_ids"], ["d_007", "d_008", "d_009", "d_010"])
+        self.assertEqual(scene_3["display_unit_ids"], ["d_011", "d_012", "d_013", "d_014", "d_015"])
+        self.assertEqual(scene_3["display_sentence_ids"], ["ds_002"])
 
     def test_build_sentence_assignment_retry_input_includes_current_and_unassigned_sentences(self):
         retry_input = build_sentence_assignment_retry_input(

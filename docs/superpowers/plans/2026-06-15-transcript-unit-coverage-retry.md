@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Detect subtitle/narration sentence units that were extracted but not assigned to any scene, then retry scene assignment with route-aware sentence redistribution so final scene transcripts contain every required sentence once and only once.
+**Goal:** Detect narration and subtitle units that were extracted but not assigned to any scene, then repair assignment with route-aware rules so final scene transcripts contain every required narration sentence and subtitle unit once and only once.
 
-**Architecture:** Keep the current evidence validator focused on “is the selected scene text supported by evidence,” and add a separate unit coverage validator focused on “did every required source sentence get assigned exactly once.” Retry input is no longer a plain scene-number target list; it is a normalized assignment problem containing candidate scenes, their current sentences, and unassigned sentences. `mixed_narration_subtitle` uses spoken sentences as the primary scene axis and aligns display sentences afterward, while `subtitle_dominant` keeps display sentences as the primary scene axis without waiting for narration.
+**Architecture:** Keep the current evidence validator focused on “is the selected scene text supported by evidence,” and keep unit coverage focused on “did every required source unit/sentence get assigned exactly once.” `mixed_narration_subtitle` first stabilizes spoken scene assignment, then runs subtitle/display coverage against that spoken scene flow without changing spoken text. `subtitle_dominant` uses subtitle/display coverage as the primary scene assignment path. Important workflow decision points emit green `[BenchmarkWorkflow]` logs through the existing pretty tail command.
 
 **Tech Stack:** Python `bukae-ai` scene script resolution modules and pytest; Java Spring `bukae-backend` persistence with PostgreSQL JSONB; existing benchmark analysis payload contract.
 
@@ -26,12 +26,84 @@ The existing pipeline has two practical transcript routes:
 
 Do not introduce a third “mixed policy” branch for scene assignment. The route may still be named `mixed_narration_subtitle`, but the assignment policy is one of the two above.
 
+## Route Workflows To Implement
+
+### `mixed_narration_subtitle`
+
+1. Extract source material.
+2. Extract speech/FW evidence and OCR/display evidence.
+3. Build raw units:
+   - speech units: `s_001`, `s_002`, ...
+   - display units: `d_001`, `d_002`, ...
+4. Build sentence units:
+   - spoken sentences: `ss_001`, `ss_002`, ...
+   - display sentences: `ds_001`, `ds_002`, ...
+5. Ask LLM for initial scene transcript assignment.
+6. Run evidence validator.
+7. Run spoken sentence coverage.
+   - Missing/duplicate spoken sentence failure may trigger existing sentence assignment retry.
+   - This establishes final spoken scene assignment.
+8. Run display raw-unit coverage for every non-overlay display unit.
+   - This runs regardless of route.
+   - It must inspect `display_unit_ids`, not only `display_sentence_ids`.
+   - It must find missing and duplicate `d_###` units.
+9. Repair display assignment without LLM when possible.
+   - Build missing display phrases from missing raw units and their surrounding display sentence.
+   - Candidate scenes come from unit order/time plus adjacent scenes.
+   - Final scene selection prefers normalized text match against finalized `spoken_transcript`.
+   - Fallback only then uses display order/time.
+   - Rebuild only `display_script`, `on_screen_text`, `display_unit_ids`, and `display_sentence_ids`.
+   - Never mutate `spoken_transcript`, `spoken_unit_ids`, or `spoken_sentence_ids`.
+10. Re-run display raw-unit coverage.
+11. Persist compact transcript unit trace.
+12. Emit workflow logs for route decision, spoken coverage, display coverage, repair, and final coverage result.
+
+### `subtitle_dominant`
+
+1. Extract source material.
+2. Extract OCR/display evidence.
+3. Build display raw units and display sentence units.
+4. Ask LLM for initial scene transcript assignment or use subtitle timeline assignment, depending on existing route behavior.
+5. Run evidence validator where applicable.
+6. Run display raw-unit coverage.
+   - Same coverage logic as mixed route.
+   - Missing/duplicate `d_###` units are failures.
+7. Repair display assignment.
+   - Because there is no stable spoken axis, scene choice uses display sentence order, unit order, sentence boundary, and time as fallback.
+   - If deterministic repair cannot resolve a conflict without duplicate or unstable scene ordering, use the existing sentence assignment retry path with display as primary.
+8. Re-run display raw-unit coverage.
+9. Persist compact transcript unit trace.
+10. Emit workflow logs for route decision, display coverage, repair/retry, and final coverage result.
+
+## Workflow Logging Requirements
+
+All logs below must use `log_benchmark_workflow()` so they appear green when read with:
+
+```bash
+BUKAE_LOG_COLOR=always ./scripts/tail_worker_pretty.sh
+```
+
+Required Korean messages:
+
+- `analysis_start`: `벤치마크 분석 workflow 실행`
+- `route_decision`: `나레이션 영상으로 판단` or `자막 중심 영상으로 판단`
+- `spoken_coverage_start`: `나레이션 문장 coverage 실행`
+- `spoken_coverage_retry_start`: `나레이션 문장 누락 발견, 재배정 retry 실행`
+- `spoken_coverage_complete`: `나레이션 문장 coverage 완료`
+- `display_coverage_start`: `자막 유닛 coverage 실행`
+- `display_coverage_missing`: `자막 유닛 누락 발견, 배정 보정 실행`
+- `display_coverage_repair_complete`: `자막 유닛 배정 보정 완료`
+- `display_coverage_complete`: `자막 유닛 coverage 완료`
+- `trace_persist_ready`: `자막/나레이션 유닛 trace 저장 준비`
+- `analysis_complete`: `벤치마크 분석 workflow 완료`
+
 ## Non-Goals
 
 - Do not change polling messages or progress percentages in this implementation. That remains a later phase.
 - Do not add a new role-label policy. Persistent/repeating overlay display units can be ignored as coverage noise; non-persistent role labels are normal display units.
-- Do not let the server semantically decide final scene placement. The server detects missing/duplicate sentence units, builds candidate scene inputs, and verifies ID coverage. LLM decides route-appropriate scene redistribution.
-- Do not apply a generic “target 밖이면 수정” patch. The fix is to change retry from scene-target repair to sentence-assignment repair.
+- Do not make display repair depend on exact scene timestamps. Time is a candidate signal only.
+- Do not let display repair move or rewrite spoken scene assignment in `mixed_narration_subtitle`.
+- Do not apply a generic “target 밖이면 수정” patch. Missing display units must generate affected scenes through coverage, candidate expansion, and route-specific assignment rules.
 
 ## File Structure
 
@@ -48,12 +120,26 @@ Do not introduce a third “mixed policy” branch for scene assignment. The rou
   - Detects required sentence units that are unassigned or assigned more than once.
   - Builds route-aware retry assignment problems.
 
+- Modify: `src/platform/benchmark/scene_script_resolution/unit_coverage_validator.py`
+  - Add display raw-unit coverage.
+  - Return missing/duplicate `d_###` units and affected display sentences.
+  - Return candidate scene numbers for each missing display phrase.
+
+- Create or Modify: `src/platform/benchmark/scene_script_resolution/display_coverage_repair.py`
+  - Deterministically repairs display assignment from display coverage failures.
+  - In mixed route, aligns missing display phrases to finalized spoken scenes by normalized text matching.
+  - In subtitle-dominant route, aligns missing display phrases by display order, sentence boundary, and time.
+  - Rebuilds only display fields.
+
 - Modify: `src/platform/benchmark/scene_script_resolution/resolver.py`
   - Imports renamed evidence validator.
   - Builds sentence units.
   - Runs coverage validation after scene assignment.
   - For coverage failures, retries with candidate scenes + current sentences + unassigned sentences.
   - Reassembles final scene transcript text from assigned sentence IDs.
+  - Runs display raw-unit coverage after spoken coverage.
+  - Applies display-only repair and revalidates display raw-unit coverage.
+  - Emits green workflow logs at route and coverage boundaries.
 
 - Modify: `src/platform/benchmark/scene_script_resolution/prompt.py`
   - Adds retry prompt section for sentence redistribution.
@@ -70,6 +156,16 @@ Do not introduce a third “mixed policy” branch for scene assignment. The rou
 
 - Modify: `src/platform/benchmark/engines/gemini_direct_engine.py`
   - Emits compact transcript unit trace only when sentence/unit tracing is available.
+  - Emits green workflow logs for end-to-end route execution.
+
+- Modify: `src/platform/benchmark/workflow_logging.py`
+  - Keep `[BenchmarkWorkflow]` structured logging stable.
+
+- Modify: `scripts/pretty_json_log_stream.py`
+  - Keep `[BenchmarkWorkflow]` lines green.
+
+- Modify: `scripts/tail_worker_pretty.sh`
+  - Keep venv Python fallback for local pretty log reading.
 
 - Tests:
   - `tests/test_scene_script_resolution.py`
@@ -1225,6 +1321,365 @@ git -C /Users/phw/bukae-ai commit -m "[bukae-ai] feat: 문장 유닛 추적 확�
 
 ---
 
+## Task 10: Display Raw Unit Coverage Validator
+
+**Files:**
+- Modify: `/Users/phw/bukae-ai/src/platform/benchmark/scene_script_resolution/unit_coverage_validator.py`
+- Modify: `/Users/phw/bukae-ai/tests/test_scene_script_resolution.py`
+
+- [x] **Step 1: Add failing tests for mixed route display missing units**
+
+Add tests proving display coverage runs even when route is `mixed_narration_subtitle`.
+
+```python
+def test_validate_display_unit_coverage_finds_missing_units_in_mixed_route(self):
+    scenes = [
+        {
+            "scene_number": 2,
+            "time_range": "00:05 - 00:15",
+            "start_time_sec": 5.0,
+            "end_time_sec": 15.0,
+            "display_unit_ids": ["d_007", "d_008", "d_009", "d_010"],
+            "spoken_transcript": "연출 담당 전술 자석판을 꺼내 펼쳐서 행동으로 기선제압하는 담당입니다.",
+        },
+        {
+            "scene_number": 3,
+            "time_range": "00:15 - 00:25",
+            "start_time_sec": 15.0,
+            "end_time_sec": 25.0,
+            "display_unit_ids": ["d_015"],
+            "spoken_transcript": "필수 연출로는 모든 선수들이 심각한 표정으로 다 모여있을 때 자석은 한 번이 아니라 여러 번 옮겨야 하고",
+        },
+    ]
+    display_units = [
+        {"unit_id": "d_007", "text": "연출 담당", "start_time_sec": 5.0, "end_time_sec": 6.0},
+        {"unit_id": "d_008", "text": "전술 자석판을 꺼내 펼쳐서", "start_time_sec": 6.0, "end_time_sec": 7.5},
+        {"unit_id": "d_009", "text": "행동으로 기선 제압하는", "start_time_sec": 7.5, "end_time_sec": 9.0},
+        {"unit_id": "d_010", "text": "담당입니다.", "start_time_sec": 9.0, "end_time_sec": 10.0},
+        {"unit_id": "d_011", "text": "필수 연출로는", "start_time_sec": 10.0, "end_time_sec": 11.0},
+        {"unit_id": "d_012", "text": "모든 선수들이", "start_time_sec": 11.0, "end_time_sec": 12.0},
+        {"unit_id": "d_013", "text": "심각한 표정으로", "start_time_sec": 12.0, "end_time_sec": 13.0},
+        {"unit_id": "d_014", "text": "다 모여 있을 때", "start_time_sec": 13.0, "end_time_sec": 14.0},
+        {"unit_id": "d_015", "text": "자석은 한 번이 아니라", "start_time_sec": 14.0, "end_time_sec": 16.0},
+    ]
+
+    coverage = validate_display_unit_coverage(
+        route="mixed_narration_subtitle",
+        scenes=scenes,
+        display_units=display_units,
+        display_sentence_units=[
+            {
+                "sentence_id": "ds_002",
+                "unit_ids": ["d_011", "d_012", "d_013", "d_014", "d_015"],
+                "text": "필수 연출로는 모든 선수들이 심각한 표정으로 다 모여 있을 때 자석은 한 번이 아니라",
+                "start_time_sec": 10.0,
+                "end_time_sec": 16.0,
+            }
+        ],
+    )
+
+    self.assertTrue(coverage["has_failures"])
+    self.assertEqual(
+        [item["unit_id"] for item in coverage["missing_units"]],
+        ["d_011", "d_012", "d_013", "d_014"],
+    )
+    self.assertEqual(coverage["affected_scene_numbers"], [2, 3])
+```
+
+- [x] **Step 2: Add display raw coverage implementation**
+
+Add `validate_display_unit_coverage()` in `unit_coverage_validator.py`.
+
+Implementation requirements:
+
+```python
+def validate_display_unit_coverage(
+    *,
+    route: str,
+    scenes: list[dict[str, Any]],
+    display_units: list[dict[str, Any]],
+    display_sentence_units: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Validate every non-overlay display raw unit is assigned exactly once."""
+```
+
+The function must:
+
+- ignore units where `is_overlay` is true.
+- count usage from all scene `display_unit_ids`.
+- return `missing_units` with `unit_id`, `text`, `start_time_sec`, `end_time_sec`, `sentence_id`, `sentence_text`, `candidate_scene_numbers`.
+- return `duplicate_units` with `unit_id`, `use_count`, and assigned scene numbers.
+- return `affected_scene_numbers` as sorted unique scene candidates from all missing/duplicate units.
+- set `has_failures` to true when either missing or duplicates exist.
+
+- [x] **Step 3: Run focused tests**
+
+```bash
+cd /Users/phw/bukae-ai
+./venv/bin/python -m pytest tests/test_scene_script_resolution.py -q
+```
+
+Expected: pass.
+
+- [x] **Step 4: Commit**
+
+```bash
+git -C /Users/phw/bukae-ai add -- \
+  src/platform/benchmark/scene_script_resolution/unit_coverage_validator.py \
+  tests/test_scene_script_resolution.py
+git -C /Users/phw/bukae-ai commit -m "[bukae-ai] feat: 자막 원문 유닛 coverage 검증 추가"
+```
+
+---
+
+## Task 11: Display Coverage Repair Without LLM
+
+**Files:**
+- Create: `/Users/phw/bukae-ai/src/platform/benchmark/scene_script_resolution/display_coverage_repair.py`
+- Modify: `/Users/phw/bukae-ai/src/platform/benchmark/scene_script_resolution/resolver.py`
+- Modify: `/Users/phw/bukae-ai/tests/test_scene_script_resolution.py`
+
+- [x] **Step 1: Add failing mixed-route repair test**
+
+Add a regression test showing `d_011~d_014` are assigned to scene 3 because scene 3 spoken text matches the phrase, even though their raw times overlap scene 2.
+
+```python
+def test_display_coverage_repair_aligns_missing_units_to_spoken_scene(self):
+    scenes = [
+        {
+            "scene_number": 2,
+            "time_range": "00:05 - 00:15",
+            "start_time_sec": 5.0,
+            "end_time_sec": 15.0,
+            "spoken_transcript": "연출 담당 전술 자석판을 꺼내 펼쳐서 행동으로 기선제압하는 담당입니다.",
+            "display_unit_ids": ["d_007", "d_008", "d_009", "d_010"],
+            "display_script": "연출 담당 전술 자석판을 꺼내 펼쳐서 행동으로 기선 제압하는 담당입니다.",
+        },
+        {
+            "scene_number": 3,
+            "time_range": "00:15 - 00:25",
+            "start_time_sec": 15.0,
+            "end_time_sec": 25.0,
+            "spoken_transcript": "필수 연출로는 모든 선수들이 심각한 표정으로 다 모여있을 때 자석은 한 번이 아니라 여러 번 옮겨야 하고",
+            "display_unit_ids": ["d_015"],
+            "display_script": "자석은 한 번이 아니라",
+        },
+    ]
+    display_units = [
+        {"unit_id": "d_011", "text": "필수 연출로는", "start_time_sec": 10.0, "end_time_sec": 11.0},
+        {"unit_id": "d_012", "text": "모든 선수들이", "start_time_sec": 11.0, "end_time_sec": 12.0},
+        {"unit_id": "d_013", "text": "심각한 표정으로", "start_time_sec": 12.0, "end_time_sec": 13.0},
+        {"unit_id": "d_014", "text": "다 모여 있을 때", "start_time_sec": 13.0, "end_time_sec": 14.0},
+        {"unit_id": "d_015", "text": "자석은 한 번이 아니라", "start_time_sec": 14.0, "end_time_sec": 16.0},
+    ]
+
+    repaired = repair_display_coverage(
+        route="mixed_narration_subtitle",
+        scenes=scenes,
+        display_units=display_units,
+        display_sentence_units=[
+            {
+                "sentence_id": "ds_002",
+                "unit_ids": ["d_011", "d_012", "d_013", "d_014", "d_015"],
+                "text": "필수 연출로는 모든 선수들이 심각한 표정으로 다 모여 있을 때 자석은 한 번이 아니라",
+                "start_time_sec": 10.0,
+                "end_time_sec": 16.0,
+            }
+        ],
+        coverage={
+            "missing_units": [
+                {"unit_id": "d_011"},
+                {"unit_id": "d_012"},
+                {"unit_id": "d_013"},
+                {"unit_id": "d_014"},
+            ],
+            "affected_scene_numbers": [2, 3],
+        },
+    )
+
+    scene_2 = next(scene for scene in repaired if scene["scene_number"] == 2)
+    scene_3 = next(scene for scene in repaired if scene["scene_number"] == 3)
+    self.assertEqual(scene_2["display_unit_ids"], ["d_007", "d_008", "d_009", "d_010"])
+    self.assertEqual(scene_3["display_unit_ids"], ["d_011", "d_012", "d_013", "d_014", "d_015"])
+```
+
+- [x] **Step 2: Implement repair module**
+
+Create `display_coverage_repair.py` with:
+
+```python
+def repair_display_coverage(
+    *,
+    route: str,
+    scenes: list[dict[str, Any]],
+    display_units: list[dict[str, Any]],
+    display_sentence_units: list[dict[str, Any]],
+    coverage: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Repair display assignment without changing spoken fields."""
+```
+
+Rules:
+
+- For `mixed_narration_subtitle`, choose the target scene by normalized text match between missing display sentence text and candidate scenes' finalized `spoken_transcript`.
+- Include adjacent candidate scenes, not only the raw timestamp owner.
+- If no spoken match is strong enough, fall back to display order/time.
+- For `subtitle_dominant`, choose by display order, sentence boundary, and time because no spoken axis exists.
+- Rebuild display fields for affected scenes from ordered display units only:
+  - `display_unit_ids`
+  - `display_sentence_ids`
+  - `on_screen_text`
+  - `display_script`
+- Preserve all spoken fields exactly.
+
+- [x] **Step 3: Wire repair into resolver**
+
+In `_retry_sentence_coverage_if_needed()` or the caller directly after spoken coverage:
+
+```python
+display_coverage = validate_display_unit_coverage(
+    route=route,
+    scenes=_coverage_scenes(evidence=evidence, resolutions=resolutions),
+    display_units=list(evidence.get("display_units") or []),
+    display_sentence_units=sentence_units.get("display") or [],
+)
+if display_coverage.get("has_failures"):
+    resolutions = _apply_display_repair_to_resolutions(...)
+```
+
+The implementation must run display coverage for both routes:
+
+```python
+run_spoken_coverage = route != "subtitle_dominant"
+run_display_coverage = True
+```
+
+- [x] **Step 4: Revalidate after repair**
+
+After repair, run `validate_display_unit_coverage()` again. If duplicate units remain, keep the pre-repair result and log a rejected repair. If missing units remain, persist that in trace but do not call LLM in this task.
+
+- [x] **Step 5: Run focused tests**
+
+```bash
+cd /Users/phw/bukae-ai
+./venv/bin/python -m pytest tests/test_scene_script_resolution.py -q
+```
+
+Expected: pass.
+
+- [x] **Step 6: Commit**
+
+```bash
+git -C /Users/phw/bukae-ai add -- \
+  src/platform/benchmark/scene_script_resolution/display_coverage_repair.py \
+  src/platform/benchmark/scene_script_resolution/resolver.py \
+  tests/test_scene_script_resolution.py
+git -C /Users/phw/bukae-ai commit -m "[bukae-ai] feat: 자막 누락 유닛 씬 배정 보정"
+```
+
+---
+
+## Task 12: Route Workflow Green Logs
+
+**Files:**
+- Modify: `/Users/phw/bukae-ai/src/platform/benchmark/engines/gemini_direct_engine.py`
+- Modify: `/Users/phw/bukae-ai/src/platform/benchmark/engines/gemini_transcript_extraction_runner.py`
+- Modify: `/Users/phw/bukae-ai/src/platform/benchmark/scene_script_resolution/resolver.py`
+- Modify: `/Users/phw/bukae-ai/src/platform/benchmark/workflow_logging.py`
+- Modify: `/Users/phw/bukae-ai/scripts/pretty_json_log_stream.py`
+- Modify: `/Users/phw/bukae-ai/scripts/tail_worker_pretty.sh`
+- Modify: `/Users/phw/bukae-ai/tests/test_logging_config.py`
+
+- [x] **Step 1: Add log tests**
+
+Add tests that a `[BenchmarkWorkflow]` line with `benchmark_workflow=true` is rendered with green ANSI when `BUKAE_LOG_COLOR=always`.
+
+- [x] **Step 2: Add route workflow logs**
+
+Use `log_benchmark_workflow()` for every route branch:
+
+```python
+log_benchmark_workflow(
+    logger,
+    "나레이션 영상으로 판단",
+    step="route_decision",
+    project_id=project_id,
+    benchmark_submission_id=benchmark_submission_id,
+    route="mixed_narration_subtitle",
+)
+```
+
+and:
+
+```python
+log_benchmark_workflow(
+    logger,
+    "자막 중심 영상으로 판단",
+    step="route_decision",
+    project_id=project_id,
+    benchmark_submission_id=benchmark_submission_id,
+    route="subtitle_dominant",
+)
+```
+
+- [x] **Step 3: Add coverage workflow logs**
+
+In resolver, log:
+
+```python
+"나레이션 문장 coverage 실행"
+"나레이션 문장 coverage 완료"
+"자막 유닛 coverage 실행"
+"자막 유닛 누락 발견, 배정 보정 실행"
+"자막 유닛 배정 보정 완료"
+"자막 유닛 coverage 완료"
+```
+
+Each log must include:
+
+- `pipeline_route`
+- `primary_field`
+- `missing_count`
+- `duplicate_count`
+- `affected_scene_numbers`
+
+- [x] **Step 4: Verify pretty tail color locally**
+
+Run a synthetic line through the pretty printer and verify green ANSI appears.
+
+```bash
+cd /Users/phw/bukae-ai
+printf '%s\n' '{"timestamp":"2026-06-15T00:00:00","level":"INFO","logger":"test","message":"[BenchmarkWorkflow] 자막 유닛 coverage 실행","benchmark_workflow":true,"benchmark_step":"display_coverage_start"}' \
+  | BUKAE_LOG_COLOR=always ./venv/bin/python scripts/pretty_json_log_stream.py
+```
+
+Expected output contains `\033[1;32m`.
+
+- [x] **Step 5: Run logging tests**
+
+```bash
+cd /Users/phw/bukae-ai
+./venv/bin/python -m pytest tests/test_logging_config.py -q
+```
+
+Expected: pass.
+
+- [x] **Step 6: Commit**
+
+```bash
+git -C /Users/phw/bukae-ai add -- \
+  src/platform/benchmark/engines/gemini_direct_engine.py \
+  src/platform/benchmark/engines/gemini_transcript_extraction_runner.py \
+  src/platform/benchmark/scene_script_resolution/resolver.py \
+  src/platform/benchmark/workflow_logging.py \
+  scripts/pretty_json_log_stream.py \
+  scripts/tail_worker_pretty.sh \
+  tests/test_logging_config.py
+git -C /Users/phw/bukae-ai commit -m "[bukae-ai] feat: 벤치마크 라우트 workflow 로그 추가"
+```
+
+---
+
 ## Final Verification
 
 Run AI worker checks:
@@ -1240,7 +1695,11 @@ cd /Users/phw/bukae-ai
 ./venv/bin/python -m ruff check --ignore E501 \
   src/platform/benchmark/scene_script_resolution \
   src/platform/benchmark/engines/gemini_direct_engine.py \
+  src/platform/benchmark/engines/gemini_transcript_extraction_runner.py \
+  src/platform/benchmark/workflow_logging.py \
+  scripts/pretty_json_log_stream.py \
   src/platform/benchmark/normalizers/gemini_frontend_analysis.py \
+  tests/test_logging_config.py \
   tests/test_scene_script_resolution.py \
   tests/test_benchmark_transcript_extraction.py \
   tests/test_benchmark_source_materializer.py \
@@ -1259,8 +1718,9 @@ Manual DB verification after a new benchmark run:
 1. Query `benchmark_transcript_unit_traces` by `project_id`.
 2. Confirm `sentence_units.spoken` or `sentence_units.display` contains the previously missing sentence.
 3. Confirm `scene_assignments` references that sentence once.
-4. Confirm `unassigned_sentences` is empty for successful output.
-5. Confirm `benchmark_analyses.analysis_raw_payload` no longer contains bulky transcript debug payloads.
+4. Confirm display raw units have no missing non-overlay `d_###`.
+5. Confirm `unassigned_sentences` is empty for successful output.
+6. Confirm `benchmark_analyses.analysis_raw_payload` no longer contains bulky transcript debug payloads.
 
 ---
 
@@ -1269,4 +1729,4 @@ Manual DB verification after a new benchmark run:
 - What went well: raw unit and sentence traces made the missing unit visible.
 - What took too long: retry target semantics were scene-number based, which hid the real missing-sentence problem.
 - What should not repeat: do not infer a new mixed policy branch without checking route code first.
-- Standing rule: transcript scene repair should be expressed as sentence assignment coverage, not as a hard scene target whitelist.
+- Standing rule: spoken coverage and display coverage are separate checks; display coverage must run for every route, while route only changes how missing display units are assigned.
