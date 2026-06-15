@@ -6,7 +6,6 @@ from unittest.mock import patch
 from src.platform.benchmark.scene_script_resolution import (
     resolve_scene_display_scripts_from_transcript_evidence,
 )
-from src.platform.benchmark.scene_script_resolution.display_coverage_repair import repair_display_coverage
 from src.platform.benchmark.scene_script_resolution.evidence import build_scene_script_resolution_evidence
 from src.platform.benchmark.scene_script_resolution.prompt import build_scene_script_resolution_prompt
 from src.platform.benchmark.scene_script_resolution.resolver import (
@@ -21,6 +20,7 @@ from src.platform.benchmark.scene_script_resolution.scene_evidence_validator imp
 from src.platform.benchmark.scene_script_resolution.sentence_units import build_sentence_units
 from src.platform.benchmark.scene_script_resolution.timeline import build_full_timeline_resolutions
 from src.platform.benchmark.scene_script_resolution.unit_coverage_validator import (
+    build_display_unit_assignment_retry_input,
     build_sentence_assignment_retry_input,
     validate_display_unit_coverage,
     validate_unit_coverage,
@@ -221,8 +221,8 @@ class SceneScriptResolutionTest(unittest.TestCase):
         )
         self.assertEqual(coverage["affected_scene_numbers"], [2, 3])
 
-    def test_display_coverage_repair_aligns_missing_units_to_spoken_scene(self):
-        repaired = repair_display_coverage(
+    def test_display_unit_assignment_retry_input_keeps_scene_assignment_with_llm(self):
+        retry_input = build_display_unit_assignment_retry_input(
             route="mixed_narration_subtitle",
             scenes=[
                 {
@@ -266,20 +266,26 @@ class SceneScriptResolutionTest(unittest.TestCase):
             ],
             coverage={
                 "missing_units": [
-                    {"unit_id": "d_011"},
-                    {"unit_id": "d_012"},
-                    {"unit_id": "d_013"},
-                    {"unit_id": "d_014"},
+                    {"unit_id": "d_011", "candidate_scene_numbers": [2, 3]},
+                    {"unit_id": "d_012", "candidate_scene_numbers": [2, 3]},
+                    {"unit_id": "d_013", "candidate_scene_numbers": [2, 3]},
+                    {"unit_id": "d_014", "candidate_scene_numbers": [2, 3]},
                 ],
                 "affected_scene_numbers": [2, 3],
             },
         )
 
-        scene_2 = next(scene for scene in repaired if scene["scene_number"] == 2)
-        scene_3 = next(scene for scene in repaired if scene["scene_number"] == 3)
-        self.assertEqual(scene_2["display_unit_ids"], ["d_007", "d_008", "d_009", "d_010"])
-        self.assertEqual(scene_3["display_unit_ids"], ["d_011", "d_012", "d_013", "d_014", "d_015"])
-        self.assertEqual(scene_3["display_sentence_ids"], ["ds_002"])
+        self.assertEqual(retry_input["primary_field"], "display")
+        self.assertEqual([scene["scene_number"] for scene in retry_input["candidate_scenes"]], [2, 3])
+        self.assertEqual(
+            retry_input["candidate_scenes"][0]["current_display_unit_ids"],
+            ["d_007", "d_008", "d_009", "d_010"],
+        )
+        self.assertEqual(
+            [unit["unit_id"] for unit in retry_input["display_units"][:4]],
+            ["d_011", "d_012", "d_013", "d_014"],
+        )
+        self.assertIn("server only validates ids", retry_input["rules"][0])
 
     def test_build_sentence_assignment_retry_input_includes_current_and_unassigned_sentences(self):
         retry_input = build_sentence_assignment_retry_input(
@@ -421,11 +427,41 @@ class SceneScriptResolutionTest(unittest.TestCase):
         )
         transcript_payload["pipeline_route"] = "mixed_narration_subtitle"
 
-        resolved = resolve_scene_display_scripts_from_transcript_evidence(
-            normalized_payload=normalized_payload,
-            transcript_payload=transcript_payload,
-            model_name="gemini-test",
-            generate_resolution=lambda evidence: {
+        def generate_resolution(evidence):
+            if evidence.get("display_unit_assignment_retry"):
+                return {
+                    "version": "scene_script_resolution.v1",
+                    "scenes": [
+                        {
+                            "scene_number": 7,
+                            "spoken_transcript": "",
+                            "spoken_unit_ids": [],
+                            "display_script": "",
+                            "display_unit_ids": ["d_001"],
+                            "reason": "자막 유지",
+                            "confidence": "OBSERVED",
+                        },
+                        {
+                            "scene_number": 8,
+                            "spoken_transcript": "",
+                            "spoken_unit_ids": [],
+                            "display_script": "",
+                            "display_unit_ids": ["d_002"],
+                            "reason": "나레이션 보정 결과와 같은 흐름에 자막 배정",
+                            "confidence": "OBSERVED",
+                        },
+                        {
+                            "scene_number": 9,
+                            "spoken_transcript": "",
+                            "spoken_unit_ids": [],
+                            "display_script": "",
+                            "display_unit_ids": ["d_003"],
+                            "reason": "자막 유지",
+                            "confidence": "OBSERVED",
+                        },
+                    ],
+                }
+            return {
                 "version": "scene_script_resolution.v1",
                 "scenes": [
                     {
@@ -456,7 +492,13 @@ class SceneScriptResolutionTest(unittest.TestCase):
                         "confidence": "OBSERVED",
                     },
                 ],
-            },
+            }
+
+        resolved = resolve_scene_display_scripts_from_transcript_evidence(
+            normalized_payload=normalized_payload,
+            transcript_payload=transcript_payload,
+            model_name="gemini-test",
+            generate_resolution=generate_resolution,
         )
 
         api_scenes = {
@@ -472,6 +514,7 @@ class SceneScriptResolutionTest(unittest.TestCase):
         self.assertIn("알파 스위치로", api_scenes[8]["display_script"])
         trace = resolved["benchmark_transcript_unit_trace"]
         self.assertEqual(trace["scene_assignments"][1]["spoken_sentence_ids"], ["ss_002"])
+        self.assertEqual(trace["display_retry_inputs"][0]["missing_units"][0]["unit_id"], "d_002")
 
     def test_applies_llm_resolution_to_structure_and_api_scene_transcripts(self):
         normalized_payload = _normalized_payload(
@@ -1491,10 +1534,31 @@ class SceneScriptResolutionTest(unittest.TestCase):
                 },
             ],
         }
+        display_retry_response = {
+            "version": "scene_script_resolution.v1",
+            "scenes": [
+                {
+                    "scene_number": 1,
+                    "spoken_transcript": "첫 나레이션",
+                    "display_script": "첫 자막",
+                    "display_unit_ids": ["d_001"],
+                    "reason": "자막 유닛 유지",
+                    "confidence": "OBSERVED",
+                },
+                {
+                    "scene_number": 2,
+                    "spoken_transcript": "둘째 나레이션",
+                    "display_script": "둘째 자막",
+                    "display_unit_ids": ["d_002"],
+                    "reason": "자막 유닛 복구",
+                    "confidence": "OBSERVED",
+                },
+            ],
+        }
 
         with patch(
             "src.platform.benchmark.scene_script_resolution.resolver._generate_resolution_payload",
-            side_effect=[invalid_response, partially_invalid_response],
+            side_effect=[invalid_response, partially_invalid_response, display_retry_response],
         ):
             resolved = resolve_scene_display_scripts_from_transcript_evidence(
                 normalized_payload=normalized_payload,
