@@ -169,6 +169,7 @@ def build_gemini_direct_analysis_raw_payload(
     scenes = list((tabs.get("structure") or {}).get("scenes") or [])
     scene_pacing_metrics = _derive_scene_pacing_metrics(tabs)
     benchmark_scene_transcripts = _normalized_benchmark_scene_transcripts(normalized_payload, scenes)
+    scene_script_resolution_debug = normalized_payload.get("scene_script_resolution_debug")
     structure = dict(tabs.get("structure") or {})
     structure["pacingMetrics"] = {
         "avgCutDurationSec": scene_pacing_metrics["avg_cut_duration_sec"],
@@ -179,7 +180,7 @@ def build_gemini_direct_analysis_raw_payload(
     }
     tabs["structure"] = structure
 
-    return {
+    raw_payload = {
         "source_url": source_url,
         "normalized_source_url": source_url,
         "platform_type": platform_type,
@@ -231,6 +232,9 @@ def build_gemini_direct_analysis_raw_payload(
         },
         "token_probe": dict(token_probe or {}),
     }
+    if isinstance(scene_script_resolution_debug, dict):
+        raw_payload["scene_script_resolution_debug"] = scene_script_resolution_debug
+    return raw_payload
 
 
 def _normalize_source(tabs: dict[str, Any], *, source_url: str) -> None:
@@ -403,7 +407,14 @@ def _normalize_scene(scene: Any) -> dict[str, Any]:
     result["duration_sec"] = _number(result.get("duration_sec"))
     if not _string(result.get("time_range")):
         result["time_range"] = _format_time_range(result["start_time_sec"], result["end_time_sec"])
-    for key in ("scene_point", "why_it_works", "transfer_note", "visual_summary", "narration_excerpt", "editing_takeaway"):
+    for key in (
+        "scene_point",
+        "why_it_works",
+        "transfer_note",
+        "visual_summary",
+        "narration_excerpt",
+        "editing_takeaway",
+    ):
         result[key] = _string(result.get(key))
     result["scene_transcript"] = _normalize_scene_transcript(result.get("scene_transcript"))
     if result["scene_number"] <= 0:
@@ -516,7 +527,7 @@ def _validate_normalized_scene_contract(
         )
 
     scenes_by_time = _scenes_by_time(scenes)
-    for previous_scene, current_scene in zip(scenes_by_time, scenes_by_time[1:]):
+    for previous_scene, current_scene in zip(scenes_by_time, scenes_by_time[1:], strict=False):
         previous_end_time_sec = _number(previous_scene.get("end_time_sec"))
         current_start_time_sec = _number(current_scene.get("start_time_sec"))
         if current_start_time_sec - previous_end_time_sec > _SCENE_COVERAGE_TOLERANCE_SEC:
@@ -764,7 +775,11 @@ def _derive_scene_pacing_metrics(tabs: dict[str, Any]) -> dict[str, Any]:
     story_segments = list(structure.get("storySegments") or [])
 
     duration_sec = _analysis_duration_sec(tabs, scenes)
-    segment_cut_count = sum(int(_number(segment.get("sceneCount"))) for segment in story_segments if isinstance(segment, dict))
+    segment_cut_count = sum(
+        int(_number(segment.get("sceneCount")))
+        for segment in story_segments
+        if isinstance(segment, dict)
+    )
     cut_count = segment_cut_count if segment_cut_count > 0 else len(scenes)
     basis = "story_segments" if segment_cut_count > 0 else "scenes"
 

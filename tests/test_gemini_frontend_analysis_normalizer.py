@@ -69,6 +69,11 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
             _sample_payload(),
             source_url="https://www.youtube.com/shorts/ayRk_P7BMnM",
         )
+        normalized["scene_script_resolution_debug"] = {
+            "last_llm_response": {"scenes": [{"scene_number": 1, "display_script": "LLM 자막"}]},
+            "validation_failures": [],
+            "unit_catalog_summary": {"display_unit_count": 1},
+        }
         raw = build_gemini_direct_analysis_raw_payload(
             normalized,
             source_url="https://www.youtube.com/shorts/ayRk_P7BMnM",
@@ -105,6 +110,10 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
         )
         self.assertIn("hook_summary", raw["analysis_evidence_summary"])
         self.assertEqual(raw["token_probe"]["input_token_count"], 1959)
+        self.assertEqual(
+            raw["scene_script_resolution_debug"]["last_llm_response"]["scenes"][0]["display_script"],
+            "LLM 자막",
+        )
 
     def test_derives_average_cut_from_story_segment_scene_counts_when_available(self):
         payload = _sample_payload()
