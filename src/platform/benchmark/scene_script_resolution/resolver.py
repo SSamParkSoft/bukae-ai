@@ -268,6 +268,11 @@ def _set_scene_script_resolution_debug(
             "display_unit_count": len(evidence.get("display_units") or []),
             "fw_word_unit_count": len(evidence.get("fw_word_units") or []),
         },
+        "unit_catalog": {
+            "speech_units": _compact_unit_catalog(evidence.get("speech_units")),
+            "display_units": _compact_unit_catalog(evidence.get("display_units")),
+            "fw_word_units": _compact_unit_catalog(evidence.get("fw_word_units")),
+        },
     }
 
 
@@ -299,6 +304,29 @@ def _compact_scene_response(response_payload: dict[str, Any]) -> dict[str, Any]:
             if isinstance(scene, dict)
         ],
     }
+
+
+def _compact_unit_catalog(units: Any) -> list[dict[str, Any]]:
+    compacted = []
+    for unit in units or []:
+        if not isinstance(unit, dict):
+            continue
+        unit_id = str(unit.get("unit_id") or "").strip()
+        text = str(unit.get("text") or "").strip()
+        if not unit_id or not text:
+            continue
+        compacted.append(
+            {
+                "unit_id": unit_id,
+                "text": text,
+                "start_time_sec": unit.get("start_time_sec"),
+                "end_time_sec": unit.get("end_time_sec"),
+                "preferred_scene_number": unit.get("preferred_scene_number"),
+                "type": unit.get("type"),
+                "index": unit.get("index"),
+            }
+        )
+    return compacted
 
 
 def _compact_validation_failures(failures: list[dict[str, Any]]) -> list[dict[str, Any]]:

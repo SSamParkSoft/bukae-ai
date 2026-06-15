@@ -1,18 +1,22 @@
 import asyncio
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
-import subprocess
 
+from src.platform.benchmark.apify_instagram_source import (
+    BenchmarkSourceProviderAuthenticationError,
+    BenchmarkSourceProviderBillingError,
+)
+from src.platform.benchmark.engines.base import BenchmarkAnalysisEngineContext
 from src.platform.benchmark.engines.gemini_direct_engine import (
     GeminiDirectAnalysisResponseError,
     GeminiDirectBenchmarkAnalysisEngine,
     _benchmark_analysis_thinking_config,
 )
 from src.platform.benchmark.engines.gemini_transcript_extraction_runner import transcript_failure_status
-from src.platform.benchmark.engines.base import BenchmarkAnalysisEngineContext
 from src.platform.benchmark.source_materializer import (
     BENCHMARK_SOURCE_TOO_LONG_MESSAGE,
     BenchmarkSourceAuthenticationError,
@@ -21,17 +25,13 @@ from src.platform.benchmark.source_materializer import (
     BenchmarkSourceProbeTimeoutError,
     BenchmarkSourceUnsupportedUrlError,
     PreparedBenchmarkSource,
+    _validate_single_content_url,
     build_gallery_dl_command,
     build_yt_dlp_download_command,
     prepare_benchmark_source,
     requires_local_video_upload,
-    _validate_single_content_url,
 )
 from src.platform.benchmark.source_video_assets import BenchmarkSourceVideoAsset
-from src.platform.benchmark.apify_instagram_source import (
-    BenchmarkSourceProviderAuthenticationError,
-    BenchmarkSourceProviderBillingError,
-)
 
 
 class FakeResponse:
@@ -1170,6 +1170,114 @@ class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
             },
         )
         self.assertEqual(result.analysis_version, "temporal.benchmark.v3")
+
+    def test_analyze_preserves_chunked_subtitle_ocr_raw_payload_outside_public_token_probe(self):
+        engine = GeminiDirectBenchmarkAnalysisEngine()
+        source_video_asset = BenchmarkSourceVideoAsset(
+            public_url="https://signed.example/source.webm",
+            storage_key="users/user-1/projects/project-1/benchmark/submissions/submission-1/video/source.webm",
+            bucket="bukae-project-artifacts",
+            content_type="video/webm",
+            status="ready",
+            muted_ocr_public_url="https://signed.example/muted_ocr.webm",
+            muted_ocr_storage_key="users/user-1/projects/project-1/benchmark/submissions/submission-1/video/muted_ocr.webm",
+            muted_ocr_content_type="video/webm",
+        )
+
+        with patch.object(
+            engine,
+            "_analyze_sync_with_limiter",
+            return_value=(
+                {"analysisVersion": "temporal.benchmark.v3"},
+                {
+                    "mode": "downloaded-video",
+                    "input_token_count": 123,
+                    "thumbnail_asset": object(),
+                    "source_video_asset": source_video_asset,
+                    "benchmark_transcript": {"segments": []},
+                    "transcript_extraction": {
+                        "status": "success",
+                        "subtitle_extraction": {
+                            "status": "success",
+                            "chunked": True,
+                            "chunks": [
+                                {
+                                    "chunk_index": 1,
+                                    "start_time_sec": 0.0,
+                                    "end_time_sec": 20.0,
+                                    "raw_payload": {
+                                        "full_on_screen_text": ["<고정자막>"],
+                                        "segments": [
+                                            {
+                                                "index": 1,
+                                                "type": "ON_SCREEN_TEXT",
+                                                "text": "<고정자막>",
+                                            }
+                                        ],
+                                    },
+                                }
+                            ],
+                        },
+                    },
+                },
+            ),
+        ), patch(
+            "src.platform.benchmark.engines.gemini_direct_engine.normalize_gemini_frontend_analysis",
+            return_value={"analysisVersion": "temporal.benchmark.v3"},
+        ), patch(
+            "src.platform.benchmark.engines.gemini_direct_engine.build_gemini_direct_analysis_raw_payload",
+            return_value={},
+        ) as build_raw_payload, patch(
+            "src.platform.benchmark.engines.gemini_direct_engine.attach_source_video_asset_to_analysis_raw_payload",
+            side_effect=lambda payload, asset: payload,
+        ), patch(
+            "src.platform.benchmark.engines.gemini_direct_engine.attach_thumbnail_asset_to_analysis_raw_payload",
+            side_effect=lambda payload, asset: payload,
+        ):
+            result = asyncio.run(
+                engine.analyze(
+                    BenchmarkAnalysisEngineContext(
+                        project_id="project",
+                        benchmark_submission_id="submission",
+                        source_url="https://www.instagram.com/reel/demo/",
+                    )
+                )
+            )
+
+        self.assertEqual(
+            build_raw_payload.call_args.kwargs["token_probe"],
+            {
+                "mode": "downloaded-video",
+                "input_token_count": 123,
+                "transcript_extraction": {
+                    "status": "success",
+                    "subtitle_extraction": {
+                        "status": "success",
+                        "chunked": True,
+                        "chunks": [
+                            {
+                                "chunk_index": 1,
+                                "start_time_sec": 0.0,
+                                "end_time_sec": 20.0,
+                            }
+                        ],
+                    },
+                },
+            },
+        )
+        raw_payload = result.analysis_raw_payload["benchmark_subtitle_ocr_raw_payload"]
+        self.assertEqual(
+            raw_payload["segments"],
+            [
+                {
+                    "chunk_index": 1,
+                    "index": 1,
+                    "type": "ON_SCREEN_TEXT",
+                    "text": "<고정자막>",
+                }
+            ],
+        )
+        self.assertEqual(raw_payload["chunks"][0]["raw_payload"]["full_on_screen_text"], ["<고정자막>"])
 
     def test_parse_response_payload_prefers_sdk_parsed_dict(self):
         response = SimpleNamespace(

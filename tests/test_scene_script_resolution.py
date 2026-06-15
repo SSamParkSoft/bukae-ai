@@ -90,6 +90,10 @@ class SceneScriptResolutionTest(unittest.TestCase):
             debug["llm_response_history"][0]["scenes"][0]["display_script"],
             "첫 문장 두 번째 문장",
         )
+        self.assertEqual(debug["unit_catalog"]["display_units"][0]["unit_id"], "d_001")
+        self.assertEqual(debug["unit_catalog"]["display_units"][0]["text"], "첫 문장")
+        self.assertEqual(debug["unit_catalog"]["speech_units"][0]["unit_id"], "s_001")
+        self.assertEqual(debug["unit_catalog"]["speech_units"][0]["text"], "첫 문장 두 번째 문장")
         self.assertEqual(debug["validation_failures"], [])
 
     def test_evidence_builds_server_owned_unit_ids(self):

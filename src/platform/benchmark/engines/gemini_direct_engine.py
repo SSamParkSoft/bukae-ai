@@ -5,8 +5,8 @@ import json
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
 from copy import deepcopy
+from dataclasses import replace
 from json import JSONDecodeError
 from typing import Any
 
@@ -16,6 +16,16 @@ from google.genai import types
 from src.platform.benchmark.engines.base import (
     BenchmarkAnalysisEngineContext,
     BenchmarkAnalysisEngineResult,
+)
+from src.platform.benchmark.engines.gemini_transcript_extraction_runner import (
+    GeminiBenchmarkTranscriptExtractionRunner,
+    is_transcript_compact_retry_eligible,
+)
+from src.platform.benchmark.gemini_video_inputs import (
+    GeminiVideoInputCandidate,
+    GeminiVideoInputCandidateBuilder,
+    GeminiVideoPartFactory,
+    is_retryable_gemini_video_input_error,
 )
 from src.platform.benchmark.normalizers.gemini_frontend_analysis import (
     BenchmarkSceneValidationResult,
@@ -28,28 +38,14 @@ from src.platform.benchmark.prompts.gemini_direct_analysis_prompt import (
     GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT,
     GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA,
 )
-from src.platform.benchmark.engines.gemini_transcript_extraction_runner import (
-    GeminiBenchmarkTranscriptExtractionRunner,
-    is_transcript_compact_retry_eligible,
+from src.platform.benchmark.scene_script_resolution import (
+    resolve_scene_display_scripts_from_transcript_evidence,
 )
-from src.platform.benchmark.gemini_video_inputs import (
-    GeminiVideoInputCandidate,
-    GeminiVideoInputCandidateBuilder,
-    GeminiVideoPartFactory,
-    is_retryable_gemini_video_input_error,
-)
+from src.platform.benchmark.scene_transcript_sanitizer import sanitize_scene_transcript_repetition
 from src.platform.benchmark.source_materializer import (
     PreparedBenchmarkSource,
     cleanup_prepared_benchmark_source,
     prepare_benchmark_source,
-)
-from src.platform.benchmark.scene_transcript_sanitizer import sanitize_scene_transcript_repetition
-from src.platform.benchmark.scene_script_resolution import (
-    resolve_scene_display_scripts_from_transcript_evidence,
-)
-from src.platform.benchmark.transcript_extraction import (
-    apply_transcript_payload_to_normalized_analysis,
-    merge_speech_transcript_with_screen_text,
 )
 from src.platform.benchmark.source_video_assets import (
     attach_source_video_asset_to_analysis_raw_payload,
@@ -59,9 +55,13 @@ from src.platform.benchmark.thumbnail_assets import (
     attach_thumbnail_asset_to_analysis_raw_payload,
     create_benchmark_thumbnail_asset,
 )
+from src.platform.benchmark.transcript_extraction import (
+    apply_transcript_payload_to_normalized_analysis,
+    merge_speech_transcript_with_screen_text,
+)
 from src.platform.observability.ai_events import emit_gemini_observability_event_sync
-from src.utils.runtime_logger import logger
 from src.utils.concurrency import thread_concurrency_limit
+from src.utils.runtime_logger import logger
 from src.utils.settings import settings
 
 
@@ -1211,12 +1211,64 @@ def _subtitle_ocr_raw_payload(transcript_trace: Any) -> dict[str, Any] | None:
     subtitle_trace = transcript_trace.get("subtitle_extraction")
     if isinstance(subtitle_trace, dict) and isinstance(subtitle_trace.get("raw_payload"), dict):
         return dict(subtitle_trace["raw_payload"])
+    if isinstance(subtitle_trace, dict):
+        chunked_payload = _chunked_transcript_raw_payload(subtitle_trace)
+        if chunked_payload is not None:
+            return chunked_payload
     if transcript_trace.get("mode") == "benchmark_subtitle_ocr_extraction" and isinstance(
         transcript_trace.get("raw_payload"),
         dict,
     ):
         return dict(transcript_trace["raw_payload"])
+    chunked_payload = _chunked_transcript_raw_payload(transcript_trace)
+    if chunked_payload is not None:
+        return chunked_payload
     return None
+
+
+def _chunked_transcript_raw_payload(transcript_trace: dict[str, Any]) -> dict[str, Any] | None:
+    chunks = transcript_trace.get("chunks")
+    if not isinstance(chunks, list):
+        return None
+    raw_chunks: list[dict[str, Any]] = []
+    raw_segments: list[dict[str, Any]] = []
+    for chunk in chunks:
+        if not isinstance(chunk, dict) or not isinstance(chunk.get("raw_payload"), dict):
+            continue
+        raw_payload = dict(chunk["raw_payload"])
+        raw_chunk = {
+            "chunk_index": chunk.get("chunk_index"),
+            "start_time_sec": chunk.get("start_time_sec"),
+            "end_time_sec": chunk.get("end_time_sec"),
+            "parent_chunk_index": chunk.get("parent_chunk_index"),
+            "subchunk_index": chunk.get("subchunk_index"),
+            "retry_depth": chunk.get("retry_depth"),
+            "retry_mode": chunk.get("retry_mode"),
+            "raw_payload": raw_payload,
+        }
+        raw_chunks.append({key: value for key, value in raw_chunk.items() if value is not None})
+        for segment in raw_payload.get("segments") or []:
+            if not isinstance(segment, dict):
+                continue
+            segment_context = {
+                "chunk_index": chunk.get("chunk_index"),
+                "subchunk_index": chunk.get("subchunk_index"),
+                "retry_mode": chunk.get("retry_mode"),
+            }
+            raw_segments.append(
+                {
+                    **{key: value for key, value in segment_context.items() if value is not None},
+                    **segment,
+                }
+            )
+    if not raw_chunks:
+        return None
+    return {
+        "chunked": True,
+        "chunk_count": len(raw_chunks),
+        "segments": raw_segments,
+        "chunks": raw_chunks,
+    }
 
 
 def _strip_transcript_raw_payload(value: Any) -> Any:
@@ -1229,8 +1281,28 @@ def _strip_transcript_raw_payload(value: Any) -> Any:
         if isinstance(nested, dict):
             cleaned = dict(nested)
             cleaned.pop("raw_payload", None)
+            cleaned_chunks = _strip_trace_chunk_raw_payloads(cleaned.get("chunks"))
+            if cleaned_chunks is not None:
+                cleaned["chunks"] = cleaned_chunks
             result[key] = cleaned
+    cleaned_chunks = _strip_trace_chunk_raw_payloads(result.get("chunks"))
+    if cleaned_chunks is not None:
+        result["chunks"] = cleaned_chunks
     return result
+
+
+def _strip_trace_chunk_raw_payloads(chunks: Any) -> Any:
+    if not isinstance(chunks, list):
+        return chunks
+    cleaned_chunks = []
+    for chunk in chunks:
+        if not isinstance(chunk, dict):
+            cleaned_chunks.append(chunk)
+            continue
+        cleaned = dict(chunk)
+        cleaned.pop("raw_payload", None)
+        cleaned_chunks.append(cleaned)
+    return cleaned_chunks
 
 
 def _is_transcript_compact_retry_eligible(exc: BaseException) -> bool:

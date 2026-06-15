@@ -1,19 +1,15 @@
 from __future__ import annotations
 
 import time
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
-from typing import Any, Callable
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeoutError
+from typing import Any
 
 from google.genai import types
 
 from src.platform.benchmark.engines.base import BenchmarkAnalysisEngineContext
 from src.platform.benchmark.gemini_video_inputs import GeminiVideoInputCandidate, GeminiVideoPartFactory
-from src.platform.benchmark.prompts.gemini_transcript_extraction_prompt import (
-    GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_PROMPT,
-    GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_RESPONSE_SCHEMA,
-    build_gemini_benchmark_transcript_chunk_prompt,
-    build_gemini_benchmark_transcript_compact_retry_prompt,
-)
 from src.platform.benchmark.prompts.gemini_narration_extraction_prompt import (
     GEMINI_BENCHMARK_NARRATION_RESPONSE_SCHEMA,
     build_gemini_benchmark_narration_chunk_prompt,
@@ -25,6 +21,12 @@ from src.platform.benchmark.prompts.gemini_subtitle_ocr_extraction_prompt import
     GEMINI_BENCHMARK_SUBTITLE_OCR_RESPONSE_SCHEMA,
     build_gemini_benchmark_subtitle_ocr_chunk_prompt,
     build_gemini_benchmark_subtitle_ocr_compact_retry_prompt,
+)
+from src.platform.benchmark.prompts.gemini_transcript_extraction_prompt import (
+    GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_PROMPT,
+    GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_RESPONSE_SCHEMA,
+    build_gemini_benchmark_transcript_chunk_prompt,
+    build_gemini_benchmark_transcript_compact_retry_prompt,
 )
 from src.platform.benchmark.source_materializer import PreparedBenchmarkSource
 from src.platform.benchmark.speech_transcription import (
@@ -721,6 +723,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
                             "attempt": attempt,
                             "input_method": chunk_input.video_input.method,
                             "clipped": chunk_input.clipped,
+                            "raw_payload": raw_payload,
                             "segment_count": len(transcript_payload.get("segments") or []),
                             "response_char_count": len(str(getattr(transcript_response, "text", "") or "")),
                             "finish_reason": finish_reason(transcript_response),
@@ -1113,6 +1116,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
                 "retry_mode": "subrange",
                 "input_method": video_input.method,
                 "clipped": video_input.method == "inline_clip_data",
+                "raw_payload": raw_payload,
                 "segment_count": len(transcript_payload.get("segments") or []),
                 "response_char_count": len(str(getattr(transcript_response, "text", "") or "")),
                 "finish_reason": finish_reason(transcript_response),
@@ -1245,6 +1249,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
                 "status": "success",
                 "attempt": 1,
                 "retry_mode": "compact",
+                "raw_payload": raw_payload,
                 "segment_count": len(transcript_payload.get("segments") or []),
                 "response_char_count": len(str(getattr(transcript_response, "text", "") or "")),
                 "finish_reason": finish_reason(transcript_response),

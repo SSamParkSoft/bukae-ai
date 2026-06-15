@@ -1041,6 +1041,7 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
 
         self.assertTrue(trace["chunked"])
         self.assertEqual(len(runner.prompts), 3)
+        self.assertEqual(trace["chunks"][0]["raw_payload"]["segments"][0]["text"], "자막 1")
         self.assertTrue(all("muted video 화면 텍스트 OCR 엔진" in prompt for prompt in runner.prompts))
         self.assertTrue(all("segment type은 항상 ON_SCREEN_TEXT" in prompt for prompt in runner.prompts))
         self.assertFalse(any("실제 사람이 말한 발화/나레이션" in prompt for prompt in runner.prompts))
