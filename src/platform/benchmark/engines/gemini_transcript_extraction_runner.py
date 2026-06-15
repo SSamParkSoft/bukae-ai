@@ -45,6 +45,7 @@ from src.platform.benchmark.transcript_resume_planner import (
     build_retry_subranges,
     order_retry_ranges,
 )
+from src.platform.benchmark.workflow_logging import log_benchmark_workflow
 from src.platform.observability.ai_events import emit_gemini_observability_event_sync
 from src.utils.runtime_logger import logger
 from src.utils.settings import settings
@@ -124,6 +125,15 @@ class GeminiBenchmarkTranscriptExtractionRunner:
             stage_index=3,
             percent=34,
         )
+        log_benchmark_workflow(
+            logger,
+            message="faster-whisper 음성 신호 탐지 실행",
+            step="speech_probe_generate_start",
+            project_id=context.project_id,
+            benchmark_submission_id=context.benchmark_submission_id,
+            duration_sec=duration_sec,
+            max_duration_sec=max_duration_sec,
+        )
         try:
             speech_payload, speech_trace = transcribe_benchmark_speech_with_faster_whisper(speech_path)
             faster_whisper_segments = [
@@ -139,6 +149,19 @@ class GeminiBenchmarkTranscriptExtractionRunner:
                 "mixed_narration_subtitle"
                 if tail_reached and speech_unit_count >= threshold
                 else "subtitle_dominant"
+            )
+            log_benchmark_workflow(
+                logger,
+                message="나레이션 영상으로 판단" if route == "mixed_narration_subtitle" else "자막 중심 영상으로 판단",
+                step="speech_probe_route_decision",
+                project_id=context.project_id,
+                benchmark_submission_id=context.benchmark_submission_id,
+                pipeline_route=route,
+                route_decision=route,
+                speech_unit_count=speech_unit_count,
+                speech_unit_threshold=threshold,
+                speech_tail_reached=tail_reached,
+                speech_tail_gap_sec=tail_gap_sec,
             )
             return speech_payload, {
                 **speech_trace,
@@ -318,6 +341,17 @@ class GeminiBenchmarkTranscriptExtractionRunner:
             stage_index=4,
             percent=percent,
         )
+        log_benchmark_workflow(
+            logger,
+            message="단일 구간 transcript 추출 실행",
+            step=f"{mode}_single_start",
+            project_id=context.project_id,
+            benchmark_submission_id=context.benchmark_submission_id,
+            transcript_mode=mode,
+            input_method=video_input.method,
+            model=model_name,
+            timeout_seconds=timeout_seconds,
+        )
         executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix=mode.replace("_", "-"))
         future = executor.submit(
             self._generate_transcript_extraction_response,
@@ -342,6 +376,18 @@ class GeminiBenchmarkTranscriptExtractionRunner:
                 "segment_count": len(payload.get("segments") or []),
                 **usage_payload(response),
             }
+            log_benchmark_workflow(
+                logger,
+                message="단일 구간 transcript 추출 완료",
+                step=f"{mode}_single_complete",
+                project_id=context.project_id,
+                benchmark_submission_id=context.benchmark_submission_id,
+                transcript_mode=mode,
+                status="success",
+                segment_count=len(payload.get("segments") or []),
+                finish_reason=finish_reason(response),
+                latency_ms=trace["latency_ms"],
+            )
             emit_gemini_observability_event_sync(
                 event_name="llm:call_complete",
                 model_name=model_name,
@@ -905,6 +951,19 @@ class GeminiBenchmarkTranscriptExtractionRunner:
             f"successful_chunk_count={len(chunks)} failed_chunk_count={len(failed_chunks)} "
             f"segment_count={transcript_trace['segment_count']}"
         )
+        log_benchmark_workflow(
+            logger,
+            message="구간별 transcript 추출 완료",
+            step=f"{mode}_chunk_complete",
+            project_id=context.project_id,
+            benchmark_submission_id=context.benchmark_submission_id,
+            transcript_mode=mode,
+            status=status,
+            chunk_count=len(chunk_ranges),
+            successful_chunk_count=len(chunks),
+            failed_chunk_count=len(failed_chunks),
+            segment_count=transcript_trace["segment_count"],
+        )
         return merged_payload, transcript_trace
 
     def _try_subrange_transcript_chunk_retry(
@@ -1352,6 +1411,16 @@ class GeminiBenchmarkTranscriptExtractionRunner:
             f"project_id={context.project_id} "
             f"benchmark_submission_id={context.benchmark_submission_id} "
             f"status={status} type={type(exc).__name__} detail={exc}"
+        )
+        log_benchmark_workflow(
+            logger,
+            message="transcript 추출 실패 후 fallback 진행",
+            step="transcript_extraction_failed",
+            project_id=context.project_id,
+            benchmark_submission_id=context.benchmark_submission_id,
+            status=status,
+            failure_category=type(exc).__name__,
+            timeout_seconds=timeout_seconds,
         )
         emit_gemini_observability_event_sync(
             event_name="llm:json_parse_failed",
