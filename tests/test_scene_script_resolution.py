@@ -8,10 +8,14 @@ from src.platform.benchmark.scene_script_resolution import (
 )
 from src.platform.benchmark.scene_script_resolution.evidence import build_scene_script_resolution_evidence
 from src.platform.benchmark.scene_script_resolution.prompt import build_scene_script_resolution_prompt
-from src.platform.benchmark.scene_script_resolution.resolver import _correct_spoken_transcript_with_fw_flow
+from src.platform.benchmark.scene_script_resolution.resolver import (
+    _apply_field_scoped_corrections,
+    _correct_spoken_transcript_with_fw_flow,
+)
 from src.platform.benchmark.scene_script_resolution.timeline import build_full_timeline_resolutions
 from src.platform.benchmark.scene_script_resolution.validator import (
     SceneScriptResolutionValidationError,
+    collect_scene_script_resolution_validation_errors,
     validate_scene_script_resolution,
 )
 
@@ -78,6 +82,9 @@ class SceneScriptResolutionTest(unittest.TestCase):
         api_scene = resolved["benchmark_scene_transcripts"]["scenes"][0]
         self.assertEqual(api_scene["display_script"], "첫 문장 두 번째 문장")
         self.assertNotIn("display_script_source", api_scene)
+        debug = resolved["scene_script_resolution_debug"]
+        self.assertEqual(debug["last_llm_response"]["scenes"][0]["spoken_transcript"], "첫 문장 두 번째 문장")
+        self.assertEqual(debug["validation_failures"], [])
 
     def test_evidence_builds_server_owned_unit_ids(self):
         normalized_payload = _normalized_payload(
@@ -261,6 +268,152 @@ class SceneScriptResolutionTest(unittest.TestCase):
 
         with self.assertRaises(SceneScriptResolutionValidationError):
             validate_scene_script_resolution(response_payload=response, evidence=evidence)
+
+    def test_allows_existing_display_unit_outside_scene_candidates(self):
+        evidence = {
+            "display_units": [
+                {"unit_id": "d_023", "text": "소리로 기선제압하는"},
+                {"unit_id": "d_024", "text": "담당입니다."},
+            ],
+            "scenes": [
+                {
+                    "scene_number": 3,
+                    "speech_full_text": "",
+                    "speech_candidates": [],
+                    "spoken_unit_candidates": [],
+                    "subtitle_full_text": "소리로 기선제압하는 담당입니다.",
+                    "subtitle_candidates": [{"text": "소리로 기선제압하는"}, {"text": "담당입니다."}],
+                    "display_unit_candidates": [{"unit_id": "d_023", "text": "소리로 기선제압하는"}],
+                    "speech_presence_signal": {"present": False},
+                }
+            ],
+        }
+        response = {
+            "version": "scene_script_resolution.v1",
+            "scenes": [
+                {
+                    "scene_number": 3,
+                    "spoken_transcript": "",
+                    "spoken_unit_ids": [],
+                    "display_script": "소리로 기선제압하는 담당입니다.",
+                    "display_unit_ids": ["d_023", "d_024"],
+                    "reason": "",
+                    "confidence": "OBSERVED",
+                }
+            ],
+        }
+
+        result = validate_scene_script_resolution(response_payload=response, evidence=evidence)
+
+        self.assertEqual(result[3]["display_unit_ids"], ["d_023", "d_024"])
+
+    def test_validation_error_marks_display_field(self):
+        evidence = {
+            "scenes": [
+                {
+                    "scene_number": 1,
+                    "speech_full_text": "",
+                    "speech_candidates": [],
+                    "spoken_unit_candidates": [],
+                    "subtitle_full_text": "",
+                    "subtitle_candidates": [],
+                    "display_unit_candidates": [],
+                    "speech_presence_signal": {"present": False},
+                }
+            ]
+        }
+        response = {
+            "version": "scene_script_resolution.v1",
+            "scenes": [
+                {
+                    "scene_number": 1,
+                    "spoken_transcript": "",
+                    "spoken_unit_ids": [],
+                    "display_script": "근거 없는 자막",
+                    "display_unit_ids": [],
+                    "reason": "",
+                    "confidence": "PARTIAL",
+                }
+            ],
+        }
+
+        errors = collect_scene_script_resolution_validation_errors(response_payload=response, evidence=evidence)
+
+        self.assertEqual(errors[0].field, "display")
+        self.assertEqual(errors[0].snapshot["field"], "display")
+
+    def test_rejects_spoken_unit_ids_with_empty_spoken_transcript(self):
+        evidence = {
+            "speech_units": [{"unit_id": "s_012", "text": "쉽게 피곤하고 활력이 감소하고"}],
+            "scenes": [
+                {
+                    "scene_number": 8,
+                    "speech_full_text": "쉽게 피곤하고 활력이 감소하고",
+                    "speech_candidates": [{"text": "쉽게 피곤하고 활력이 감소하고"}],
+                    "spoken_unit_candidates": [{"unit_id": "s_012", "text": "쉽게 피곤하고 활력이 감소하고"}],
+                    "subtitle_full_text": "",
+                    "subtitle_candidates": [],
+                    "display_unit_candidates": [],
+                    "speech_presence_signal": {"present": False},
+                }
+            ],
+        }
+        response = {
+            "version": "scene_script_resolution.v1",
+            "scenes": [
+                {
+                    "scene_number": 8,
+                    "spoken_transcript": "",
+                    "spoken_unit_ids": ["s_012"],
+                    "display_script": "",
+                    "display_unit_ids": [],
+                    "reason": "",
+                    "confidence": "PARTIAL",
+                }
+            ],
+        }
+
+        with self.assertRaises(SceneScriptResolutionValidationError) as raised:
+            validate_scene_script_resolution(response_payload=response, evidence=evidence)
+
+        self.assertEqual(raised.exception.field, "spoken")
+
+    def test_display_scoped_correction_does_not_overwrite_valid_spoken(self):
+        normalized_payload = _normalized_payload([_scene(6, 42.0, 48.0, "복면 담당")], include_api=True)
+        transcript_payload = _transcript_payload(
+            [
+                _segment(1, "SPEECH", 42.0, 45.0, "특히 선수 출신이 착용하면 위화감은 배가 됩니다."),
+                _segment(2, "SPEECH", 45.0, 48.0, "필수 연출로는 몸풀 때 말하지 않기 가볍게 패스만 주고받기"),
+                _segment(3, "ON_SCREEN_TEXT", 42.0, 48.0, "특히 선수 출신이 착용하면 위화감은 배가 됩니다."),
+            ]
+        )
+        evidence = build_scene_script_resolution_evidence(
+            normalized_payload=normalized_payload,
+            transcript_payload=transcript_payload,
+        )
+        original_spoken = (
+            "특히 선수 출신이 착용하면 위화감은 배가 됩니다. "
+            "필수 연출로는 몸풀 때 말하지 않기 가볍게 패스만 주고받기"
+        )
+        resolutions = {
+            6: {
+                "spoken_transcript": original_spoken,
+                "spoken_unit_ids": ["s_001", "s_002"],
+                "display_script": "근거 없는 표시 자막",
+                "display_unit_ids": [],
+                "confidence": "OBSERVED",
+            }
+        }
+
+        _apply_field_scoped_corrections(
+            resolutions=resolutions,
+            evidence=evidence,
+            spoken_scene_numbers=set(),
+            display_scene_numbers={6},
+        )
+
+        self.assertEqual(resolutions[6]["spoken_transcript"], original_spoken)
+        self.assertEqual(resolutions[6]["spoken_unit_ids"], ["s_001", "s_002"])
 
     def test_subtitle_dominant_uses_subtitle_timeline_without_spoken_inference(self):
         normalized_payload = _normalized_payload([_scene(1, 0.0, 6.0, "기존 문장")], include_api=True)
@@ -894,7 +1047,7 @@ class SceneScriptResolutionTest(unittest.TestCase):
         self.assertFalse(first_transcript["spoken_transcript_inaccurate"])
         self.assertTrue(second_transcript["spoken_transcript_inference"])
         self.assertFalse(second_transcript["spoken_transcript_inaccurate"])
-        self.assertEqual(second_transcript["spoken_transcript"], "")
+        self.assertEqual(second_transcript["spoken_transcript"], "둘째 나레이션")
 
     def test_subtitle_dominant_does_not_mark_inference_when_spoken_is_empty(self):
         normalized_payload = _normalized_payload([_scene(1, 0.0, 6.0, "기존 문장")], include_api=True)
@@ -1116,7 +1269,7 @@ class SceneScriptResolutionTest(unittest.TestCase):
         self.assertTrue(scene_transcript["spoken_transcript_inference"])
         self.assertFalse(scene_transcript["spoken_transcript_inaccurate"])
         self.assertEqual(scene_transcript["spoken_transcript_inaccurate_reason"], "")
-        self.assertEqual(scene_transcript["display_script"], "2가지만 알면 손해 안 봄.")
+        self.assertEqual(scene_transcript["display_script"], "retry 자막")
 
     def test_corrects_final_inference_validation_mismatch_to_empty_without_fw_scene_local_text(self):
         normalized_payload = _normalized_payload([_scene(1, 0.0, 2.0, "기존 문장")], include_api=True)

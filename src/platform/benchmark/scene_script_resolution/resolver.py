@@ -71,7 +71,9 @@ def resolve_scene_display_scripts_from_transcript_evidence(
         )
         return normalized_payload
 
-    return _apply_resolutions(normalized_payload, resolutions)
+    resolved_payload = _apply_resolutions(normalized_payload, resolutions)
+    _attach_scene_script_resolution_debug(resolved_payload, evidence)
+    return resolved_payload
 
 
 def _is_subtitle_dominant_evidence(evidence: dict[str, Any]) -> bool:
@@ -129,10 +131,20 @@ def _generate_validated_resolutions(
                 evidence=evidence,
             )
             if validation_errors:
+                _set_scene_script_resolution_debug(
+                    evidence=evidence,
+                    response_payload=response_payload,
+                    validation_failures=[_validation_snapshot_from_error(error) for error in validation_errors],
+                )
                 raise _combined_validation_error(validation_errors)
             resolutions = validate_scene_script_resolution(
                 response_payload=response_payload,
                 evidence=evidence,
+            )
+            _set_scene_script_resolution_debug(
+                evidence=evidence,
+                response_payload=response_payload,
+                validation_failures=[],
             )
             if inference_scene_numbers:
                 _mark_inference_resolutions(resolutions, inference_scene_numbers)
@@ -171,14 +183,20 @@ def _generate_validated_resolutions(
             if attempt >= attempts - 1:
                 if inference_mode and inference_scene_numbers and last_response_payload:
                     resolutions = _coerce_unvalidated_resolutions(last_response_payload, evidence)
-                    correction_scene_numbers = _scene_numbers_from_validation_error(exc)
-                    if not correction_scene_numbers:
-                        correction_scene_numbers = set(inference_scene_numbers)
+                    spoken_scene_numbers, display_scene_numbers = _field_scene_numbers_from_validation_error(exc)
+                    if not spoken_scene_numbers and not display_scene_numbers:
+                        spoken_scene_numbers = set(inference_scene_numbers)
                     _mark_inference_resolutions(resolutions, inference_scene_numbers)
-                    _apply_fw_scene_local_spoken_corrections(
-                        resolutions,
-                        evidence,
-                        correction_scene_numbers,
+                    _apply_field_scoped_corrections(
+                        resolutions=resolutions,
+                        evidence=evidence,
+                        spoken_scene_numbers=spoken_scene_numbers,
+                        display_scene_numbers=display_scene_numbers,
+                    )
+                    _set_scene_script_resolution_debug(
+                        evidence=evidence,
+                        response_payload=last_response_payload,
+                        validation_failures=list((validation_snapshot or {}).get("validation_failures") or []),
                     )
                     _log_inference_result(
                         project_id=project_id,
@@ -223,6 +241,65 @@ def _coerce_unvalidated_resolutions(
     return resolutions
 
 
+def _set_scene_script_resolution_debug(
+    *,
+    evidence: dict[str, Any],
+    response_payload: dict[str, Any],
+    validation_failures: list[dict[str, Any]],
+) -> None:
+    evidence["_scene_script_resolution_debug"] = {
+        "last_llm_response": _compact_scene_response(response_payload),
+        "validation_failures": _compact_validation_failures(validation_failures),
+        "unit_catalog_summary": {
+            "speech_unit_count": len(evidence.get("speech_units") or []),
+            "display_unit_count": len(evidence.get("display_units") or []),
+            "fw_word_unit_count": len(evidence.get("fw_word_units") or []),
+        },
+    }
+
+
+def _compact_scene_response(response_payload: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "version": str(response_payload.get("version") or "").strip(),
+        "scenes": [
+            {
+                "scene_number": scene.get("scene_number"),
+                "spoken_transcript": str(scene.get("spoken_transcript") or "").strip(),
+                "spoken_unit_ids": _unit_ids(scene.get("spoken_unit_ids")),
+                "display_script": str(scene.get("display_script") or "").strip(),
+                "display_unit_ids": _unit_ids(scene.get("display_unit_ids")),
+                "confidence": str(scene.get("confidence") or "").strip(),
+            }
+            for scene in response_payload.get("scenes") or []
+            if isinstance(scene, dict)
+        ],
+    }
+
+
+def _compact_validation_failures(failures: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    compacted = []
+    for failure in failures:
+        if not isinstance(failure, dict):
+            continue
+        compacted.append(
+            {
+                "scene_number": failure.get("scene_number"),
+                "field": failure.get("field"),
+                "reason": failure.get("reason"),
+                "time_range": failure.get("time_range"),
+                "candidate_spoken_transcript": failure.get("candidate_spoken_transcript"),
+                "candidate_display_script": failure.get("candidate_display_script"),
+            }
+        )
+    return compacted
+
+
+def _attach_scene_script_resolution_debug(payload: dict[str, Any], evidence: dict[str, Any]) -> None:
+    debug = evidence.get("_scene_script_resolution_debug")
+    if isinstance(debug, dict):
+        payload["scene_script_resolution_debug"] = debug
+
+
 def _mark_inference_resolutions(resolutions: dict[int, dict[str, Any]], scene_numbers: set[int]) -> None:
     reason = "음성 인식 흐름과 화면 자막 근거를 함께 사용해 나레이션을 추론함"
     for scene_number in scene_numbers:
@@ -243,10 +320,12 @@ def _mark_inaccurate_resolutions(resolutions: dict[int, dict[str, Any]], scene_n
         resolution["spoken_transcript_inaccurate_reason"] = reason
 
 
-def _apply_fw_scene_local_spoken_corrections(
+def _apply_field_scoped_corrections(
+    *,
     resolutions: dict[int, dict[str, Any]],
     evidence: dict[str, Any],
-    scene_numbers: set[int],
+    spoken_scene_numbers: set[int],
+    display_scene_numbers: set[int],
 ) -> None:
     timeline_resolutions = build_full_timeline_resolutions(
         evidence=evidence,
@@ -257,21 +336,23 @@ def _apply_fw_scene_local_spoken_corrections(
             resolution = resolutions.get(scene_number)
             if resolution is None:
                 continue
-            if "spoken_transcript" in timeline_resolution:
-                resolution["spoken_transcript"] = timeline_resolution["spoken_transcript"]
-            if "display_script" in timeline_resolution:
-                resolution["display_script"] = timeline_resolution["display_script"]
-            if "spoken_unit_ids" in timeline_resolution:
-                resolution["spoken_unit_ids"] = timeline_resolution["spoken_unit_ids"]
-            if "display_unit_ids" in timeline_resolution:
-                resolution["display_unit_ids"] = timeline_resolution["display_unit_ids"]
-            if "on_screen_text" in timeline_resolution:
-                resolution["on_screen_text"] = timeline_resolution["on_screen_text"]
-            resolution["spoken_transcript_inaccurate"] = False
-            resolution["spoken_transcript_inaccurate_reason"] = ""
-        scene_numbers = {
+            if scene_number in spoken_scene_numbers:
+                if "spoken_transcript" in timeline_resolution:
+                    resolution["spoken_transcript"] = timeline_resolution["spoken_transcript"]
+                if "spoken_unit_ids" in timeline_resolution:
+                    resolution["spoken_unit_ids"] = timeline_resolution["spoken_unit_ids"]
+                resolution["spoken_transcript_inaccurate"] = False
+                resolution["spoken_transcript_inaccurate_reason"] = ""
+            if scene_number in display_scene_numbers:
+                if "display_script" in timeline_resolution:
+                    resolution["display_script"] = timeline_resolution["display_script"]
+                if "display_unit_ids" in timeline_resolution:
+                    resolution["display_unit_ids"] = timeline_resolution["display_unit_ids"]
+                if "on_screen_text" in timeline_resolution:
+                    resolution["on_screen_text"] = timeline_resolution["on_screen_text"]
+        spoken_scene_numbers = {
             scene_number
-            for scene_number in scene_numbers
+            for scene_number in spoken_scene_numbers
             if not str(timeline_resolutions.get(scene_number, {}).get("spoken_transcript") or "").strip()
         }
 
@@ -280,7 +361,7 @@ def _apply_fw_scene_local_spoken_corrections(
         for scene in evidence.get("scenes") or []
         if isinstance(scene, dict)
     }
-    for scene_number in scene_numbers:
+    for scene_number in spoken_scene_numbers:
         resolution = resolutions.get(scene_number)
         if resolution is None:
             continue
@@ -291,6 +372,19 @@ def _apply_fw_scene_local_spoken_corrections(
         )
         resolution["spoken_transcript_inaccurate"] = False
         resolution["spoken_transcript_inaccurate_reason"] = ""
+
+
+def _apply_fw_scene_local_spoken_corrections(
+    resolutions: dict[int, dict[str, Any]],
+    evidence: dict[str, Any],
+    scene_numbers: set[int],
+) -> None:
+    _apply_field_scoped_corrections(
+        resolutions=resolutions,
+        evidence=evidence,
+        spoken_scene_numbers=scene_numbers,
+        display_scene_numbers=set(),
+    )
 
 
 def _correct_spoken_transcript_with_fw_flow(candidate_spoken: str, scene_evidence: dict[str, Any]) -> str:
@@ -465,6 +559,32 @@ def _scene_numbers_from_validation_error(exc: SceneScriptResolutionValidationErr
     if fallback:
         scene_numbers.add(fallback)
     return scene_numbers
+
+
+def _field_scene_numbers_from_validation_error(
+    exc: SceneScriptResolutionValidationError,
+) -> tuple[set[int], set[int]]:
+    snapshot = _validation_snapshot_from_error(exc)
+    spoken: set[int] = set()
+    display: set[int] = set()
+    failures = snapshot.get("validation_failures") if isinstance(snapshot.get("validation_failures"), list) else []
+    for failure in failures:
+        if not isinstance(failure, dict):
+            continue
+        scene_number = _scene_number_from_snapshot(failure)
+        field = str(failure.get("field") or "").strip()
+        if scene_number and field == "spoken":
+            spoken.add(scene_number)
+        elif scene_number and field == "display":
+            display.add(scene_number)
+
+    scene_number = _scene_number_from_snapshot(snapshot)
+    field = str(getattr(exc, "field", "") or snapshot.get("field") or "").strip()
+    if scene_number and field == "spoken":
+        spoken.add(scene_number)
+    elif scene_number and field == "display":
+        display.add(scene_number)
+    return spoken, display
 
 
 def _scene_number_from_snapshot(snapshot: dict[str, Any]) -> int:

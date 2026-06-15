@@ -18,9 +18,10 @@ _SELECTED_UNIT_MAX_UNSUPPORTED_TAIL_CHARS = 3
 class SceneScriptResolutionValidationError(ValueError):
     """Raised when the script resolver output violates transcript/display contracts."""
 
-    def __init__(self, message: str, *, snapshot: dict[str, Any] | None = None):
+    def __init__(self, message: str, *, snapshot: dict[str, Any] | None = None, field: str = "scene"):
         super().__init__(message)
         self.snapshot = snapshot or {}
+        self.field = field
 
 
 def validate_scene_script_resolution(
@@ -33,10 +34,11 @@ def validate_scene_script_resolution(
         for scene in evidence.get("scenes") or []
         if isinstance(scene, dict)
     }
+    unit_catalog = _unit_catalog(evidence)
     result: dict[int, dict[str, Any]] = {}
     for value in response_payload.get("scenes") or []:
         scene = dict(value or {}) if isinstance(value, dict) else {}
-        scene_number, resolution = _validate_scene_payload(scene, evidence_by_scene)
+        scene_number, resolution = _validate_scene_payload(scene, evidence_by_scene, unit_catalog)
         result[scene_number] = resolution
     _validate_unique_unit_ownership(result)
     return result
@@ -52,12 +54,13 @@ def collect_scene_script_resolution_validation_errors(
         for scene in evidence.get("scenes") or []
         if isinstance(scene, dict)
     }
+    unit_catalog = _unit_catalog(evidence)
     errors: list[SceneScriptResolutionValidationError] = []
     validated: dict[int, dict[str, Any]] = {}
     for value in response_payload.get("scenes") or []:
         scene = dict(value or {}) if isinstance(value, dict) else {}
         try:
-            scene_number, resolution = _validate_scene_payload(scene, evidence_by_scene)
+            scene_number, resolution = _validate_scene_payload(scene, evidence_by_scene, unit_catalog)
             if scene_number:
                 validated[scene_number] = resolution
         except SceneScriptResolutionValidationError as exc:
@@ -72,6 +75,7 @@ def collect_scene_script_resolution_validation_errors(
 def _validate_scene_payload(
     scene: dict[str, Any],
     evidence_by_scene: dict[int, dict[str, Any]],
+    unit_catalog: dict[str, dict[str, Any]],
 ) -> tuple[int, dict[str, Any]]:
     scene_number = int(float(scene.get("scene_number") or 0))
     scene_evidence = evidence_by_scene.get(scene_number)
@@ -86,21 +90,41 @@ def _validate_scene_payload(
         _validate_scene_unit_ids(
             unit_ids=spoken_unit_ids,
             expected_prefix="s_",
-            candidates_key="spoken_unit_candidates",
+            unit_catalog=unit_catalog,
             scene_number=scene_number,
             spoken_transcript=spoken_transcript,
             display_script=display_script,
             scene_evidence=scene_evidence,
+            field="spoken",
         )
     if display_unit_ids:
         _validate_scene_unit_ids(
             unit_ids=display_unit_ids,
             expected_prefix="d_",
-            candidates_key="display_unit_candidates",
+            unit_catalog=unit_catalog,
             scene_number=scene_number,
             spoken_transcript=spoken_transcript,
             display_script=display_script,
             scene_evidence=scene_evidence,
+            field="display",
+        )
+    if spoken_unit_ids and not spoken_transcript:
+        _raise_scene_validation_error(
+            "spoken_unit_ids selected but spoken_transcript is empty",
+            scene_number=scene_number,
+            spoken_transcript=spoken_transcript,
+            display_script=display_script,
+            scene_evidence=scene_evidence,
+            field="spoken",
+        )
+    if display_unit_ids and not display_script:
+        _raise_scene_validation_error(
+            "display_unit_ids selected but display_script is empty",
+            scene_number=scene_number,
+            spoken_transcript=spoken_transcript,
+            display_script=display_script,
+            scene_evidence=scene_evidence,
+            field="display",
         )
     if spoken_transcript and _requires_scene_local_speech_confirmation(scene_evidence):
         _raise_scene_validation_error(
@@ -109,6 +133,7 @@ def _validate_scene_payload(
             spoken_transcript=spoken_transcript,
             display_script=display_script,
             scene_evidence=scene_evidence,
+            field="spoken",
         )
     if spoken_transcript and not _has_speech_evidence_or_presence(scene_evidence):
         _raise_scene_validation_error(
@@ -117,6 +142,7 @@ def _validate_scene_payload(
             spoken_transcript=spoken_transcript,
             display_script=display_script,
             scene_evidence=scene_evidence,
+            field="spoken",
         )
     if display_script and not _has_subtitle_evidence(scene_evidence):
         _raise_scene_validation_error(
@@ -125,6 +151,7 @@ def _validate_scene_payload(
             spoken_transcript=spoken_transcript,
             display_script=display_script,
             scene_evidence=scene_evidence,
+            field="display",
         )
     if spoken_transcript and not _is_supported_spoken_transcript(spoken_transcript, scene_evidence):
         _raise_scene_validation_error(
@@ -133,12 +160,14 @@ def _validate_scene_payload(
             spoken_transcript=spoken_transcript,
             display_script=display_script,
             scene_evidence=scene_evidence,
+            field="spoken",
         )
     if spoken_transcript and spoken_unit_ids and not _is_supported_by_selected_units(
         spoken_transcript,
         scene_evidence,
         unit_ids=spoken_unit_ids,
         candidates_key="spoken_unit_candidates",
+        unit_catalog=unit_catalog,
     ):
         _raise_scene_validation_error(
             "spoken_transcript is not supported by selected spoken units",
@@ -146,6 +175,7 @@ def _validate_scene_payload(
             spoken_transcript=spoken_transcript,
             display_script=display_script,
             scene_evidence=scene_evidence,
+            field="spoken",
         )
     if display_script and not _is_supported_by_evidence_text(
         display_script,
@@ -159,12 +189,14 @@ def _validate_scene_payload(
             spoken_transcript=spoken_transcript,
             display_script=display_script,
             scene_evidence=scene_evidence,
+            field="display",
         )
     if display_script and display_unit_ids and not _is_supported_by_selected_units(
         display_script,
         scene_evidence,
         unit_ids=display_unit_ids,
         candidates_key="display_unit_candidates",
+        unit_catalog=unit_catalog,
     ):
         _raise_scene_validation_error(
             "display_script is not supported by selected display units",
@@ -172,6 +204,7 @@ def _validate_scene_payload(
             spoken_transcript=spoken_transcript,
             display_script=display_script,
             scene_evidence=scene_evidence,
+            field="display",
         )
     if _contains_persistent_overlay(display_script, scene_evidence):
         _raise_scene_validation_error(
@@ -180,6 +213,7 @@ def _validate_scene_payload(
             spoken_transcript=spoken_transcript,
             display_script=display_script,
             scene_evidence=scene_evidence,
+            field="display",
         )
     if _contains_repeated_sentence(display_script):
         _raise_scene_validation_error(
@@ -188,6 +222,7 @@ def _validate_scene_payload(
             spoken_transcript=spoken_transcript,
             display_script=display_script,
             scene_evidence=scene_evidence,
+            field="display",
         )
 
     return scene_number, {
@@ -207,16 +242,20 @@ def _raise_scene_validation_error(
     spoken_transcript: str,
     display_script: str,
     scene_evidence: dict[str, Any],
+    field: str,
 ) -> None:
+    snapshot = _validation_snapshot(
+        reason=reason,
+        scene_number=scene_number,
+        spoken_transcript=spoken_transcript,
+        display_script=display_script,
+        scene_evidence=scene_evidence,
+    )
+    snapshot["field"] = field
     raise SceneScriptResolutionValidationError(
         f"scene {scene_number} {reason}",
-        snapshot=_validation_snapshot(
-            reason=reason,
-            scene_number=scene_number,
-            spoken_transcript=spoken_transcript,
-            display_script=display_script,
-            scene_evidence=scene_evidence,
-        ),
+        snapshot=snapshot,
+        field=field,
     )
 
 
@@ -238,17 +277,13 @@ def _validate_scene_unit_ids(
     *,
     unit_ids: list[str],
     expected_prefix: str,
-    candidates_key: str,
+    unit_catalog: dict[str, dict[str, Any]],
     scene_number: int,
     spoken_transcript: str,
     display_script: str,
     scene_evidence: dict[str, Any],
+    field: str,
 ) -> None:
-    candidate_ids = {
-        _string(candidate.get("unit_id"))
-        for candidate in scene_evidence.get(candidates_key) or []
-        if isinstance(candidate, dict) and _string(candidate.get("unit_id"))
-    }
     for unit_id in unit_ids:
         if not unit_id.startswith(expected_prefix):
             _raise_scene_validation_error(
@@ -257,14 +292,16 @@ def _validate_scene_unit_ids(
                 spoken_transcript=spoken_transcript,
                 display_script=display_script,
                 scene_evidence=scene_evidence,
+                field=field,
             )
-        if unit_id not in candidate_ids:
+        if unit_catalog and unit_id not in unit_catalog:
             _raise_scene_validation_error(
-                f"unit id is not a scene candidate: {unit_id}",
+                f"unknown unit id: {unit_id}",
                 scene_number=scene_number,
                 spoken_transcript=spoken_transcript,
                 display_script=display_script,
                 scene_evidence=scene_evidence,
+                field=field,
             )
 
 
@@ -282,7 +319,9 @@ def _validate_unique_unit_ownership(resolutions: dict[int, dict[str, Any]]) -> N
                         "scene_number": scene_number,
                         "previous_scene_number": previous_scene_number,
                         "target_scene_numbers": [previous_scene_number, scene_number],
+                        "field": "scene",
                     },
+                    field="scene",
                 )
             owners[unit_id] = scene_number
 
@@ -314,6 +353,28 @@ def _validation_snapshot(
         },
         "spoken_validation_units": _spoken_validation_units(spoken_transcript),
     }
+
+
+def _unit_catalog(evidence: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    catalog: dict[str, dict[str, Any]] = {}
+    for key in ("speech_units", "display_units", "fw_word_units", "word_units"):
+        for unit in evidence.get(key) or []:
+            if not isinstance(unit, dict):
+                continue
+            unit_id = _string(unit.get("unit_id"))
+            if unit_id:
+                catalog[unit_id] = unit
+    for scene in evidence.get("scenes") or []:
+        if not isinstance(scene, dict):
+            continue
+        for key in ("spoken_unit_candidates", "display_unit_candidates", "word_unit_candidates"):
+            for unit in scene.get(key) or []:
+                if not isinstance(unit, dict):
+                    continue
+                unit_id = _string(unit.get("unit_id"))
+                if unit_id:
+                    catalog.setdefault(unit_id, unit)
+    return catalog
 
 
 def _speech_presence_snapshot_candidates(signal: Any) -> list[dict[str, Any]]:
@@ -493,6 +554,7 @@ def _is_supported_by_selected_units(
     *,
     unit_ids: list[str],
     candidates_key: str,
+    unit_catalog: dict[str, dict[str, Any]],
 ) -> bool:
     output = normalized_compare_text(value)
     if not output:
@@ -503,6 +565,11 @@ def _is_supported_by_selected_units(
         for candidate in scene_evidence.get(candidates_key) or []
         if isinstance(candidate, dict) and _string(candidate.get("unit_id")) in selected_ids
     ]
+    selected.extend(
+        _string(unit_catalog[unit_id].get("text"))
+        for unit_id in unit_ids
+        if unit_id in unit_catalog and _string(unit_catalog[unit_id].get("text"))
+    )
     source = normalized_compare_text(" ".join(text for text in selected if text))
     if not source:
         return False
