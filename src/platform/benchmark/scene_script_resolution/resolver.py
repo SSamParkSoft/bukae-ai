@@ -96,6 +96,7 @@ def _generate_validated_resolutions(
     initial_validation_snapshot: dict[str, Any] = {}
     inference_scene_numbers: set[int] = set()
     last_response_payload: dict[str, Any] = {}
+    response_history: list[dict[str, Any]] = []
     attempts = 1 if generate_resolution is not None else _SCENE_SCRIPT_RESOLUTION_MAX_ATTEMPTS
     for attempt in range(attempts):
         inference_mode = bool(validation_error)
@@ -119,6 +120,13 @@ def _generate_validated_resolutions(
                 inference_mode=inference_mode,
             )
             last_response_payload = response_payload
+            response_history.append(
+                _compact_scene_response_attempt(
+                    response_payload=response_payload,
+                    attempt=attempt + 1,
+                    inference_mode=inference_mode,
+                )
+            )
             if inference_mode:
                 _log_inference_response_received(
                     project_id=project_id,
@@ -135,6 +143,7 @@ def _generate_validated_resolutions(
                     evidence=evidence,
                     response_payload=response_payload,
                     validation_failures=[_validation_snapshot_from_error(error) for error in validation_errors],
+                    response_history=response_history,
                 )
                 raise _combined_validation_error(validation_errors)
             resolutions = validate_scene_script_resolution(
@@ -145,6 +154,7 @@ def _generate_validated_resolutions(
                 evidence=evidence,
                 response_payload=response_payload,
                 validation_failures=[],
+                response_history=response_history,
             )
             if inference_scene_numbers:
                 _mark_inference_resolutions(resolutions, inference_scene_numbers)
@@ -197,6 +207,7 @@ def _generate_validated_resolutions(
                         evidence=evidence,
                         response_payload=last_response_payload,
                         validation_failures=list((validation_snapshot or {}).get("validation_failures") or []),
+                        response_history=response_history,
                     )
                     _log_inference_result(
                         project_id=project_id,
@@ -246,9 +257,11 @@ def _set_scene_script_resolution_debug(
     evidence: dict[str, Any],
     response_payload: dict[str, Any],
     validation_failures: list[dict[str, Any]],
+    response_history: list[dict[str, Any]],
 ) -> None:
     evidence["_scene_script_resolution_debug"] = {
         "last_llm_response": _compact_scene_response(response_payload),
+        "llm_response_history": list(response_history),
         "validation_failures": _compact_validation_failures(validation_failures),
         "unit_catalog_summary": {
             "speech_unit_count": len(evidence.get("speech_units") or []),
@@ -256,6 +269,18 @@ def _set_scene_script_resolution_debug(
             "fw_word_unit_count": len(evidence.get("fw_word_units") or []),
         },
     }
+
+
+def _compact_scene_response_attempt(
+    *,
+    response_payload: dict[str, Any],
+    attempt: int,
+    inference_mode: bool,
+) -> dict[str, Any]:
+    compacted = _compact_scene_response(response_payload)
+    compacted["attempt"] = attempt
+    compacted["inference_mode"] = inference_mode
+    return compacted
 
 
 def _compact_scene_response(response_payload: dict[str, Any]) -> dict[str, Any]:

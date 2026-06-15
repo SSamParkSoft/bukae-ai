@@ -84,6 +84,12 @@ class SceneScriptResolutionTest(unittest.TestCase):
         self.assertNotIn("display_script_source", api_scene)
         debug = resolved["scene_script_resolution_debug"]
         self.assertEqual(debug["last_llm_response"]["scenes"][0]["spoken_transcript"], "첫 문장 두 번째 문장")
+        self.assertEqual(debug["llm_response_history"][0]["attempt"], 1)
+        self.assertFalse(debug["llm_response_history"][0]["inference_mode"])
+        self.assertEqual(
+            debug["llm_response_history"][0]["scenes"][0]["display_script"],
+            "첫 문장 두 번째 문장",
+        )
         self.assertEqual(debug["validation_failures"], [])
 
     def test_evidence_builds_server_owned_unit_ids(self):
@@ -1270,6 +1276,11 @@ class SceneScriptResolutionTest(unittest.TestCase):
         self.assertFalse(scene_transcript["spoken_transcript_inaccurate"])
         self.assertEqual(scene_transcript["spoken_transcript_inaccurate_reason"], "")
         self.assertEqual(scene_transcript["display_script"], "retry 자막")
+        history = resolved["scene_script_resolution_debug"]["llm_response_history"]
+        self.assertEqual([item["attempt"] for item in history], [1, 2])
+        self.assertEqual([item["inference_mode"] for item in history], [False, True])
+        self.assertEqual(history[0]["scenes"][0]["display_script"], "2가지만 알면 손해 안 봄.")
+        self.assertEqual(history[1]["scenes"][0]["display_script"], "retry 자막")
 
     def test_corrects_final_inference_validation_mismatch_to_empty_without_fw_scene_local_text(self):
         normalized_payload = _normalized_payload([_scene(1, 0.0, 2.0, "기존 문장")], include_api=True)
