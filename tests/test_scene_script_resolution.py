@@ -13,7 +13,7 @@ from src.platform.benchmark.scene_script_resolution.resolver import (
     _correct_spoken_transcript_with_fw_flow,
 )
 from src.platform.benchmark.scene_script_resolution.timeline import build_full_timeline_resolutions
-from src.platform.benchmark.scene_script_resolution.validator import (
+from src.platform.benchmark.scene_script_resolution.scene_evidence_validator import (
     SceneScriptResolutionValidationError,
     collect_scene_script_resolution_validation_errors,
     validate_scene_script_resolution,

@@ -13,7 +13,7 @@ from src.platform.benchmark.scene_script_resolution.evidence import (
 from src.platform.benchmark.scene_script_resolution.prompt import build_scene_script_resolution_prompt
 from src.platform.benchmark.scene_script_resolution.schema import SCENE_SCRIPT_RESOLUTION_RESPONSE_SCHEMA
 from src.platform.benchmark.scene_script_resolution.timeline import build_full_timeline_resolutions
-from src.platform.benchmark.scene_script_resolution.validator import (
+from src.platform.benchmark.scene_script_resolution.scene_evidence_validator import (
     SceneScriptResolutionValidationError,
     collect_scene_script_resolution_validation_errors,
     validate_scene_script_resolution,
