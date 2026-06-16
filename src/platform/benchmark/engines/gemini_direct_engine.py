@@ -712,6 +712,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 context=context,
                 source_duration_sec=prepared_source.duration_sec,
                 stage_timings=stage_timings,
+                transcript_payload=transcript_payload,
             )
         finally:
             if prepared_source is not None:
@@ -806,6 +807,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
         context: BenchmarkAnalysisEngineContext,
         source_duration_sec: float | None,
         stage_timings: list[dict[str, Any]],
+        transcript_payload: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         if not isinstance(parsed_payload.get("normalized_analysis_tabs"), dict):
             return parsed_payload
@@ -822,6 +824,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
             parsed_payload,
             source_url=context.source_url,
             source_duration_sec=source_duration_sec,
+            transcript_payload=transcript_payload,
         )
         if validation.passed:
             log_benchmark_workflow(
@@ -883,6 +886,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 candidate_payload,
                 source_url=context.source_url,
                 source_duration_sec=source_duration_sec,
+                transcript_payload=transcript_payload,
             )
             if _has_only_auto_splittable_scene_issues(validation):
                 candidate_payload = _expand_repaired_scenes_for_minimum_count(
@@ -893,6 +897,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                     candidate_payload,
                     source_url=context.source_url,
                     source_duration_sec=source_duration_sec,
+                    transcript_payload=transcript_payload,
                 )
             stage_timings.append(
                 _stage_timing(

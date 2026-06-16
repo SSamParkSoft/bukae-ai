@@ -144,6 +144,7 @@ def validate_gemini_frontend_analysis_scene_contract(
     *,
     source_url: str,
     source_duration_sec: float | None = None,
+    transcript_payload: dict[str, Any] | None = None,
 ) -> BenchmarkSceneValidationResult:
     payload = deepcopy(raw_payload or {})
     tabs = _required_dict(payload, "normalized_analysis_tabs")
@@ -153,7 +154,7 @@ def validate_gemini_frontend_analysis_scene_contract(
     _normalize_source(tabs, source_url=source_url)
     _normalize_structure(tabs, validate_scene_contract=False)
     scenes = list((tabs.get("structure") or {}).get("scenes") or [])
-    return _validate_normalized_scene_contract(tabs, scenes)
+    return _validate_normalized_scene_contract(tabs, scenes, transcript_payload=transcript_payload)
 
 
 def build_gemini_direct_analysis_raw_payload(
@@ -479,6 +480,8 @@ def _normalize_scene_transcript_enum(value: Any, allowed: set[str], key: str) ->
 def _validate_normalized_scene_contract(
     tabs: dict[str, Any],
     scenes: list[dict[str, Any]],
+    *,
+    transcript_payload: dict[str, Any] | None = None,
 ) -> BenchmarkSceneValidationResult:
     duration_sec = _analysis_duration_sec(tabs, scenes)
     first_start_time_sec = min((_number(scene.get("start_time_sec")) for scene in scenes), default=0.0)
@@ -550,7 +553,7 @@ def _validate_normalized_scene_contract(
         max_duration_issue = _max_duration_scene_issue(scene)
         if max_duration_issue is not None:
             issues.append(max_duration_issue)
-        density_issue = _dense_scene_issue(scene)
+        density_issue = _dense_scene_issue(scene, transcript_payload=transcript_payload)
         if density_issue is not None:
             issues.append(density_issue)
 
@@ -603,14 +606,20 @@ def _max_duration_scene_issue(scene: dict[str, Any]) -> BenchmarkSceneValidation
     )
 
 
-def _dense_scene_issue(scene: dict[str, Any]) -> BenchmarkSceneValidationIssue | None:
+def _dense_scene_issue(
+    scene: dict[str, Any],
+    *,
+    transcript_payload: dict[str, Any] | None = None,
+) -> BenchmarkSceneValidationIssue | None:
     duration_sec = _number(scene.get("duration_sec"))
     transcript = dict(scene.get("scene_transcript") or {})
     spoken_transcript = _string(transcript.get("spoken_transcript"))
     on_screen_text = _string_list(transcript.get("on_screen_text"))
     display_script = _string(transcript.get("display_script"))
     combined_text = " ".join([spoken_transcript, display_script, *on_screen_text]).strip()
-    fragment_count = _scene_text_fragment_count(spoken_transcript) + len(on_screen_text)
+    scene_fragment_count = _scene_text_fragment_count(spoken_transcript) + len(on_screen_text)
+    transcript_fragment_count = _transcript_fragment_count_for_scene(scene, transcript_payload)
+    fragment_count = max(scene_fragment_count, transcript_fragment_count)
     scene_number = int(_number(scene.get("scene_number")) or 0) or None
     is_dense = duration_sec >= _DENSE_SCENE_MIN_DURATION_SEC and (
         fragment_count >= _DENSE_SCENE_FRAGMENT_THRESHOLD
@@ -627,7 +636,9 @@ def _dense_scene_issue(scene: dict[str, Any]) -> BenchmarkSceneValidationIssue |
         message=(
             "normalized_analysis_tabs.structure.scenes has a packed scene that must be split; "
             f"scene_number={scene_number} duration_sec={round(duration_sec, 3)} "
-            f"fragment_count={fragment_count}"
+            f"fragment_count={fragment_count} "
+            f"scene_fragment_count={scene_fragment_count} "
+            f"transcript_fragment_count={transcript_fragment_count}"
         ),
         scene_number=scene_number,
         start_time_sec=_number(scene.get("start_time_sec")),
@@ -644,6 +655,48 @@ def _scene_text_fragment_count(value: str) -> int:
     if fragments:
         return len(fragments)
     return 1
+
+
+def _transcript_fragment_count_for_scene(
+    scene: dict[str, Any],
+    transcript_payload: dict[str, Any] | None,
+) -> int:
+    if not isinstance(transcript_payload, dict):
+        return 0
+    scene_start = _number(scene.get("start_time_sec"))
+    scene_end = _number(scene.get("end_time_sec"))
+    if scene_end <= scene_start:
+        return 0
+
+    count = 0
+    for segment in list(transcript_payload.get("segments") or []):
+        if not isinstance(segment, dict):
+            continue
+        segment_type = _string(segment.get("type")).upper()
+        if segment_type not in {"SPEECH", "ON_SCREEN_TEXT"}:
+            continue
+        if segment_type == "ON_SCREEN_TEXT" and _is_density_ignored_overlay(segment):
+            continue
+        segment_start = _number(segment.get("start_time_sec"))
+        segment_end = _number(segment.get("end_time_sec"))
+        if segment_end <= segment_start:
+            continue
+        overlap = min(scene_end, segment_end) - max(scene_start, segment_start)
+        if overlap <= 0.05:
+            continue
+        text = _string(segment.get("text"))
+        if not text:
+            continue
+        count += max(1, _scene_text_fragment_count(text))
+    return count
+
+
+def _is_density_ignored_overlay(segment: dict[str, Any]) -> bool:
+    if not bool(segment.get("is_overlay")):
+        return False
+    subtitle_role = _string(segment.get("subtitle_role"))
+    overlay_type = _string(segment.get("overlay_type"))
+    return subtitle_role == "persistent_title" or overlay_type == "persistent"
 
 
 def _build_benchmark_scene_transcripts(scenes: list[dict[str, Any]]) -> dict[str, Any]:
