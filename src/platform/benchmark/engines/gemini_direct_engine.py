@@ -57,6 +57,7 @@ from src.platform.benchmark.thumbnail_assets import (
 )
 from src.platform.benchmark.transcript_extraction import (
     apply_transcript_payload_to_normalized_analysis,
+    build_benchmark_transcript_context,
     merge_speech_transcript_with_screen_text,
 )
 from src.platform.benchmark.workflow_logging import log_benchmark_workflow
@@ -394,43 +395,19 @@ class GeminiDirectBenchmarkAnalysisEngine:
             selected_input_method = ""
             selected_video_part: Any | None = None
             parsed_payload: dict[str, Any] | None = None
+            transcript_context: dict[str, Any] | None = None
 
             for input_index, video_input in enumerate(input_candidates):
                 is_last_input = input_index >= len(input_candidates) - 1
                 try:
                     video_part = GeminiVideoPartFactory().build(video_input=video_input)
-                    self._emit_progress(
-                        context,
-                        stage="gemini_token_count",
-                        stage_label="영상 분석 입력 규모를 확인하고 있습니다.",
-                        stage_index=5,
-                        percent=45,
-                    )
-                    contents = types.Content(
-                        parts=[
-                            video_part,
-                            types.Part(text=GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT),
-                        ]
-                    )
-                    token_started_at = time.perf_counter()
-                    token_result = self._count_tokens_with_retry(
-                        client=client,
-                        model_name=model_name,
-                        contents=contents,
-                        context=context,
-                        video_input=video_input,
-                    )
-                    stage_timings.append(
-                        _stage_timing(
-                            name="gemini_count_tokens",
-                            display_name="Gemini count tokens",
-                            started_at=token_started_at,
-                            metadata={
-                                "input_token_count": int(getattr(token_result, "total_tokens", 0) or 0),
-                                "input_method": video_input.method,
-                            },
-                        )
-                    )
+                    transcript_payload = None
+                    transcript_context = None
+                    transcript_trace = {
+                        "enabled": bool(settings.benchmark_transcript_extraction_enabled),
+                        "speech_probe": speech_trace,
+                        "pipeline_route": pipeline_route,
+                    }
                     if settings.benchmark_transcript_extraction_enabled:
                         transcript_runner = self._transcript_extraction_runner()
                         subtitle_video_input = self._subtitle_ocr_video_input(
@@ -574,6 +551,61 @@ class GeminiDirectBenchmarkAnalysisEngine:
                             speech_source=transcript_trace.get("speech_source"),
                             segment_count=len((transcript_payload or {}).get("segments") or []),
                         )
+                    if isinstance(transcript_payload, dict):
+                        transcript_context = build_benchmark_transcript_context(transcript_payload)
+                        context_summary = dict(transcript_context.get("summary") or {})
+                        log_benchmark_workflow(
+                            logger,
+                            message="transcript context 생성 실행",
+                            step="transcript_context_build",
+                            project_id=context.project_id,
+                            benchmark_submission_id=context.benchmark_submission_id,
+                            pipeline_route=transcript_context.get("pipeline_route"),
+                            segment_count=context_summary.get("segment_count"),
+                            spoken_sentence_count=context_summary.get("spoken_sentence_count"),
+                            display_sentence_count=context_summary.get("display_sentence_count"),
+                        )
+                    contents = _build_benchmark_analysis_contents(
+                        video_part=video_part,
+                        transcript_context=transcript_context,
+                    )
+                    log_benchmark_workflow(
+                        logger,
+                        message="메인 벤치마크 분석 입력에 transcript context 적용",
+                        step="gemini_analysis_context_apply",
+                        project_id=context.project_id,
+                        benchmark_submission_id=context.benchmark_submission_id,
+                        pipeline_route=(transcript_context or {}).get("pipeline_route"),
+                        has_transcript_context=isinstance(transcript_context, dict),
+                        content_part_count=len(getattr(contents, "parts", []) or []),
+                    )
+                    self._emit_progress(
+                        context,
+                        stage="gemini_token_count",
+                        stage_label="영상 분석 입력 규모를 확인하고 있습니다.",
+                        stage_index=5,
+                        percent=45,
+                    )
+                    token_started_at = time.perf_counter()
+                    token_result = self._count_tokens_with_retry(
+                        client=client,
+                        model_name=model_name,
+                        contents=contents,
+                        context=context,
+                        video_input=video_input,
+                    )
+                    stage_timings.append(
+                        _stage_timing(
+                            name="gemini_count_tokens",
+                            display_name="Gemini count tokens",
+                            started_at=token_started_at,
+                            metadata={
+                                "input_token_count": int(getattr(token_result, "total_tokens", 0) or 0),
+                                "input_method": video_input.method,
+                                "has_transcript_context": isinstance(transcript_context, dict),
+                            },
+                        )
+                    )
                     self._emit_progress(
                         context,
                         stage="gemini_generate_content",
@@ -1101,6 +1133,33 @@ def _without_progress_callback(context: BenchmarkAnalysisEngineContext) -> Bench
     if context.progress_callback is None:
         return context
     return replace(context, progress_callback=None)
+
+
+def _build_benchmark_analysis_contents(
+    *,
+    video_part: Any,
+    transcript_context: dict[str, Any] | None = None,
+) -> types.Content:
+    parts = [
+        video_part,
+        types.Part(text=GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT),
+    ]
+    if isinstance(transcript_context, dict) and transcript_context:
+        parts.append(types.Part(text=_benchmark_transcript_context_prompt(transcript_context)))
+    return types.Content(parts=parts)
+
+
+def _benchmark_transcript_context_prompt(transcript_context: dict[str, Any]) -> str:
+    compact_context = _strip_transcript_raw_payload(transcript_context)
+    return (
+        "앞단 transcript context입니다.\n"
+        "이 JSON은 별도 OCR/나레이션 추출 단계에서 만든 근거이므로 scene boundary와 scene_transcript 작성 시 우선 참고하세요.\n"
+        "단, 최종 응답 schema는 기존 benchmark analysis JSON만 유지하고 이 context 객체 자체를 출력하지 마세요.\n"
+        "각 sentence는 한 scene에만 배정하되, 한 scene에는 여러 sentence가 들어갈 수 있습니다.\n"
+        "기본은 완결 문장 단위로 끊고, 너무 짧은 문장은 실제 흐름이 이어질 때 10초 이내 scene 안에 함께 배정하세요.\n"
+        "display와 narration은 같은 scene timing에 맞춰 정렬하세요. subtitle_dominant route에서는 display timing을 우선 근거로 삼으세요.\n"
+        f"{json.dumps(compact_context, ensure_ascii=False, separators=(',', ':'))}"
+    )
 
 
 def _benchmark_analysis_max_output_tokens() -> int:

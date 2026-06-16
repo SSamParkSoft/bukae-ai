@@ -81,6 +81,11 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT = """
 - scene_transcript에서 하단 primary caption zone의 텍스트는 on_screen_text/display_script 추출의 우선 근거입니다. 하단만 보라는 뜻은 아니며, 상단/중앙 제목, 인물 라벨, 계정명, UI 텍스트도 on_screen_text에 보존합니다.
 - 음성이 불명확하면 spoken_transcript는 들리는 만큼만 쓰거나 빈 문자열로 둡니다. 화면 자막을 읽어서 spoken_transcript를 채우지 않습니다.
 - display_script는 spoken_transcript와 합치거나 우선순위를 판정하지 않습니다. 화면 자막/문구가 없으면 빈 문자열입니다.
+- 별도 입력으로 transcript context JSON이 제공되면, 이는 앞단 OCR/나레이션 추출 단계의 우선 근거입니다. scene boundary, spoken_transcript, display_script, on_screen_text 작성 시 해당 sentence timing과 unit id 흐름을 참고합니다.
+- transcript context 자체는 최종 JSON에 출력하지 않습니다. 최종 응답은 기존 benchmark analysis schema만 유지합니다.
+- scene_transcript는 문장 중간에서 끊지 않습니다. 기본은 완결 문장 단위이며, 너무 짧은 문장은 의미와 시간이 이어질 때 10초 이내 scene에 여러 문장으로 함께 넣을 수 있습니다.
+- transcript context의 각 spoken/display sentence는 가능하면 정확히 한 scene에만 배정합니다. 한 scene에 여러 sentence가 들어가는 것은 허용합니다.
+- display와 narration은 동일 scene timing에 맞춰 정렬합니다. subtitle_dominant route에서는 display timing을 우선하고, mixed_narration_subtitle route에서는 narration sentence 배정 이후 display를 같은 scene 흐름에 맞춥니다.
 - editingDirections는 최소 5개를 작성합니다. 컷 리듬, 자막/그래픽, 카메라/구도, 음성/BGM/효과음, 색/배경/공간 전환 관찰을 각각 보이는 summary 안에 흡수합니다.
 - editingDirections.summary는 각각 50자 이상으로 씁니다. “빠른 컷 편집”처럼 제목 반복으로 끝내지 말고 어떤 순간에 어떻게 작동하는지 적습니다.
 - viralPointCards는 최소 4개를 작성하고, summary 안에 작동 원리와 실제 관찰 근거를 모두 포함합니다.

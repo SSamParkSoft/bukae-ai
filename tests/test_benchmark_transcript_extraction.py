@@ -11,6 +11,8 @@ from src.platform.benchmark.engines.base import BenchmarkAnalysisEngineContext
 from src.platform.benchmark.engines.gemini_direct_engine import (
     GeminiDirectAnalysisResponseError,
     GeminiDirectBenchmarkAnalysisEngine,
+    _benchmark_transcript_context_prompt,
+    _build_benchmark_analysis_contents,
     _is_transcript_compact_retry_eligible,
     _without_progress_callback,
 )
@@ -211,6 +213,36 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(context["low_confidence_segments"][0]["unit_id"], "d_001")
         self.assertNotIn("chunks", context)
         self.assertNotIn("raw_payload", str(context))
+
+    def test_benchmark_analysis_contents_appends_compact_transcript_context(self):
+        contents = _build_benchmark_analysis_contents(
+            video_part=types.Part(text="video"),
+            transcript_context={
+                "version": "benchmark_transcript_context.v1",
+                "pipeline_route": "mixed_narration_subtitle",
+                "spoken_sentences": [{"sentence_id": "ss_001", "text": "문장입니다."}],
+                "display_sentences": [],
+            },
+        )
+
+        self.assertEqual(len(contents.parts), 3)
+        context_text = contents.parts[2].text
+        self.assertIn("앞단 transcript context", context_text)
+        self.assertIn("mixed_narration_subtitle", context_text)
+        self.assertIn("최종 응답 schema는 기존 benchmark analysis JSON만 유지", context_text)
+
+    def test_benchmark_transcript_context_prompt_keeps_context_out_of_output_schema(self):
+        prompt = _benchmark_transcript_context_prompt(
+            {
+                "version": "benchmark_transcript_context.v1",
+                "chunks": [{"raw_payload": {"segments": [{"text": "원문"}]}}],
+                "spoken_sentences": [{"sentence_id": "ss_001", "text": "문장입니다."}],
+            }
+        )
+
+        self.assertIn("context 객체 자체를 출력하지 마세요", prompt)
+        self.assertIn("한 scene에는 여러 sentence가 들어갈 수 있습니다", prompt)
+        self.assertNotIn("raw_payload", prompt)
 
     def test_transcript_chunk_progress_leaves_room_for_analysis_refinement(self):
         self.assertEqual(transcript_chunk_progress_percent(0, 3), 64)

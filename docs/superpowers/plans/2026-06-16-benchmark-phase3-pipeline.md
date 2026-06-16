@@ -95,15 +95,15 @@ Add focused cases for:
 
 ## Task 3: Feed Compact Transcript Context Into Main Benchmark Analysis
 
-- [ ] In `gemini_direct_engine.py`, build compact transcript context after OCR/narration extraction and before main Gemini benchmark call.
-- [ ] Add the compact context as a bounded text/json part next to the existing main analysis prompt.
-- [ ] Update `GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT` so the main model understands:
+- [x] In `gemini_direct_engine.py`, build compact transcript context after OCR/narration extraction and before main Gemini benchmark call.
+- [x] Add the compact context as a bounded text/json part next to the existing main analysis prompt.
+- [x] Update `GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT` so the main model understands:
   - 앞단 transcript context는 우선 근거다.
   - scene boundary 판단에는 transcript sentence timing을 참고한다.
   - `scene_transcript` schema는 유지하되, 원문 OCR/나레이션 재추출 책임은 앞단 결과를 따르도록 한다.
   - scene당 기본은 한 완결 문장 단위이고, 너무 짧은 문장은 10초 이내에서 여러 문장을 허용한다.
-- [ ] Keep existing schema fields so downstream normalizer does not break.
-- [ ] Do not expose compact transcript context in API response unless an existing debug-only payload already stores it intentionally.
+- [x] Keep existing schema fields so downstream normalizer does not break.
+- [x] Do not expose compact transcript context in API response unless an existing debug-only payload already stores it intentionally.
 
 Expected tests:
 
