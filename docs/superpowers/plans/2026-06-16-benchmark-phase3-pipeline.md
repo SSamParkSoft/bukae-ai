@@ -144,15 +144,15 @@ pytest tests/test_gemini_frontend_analysis_normalizer.py -q
 
 ## Task 5: Repair Prompt Responsibility Cleanup
 
-- [ ] Review benchmark analysis refinement prompt/input.
-- [ ] Ensure refinement receives compact transcript evidence when scene_count/dense_scene/duration issues are raised.
-- [ ] The repair instruction should say:
+- [x] Review benchmark analysis refinement prompt/input.
+- [x] Ensure refinement receives compact transcript evidence when scene_count/dense_scene/duration issues are raised.
+- [x] The repair instruction should say:
   - 빠진 transcript sentence를 정확히 한 scene에는 배정한다.
   - 한 scene에 여러 문장이 들어갈 수 있다.
   - 가능한 10초 이내 scene을 유지한다.
   - 문장 중간에서 scene을 끊지 않는다.
   - display와 narration은 동일 scene timing에 맞춰 정렬하되, subtitle-dominant route에서는 display timing이 우선이다.
-- [ ] Avoid wording that implies "one sentence per scene".
+- [x] Avoid wording that implies "one sentence per scene".
 
 Expected validation:
 
