@@ -164,16 +164,16 @@ Inspect only relevant prompt lines and update ambiguous wording.
 
 ## Task 6: Scene Script Resolution Retry Audit
 
-- [ ] In `scene_script_resolution/resolver.py`, audit retry target selection.
-- [ ] Confirm subtitle validation failures do not unnecessarily discard valid narration outputs.
-- [ ] Confirm narration coverage failures can add neighboring scenes as candidates when an unassigned spoken sentence overlaps the boundary.
-- [ ] For mixed narration/subtitle route:
+- [x] In `scene_script_resolution/resolver.py`, audit retry target selection.
+- [x] Confirm subtitle validation failures do not unnecessarily discard valid narration outputs.
+- [x] Confirm narration coverage failures can add neighboring scenes as candidates when an unassigned spoken sentence overlaps the boundary.
+- [x] For mixed narration/subtitle route:
   - decide narration sentence scene assignment first through LLM repair when coverage is missing.
   - assign display units after final scene boundaries are known.
-- [ ] For subtitle-dominant route:
+- [x] For subtitle-dominant route:
   - keep timeline/server assignment primary.
   - do not wait for narration that does not exist.
-- [ ] Add workflow logs around route branch, coverage validator trigger, repair target scene set, and final assignment.
+- [x] Add workflow logs around route branch, coverage validator trigger, repair target scene set, and final assignment.
 
 Expected tests:
 

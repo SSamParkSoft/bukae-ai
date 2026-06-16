@@ -920,6 +920,65 @@ class SceneScriptResolutionTest(unittest.TestCase):
         self.assertEqual(resolutions[6]["spoken_transcript"], original_spoken)
         self.assertEqual(resolutions[6]["spoken_unit_ids"], ["s_001", "s_002"])
 
+    def test_display_coverage_retry_does_not_overwrite_valid_spoken_assignment(self):
+        normalized_payload = _normalized_payload([_scene(1, 0.0, 10.0, "기존 문장")], include_api=True)
+        transcript_payload = _transcript_payload(
+            [
+                _segment(1, "SPEECH", 0.0, 10.0, "정확한 나레이션 문장입니다."),
+                _segment(2, "ON_SCREEN_TEXT", 0.0, 5.0, "첫 자막"),
+                _segment(3, "ON_SCREEN_TEXT", 5.0, 10.0, "둘째 자막"),
+            ]
+        )
+        transcript_payload["pipeline_route"] = "mixed_narration_subtitle"
+
+        def generate_resolution(evidence):
+            if evidence.get("display_unit_assignment_retry"):
+                return {
+                    "version": "scene_script_resolution.v1",
+                    "scenes": [
+                        {
+                            "scene_number": 1,
+                            "spoken_transcript": "덮으면 안 되는 나레이션",
+                            "spoken_unit_ids": [],
+                            "display_unit_ids": ["d_001", "d_002"],
+                            "display_script": "",
+                            "reason": "display coverage retry",
+                            "confidence": "OBSERVED",
+                        }
+                    ],
+                }
+            return {
+                "version": "scene_script_resolution.v1",
+                "scenes": [
+                    {
+                        "scene_number": 1,
+                        "spoken_transcript": "정확한 나레이션 문장입니다.",
+                        "spoken_unit_ids": ["s_001"],
+                        "display_script": "첫 자막",
+                        "display_unit_ids": ["d_001"],
+                        "reason": "initial mixed assignment",
+                        "confidence": "OBSERVED",
+                    }
+                ],
+            }
+
+        resolved = resolve_scene_display_scripts_from_transcript_evidence(
+            normalized_payload=normalized_payload,
+            transcript_payload=transcript_payload,
+            model_name="gemini-test",
+            generate_resolution=generate_resolution,
+        )
+
+        api_scene = resolved["benchmark_scene_transcripts"]["scenes"][0]
+        self.assertEqual(api_scene["spoken_transcript"], "정확한 나레이션 문장입니다.")
+        self.assertEqual(api_scene["spoken_unit_ids"], ["s_001"])
+        self.assertEqual(api_scene["display_script"], "첫 자막 둘째 자막")
+        self.assertEqual(api_scene["display_unit_ids"], ["d_001", "d_002"])
+        self.assertNotIn("덮으면 안 되는", api_scene["spoken_transcript"])
+
+        trace = resolved["benchmark_transcript_unit_trace"]
+        self.assertEqual(trace["display_retry_inputs"][0]["missing_units"][0]["unit_id"], "d_002")
+
     def test_subtitle_dominant_uses_subtitle_timeline_without_spoken_inference(self):
         normalized_payload = _normalized_payload([_scene(1, 0.0, 6.0, "기존 문장")], include_api=True)
         transcript_payload = _transcript_payload(
