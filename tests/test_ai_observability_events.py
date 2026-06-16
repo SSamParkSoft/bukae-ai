@@ -17,8 +17,9 @@ class AiObservabilityEventsTest(unittest.TestCase):
         usage = SimpleNamespace(
             prompt_token_count=100,
             candidates_token_count=20,
+            thoughts_token_count=7,
             cached_content_token_count=30,
-            total_token_count=120,
+            total_token_count=127,
         )
         activity_info = SimpleNamespace(
             workflow_id="project-2166207d-ffbd-4239-a74d-c9b104c4606a",
@@ -49,6 +50,8 @@ class AiObservabilityEventsTest(unittest.TestCase):
         self.assertEqual(payload["inputTokens"], 100)
         self.assertEqual(payload["billableInputTokens"], 70)
         self.assertEqual(payload["outputTokens"], 20)
+        self.assertEqual(payload["thoughtsTokens"], 7)
+        self.assertEqual(payload["totalTokens"], 127)
         self.assertEqual(payload["finishReason"], "STOP")
         self.assertEqual(payload["payloadSummary"]["schema_keys"], "scenes")
         self.assertEqual(payload["payloadSummary"]["event_instance_id"], "event-instance-1")

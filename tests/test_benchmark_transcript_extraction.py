@@ -11,6 +11,8 @@ from src.platform.benchmark.engines.base import BenchmarkAnalysisEngineContext
 from src.platform.benchmark.engines.gemini_direct_engine import (
     GeminiDirectAnalysisResponseError,
     GeminiDirectBenchmarkAnalysisEngine,
+    _benchmark_transcript_context_prompt,
+    _build_benchmark_analysis_contents,
     _is_transcript_compact_retry_eligible,
     _without_progress_callback,
 )
@@ -23,6 +25,11 @@ from src.platform.benchmark.gemini_video_inputs import GeminiVideoInputCandidate
 from src.platform.benchmark.prompts.gemini_subtitle_ocr_extraction_prompt import (
     GEMINI_BENCHMARK_SUBTITLE_OCR_EXTRACTION_PROMPT,
 )
+from src.platform.benchmark.prompts.gemini_narration_extraction_prompt import (
+    GEMINI_BENCHMARK_NARRATION_RESPONSE_SCHEMA,
+    build_gemini_benchmark_narration_chunk_prompt,
+    build_gemini_benchmark_narration_compact_retry_prompt,
+)
 from src.platform.benchmark.prompts.gemini_transcript_extraction_prompt import (
     build_gemini_benchmark_transcript_chunk_prompt,
     build_gemini_benchmark_transcript_compact_retry_prompt,
@@ -32,6 +39,7 @@ from src.platform.benchmark.transcript_chunk_inputs import TranscriptChunkInputB
 from src.platform.benchmark.transcript_extraction import (
     _assign_segments_to_best_analysis_scene,
     apply_transcript_payload_to_normalized_analysis,
+    build_benchmark_transcript_context,
     merge_benchmark_transcript_chunks,
     merge_speech_transcript_with_screen_text,
     normalize_benchmark_transcript_payload,
@@ -102,6 +110,139 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertIsNone(parallel_context.progress_callback)
         self.assertEqual(parallel_context.project_id, context.project_id)
         self.assertIsNot(parallel_context, context)
+
+    def test_build_benchmark_transcript_context_preserves_sentence_and_unit_ids(self):
+        context = build_benchmark_transcript_context(
+            {
+                "pipeline_route": "mixed_narration_subtitle",
+                "segments": [
+                    {
+                        "type": "SPEECH",
+                        "start_time_sec": 0.0,
+                        "end_time_sec": 3.0,
+                        "text": "첫 문장입니다. 둘째 문장입니다.",
+                        "confidence": "OBSERVED",
+                    },
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 0.0,
+                        "end_time_sec": 1.0,
+                        "text": "첫 자막",
+                        "confidence": "OBSERVED",
+                        "subtitle_role": "speech_caption",
+                        "is_overlay": False,
+                        "overlay_type": "none",
+                    },
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 1.0,
+                        "end_time_sec": 2.0,
+                        "text": "둘째 자막입니다.",
+                        "confidence": "OBSERVED",
+                        "subtitle_role": "speech_caption",
+                        "is_overlay": False,
+                        "overlay_type": "none",
+                    },
+                ],
+            }
+        )
+
+        self.assertEqual(context["version"], "benchmark_transcript_context.v1")
+        self.assertEqual(context["pipeline_route"], "mixed_narration_subtitle")
+        self.assertEqual([item["sentence_id"] for item in context["spoken_sentences"]], ["ss_001", "ss_002"])
+        self.assertEqual(context["spoken_sentences"][0]["unit_ids"], ["s_001"])
+        self.assertEqual(context["display_sentences"][0]["sentence_id"], "ds_001")
+        self.assertEqual(context["display_sentences"][0]["unit_ids"], ["d_001", "d_002"])
+
+    def test_build_benchmark_transcript_context_collapses_repeated_overlays(self):
+        context = build_benchmark_transcript_context(
+            {
+                "pipeline_route": "subtitle_dominant",
+                "segments": [
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 0.0,
+                        "end_time_sec": 5.0,
+                        "text": "<고정 제목>",
+                        "confidence": "OBSERVED",
+                        "subtitle_role": "persistent_title",
+                        "is_overlay": True,
+                        "overlay_type": "persistent",
+                    },
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 5.5,
+                        "end_time_sec": 10.0,
+                        "text": "<고정 제목>",
+                        "confidence": "OBSERVED",
+                        "subtitle_role": "persistent_title",
+                        "is_overlay": True,
+                        "overlay_type": "persistent",
+                    },
+                ],
+            }
+        )
+
+        self.assertEqual(len(context["repeated_overlays"]), 1)
+        self.assertEqual(context["repeated_overlays"][0]["count"], 2)
+        self.assertEqual(context["repeated_overlays"][0]["unit_ids"], ["d_001", "d_002"])
+
+    def test_build_benchmark_transcript_context_excludes_raw_payload_and_supports_subtitle_only(self):
+        context = build_benchmark_transcript_context(
+            {
+                "pipeline_route": "subtitle_dominant",
+                "chunks": [{"raw_payload": {"segments": [{"text": "원문"}]}}],
+                "segments": [
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 0.0,
+                        "end_time_sec": 1.0,
+                        "text": "자막만 있습니다.",
+                        "confidence": "PARTIAL",
+                        "subtitle_role": "speech_caption",
+                        "is_overlay": False,
+                        "overlay_type": "none",
+                    }
+                ],
+            }
+        )
+
+        self.assertEqual(context["pipeline_route"], "subtitle_dominant")
+        self.assertEqual(context["spoken_sentences"], [])
+        self.assertEqual(context["display_sentences"][0]["unit_ids"], ["d_001"])
+        self.assertEqual(context["low_confidence_segments"][0]["unit_id"], "d_001")
+        self.assertNotIn("chunks", context)
+        self.assertNotIn("raw_payload", str(context))
+
+    def test_benchmark_analysis_contents_appends_compact_transcript_context(self):
+        contents = _build_benchmark_analysis_contents(
+            video_part=types.Part(text="video"),
+            transcript_context={
+                "version": "benchmark_transcript_context.v1",
+                "pipeline_route": "mixed_narration_subtitle",
+                "spoken_sentences": [{"sentence_id": "ss_001", "text": "문장입니다."}],
+                "display_sentences": [],
+            },
+        )
+
+        self.assertEqual(len(contents.parts), 3)
+        context_text = contents.parts[2].text
+        self.assertIn("앞단 transcript context", context_text)
+        self.assertIn("mixed_narration_subtitle", context_text)
+        self.assertIn("최종 응답 schema는 기존 benchmark analysis JSON만 유지", context_text)
+
+    def test_benchmark_transcript_context_prompt_keeps_context_out_of_output_schema(self):
+        prompt = _benchmark_transcript_context_prompt(
+            {
+                "version": "benchmark_transcript_context.v1",
+                "chunks": [{"raw_payload": {"segments": [{"text": "원문"}]}}],
+                "spoken_sentences": [{"sentence_id": "ss_001", "text": "문장입니다."}],
+            }
+        )
+
+        self.assertIn("context 객체 자체를 출력하지 마세요", prompt)
+        self.assertIn("한 scene에는 여러 sentence가 들어갈 수 있습니다", prompt)
+        self.assertNotIn("raw_payload", prompt)
 
     def test_transcript_chunk_progress_leaves_room_for_analysis_refinement(self):
         self.assertEqual(transcript_chunk_progress_percent(0, 3), 64)
@@ -1304,6 +1445,12 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
                 failure_exc=GeminiDirectAnalysisResponseError(
                     "finish_reason=MAX_TOKENS tail=하하하하하하하하하하하하"
                 ),
+                compact_prompt_builder=lambda **kwargs: build_gemini_benchmark_narration_compact_retry_prompt(
+                    speech_payload=None,
+                    speech_trace=None,
+                    **kwargs,
+                ),
+                response_schema=GEMINI_BENCHMARK_NARRATION_RESPONSE_SCHEMA,
             )
 
         self.assertIsNotNone(result)
@@ -1317,7 +1464,8 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
             runner.progress_events[0]["stage_label"],
             "반복되는 자막과 대사를 정리해 더 정확한 분석을 준비하고 있습니다.",
         )
-        self.assertIn("Compact 출력 규칙", runner.prompts[0])
+        self.assertIn("추가 재시도 지시", runner.prompts[0])
+        self.assertIn("화면 텍스트 OCR은 이 호출의 책임이 아닙니다", runner.prompts[0])
         self.assertIn("하하하하하하하하하하", runner.prompts[0])
 
     def test_subrange_retry_splits_max_token_failed_chunk_and_preserves_order_keys(self):
@@ -1404,6 +1552,17 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
                 duration_sec=30.0,
                 timeout_seconds=1.0,
                 failure_exc=GeminiDirectAnalysisResponseError("finish_reason=MAX_TOKENS"),
+                prompt_builder=lambda **kwargs: build_gemini_benchmark_narration_chunk_prompt(
+                    speech_payload=None,
+                    speech_trace=None,
+                    **kwargs,
+                ),
+                compact_prompt_builder=lambda **kwargs: build_gemini_benchmark_narration_compact_retry_prompt(
+                    speech_payload=None,
+                    speech_trace=None,
+                    **kwargs,
+                ),
+                response_schema=GEMINI_BENCHMARK_NARRATION_RESPONSE_SCHEMA,
             )
 
         self.assertIsNotNone(result)
@@ -1504,6 +1663,17 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
                 timeout_seconds=1.0,
                 duration_sec=16.0,
                 chunk_ranges=[(0.0, 16.0)],
+                prompt_builder=lambda **kwargs: build_gemini_benchmark_narration_chunk_prompt(
+                    speech_payload=None,
+                    speech_trace=None,
+                    **kwargs,
+                ),
+                compact_prompt_builder=lambda **kwargs: build_gemini_benchmark_narration_compact_retry_prompt(
+                    speech_payload=None,
+                    speech_trace=None,
+                    **kwargs,
+                ),
+                response_schema=GEMINI_BENCHMARK_NARRATION_RESPONSE_SCHEMA,
             )
 
         self.assertIsNotNone(payload)

@@ -360,6 +360,81 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
         with self.assertRaisesRegex(GeminiFrontendAnalysisNormalizationError, "maximum allowed duration"):
             normalize_gemini_frontend_analysis(payload, source_url="https://www.tiktok.com/@demo/video/1")
 
+    def test_rejects_dense_scene_using_transcript_payload_overlap_when_scene_transcript_is_sparse(self):
+        payload = _sample_payload()
+        payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 24
+        sparse_scene = _scene_fixture(scene_number=1, start_time_sec=0, end_time_sec=24, duration_sec=24)
+        sparse_scene["scene_transcript"] = {
+            "spoken_transcript": "",
+            "on_screen_text": [],
+            "display_script": "",
+            "transcript_availability": "UNCLEAR",
+            "confidence": "PARTIAL",
+            "notes": "",
+        }
+        payload["normalized_analysis_tabs"]["structure"]["scenes"] = [
+            sparse_scene,
+            _scene_fixture(scene_number=2, start_time_sec=24, end_time_sec=24, duration_sec=0),
+        ]
+        transcript_payload = {
+            "segments": [
+                {"type": "SPEECH", "start_time_sec": 1, "end_time_sec": 3, "text": "첫 문장입니다."},
+                {"type": "SPEECH", "start_time_sec": 4, "end_time_sec": 6, "text": "두 번째 문장입니다."},
+                {"type": "SPEECH", "start_time_sec": 7, "end_time_sec": 9, "text": "세 번째 문장입니다."},
+                {"type": "SPEECH", "start_time_sec": 10, "end_time_sec": 12, "text": "네 번째 문장입니다."},
+                {"type": "ON_SCREEN_TEXT", "start_time_sec": 13, "end_time_sec": 15, "text": "첫 자막"},
+            ]
+        }
+
+        validation = validate_gemini_frontend_analysis_scene_contract(
+            payload,
+            source_url="https://www.tiktok.com/@demo/video/1",
+            transcript_payload=transcript_payload,
+        )
+
+        dense_issues = [issue for issue in validation.issues if issue.kind == "dense_scene"]
+        self.assertEqual(len(dense_issues), 1)
+        self.assertEqual(dense_issues[0].fragment_count, 5)
+        self.assertIn("transcript_fragment_count=5", dense_issues[0].message)
+
+    def test_does_not_mark_short_empty_scene_dense_for_persistent_overlay_only(self):
+        payload = _sample_payload()
+        payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 10
+        empty_scene = _scene_fixture(scene_number=1, start_time_sec=0, end_time_sec=5, duration_sec=5)
+        empty_scene["scene_transcript"] = {
+            "spoken_transcript": "",
+            "on_screen_text": [],
+            "display_script": "",
+            "transcript_availability": "UNCLEAR",
+            "confidence": "PARTIAL",
+            "notes": "",
+        }
+        payload["normalized_analysis_tabs"]["structure"]["scenes"] = [
+            empty_scene,
+            _scene_fixture(scene_number=2, start_time_sec=5, end_time_sec=10, duration_sec=5),
+        ]
+        transcript_payload = {
+            "segments": [
+                {
+                    "type": "ON_SCREEN_TEXT",
+                    "start_time_sec": 0,
+                    "end_time_sec": 5,
+                    "text": "<고정 제목>",
+                    "is_overlay": True,
+                    "subtitle_role": "persistent_title",
+                    "overlay_type": "persistent",
+                }
+            ]
+        }
+
+        validation = validate_gemini_frontend_analysis_scene_contract(
+            payload,
+            source_url="https://www.tiktok.com/@demo/video/1",
+            transcript_payload=transcript_payload,
+        )
+
+        self.assertNotIn("dense_scene", [issue.kind for issue in validation.issues])
+
     def test_rejects_scene_longer_than_ten_seconds(self):
         payload = _sample_payload()
         payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 31

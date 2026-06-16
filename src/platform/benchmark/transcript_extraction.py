@@ -47,6 +47,8 @@ _WEAK_SPEECH_PATTERNS = (
     "잠깐",
     "아니",
 )
+_CONTEXT_SENTENCE_ENDINGS = (".", "?", "!", "。", "！", "？", "…", "다.", "요.", "니다.", "습니다.")
+_CONTEXT_SPOKEN_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?。！？…])\s+|\n+")
 
 
 def normalize_benchmark_transcript_payload(raw_payload: dict[str, Any] | None) -> dict[str, Any]:
@@ -240,6 +242,279 @@ def merge_speech_transcript_with_screen_text(
         }
     )
     return payload
+
+
+def build_benchmark_transcript_context(
+    transcript_payload: dict[str, Any] | None,
+    *,
+    max_display_sentences: int = 80,
+    max_spoken_sentences: int = 80,
+) -> dict[str, Any]:
+    transcript = normalize_benchmark_transcript_payload(transcript_payload)
+    segments = list(transcript.get("segments") or [])
+    speech_units = _compact_context_units(segments, segment_type="SPEECH", prefix="s")
+    display_units = _compact_context_units(segments, segment_type="ON_SCREEN_TEXT", prefix="d")
+    sentence_units = _compact_context_sentence_units(
+        speech_units=speech_units,
+        display_units=display_units,
+    )
+    spoken_sentences = [
+        _compact_context_sentence(sentence)
+        for sentence in sentence_units.get("spoken", [])[: max(0, int(max_spoken_sentences))]
+    ]
+    display_sentences = [
+        _compact_context_sentence(sentence)
+        for sentence in sentence_units.get("display", [])[: max(0, int(max_display_sentences))]
+    ]
+    repeated_overlays = _compact_repeated_overlay_summary(display_units)
+    return {
+        "version": "benchmark_transcript_context.v1",
+        "language": _string(transcript.get("language")) or "ko",
+        "pipeline_route": _string(transcript.get("pipeline_route")) or "subtitle_dominant",
+        "summary": {
+            "segment_count": len(segments),
+            "spoken_unit_count": len(speech_units),
+            "display_unit_count": len(display_units),
+            "spoken_sentence_count": len(sentence_units.get("spoken") or []),
+            "display_sentence_count": len(sentence_units.get("display") or []),
+            "spoken_sentences_included": len(spoken_sentences),
+            "display_sentences_included": len(display_sentences),
+            "has_more_spoken_sentences": len(sentence_units.get("spoken") or []) > len(spoken_sentences),
+            "has_more_display_sentences": len(sentence_units.get("display") or []) > len(display_sentences),
+        },
+        "spoken_sentences": spoken_sentences,
+        "display_sentences": display_sentences,
+        "repeated_overlays": repeated_overlays,
+        "low_confidence_segments": _compact_low_confidence_segments([*speech_units, *display_units]),
+        "coverage_report": dict(transcript.get("coverage_report") or {}),
+    }
+
+
+def _compact_context_units(
+    segments: list[dict[str, Any]],
+    *,
+    segment_type: str,
+    prefix: str,
+) -> list[dict[str, Any]]:
+    units: list[dict[str, Any]] = []
+    counter = 1
+    for segment in segments:
+        if not isinstance(segment, dict) or segment.get("type") != segment_type:
+            continue
+        text = _string(segment.get("text"))
+        start = _number(segment.get("start_time_sec"))
+        end = _number(segment.get("end_time_sec"))
+        if not text or start is None or end is None or end <= start:
+            continue
+        unit = {
+            "unit_id": f"{prefix}_{counter:03d}",
+            "text": _clip_text(text, 180),
+            "start_time_sec": round(start, 3),
+            "end_time_sec": round(end, 3),
+            "type": segment_type,
+            "confidence": _string(segment.get("confidence")) or "PARTIAL",
+        }
+        if segment_type == "ON_SCREEN_TEXT":
+            unit["subtitle_role"] = _string(segment.get("subtitle_role")) or "unknown"
+            unit["is_overlay"] = bool(segment.get("is_overlay"))
+            unit["overlay_type"] = _string(segment.get("overlay_type")) or "none"
+        units.append(unit)
+        counter += 1
+    return units
+
+
+def _compact_context_sentence(sentence: dict[str, Any]) -> dict[str, Any]:
+    start = _number(sentence.get("start_time_sec"))
+    end = _number(sentence.get("end_time_sec"))
+    result = {
+        "sentence_id": _string(sentence.get("sentence_id")),
+        "unit_ids": _string_list(sentence.get("unit_ids")),
+        "text": _clip_text(_string(sentence.get("text")), 260),
+    }
+    if start is not None:
+        result["start_time_sec"] = round(start, 3)
+    if end is not None:
+        result["end_time_sec"] = round(end, 3)
+    return result
+
+
+def _compact_context_sentence_units(
+    *,
+    speech_units: list[dict[str, Any]],
+    display_units: list[dict[str, Any]],
+) -> dict[str, list[dict[str, Any]]]:
+    return {
+        "spoken": _compact_context_spoken_sentences(speech_units),
+        "display": _compact_context_display_sentences(display_units),
+    }
+
+
+def _compact_context_spoken_sentences(units: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    sentences: list[dict[str, Any]] = []
+    for unit in units:
+        text = _string(unit.get("text"))
+        unit_id = _string(unit.get("unit_id"))
+        if not text or not unit_id:
+            continue
+        parts = _split_context_spoken_sentences(text)
+        ranges = _split_context_time_ranges(
+            start=_number(unit.get("start_time_sec")),
+            end=_number(unit.get("end_time_sec")),
+            parts=parts,
+        )
+        for part, time_range in zip(parts, ranges, strict=False):
+            sentences.append(
+                {
+                    "sentence_id": f"ss_{len(sentences) + 1:03d}",
+                    "unit_ids": [unit_id],
+                    "text": part,
+                    "start_time_sec": time_range[0],
+                    "end_time_sec": time_range[1],
+                }
+            )
+    return sentences
+
+
+def _split_context_spoken_sentences(text: str) -> list[str]:
+    parts = [
+        part.strip()
+        for part in _CONTEXT_SPOKEN_SENTENCE_SPLIT_RE.split(text.strip())
+        if part.strip()
+    ]
+    return parts or [text.strip()]
+
+
+def _split_context_time_ranges(
+    *,
+    start: float | None,
+    end: float | None,
+    parts: list[str],
+) -> list[tuple[float | None, float | None]]:
+    if not parts:
+        return []
+    if start is None or end is None or end <= start or len(parts) == 1:
+        return [(start, end) for _ in parts]
+
+    total_weight = sum(max(len(part), 1) for part in parts)
+    duration = end - start
+    cursor = start
+    ranges: list[tuple[float | None, float | None]] = []
+    for index, part in enumerate(parts):
+        if index == len(parts) - 1:
+            part_end = end
+        else:
+            part_end = cursor + duration * (max(len(part), 1) / total_weight)
+        ranges.append((round(cursor, 3), round(part_end, 3)))
+        cursor = part_end
+    return ranges
+
+
+def _compact_context_display_sentences(units: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    sentences: list[dict[str, Any]] = []
+    current: list[dict[str, Any]] = []
+    for unit in units:
+        text = _string(unit.get("text"))
+        unit_id = _string(unit.get("unit_id"))
+        if not text or not unit_id:
+            continue
+        current.append(unit)
+        if _ends_context_sentence(text):
+            sentences.append(_compact_context_display_sentence(len(sentences) + 1, current))
+            current = []
+    if current:
+        sentences.append(_compact_context_display_sentence(len(sentences) + 1, current))
+    return sentences
+
+
+def _compact_context_display_sentence(index: int, units: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "sentence_id": f"ds_{index:03d}",
+        "unit_ids": [_string(unit.get("unit_id")) for unit in units if _string(unit.get("unit_id"))],
+        "text": " ".join(_string(unit.get("text")) for unit in units if _string(unit.get("text"))),
+        "start_time_sec": _number(units[0].get("start_time_sec")),
+        "end_time_sec": _number(units[-1].get("end_time_sec")),
+    }
+
+
+def _ends_context_sentence(text: str) -> bool:
+    stripped = text.strip()
+    return any(stripped.endswith(ending) for ending in _CONTEXT_SENTENCE_ENDINGS)
+
+
+def _compact_repeated_overlay_summary(display_units: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    grouped: dict[str, dict[str, Any]] = {}
+    for unit in display_units:
+        if not bool(unit.get("is_overlay")):
+            continue
+        text = _string(unit.get("text"))
+        if not text:
+            continue
+        entry = grouped.setdefault(
+            text,
+            {
+                "text": _clip_text(text, 180),
+                "unit_ids": [],
+                "start_time_sec": _number(unit.get("start_time_sec")),
+                "end_time_sec": _number(unit.get("end_time_sec")),
+                "subtitle_role": _string(unit.get("subtitle_role")) or "unknown",
+                "overlay_type": _string(unit.get("overlay_type")) or "unknown",
+                "count": 0,
+            },
+        )
+        entry["unit_ids"].append(_string(unit.get("unit_id")))
+        entry["count"] += 1
+        start = _number(unit.get("start_time_sec"))
+        end = _number(unit.get("end_time_sec"))
+        if start is not None:
+            current_start = _number(entry.get("start_time_sec"))
+            entry["start_time_sec"] = start if current_start is None else min(current_start, start)
+        if end is not None:
+            current_end = _number(entry.get("end_time_sec"))
+            entry["end_time_sec"] = end if current_end is None else max(current_end, end)
+
+    summaries = []
+    for entry in grouped.values():
+        start = _number(entry.get("start_time_sec"))
+        end = _number(entry.get("end_time_sec"))
+        summaries.append(
+            {
+                "text": entry["text"],
+                "unit_ids": [unit_id for unit_id in entry["unit_ids"] if unit_id],
+                "start_time_sec": round(start, 3) if start is not None else None,
+                "end_time_sec": round(end, 3) if end is not None else None,
+                "subtitle_role": entry["subtitle_role"],
+                "overlay_type": entry["overlay_type"],
+                "count": entry["count"],
+            }
+        )
+    return sorted(
+        summaries,
+        key=lambda item: (
+            float(item.get("start_time_sec") or 0.0),
+            str(item.get("text") or ""),
+        ),
+    )
+
+
+def _compact_low_confidence_segments(units: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    low_confidence = []
+    for unit in units:
+        confidence = _string(unit.get("confidence")).upper()
+        if confidence not in {"PARTIAL", "UNAVAILABLE"}:
+            continue
+        start = _number(unit.get("start_time_sec"))
+        end = _number(unit.get("end_time_sec"))
+        low_confidence.append(
+            {
+                "unit_id": _string(unit.get("unit_id")),
+                "type": _string(unit.get("type")),
+                "text": _clip_text(_string(unit.get("text")), 120),
+                "confidence": confidence,
+                "start_time_sec": round(start, 3) if start is not None else None,
+                "end_time_sec": round(end, 3) if end is not None else None,
+            }
+        )
+    return low_confidence[:20]
 
 
 def _build_api_scene_transcripts(
