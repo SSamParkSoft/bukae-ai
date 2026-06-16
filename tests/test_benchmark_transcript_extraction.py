@@ -37,6 +37,7 @@ from src.platform.benchmark.transcript_chunk_inputs import TranscriptChunkInputB
 from src.platform.benchmark.transcript_extraction import (
     _assign_segments_to_best_analysis_scene,
     apply_transcript_payload_to_normalized_analysis,
+    build_benchmark_transcript_context,
     merge_benchmark_transcript_chunks,
     merge_speech_transcript_with_screen_text,
     normalize_benchmark_transcript_payload,
@@ -107,6 +108,109 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertIsNone(parallel_context.progress_callback)
         self.assertEqual(parallel_context.project_id, context.project_id)
         self.assertIsNot(parallel_context, context)
+
+    def test_build_benchmark_transcript_context_preserves_sentence_and_unit_ids(self):
+        context = build_benchmark_transcript_context(
+            {
+                "pipeline_route": "mixed_narration_subtitle",
+                "segments": [
+                    {
+                        "type": "SPEECH",
+                        "start_time_sec": 0.0,
+                        "end_time_sec": 3.0,
+                        "text": "첫 문장입니다. 둘째 문장입니다.",
+                        "confidence": "OBSERVED",
+                    },
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 0.0,
+                        "end_time_sec": 1.0,
+                        "text": "첫 자막",
+                        "confidence": "OBSERVED",
+                        "subtitle_role": "speech_caption",
+                        "is_overlay": False,
+                        "overlay_type": "none",
+                    },
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 1.0,
+                        "end_time_sec": 2.0,
+                        "text": "둘째 자막입니다.",
+                        "confidence": "OBSERVED",
+                        "subtitle_role": "speech_caption",
+                        "is_overlay": False,
+                        "overlay_type": "none",
+                    },
+                ],
+            }
+        )
+
+        self.assertEqual(context["version"], "benchmark_transcript_context.v1")
+        self.assertEqual(context["pipeline_route"], "mixed_narration_subtitle")
+        self.assertEqual([item["sentence_id"] for item in context["spoken_sentences"]], ["ss_001", "ss_002"])
+        self.assertEqual(context["spoken_sentences"][0]["unit_ids"], ["s_001"])
+        self.assertEqual(context["display_sentences"][0]["sentence_id"], "ds_001")
+        self.assertEqual(context["display_sentences"][0]["unit_ids"], ["d_001", "d_002"])
+
+    def test_build_benchmark_transcript_context_collapses_repeated_overlays(self):
+        context = build_benchmark_transcript_context(
+            {
+                "pipeline_route": "subtitle_dominant",
+                "segments": [
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 0.0,
+                        "end_time_sec": 5.0,
+                        "text": "<고정 제목>",
+                        "confidence": "OBSERVED",
+                        "subtitle_role": "persistent_title",
+                        "is_overlay": True,
+                        "overlay_type": "persistent",
+                    },
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 5.5,
+                        "end_time_sec": 10.0,
+                        "text": "<고정 제목>",
+                        "confidence": "OBSERVED",
+                        "subtitle_role": "persistent_title",
+                        "is_overlay": True,
+                        "overlay_type": "persistent",
+                    },
+                ],
+            }
+        )
+
+        self.assertEqual(len(context["repeated_overlays"]), 1)
+        self.assertEqual(context["repeated_overlays"][0]["count"], 2)
+        self.assertEqual(context["repeated_overlays"][0]["unit_ids"], ["d_001", "d_002"])
+
+    def test_build_benchmark_transcript_context_excludes_raw_payload_and_supports_subtitle_only(self):
+        context = build_benchmark_transcript_context(
+            {
+                "pipeline_route": "subtitle_dominant",
+                "chunks": [{"raw_payload": {"segments": [{"text": "원문"}]}}],
+                "segments": [
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 0.0,
+                        "end_time_sec": 1.0,
+                        "text": "자막만 있습니다.",
+                        "confidence": "PARTIAL",
+                        "subtitle_role": "speech_caption",
+                        "is_overlay": False,
+                        "overlay_type": "none",
+                    }
+                ],
+            }
+        )
+
+        self.assertEqual(context["pipeline_route"], "subtitle_dominant")
+        self.assertEqual(context["spoken_sentences"], [])
+        self.assertEqual(context["display_sentences"][0]["unit_ids"], ["d_001"])
+        self.assertEqual(context["low_confidence_segments"][0]["unit_id"], "d_001")
+        self.assertNotIn("chunks", context)
+        self.assertNotIn("raw_payload", str(context))
 
     def test_transcript_chunk_progress_leaves_room_for_analysis_refinement(self):
         self.assertEqual(transcript_chunk_progress_percent(0, 3), 64)

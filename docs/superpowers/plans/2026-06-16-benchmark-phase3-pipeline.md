@@ -57,16 +57,16 @@ The only remaining runtime references should be comments, tests for legacy prese
 
 ## Task 2: Build Compact Transcript Context From Existing Extraction Payload
 
-- [ ] `transcript_extraction.py`에 compact context builder를 추가한다.
-- [ ] 입력은 기존 OCR/narration extraction 결과를 그대로 사용한다.
-- [ ] output은 main analysis에 넣기 좋은 작은 구조로 제한한다.
+- [x] `transcript_extraction.py`에 compact context builder를 추가한다.
+- [x] 입력은 기존 OCR/narration extraction 결과를 그대로 사용한다.
+- [x] output은 main analysis에 넣기 좋은 작은 구조로 제한한다.
   - video route guess.
   - display sentence summary with `display_sentence_id`, text, start/end, unit ids.
   - spoken sentence summary with `spoken_sentence_id`, text, start/end, unit ids.
   - unassigned/low-confidence hints.
   - repeated persistent overlay summary.
-- [ ] raw `segments` 전문은 main analysis prompt에 다시 넣지 않는다.
-- [ ] chunk 원문과 unit catalog는 debug/DB 확인용으로만 유지하고, main prompt에는 compact context만 넣는다.
+- [x] raw `segments` 전문은 main analysis prompt에 다시 넣지 않는다.
+- [x] chunk 원문과 unit catalog는 debug/DB 확인용으로만 유지하고, main prompt에는 compact context만 넣는다.
 
 Suggested function shape:
 
