@@ -3,6 +3,13 @@ from __future__ import annotations
 from typing import Any
 
 
+# Runtime note:
+# This module is kept only as the legacy integrated transcript prompt surface.
+# The active benchmark workflow extracts subtitle OCR and narration through
+# gemini_subtitle_ocr_extraction_prompt.py and gemini_narration_extraction_prompt.py.
+# Do not add new runtime imports of this module.
+
+
 GEMINI_BENCHMARK_TRANSCRIPT_EXTRACTION_PROMPT = """
 당신은 BUKAE의 숏폼 전사 추출 엔진입니다.
 이 작업의 목적은 마케팅 분석이 아니라 영상에 실제로 들리는 말과 화면에 보이는 텍스트를 최대한 빠짐없이 구조화하는 것입니다.

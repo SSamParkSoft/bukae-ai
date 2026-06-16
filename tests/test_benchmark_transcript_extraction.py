@@ -23,6 +23,11 @@ from src.platform.benchmark.gemini_video_inputs import GeminiVideoInputCandidate
 from src.platform.benchmark.prompts.gemini_subtitle_ocr_extraction_prompt import (
     GEMINI_BENCHMARK_SUBTITLE_OCR_EXTRACTION_PROMPT,
 )
+from src.platform.benchmark.prompts.gemini_narration_extraction_prompt import (
+    GEMINI_BENCHMARK_NARRATION_RESPONSE_SCHEMA,
+    build_gemini_benchmark_narration_chunk_prompt,
+    build_gemini_benchmark_narration_compact_retry_prompt,
+)
 from src.platform.benchmark.prompts.gemini_transcript_extraction_prompt import (
     build_gemini_benchmark_transcript_chunk_prompt,
     build_gemini_benchmark_transcript_compact_retry_prompt,
@@ -1304,6 +1309,12 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
                 failure_exc=GeminiDirectAnalysisResponseError(
                     "finish_reason=MAX_TOKENS tail=하하하하하하하하하하하하"
                 ),
+                compact_prompt_builder=lambda **kwargs: build_gemini_benchmark_narration_compact_retry_prompt(
+                    speech_payload=None,
+                    speech_trace=None,
+                    **kwargs,
+                ),
+                response_schema=GEMINI_BENCHMARK_NARRATION_RESPONSE_SCHEMA,
             )
 
         self.assertIsNotNone(result)
@@ -1317,7 +1328,8 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
             runner.progress_events[0]["stage_label"],
             "반복되는 자막과 대사를 정리해 더 정확한 분석을 준비하고 있습니다.",
         )
-        self.assertIn("Compact 출력 규칙", runner.prompts[0])
+        self.assertIn("추가 재시도 지시", runner.prompts[0])
+        self.assertIn("화면 텍스트 OCR은 이 호출의 책임이 아닙니다", runner.prompts[0])
         self.assertIn("하하하하하하하하하하", runner.prompts[0])
 
     def test_subrange_retry_splits_max_token_failed_chunk_and_preserves_order_keys(self):
@@ -1404,6 +1416,17 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
                 duration_sec=30.0,
                 timeout_seconds=1.0,
                 failure_exc=GeminiDirectAnalysisResponseError("finish_reason=MAX_TOKENS"),
+                prompt_builder=lambda **kwargs: build_gemini_benchmark_narration_chunk_prompt(
+                    speech_payload=None,
+                    speech_trace=None,
+                    **kwargs,
+                ),
+                compact_prompt_builder=lambda **kwargs: build_gemini_benchmark_narration_compact_retry_prompt(
+                    speech_payload=None,
+                    speech_trace=None,
+                    **kwargs,
+                ),
+                response_schema=GEMINI_BENCHMARK_NARRATION_RESPONSE_SCHEMA,
             )
 
         self.assertIsNotNone(result)
@@ -1504,6 +1527,17 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
                 timeout_seconds=1.0,
                 duration_sec=16.0,
                 chunk_ranges=[(0.0, 16.0)],
+                prompt_builder=lambda **kwargs: build_gemini_benchmark_narration_chunk_prompt(
+                    speech_payload=None,
+                    speech_trace=None,
+                    **kwargs,
+                ),
+                compact_prompt_builder=lambda **kwargs: build_gemini_benchmark_narration_compact_retry_prompt(
+                    speech_payload=None,
+                    speech_trace=None,
+                    **kwargs,
+                ),
+                response_schema=GEMINI_BENCHMARK_NARRATION_RESPONSE_SCHEMA,
             )
 
         self.assertIsNotNone(payload)

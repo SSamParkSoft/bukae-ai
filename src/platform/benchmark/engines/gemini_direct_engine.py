@@ -336,6 +336,18 @@ class GeminiDirectBenchmarkAnalysisEngine:
                     speech_tail_reached=speech_trace.get("speech_tail_reached"),
                     speech_tail_gap_sec=speech_trace.get("speech_tail_gap_sec"),
                 )
+                log_benchmark_workflow(
+                    logger,
+                    message=(
+                        "벤치마크 route 실행: 자막 OCR과 나레이션 추출 후 메인 분석"
+                        if pipeline_route == "mixed_narration_subtitle"
+                        else "벤치마크 route 실행: 자막 OCR 단독 추출 후 메인 분석"
+                    ),
+                    step="benchmark_pipeline_route_selected",
+                    project_id=context.project_id,
+                    benchmark_submission_id=context.benchmark_submission_id,
+                    pipeline_route=pipeline_route,
+                )
                 self._emit_progress(
                     context,
                     stage="pipeline_routing",
