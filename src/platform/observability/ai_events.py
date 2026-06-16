@@ -191,6 +191,8 @@ def build_gemini_observability_payload(
         "inputTokens": usage.prompt_tokens,
         "outputTokens": usage.output_tokens,
         "cachedTokens": usage.cached_tokens,
+        "thoughtsTokens": usage.thoughts_tokens,
+        "totalTokens": usage.total_tokens,
         "billableInputTokens": usage.billable_input_tokens,
         "billableOutputTokens": usage.billable_output_tokens,
         "estimatedCostUsd": usage.estimated_cost_usd,

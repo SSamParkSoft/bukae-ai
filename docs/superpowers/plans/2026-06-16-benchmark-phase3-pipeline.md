@@ -188,9 +188,9 @@ If exact test filenames differ, use `rg --files /Users/phw/bukae-ai/tests | rg "
 
 This is last in Phase 3 because it should not block quality fixes.
 
-- [ ] Add DB migration for a query-only admin usage table, for example `benchmark_llm_usage_events`.
-- [ ] Store one row per LLM call.
-- [ ] Include:
+- [x] Reuse the existing backend `ai_observability_events` table instead of creating a duplicate query-only usage table.
+- [x] Store one row per LLM call through the existing internal AI observability ingest endpoint.
+- [x] Include:
   - project id.
   - benchmark submission id.
   - benchmark analysis id when available.
@@ -204,31 +204,36 @@ This is last in Phase 3 because it should not block quality fixes.
   - finish reason.
   - success/failure status.
   - error category without raw prompt/response body.
-- [ ] Do not add token summaries to `analysis_raw_payload`, normalized tabs, or frontend response DTOs.
-- [ ] Wrap all Gemini calls through one local usage recorder or a small helper so coverage is not ad hoc.
-- [ ] Preserve current `countTokens` behavior and expand responsibility to all project LLM calls.
+- [x] Do not add token summaries to `analysis_raw_payload`, normalized tabs, or frontend response DTOs.
+- [x] Wrap all Gemini calls through one local usage recorder or a small helper so coverage is not ad hoc.
+- [x] Preserve current `countTokens` behavior and expand responsibility to all project LLM calls.
 
-Suggested migration direction:
+Implementation note:
+
+- Backend stores admin-queryable LLM usage in `ai_observability_events`.
+- AI worker emits `thoughtsTokens` and `totalTokens` through the existing sanitized observability payload.
+- Backend DTO/entity/repository now persist and aggregate thoughts/total token values.
+
+Admin query direction:
 
 ```sql
-create table benchmark_llm_usage_events (
-  id uuid primary key default gen_random_uuid(),
-  project_id uuid not null,
-  benchmark_submission_id uuid,
-  benchmark_analysis_id uuid,
-  stage text not null,
-  model text not null,
-  status text not null,
-  finish_reason text,
-  input_tokens integer,
-  output_tokens integer,
-  thoughts_tokens integer,
-  total_tokens integer,
-  error_category text,
-  started_at timestamptz not null,
-  completed_at timestamptz,
-  created_at timestamptz not null default now()
-);
+select
+  occurred_at,
+  project_id,
+  payload_summary ->> 'benchmark_submission_id' as benchmark_submission_id,
+  stage,
+  prompt_name,
+  model_name,
+  input_tokens,
+  output_tokens,
+  thoughts_tokens,
+  total_tokens,
+  finish_reason,
+  validation_status,
+  failure_category
+from ai_observability_events
+where project_id = '<project-id>'::uuid
+order by occurred_at desc;
 ```
 
 Expected admin query:
@@ -237,16 +242,16 @@ Expected admin query:
 select
   project_id,
   stage,
-  model,
+  model_name,
   count(*) as call_count,
   sum(coalesce(input_tokens, 0)) as input_tokens,
   sum(coalesce(output_tokens, 0)) as output_tokens,
   sum(coalesce(thoughts_tokens, 0)) as thoughts_tokens,
   sum(coalesce(total_tokens, 0)) as total_tokens
-from benchmark_llm_usage_events
+from ai_observability_events
 where project_id = '<project-id>'::uuid
-group by project_id, stage, model
-order by stage, model;
+group by project_id, stage, model_name
+order by stage, model_name;
 ```
 
 ## Verification Plan
