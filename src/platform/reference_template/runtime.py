@@ -901,7 +901,6 @@ def _reference_template_candidate_schema() -> dict[str, Any]:
         "properties": {
             "sceneAdaptationDrafts": {
                 "type": "array",
-                "maxItems": _PROMPT_SCENE_LIMIT,
                 "items": {
                     "type": "object",
                     "properties": {
@@ -968,33 +967,16 @@ def _reference_template_candidate_schema() -> dict[str, Any]:
                     ],
                 },
             },
-            "candidates": {
-                "type": "array",
-                "maxItems": _MAX_LLM_CANDIDATES,
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "sceneNumber": {"type": "integer"},
-                        "field": {"type": "string"},
-                        "originalText": {"type": "string"},
-                        "label": {"type": "string"},
-                        "prompt": {"type": "string"},
-                        "reason": {"type": "string"},
-                    },
-                    "required": ["sceneNumber", "field", "originalText", "label", "prompt"],
-                },
-            },
             "transitionAnalysis": {
                 "type": "object",
                 "properties": {
                     "scenes": {
                         "type": "array",
-                        "maxItems": _PROMPT_SCENE_LIMIT,
                         "items": {
                             "type": "object",
                             "properties": {
                                 "sceneNumber": {"type": "integer"},
-                                "type": {"type": "string", "enum": list(_TRANSITION_LABELS.keys())},
+                                "type": {"type": "string"},
                                 "label": {"type": "string"},
                                 "evidence": {"type": "string"},
                                 "confidence": {"type": "number"},
