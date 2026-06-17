@@ -16,6 +16,7 @@ from src.platform.reference_template import (
     normalize_reference_template_payload,
 )
 from src.platform.reference_template.contracts import MAX_GENERATION_CONTEXT_CHARS
+from src.platform.reference_template.runtime import _reference_template_candidate_schema
 
 
 def _candidate(
@@ -37,6 +38,19 @@ def _candidate(
 
 
 class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
+    def test_reference_template_preparation_schema_is_scene_adaptation_only(self):
+        schema = _reference_template_candidate_schema()
+
+        self.assertEqual(schema["required"], ["sceneAdaptationDrafts", "transitionAnalysis"])
+        self.assertIn("sceneAdaptationDrafts", schema["properties"])
+        self.assertIn("transitionAnalysis", schema["properties"])
+        self.assertNotIn("candidates", schema["properties"])
+        self.assertNotIn("maxItems", schema["properties"]["sceneAdaptationDrafts"])
+        transition_type_schema = (
+            schema["properties"]["transitionAnalysis"]["properties"]["scenes"]["items"]["properties"]["type"]
+        )
+        self.assertEqual(transition_type_schema, {"type": "string"})
+
     def test_contract_rejects_raw_analysis_payload_in_generation_context(self):
         with self.assertRaises(ReferenceTemplateContractError):
             normalize_reference_template_payload(
