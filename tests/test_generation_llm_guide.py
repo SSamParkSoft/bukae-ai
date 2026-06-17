@@ -219,6 +219,33 @@ class GenerationLLMGuideTest(unittest.TestCase):
         self.assertEqual(contract["preparation_id"], "prep-1")
         self.assertEqual(contract["slots"][0]["value"], "새 훅")
 
+    def test_reference_template_contract_uses_adapted_scenes_as_source_of_truth(self):
+        contract = _build_reference_template_contract(
+            {
+                "referenceTemplatePreparationId": "prep-1",
+                "adaptedScenes": [
+                    {
+                        "sceneNumber": 1,
+                        "sceneCore": "갑질 시작",
+                        "referenceScript": "5만 2천원 나오셨습니다.",
+                        "finalScript": "신발 수선비 5만원입니다.",
+                        "visualReference": {
+                            "subjectFocus": "손님과 직원",
+                            "avoidCopyingSpecifics": ["순옥이"],
+                        },
+                    }
+                ],
+                "slots": [{"slotId": "legacy", "value": "쓰면 안 됨"}],
+                "sourceMappings": [{"slotId": "legacy"}],
+            }
+        )
+
+        self.assertEqual(contract["mode"], "reference_template")
+        self.assertIn("adapted_scenes", contract)
+        self.assertNotIn("slots", contract)
+        self.assertNotIn("source_mappings", contract)
+        self.assertTrue(any("Do not use replacementDirectives" in rule for rule in contract["strict_rules"]))
+
     def test_generation_context_dump_includes_coverage_and_visible_field_contracts(self):
         dump = _build_generation_context_dump(
             context={

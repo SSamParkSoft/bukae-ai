@@ -587,6 +587,31 @@ def _build_reference_transfer_contract(
 def _build_reference_template_contract(reference_template: dict[str, Any]) -> dict[str, Any]:
     if not reference_template:
         return {"mode": "none"}
+    adapted_scenes = reference_template.get("adaptedScenes") or reference_template.get("adapted_scenes")
+    if isinstance(adapted_scenes, list) and adapted_scenes:
+        return {
+            "mode": "reference_template",
+            "instruction": (
+                "Use adaptedScenes as the source of truth. Each scene already contains the user's finalScript "
+                "and the reference visual structure. Do not run slot replacement or infer visuals from source-specific words."
+            ),
+            "preparation_id": _text(reference_template.get("referenceTemplatePreparationId"), 120),
+            "adapted_scenes": _shrink_value(adapted_scenes, max_string=240, max_items=16),
+            "generation_context": _shrink_value(
+                reference_template.get("generationContext"),
+                max_string=260,
+                max_items=24,
+            ),
+            "strict_rules": [
+                "Preserve adaptedScenes order and one generated scene per adapted scene.",
+                "Use adaptedScenes[].finalScript as the script source for that scene.",
+                "Use adaptedScenes[].sceneCore for story role, not source-specific wording.",
+                "Use adaptedScenes[].visualReference only for subject focus, composition, action, camera, and pacing.",
+                "Do not use replacementDirectives, slots, or sourceMappings in this path.",
+                "Do not copy source-specific names, places, products, or props listed in avoidCopyingSpecifics.",
+                "Keep existing guideContent/scriptContent response shape unchanged.",
+            ],
+        }
     return {
         "mode": "reference_template",
         "instruction": (

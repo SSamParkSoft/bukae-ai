@@ -88,6 +88,63 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIn("[행동/소재]", result["displayFramework"]["scenes"][0]["spokenTranscript"])
         self.assertIn("[핵심 상황]", result["displayFramework"]["scenes"][0]["spokenTranscript"])
+
+    def test_runtime_preserves_scene_adaptation_drafts_without_slots(self):
+        result = build_reference_template_preparation(
+            {
+                "referenceUsageMode": "structure_transfer",
+                "referenceTemplateCandidateResponse": {
+                    "sceneAdaptationDrafts": [
+                        {
+                            "sceneNumber": 1,
+                            "role": "hook",
+                            "timeRange": "00:00 - 00:05",
+                            "sceneCore": "불편한 상황을 한 문장으로 시작",
+                            "referenceScript": "5만 2천원 나오셨습니다.",
+                            "editableScript": "AI가 바꾸면 안 되는 값",
+                            "note": {
+                                "sceneRole": "갑질 시작",
+                                "referenceDevice": "가격으로 갈등을 시작",
+                                "adaptationGuidance": "내 영상에서는 같은 기능의 갈등 문장으로 바꿉니다.",
+                                "sourceSpecificElements": ["5만 2천원"],
+                            },
+                            "visualReference": {
+                                "visualRole": "계산대 앞 갈등",
+                                "subjectFocus": "말하는 손님과 듣는 직원",
+                                "shotComposition": "정면 투샷",
+                                "cameraDistance": "미디엄샷",
+                                "cameraMovement": "고정",
+                                "keyAction": "가격을 듣고 따지는 행동",
+                                "pacingNote": "짧게 끊어 긴장감 유지",
+                                "avoidCopyingSpecifics": ["순옥이"],
+                            },
+                        }
+                    ],
+                    "transitionAnalysis": {"scenes": []},
+                },
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [
+                            {
+                                "sceneNumber": 1,
+                                "timeRange": "00:00 - 00:05",
+                                "role": "hook",
+                                "spokenTranscript": "5만 2천원 나오셨습니다.",
+                                "visualSummary": "계산대 앞 대화",
+                            }
+                        ]
+                    }
+                },
+            }
+        )
+
+        self.assertEqual(result["slots"], [])
+        self.assertEqual(result["sourceMappings"], [])
+        draft = result["sceneAdaptationDrafts"][0]
+        self.assertEqual(draft["referenceScript"], "5만 2천원 나오셨습니다")
+        self.assertEqual(draft["editableScript"], "5만 2천원 나오셨습니다")
+        self.assertEqual(draft["note"]["sourceSpecificElements"], ["5만 2천원"])
+        self.assertEqual(draft["visualReference"]["avoidCopyingSpecifics"], ["순옥이"])
         self.assertIn("sceneOutline", result["generationContext"])
         self.assertNotIn("analysisRawPayload", result["generationContext"])
 
