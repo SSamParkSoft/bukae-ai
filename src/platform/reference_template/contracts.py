@@ -12,6 +12,7 @@ MAX_DISPLAY_SCENES = 16
 MAX_SLOTS = 24
 MAX_SOURCE_MAPPINGS = 32
 MAX_REPLACEMENT_DIRECTIVES = 32
+MAX_SCENE_ADAPTATION_DRAFTS = 16
 MAX_GENERATION_CONTEXT_CHARS = 12000
 _TRANSITION_LABELS = {
     "cut": "바로 다음 장면으로 전환",
@@ -45,6 +46,10 @@ def normalize_reference_template_payload(payload: dict[str, Any]) -> dict[str, A
     replacement_directives = _normalize_replacement_directives(
         _pick(payload, "replacementDirectives", "replacement_directives")
     )
+    scene_adaptation_drafts = _normalize_scene_adaptation_drafts(
+        _pick(payload, "sceneAdaptationDrafts", "scene_adaptation_drafts")
+    )
+    adapted_scenes = _normalize_adapted_scenes(_pick(payload, "adaptedScenes", "adapted_scenes"))
     generation_context = _normalize_generation_context(_pick(payload, "generationContext", "generation_context"))
 
     _validate_generation_context_budget(generation_context)
@@ -57,6 +62,8 @@ def normalize_reference_template_payload(payload: dict[str, Any]) -> dict[str, A
         "slots": slots,
         "sourceMappings": source_mappings,
         "replacementDirectives": replacement_directives,
+        "sceneAdaptationDrafts": scene_adaptation_drafts,
+        "adaptedScenes": adapted_scenes,
         "generationContext": generation_context,
     }
 
@@ -99,6 +106,8 @@ def compact_reference_template_for_generation(payload: dict[str, Any]) -> dict[s
         ],
         "sourceMappings": normalized["sourceMappings"][:MAX_SOURCE_MAPPINGS],
         "replacementDirectives": normalized["replacementDirectives"][:MAX_REPLACEMENT_DIRECTIVES],
+        "sceneAdaptationDrafts": normalized["sceneAdaptationDrafts"][:MAX_SCENE_ADAPTATION_DRAFTS],
+        "adaptedScenes": normalized["adaptedScenes"][:MAX_SCENE_ADAPTATION_DRAFTS],
         "generationContext": dict(normalized["generationContext"]),
     }
 
@@ -248,6 +257,92 @@ def _normalize_source_mappings(value: Any) -> list[dict[str, Any]]:
             }
         )
     return normalized
+
+
+def _normalize_scene_adaptation_drafts(value: Any) -> list[dict[str, Any]]:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ReferenceTemplateContractError("sceneAdaptationDrafts must be a list")
+    return [
+        _normalize_scene_adaptation_draft(scene, index)
+        for index, scene in enumerate(value[:MAX_SCENE_ADAPTATION_DRAFTS], 1)
+    ]
+
+
+def _normalize_scene_adaptation_draft(scene: Any, index: int) -> dict[str, Any]:
+    if not isinstance(scene, dict):
+        raise ReferenceTemplateContractError("sceneAdaptationDrafts[] must be objects")
+    reference_script = _clip(_pick(scene, "referenceScript", "reference_script"), 1200)
+    editable_script = _clip(_pick(scene, "editableScript", "editable_script"), 1200) or reference_script
+    return {
+        "sceneNumber": _positive_int(_pick(scene, "sceneNumber", "scene_number"), index),
+        "role": _clip(scene.get("role"), 80),
+        "timeRange": _clip(_pick(scene, "timeRange", "time_range"), 40),
+        "sceneCore": _clip(_pick(scene, "sceneCore", "scene_core"), 360),
+        "referenceScript": reference_script,
+        "editableScript": editable_script,
+        "note": _normalize_scene_note(scene.get("note") or {}),
+        "visualReference": _normalize_visual_reference(
+            _pick(scene, "visualReference", "visual_reference") or {}
+        ),
+    }
+
+
+def _normalize_adapted_scenes(value: Any) -> list[dict[str, Any]]:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ReferenceTemplateContractError("adaptedScenes must be a list")
+    normalized: list[dict[str, Any]] = []
+    for index, scene in enumerate(value[:MAX_SCENE_ADAPTATION_DRAFTS], 1):
+        if not isinstance(scene, dict):
+            raise ReferenceTemplateContractError("adaptedScenes[] must be objects")
+        normalized.append(
+            {
+                "sceneNumber": _positive_int(_pick(scene, "sceneNumber", "scene_number"), index),
+                "role": _clip(scene.get("role"), 80),
+                "timeRange": _clip(_pick(scene, "timeRange", "time_range"), 40),
+                "sceneCore": _clip(_pick(scene, "sceneCore", "scene_core"), 360),
+                "referenceScript": _clip(_pick(scene, "referenceScript", "reference_script"), 1200),
+                "finalScript": _clip(_pick(scene, "finalScript", "final_script"), 1200),
+                "note": _normalize_scene_note(scene.get("note") or {}),
+                "visualReference": _normalize_visual_reference(
+                    _pick(scene, "visualReference", "visual_reference") or {}
+                ),
+            }
+        )
+    return normalized
+
+
+def _normalize_scene_note(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        value = {}
+    return {
+        "sceneRole": _clip(_pick(value, "sceneRole", "scene_role"), 240),
+        "referenceDevice": _clip(_pick(value, "referenceDevice", "reference_device"), 280),
+        "adaptationGuidance": _clip(_pick(value, "adaptationGuidance", "adaptation_guidance"), 360),
+        "sourceSpecificElements": _string_list(
+            _pick(value, "sourceSpecificElements", "source_specific_elements")
+        )[:8],
+    }
+
+
+def _normalize_visual_reference(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        value = {}
+    return {
+        "visualRole": _clip(_pick(value, "visualRole", "visual_role"), 220),
+        "subjectFocus": _clip(_pick(value, "subjectFocus", "subject_focus"), 220),
+        "shotComposition": _clip(_pick(value, "shotComposition", "shot_composition"), 260),
+        "cameraDistance": _clip(_pick(value, "cameraDistance", "camera_distance"), 120),
+        "cameraMovement": _clip(_pick(value, "cameraMovement", "camera_movement"), 180),
+        "keyAction": _clip(_pick(value, "keyAction", "key_action"), 240),
+        "pacingNote": _clip(_pick(value, "pacingNote", "pacing_note"), 240),
+        "avoidCopyingSpecifics": _string_list(
+            _pick(value, "avoidCopyingSpecifics", "avoid_copying_specifics")
+        )[:8],
+    }
 
 
 def _normalize_generation_context(value: Any) -> dict[str, Any]:

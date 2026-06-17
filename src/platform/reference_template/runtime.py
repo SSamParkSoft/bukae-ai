@@ -55,6 +55,18 @@ def build_reference_template_preparation(context: dict[str, Any]) -> dict[str, A
     analysis_raw_payload = dict(context.get("analysisRawPayload") or {})
     timeline = build_reference_timeline(analysis_raw_payload)
     script_source_choice = _script_source_choice(context)
+    scene_adaptation_drafts = _normalize_llm_scene_adaptation_drafts(
+        llm_response,
+        timeline,
+        script_source_choice=script_source_choice,
+    )
+    if scene_adaptation_drafts:
+        return _build_scene_adaptation_template_payload(
+            context=context,
+            timeline=timeline,
+            scene_adaptation_drafts=scene_adaptation_drafts,
+            llm_response=llm_response,
+        )
     candidates = _normalize_llm_candidate_response(
         llm_response,
         timeline,
@@ -73,6 +85,18 @@ async def build_reference_template_preparation_async(context: dict[str, Any]) ->
     timeline = build_reference_timeline(analysis_raw_payload)
     script_source_choice = _script_source_choice(context)
     llm_response = await _extract_template_candidates_with_llm(context=context, timeline=timeline)
+    scene_adaptation_drafts = _normalize_llm_scene_adaptation_drafts(
+        llm_response,
+        timeline,
+        script_source_choice=script_source_choice,
+    )
+    if scene_adaptation_drafts:
+        return _build_scene_adaptation_template_payload(
+            context=context,
+            timeline=timeline,
+            scene_adaptation_drafts=scene_adaptation_drafts,
+            llm_response=llm_response,
+        )
     candidates = _normalize_llm_candidate_response(
         llm_response,
         timeline,
@@ -184,6 +208,70 @@ def _build_reference_template_payload(
             },
             "slots": slots,
             "sourceMappings": source_mappings,
+            "generationContext": generation_context,
+        }
+    )
+
+
+def _build_scene_adaptation_template_payload(
+    *,
+    context: dict[str, Any],
+    timeline: list[dict[str, Any]],
+    scene_adaptation_drafts: list[dict[str, Any]],
+    llm_response: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    transition_by_scene = _transition_analysis_by_scene(context, dict(llm_response or {}))
+    display_scenes = []
+    for index, draft in enumerate(scene_adaptation_drafts[:_PROMPT_SCENE_LIMIT], start=1):
+        scene_number = _positive_int(draft.get("sceneNumber"), index)
+        transition = transition_by_scene.get(scene_number) or _default_transition_analysis()
+        display_scenes.append(
+            {
+                "sceneId": f"reference_scene_{scene_number}",
+                "sceneNumber": scene_number,
+                "timeRange": draft.get("timeRange") or "",
+                "role": draft.get("role") or "",
+                "scriptSource": "scene_adaptation",
+                "subtitle": draft.get("referenceScript") or "",
+                "spokenTranscript": draft.get("referenceScript") or "",
+                "visualSummary": (draft.get("visualReference") or {}).get("visualRole") or draft.get("sceneCore") or "",
+                "transition": transition,
+                "slotIds": [],
+            }
+        )
+
+    generation_context = {
+        "version": REFERENCE_TEMPLATE_CONTRACT_VERSION,
+        "templateIntent": "adapt_reference_scene_roles_into_user_editable_conti",
+        "scriptSourceChoice": _script_source_choice(context),
+        "sceneOutline": [
+            {
+                "sceneNumber": draft.get("sceneNumber"),
+                "timeRange": draft.get("timeRange"),
+                "role": _clip(draft.get("role"), 48),
+                "sceneCore": _clip(draft.get("sceneCore"), 120),
+                "referenceScript": _clip(draft.get("referenceScript"), 160),
+            }
+            for draft in scene_adaptation_drafts[:_PROMPT_SCENE_LIMIT]
+        ],
+        "sceneAdaptationRule": (
+            "Use each scene's editableScript/finalScript as the script source. "
+            "Use visualReference only for visual composition, subject focus, action, and pacing."
+        ),
+        "referenceTransfer": _compact_reference_transfer_for_template_context(context),
+    }
+    return normalize_reference_template_payload(
+        {
+            "contractVersion": REFERENCE_TEMPLATE_CONTRACT_VERSION,
+            "displayFramework": {
+                "version": "reference_template.scene_adaptation.v1",
+                "summary": "레퍼런스 scene 역할과 촬영 구조를 내 영상 대사로 각색하는 콘티 초안입니다.",
+                "scenes": display_scenes,
+            },
+            "slots": [],
+            "sourceMappings": [],
+            "replacementDirectives": [],
+            "sceneAdaptationDrafts": scene_adaptation_drafts,
             "generationContext": generation_context,
         }
     )
@@ -321,6 +409,10 @@ def _merge_reference_template_payload_overrides(
         "generation_context",
         "replacementDirectives",
         "replacement_directives",
+        "adaptedScenes",
+        "adapted_scenes",
+        "sceneAdaptationDrafts",
+        "scene_adaptation_drafts",
     ):
         if key in user_payload:
             merged[key] = user_payload[key]
@@ -487,8 +579,13 @@ async def _extract_template_candidates_with_llm(
                 max_output_tokens=_LLM_MAX_OUTPUT_TOKENS,
                 timeout_seconds=_LLM_TIMEOUT_SECONDS,
             )
-            candidates = list(response.get("candidates") or [])
-            if candidates and _normalize_llm_candidate_response(
+            scene_adaptation_drafts = _normalize_llm_scene_adaptation_drafts(
+                response,
+                timeline,
+                script_source_choice=_script_source_choice(context),
+            )
+            candidates = list(response.get("candidates") or response.get("slots") or [])
+            if scene_adaptation_drafts or candidates and _normalize_llm_candidate_response(
                 response,
                 timeline,
                 script_source_choice=_script_source_choice(context),
@@ -567,6 +664,86 @@ def _safe_confidence(value: Any) -> float:
     except (TypeError, ValueError):
         return 0.0
     return max(0.0, min(1.0, number))
+
+
+def _normalize_llm_scene_adaptation_drafts(
+    response: dict[str, Any],
+    timeline: list[dict[str, Any]],
+    *,
+    script_source_choice: str,
+) -> list[dict[str, Any]]:
+    raw_scenes = response.get("sceneAdaptationDrafts") or response.get("scene_adaptation_drafts") or []
+    if not isinstance(raw_scenes, list):
+        return []
+
+    normalized: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    for index, raw in enumerate(raw_scenes[:_PROMPT_SCENE_LIMIT], start=1):
+        if not isinstance(raw, dict):
+            continue
+        scene_number = _positive_int(raw.get("sceneNumber") or raw.get("scene_number"), index)
+        if scene_number in seen:
+            continue
+        timeline_scene = _find_scene(timeline, scene_number)
+        reference_script = _clean_candidate_text(
+            raw.get("referenceScript")
+            or raw.get("reference_script")
+            or _script_source_text(timeline_scene, script_source_choice)
+        )
+        if not reference_script:
+            continue
+        scene_core = _clean_candidate_text(
+            raw.get("sceneCore")
+            or raw.get("scene_core")
+            or timeline_scene.get("scene_point")
+            or timeline_scene.get("visual_summary")
+        )
+        note = raw.get("note") if isinstance(raw.get("note"), dict) else {}
+        visual_reference = raw.get("visualReference") or raw.get("visual_reference")
+        if not isinstance(visual_reference, dict):
+            visual_reference = {}
+        normalized.append(
+            {
+                "sceneNumber": scene_number,
+                "role": _clip(raw.get("role") or timeline_scene.get("role") or timeline_scene.get("scene_function"), 80),
+                "timeRange": _clip(raw.get("timeRange") or raw.get("time_range") or timeline_scene.get("time_range"), 40),
+                "sceneCore": _clip(scene_core, 360),
+                "referenceScript": _clip(reference_script, 1200),
+                "editableScript": _clip(reference_script, 1200),
+                "note": {
+                    "sceneRole": _clip(note.get("sceneRole") or note.get("scene_role") or scene_core, 240),
+                    "referenceDevice": _clip(note.get("referenceDevice") or note.get("reference_device"), 280),
+                    "adaptationGuidance": _clip(note.get("adaptationGuidance") or note.get("adaptation_guidance"), 360),
+                    "sourceSpecificElements": _string_list(
+                        note.get("sourceSpecificElements") or note.get("source_specific_elements")
+                    )[:8],
+                },
+                "visualReference": {
+                    "visualRole": _clip(visual_reference.get("visualRole") or visual_reference.get("visual_role"), 220),
+                    "subjectFocus": _clip(visual_reference.get("subjectFocus") or visual_reference.get("subject_focus"), 220),
+                    "shotComposition": _clip(
+                        visual_reference.get("shotComposition") or visual_reference.get("shot_composition"),
+                        260,
+                    ),
+                    "cameraDistance": _clip(
+                        visual_reference.get("cameraDistance") or visual_reference.get("camera_distance"),
+                        120,
+                    ),
+                    "cameraMovement": _clip(
+                        visual_reference.get("cameraMovement") or visual_reference.get("camera_movement"),
+                        180,
+                    ),
+                    "keyAction": _clip(visual_reference.get("keyAction") or visual_reference.get("key_action"), 240),
+                    "pacingNote": _clip(visual_reference.get("pacingNote") or visual_reference.get("pacing_note"), 240),
+                    "avoidCopyingSpecifics": _string_list(
+                        visual_reference.get("avoidCopyingSpecifics")
+                        or visual_reference.get("avoid_copying_specifics")
+                    )[:8],
+                },
+            }
+        )
+        seen.add(scene_number)
+    return sorted(normalized, key=lambda item: int(item.get("sceneNumber") or 0))
 
 
 def _normalize_llm_candidate_response(
@@ -722,6 +899,75 @@ def _reference_template_candidate_schema() -> dict[str, Any]:
     return {
         "type": "object",
         "properties": {
+            "sceneAdaptationDrafts": {
+                "type": "array",
+                "maxItems": _PROMPT_SCENE_LIMIT,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "sceneNumber": {"type": "integer"},
+                        "role": {"type": "string"},
+                        "timeRange": {"type": "string"},
+                        "sceneCore": {"type": "string"},
+                        "referenceScript": {"type": "string"},
+                        "editableScript": {"type": "string"},
+                        "note": {
+                            "type": "object",
+                            "properties": {
+                                "sceneRole": {"type": "string"},
+                                "referenceDevice": {"type": "string"},
+                                "adaptationGuidance": {"type": "string"},
+                                "sourceSpecificElements": {
+                                    "type": "array",
+                                    "items": {"type": "string"},
+                                },
+                            },
+                            "required": [
+                                "sceneRole",
+                                "referenceDevice",
+                                "adaptationGuidance",
+                                "sourceSpecificElements",
+                            ],
+                        },
+                        "visualReference": {
+                            "type": "object",
+                            "properties": {
+                                "visualRole": {"type": "string"},
+                                "subjectFocus": {"type": "string"},
+                                "shotComposition": {"type": "string"},
+                                "cameraDistance": {"type": "string"},
+                                "cameraMovement": {"type": "string"},
+                                "keyAction": {"type": "string"},
+                                "pacingNote": {"type": "string"},
+                                "avoidCopyingSpecifics": {
+                                    "type": "array",
+                                    "items": {"type": "string"},
+                                },
+                            },
+                            "required": [
+                                "visualRole",
+                                "subjectFocus",
+                                "shotComposition",
+                                "cameraDistance",
+                                "cameraMovement",
+                                "keyAction",
+                                "pacingNote",
+                                "avoidCopyingSpecifics",
+                            ],
+                        },
+                    },
+                    "required": [
+                        "sceneNumber",
+                        "role",
+                        "timeRange",
+                        "sceneCore",
+                        "referenceScript",
+                        "editableScript",
+                        "note",
+                        "visualReference",
+                    ],
+                },
+            },
             "candidates": {
                 "type": "array",
                 "maxItems": _MAX_LLM_CANDIDATES,
@@ -760,7 +1006,7 @@ def _reference_template_candidate_schema() -> dict[str, Any]:
                 "required": ["scenes"],
             },
         },
-        "required": ["candidates"],
+        "required": ["sceneAdaptationDrafts", "transitionAnalysis"],
     }
 
 
@@ -954,3 +1200,14 @@ def _clip(value: Any, max_length: int) -> str:
     if len(text) <= max_length:
         return text
     return text[: max_length - 3].rstrip() + "..."
+
+
+def _string_list(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    values = []
+    for item in value:
+        text = _clip(item, 160)
+        if text:
+            values.append(text)
+    return values

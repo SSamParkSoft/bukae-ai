@@ -41,6 +41,12 @@ def _build_reference_template_filming_guide(
     reference_template = dict(strategy_context.get("reference_template") or {})
     if reference_template.get("selectedCreationMode") != "reference_template":
         return {}
+    adapted_scenes = [scene for scene in list(reference_template.get("adaptedScenes") or []) if isinstance(scene, dict)]
+    if adapted_scenes:
+        return _build_adapted_scene_filming_guide(
+            adapted_scenes,
+            validation_context=validation_context,
+        )
     display_summary = dict(reference_template.get("displayFrameworkSummary") or {})
     scenes = [scene for scene in list(display_summary.get("scenes") or []) if isinstance(scene, dict)]
     if not scenes:
@@ -170,6 +176,134 @@ def _build_reference_template_filming_guide(
         },
         "scenes": generated_scenes,
     }, replacement_directives)
+
+
+def _build_adapted_scene_filming_guide(
+    adapted_scenes: list[dict[str, Any]],
+    *,
+    validation_context: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    generated_scenes = []
+    cursor = 0.0
+    for index, scene in enumerate(adapted_scenes, start=1):
+        scene_number = _positive_int(scene.get("sceneNumber") or scene.get("scene_number"), index)
+        start_sec, end_sec = _parse_time_range(
+            scene.get("timeRange") or scene.get("time_range"),
+            fallback_start=cursor,
+        )
+        duration_sec = round(max(0.5, end_sec - start_sec), 2)
+        cursor = end_sec
+        role = _string_value(scene.get("role"), "reference_scene")
+        final_script = _string_value(scene.get("finalScript") or scene.get("final_script"), "")
+        reference_script = _string_value(scene.get("referenceScript") or scene.get("reference_script"), "")
+        scene_core = _string_value(scene.get("sceneCore") or scene.get("scene_core"), "")
+        note = dict(scene.get("note") or {})
+        visual_reference = dict(scene.get("visualReference") or scene.get("visual_reference") or {})
+        subject_focus = _string_value(visual_reference.get("subjectFocus") or visual_reference.get("subject_focus"), "")
+        shot_composition = _string_value(visual_reference.get("shotComposition") or visual_reference.get("shot_composition"), "")
+        camera_distance = _string_value(visual_reference.get("cameraDistance") or visual_reference.get("camera_distance"), "")
+        camera_movement = _string_value(visual_reference.get("cameraMovement") or visual_reference.get("camera_movement"), "")
+        key_action = _string_value(visual_reference.get("keyAction") or visual_reference.get("key_action"), "")
+        pacing_note = _string_value(visual_reference.get("pacingNote") or visual_reference.get("pacing_note"), "")
+        visual_role = _string_value(visual_reference.get("visualRole") or visual_reference.get("visual_role"), "")
+        avoid_copying = [
+            _string_value(item, "")
+            for item in list(visual_reference.get("avoidCopyingSpecifics") or visual_reference.get("avoid_copying_specifics") or [])
+        ]
+        avoid_copying = [item for item in avoid_copying if item]
+        adaptation_guidance = _string_value(note.get("adaptationGuidance") or note.get("adaptation_guidance"), "")
+        reference_device = _string_value(note.get("referenceDevice") or note.get("reference_device"), "")
+        must_show = [
+            item for item in [
+                subject_focus,
+                shot_composition,
+                key_action,
+                pacing_note,
+            ] if item
+        ][:4]
+        if not must_show:
+            must_show = [scene_core or final_script or "사용자가 수정한 대사에 맞는 핵심 장면"]
+        forbidden_moves = ["원본 대사를 그대로 복제하지 않기"]
+        forbidden_moves.extend([f"원본 고유 요소 '{item}' 그대로 복사 금지" for item in avoid_copying[:3]])
+        director_note_parts = [
+            f"피사체는 {subject_focus} 중심으로 잡습니다." if subject_focus else "",
+            f"구도는 {shot_composition}를 참고합니다." if shot_composition else "",
+            f"카메라 거리는 {camera_distance}로 시작합니다." if camera_distance else "",
+            f"움직임은 {camera_movement}를 사용합니다." if camera_movement else "",
+            f"화면 행동은 {key_action}이 드러나야 합니다." if key_action else "",
+            f"컷 리듬은 {pacing_note}를 기준으로 맞춥니다." if pacing_note else "",
+            "원본의 고유 사물이나 이름은 복사하지 말고, 사용자의 소재에서 같은 기능을 하는 요소로 바꾸세요.",
+        ]
+        director_note = " ".join(part for part in director_note_parts if part)
+        generated_scenes.append(
+            {
+                "scene_number": scene_number,
+                "beat_id": f"adapted_scene_{scene_number}",
+                "scene_role": role or "reference_scene",
+                "role_purpose": scene_core or _string_value(note.get("sceneRole") or note.get("scene_role"), "레퍼런스 scene 역할 유지"),
+                "time_range": _format_time_range(start_sec, end_sec),
+                "duration_sec": duration_sec,
+                "shot_type": camera_distance or _infer_reference_shot_type(shot_composition),
+                "camera_action": camera_movement or _infer_reference_camera_action(pacing_note),
+                "subject": subject_focus or visual_role or scene_core or final_script,
+                "narration": final_script,
+                "subtitle_text": final_script,
+                "transition": "레퍼런스 scene 순서 유지",
+                "reference_dimensions": ["reference_template", "scene_adaptation"],
+                "proof_insertion": "",
+                "must_show": must_show,
+                "must_say": [final_script] if final_script else [],
+                "emotion_target": scene_core or "레퍼런스 scene 역할을 내 영상 맥락으로 전환",
+                "retention_trigger": final_script or scene_core or "사용자가 수정한 scene 대사",
+                "proof_requirement": "",
+                "forbidden_moves": forbidden_moves,
+                "line_budget_chars": max(24, len(final_script) + 8) if final_script else 42,
+                "subtitle_budget_chars": max(16, len(final_script) + 6) if final_script else 24,
+                "scene_emphasis": role or "reference_template",
+                "planning_rationale": (
+                    f"이 장면은 레퍼런스 Scene {scene_number}의 '{scene_core or role}' 역할을 유지합니다. "
+                    f"사용자가 Step3에서 확정한 대사 '{final_script or reference_script}'를 정본으로 사용합니다. "
+                    f"촬영 방향은 원본 단어 치환이 아니라 visualReference의 '{visual_role or subject_focus or shot_composition}' 구조를 사용해 콘티 정보로 전환합니다."
+                ),
+                "reference_mapping": (
+                    f"레퍼런스의 {reference_device or scene_core or 'scene 구조'}를 "
+                    f"사용자 대사와 {adaptation_guidance or '내 영상 맥락'}에 맞는 촬영 콘티로 전환합니다."
+                ),
+                "director_note": director_note,
+            }
+        )
+
+    validation_context = dict(validation_context or {})
+    generated_scenes = _fit_reference_template_scene_durations(generated_scenes)
+    scene_duration_total = round(sum(float(scene.get("duration_sec") or 0.0) for scene in generated_scenes), 2)
+    target_duration_sec = min(60, max(15, int(round(scene_duration_total))))
+    return {
+        "meta": {
+            "target_duration_sec": target_duration_sec,
+            "aspect_ratio": "9:16",
+            "narration_type": "레퍼런스 씬 각색",
+        },
+        "hook_strategy": _string_value(generated_scenes[0].get("narration") or generated_scenes[0].get("subtitle_text"), ""),
+        "viral_point": "레퍼런스 scene 역할과 촬영 구조를 사용자 대사에 맞는 콘티로 전환합니다.",
+        "benchmark_rationale": "레퍼런스 템플릿 모드에서는 사용자가 수정한 scene script와 visualReference를 정본으로 사용합니다.",
+        "camera_guide": {
+            "primary_angle": "각 scene의 visualReference 구도 기준",
+            "movement": "원본 단어가 아니라 레퍼런스 촬영 구조와 컷 리듬을 전이",
+            "face_instruction": "사용자 소재와 출연 가능 범위에 맞춰 피사체/표정을 대체합니다.",
+        },
+        "layout_guide": {
+            "subtitle_zone": "대사가 길면 하단 중앙에 짧게 나누어 배치합니다.",
+            "text_density": "사용자가 수정한 scene 대사를 읽기 쉬운 단위로 분리합니다.",
+        },
+        "differentiation": {},
+        "delivery_strategy": {},
+        "production_specs": {
+            "recommended_cut_count": len(generated_scenes),
+            "target_cps": float(validation_context.get("cps") or 0.0),
+            "target_silence_ratio": float(validation_context.get("silence_ratio") or 0.0),
+        },
+        "scenes": generated_scenes,
+    }
 
 
 def _fit_reference_template_scene_durations(scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
