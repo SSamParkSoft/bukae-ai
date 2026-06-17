@@ -110,6 +110,8 @@ class PlanningReferenceTemplateContext(_StrictModel):
     slots: list[dict[str, Any]] = Field(default_factory=list)
     sourceMappings: list[dict[str, Any]] = Field(default_factory=list)
     replacementDirectives: list[dict[str, Any]] = Field(default_factory=list)
+    sceneAdaptationDrafts: list[dict[str, Any]] = Field(default_factory=list)
+    adaptedScenes: list[dict[str, Any]] = Field(default_factory=list)
     generationContext: dict[str, Any] = Field(default_factory=dict)
 
 

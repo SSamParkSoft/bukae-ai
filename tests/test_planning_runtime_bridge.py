@@ -37,6 +37,22 @@ class PlanningRuntimeBridgeTest(unittest.TestCase):
                     "applyTo": ["script", "visualGuide", "directorComment"],
                 }
             ],
+            "sceneAdaptationDrafts": [
+                {
+                    "sceneNumber": 1,
+                    "sceneRole": "hook",
+                    "scenePoint": "핵심 소재를 바로 보여주는 도입",
+                    "referenceScript": "원본 소재를 보여준다",
+                    "editableScript": "사용자 소재를 보여준다",
+                    "adaptationNote": {"referenceSpecifics": ["원본 소재"]},
+                }
+            ],
+            "adaptedScenes": [
+                {
+                    "sceneNumber": 1,
+                    "finalScript": "사용자 소재를 보여준다",
+                }
+            ],
             "generationContext": {"sceneOutline": [{"sceneId": "reference_scene_1"}]},
         }
         context = {
@@ -74,6 +90,14 @@ class PlanningRuntimeBridgeTest(unittest.TestCase):
         self.assertEqual(
             payload["reference_template"]["replacementDirectives"][0]["replacementText"],
             "사용자 소재",
+        )
+        self.assertEqual(
+            payload["reference_template"]["sceneAdaptationDrafts"][0]["editableScript"],
+            "사용자 소재를 보여준다",
+        )
+        self.assertEqual(
+            payload["reference_template"]["adaptedScenes"][0]["finalScript"],
+            "사용자 소재를 보여준다",
         )
         self.assertNotIn("analysisRawPayload", payload["reference_template"]["generationContext"])
 
