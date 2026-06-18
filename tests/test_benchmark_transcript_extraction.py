@@ -603,6 +603,73 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
             ],
         )
 
+    def test_narration_llm_payload_drops_subtitle_like_speech_without_fw_time_evidence(self):
+        payload = merge_speech_transcript_with_screen_text(
+            screen_text_payload={
+                "language": "ko",
+                "segments": [
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 0,
+                        "end_time_sec": 4,
+                        "text": "화면에만 보이는 자막",
+                        "confidence": "OBSERVED",
+                    },
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 8,
+                        "end_time_sec": 10,
+                        "text": "실제로 말한 문장",
+                        "confidence": "OBSERVED",
+                    },
+                ],
+            },
+            speech_payload={
+                "language": "ko",
+                "segments": [
+                    {
+                        "type": "SPEECH",
+                        "start_time_sec": 0,
+                        "end_time_sec": 4,
+                        "text": "화면에만 보이는 자막",
+                        "confidence": "OBSERVED",
+                    },
+                    {
+                        "type": "SPEECH",
+                        "start_time_sec": 8,
+                        "end_time_sec": 10,
+                        "text": "실제로 말한 문장",
+                        "confidence": "OBSERVED",
+                    },
+                ],
+            },
+            speech_confirmation_payload={
+                "language": "ko",
+                "segments": [
+                    {
+                        "type": "SPEECH",
+                        "start_time_sec": 8.1,
+                        "end_time_sec": 9.8,
+                        "text": "FW 단어는 신뢰하지 않지만 발화 시간은 신뢰",
+                        "confidence": "OBSERVED",
+                    },
+                ],
+            },
+            use_speech_payload_segments=True,
+            pipeline_route="mixed_narration_subtitle",
+        )
+
+        self.assertEqual(payload["full_spoken_transcript"], "실제로 말한 문장")
+        self.assertEqual(payload["full_on_screen_text"], ["화면에만 보이는 자막", "실제로 말한 문장"])
+        self.assertEqual(
+            [(segment["type"], segment["text"]) for segment in payload["segments"]],
+            [
+                ("ON_SCREEN_TEXT", "화면에만 보이는 자막"),
+                ("SPEECH", "실제로 말한 문장"),
+                ("ON_SCREEN_TEXT", "실제로 말한 문장"),
+            ],
+        )
+
     def test_subtitle_only_transcript_clears_stale_scene_spoken_transcript(self):
         normalized = {
             "normalized_analysis_tabs": {

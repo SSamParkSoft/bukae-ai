@@ -32,6 +32,8 @@ _BOUNDARY_JOIN_MAX_GAP_SEC = 0.8
 _ADJACENT_TEXT_OVERLAP_MAX_GAP_SEC = 0.65
 _ADJACENT_TEXT_OVERLAP_MIN_WORDS = 4
 _ADJACENT_TEXT_OVERLAP_MIN_SIMILARITY = 0.72
+_SPEECH_CONFIRMATION_MIN_OVERLAP_SEC = 0.2
+_SPEECH_CONFIRMATION_MIN_OVERLAP_RATIO = 0.12
 _SCENE_TRANSCRIPT_TEXT_LIMIT = 260
 _WEAK_SPEECH_MAX_CHARS = 6
 _WEAK_SPEECH_PATTERNS = (
@@ -199,11 +201,15 @@ def merge_speech_transcript_with_screen_text(
     *,
     screen_text_payload: dict[str, Any] | None,
     speech_payload: dict[str, Any] | None,
+    speech_confirmation_payload: dict[str, Any] | None = None,
     use_speech_payload_segments: bool = False,
     pipeline_route: str | None = None,
 ) -> dict[str, Any]:
     screen_text_transcript = normalize_benchmark_transcript_payload(screen_text_payload)
     speech_transcript = normalize_benchmark_transcript_payload(speech_payload)
+    speech_confirmation_transcript = normalize_benchmark_transcript_payload(
+        speech_confirmation_payload if speech_confirmation_payload is not None else speech_payload
+    )
     gemini_speech_segments = [
         dict(segment)
         for segment in screen_text_transcript.get("segments", [])
@@ -216,10 +222,22 @@ def merge_speech_transcript_with_screen_text(
     ]
     speech_confirmation_segments = [
         dict(segment)
+        for segment in speech_confirmation_transcript.get("segments", [])
+        if segment.get("type") == "SPEECH"
+    ]
+    speech_payload_segments = [
+        dict(segment)
         for segment in speech_transcript.get("segments", [])
         if segment.get("type") == "SPEECH"
     ]
-    speech_segments = speech_confirmation_segments if use_speech_payload_segments else gemini_speech_segments
+    speech_segments = (
+        _filter_speech_segments_by_confirmation(
+            speech_payload_segments,
+            confirmation_segments=speech_confirmation_segments,
+        )
+        if use_speech_payload_segments
+        else gemini_speech_segments
+    )
     merged_segments = sorted(
         [*speech_segments, *screen_text_segments],
         key=lambda segment: (
@@ -242,6 +260,35 @@ def merge_speech_transcript_with_screen_text(
         }
     )
     return payload
+
+
+def _filter_speech_segments_by_confirmation(
+    segments: list[dict[str, Any]],
+    *,
+    confirmation_segments: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    if not segments or not confirmation_segments:
+        return []
+
+    confirmed: list[dict[str, Any]] = []
+    for segment in segments:
+        start = _number(segment.get("start_time_sec"))
+        end = _number(segment.get("end_time_sec"))
+        if start is None or end is None or end <= start:
+            continue
+        duration = max(0.001, end - start)
+        best_overlap = 0.0
+        for confirmation in confirmation_segments:
+            confirmation_start = _number(confirmation.get("start_time_sec"))
+            confirmation_end = _number(confirmation.get("end_time_sec"))
+            if confirmation_start is None or confirmation_end is None or confirmation_end <= confirmation_start:
+                continue
+            best_overlap = max(best_overlap, min(end, confirmation_end) - max(start, confirmation_start))
+        if best_overlap >= _SPEECH_CONFIRMATION_MIN_OVERLAP_SEC or (
+            best_overlap > 0 and best_overlap / duration >= _SPEECH_CONFIRMATION_MIN_OVERLAP_RATIO
+        ):
+            confirmed.append(segment)
+    return confirmed
 
 
 def build_benchmark_transcript_context(
