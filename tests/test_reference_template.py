@@ -1,5 +1,6 @@
 import json
 import unittest
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from src.platform.generation.generation_runtime import (
@@ -50,6 +51,17 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
             schema["properties"]["transitionAnalysis"]["properties"]["scenes"]["items"]["properties"]["type"]
         )
         self.assertEqual(transition_type_schema, {"type": "string"})
+
+    def test_reference_template_preparation_prompt_treats_visual_reference_as_filming_pattern(self):
+        prompt = Path("src/agent/prompts/generation/shared/reference_template_preparation_prompt.yaml").read_text(
+            encoding="utf-8"
+        )
+
+        self.assertIn("레퍼런스의 촬영 문법", prompt)
+        self.assertIn("원본 인물명/관계명/장소명/가격/메뉴/제품명/사건명", prompt)
+        self.assertIn("subjectFocus", prompt)
+        self.assertIn("말하는 인물, 반응하는 인물, 손동작, 제품 디테일", prompt)
+        self.assertIn("사용자가 쓴 대사에서 실제로 찍을 대상은 생성 단계에서 다시 정합니다", prompt)
 
     def test_contract_rejects_raw_analysis_payload_in_generation_context(self):
         with self.assertRaises(ReferenceTemplateContractError):
@@ -742,6 +754,72 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("사용자 문구", scene["subject"])
         self.assertNotIn("사용자 문구", " ".join(scene["must_show"]))
 
+    def test_reference_template_filming_guide_removes_source_specific_visual_words(self):
+        context = {
+            "selectedCreationMode": "reference_template",
+            "analysisRawPayload": {
+                "generation_validation_context": {
+                    "cps": 8.0,
+                    "silence_ratio": 0.1,
+                }
+            },
+            "referenceTemplate": {
+                "selectedCreationMode": "reference_template",
+                "displayFramework": {"scenes": []},
+                "slots": [],
+                "sourceMappings": [],
+                "replacementDirectives": [],
+                "generationContext": {},
+                "adaptedScenes": [
+                    {
+                        "sceneNumber": 1,
+                        "role": "hook",
+                        "timeRange": "00:00 - 00:05",
+                        "sceneCore": "무리한 요구가 시작되는 순간을 보여준다",
+                        "referenceScript": "나 순옥이 친구인데 할인 없어요?",
+                        "finalScript": "이 신발 오늘 바로 수선 가능해요?",
+                        "note": {
+                            "sceneRole": "요구가 시작되는 훅",
+                            "referenceDevice": "권위를 빌려 요구를 시작하는 장치",
+                            "adaptationGuidance": "사용자가 쓴 새 대사의 상황을 기준으로 촬영한다",
+                            "sourceSpecificElements": ["순옥이", "손님", "사장", "할인"],
+                        },
+                        "visualReference": {
+                            "visualRole": "요구하는 인물과 당황한 상대를 번갈아 보여주는 장면",
+                            "subjectFocus": "손님과 사장",
+                            "shotComposition": "음식점 계산대 앞 정면 투샷",
+                            "cameraDistance": "허리 위 미디엄 샷",
+                            "cameraMovement": "대사 끝에 상대 반응으로 짧게 컷",
+                            "keyAction": "손님이 뻔뻔하게 할인 요구",
+                            "pacingNote": "대사 직후 0.5초 리액션 컷",
+                            "avoidCopyingSpecifics": ["순옥이", "손님", "사장", "음식점", "할인"],
+                        },
+                    }
+                ],
+            },
+        }
+
+        result = render_generation_result(context)
+        scene = result["guideContent"]["filming_guide"]["scenes"][0]
+        joined = " ".join(
+            [
+                str(scene.get("subject", "")),
+                " ".join(scene.get("must_show", []) or []),
+                str(scene.get("director_note", "")),
+                str(scene.get("planning_rationale", "")),
+                str(scene.get("reference_mapping", "")),
+            ]
+        )
+
+        self.assertEqual(scene["narration"], "이 신발 오늘 바로 수선 가능해요?")
+        self.assertEqual(scene["subtitle_text"], "이 신발 오늘 바로 수선 가능해요?")
+        self.assertNotIn("순옥이", joined)
+        self.assertNotIn("음식점", joined)
+        self.assertNotIn("할인", joined)
+        self.assertNotIn("손님과 사장", joined)
+        self.assertIn("촬영 문법", scene["reference_mapping"])
+        self.assertTrue(any("말하는 인물" in item or "반응" in item for item in scene["must_show"]))
+
     def test_generation_runtime_replaces_custom_slots_and_flattens_subtitle_lists(self):
         preparation = build_reference_template_preparation(
             {
@@ -1023,6 +1101,49 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("[", scene["subtitle_text"])
         self.assertNotIn("]", scene["subtitle_text"])
 
+    def test_reference_template_director_comment_prompt_prioritizes_final_script_and_filming_language(self):
+        from src.platform.generation.reference_template_filming_guide_builder import (
+            _reference_template_director_comment_prompt,
+        )
+
+        filming_guide = {
+            "scenes": [
+                {
+                    "scene_number": 1,
+                    "scene_role": "hook",
+                    "time_range": "00:00 - 00:05",
+                    "subject": "말하는 인물의 질문과 상대 반응이 함께 보이게 촬영",
+                    "shot_type": "허리 위 미디엄 샷",
+                    "camera_action": "대사 끝에 상대 반응으로 짧게 컷",
+                    "transition": "바로 다음 장면으로 전환",
+                    "must_show": ["말하는 인물", "반응 컷"],
+                    "narration": "이 신발 오늘 바로 수선 가능해요?",
+                    "subtitle_text": "이 신발 오늘 바로 수선 가능해요?",
+                    "director_note": "기존 코멘트",
+                    "planning_rationale": "기존 근거",
+                    "reference_mapping": "기존 매핑",
+                }
+            ]
+        }
+        reference_template = {
+            "slots": [],
+            "replacementDirectives": [
+                {"originalText": "순옥이", "replacementText": ""},
+                {"originalText": "손님", "replacementText": ""},
+            ],
+        }
+
+        prompt = _reference_template_director_comment_prompt(
+            filming_guide=filming_guide,
+            reference_template=reference_template,
+        )
+
+        self.assertIn("finalScript 기준", prompt)
+        self.assertIn("원본 고유 소재 단어", prompt)
+        self.assertIn("촬영감독", prompt)
+        self.assertIn("구도, 거리, 움직임, 컷 리듬, 자막 호흡", prompt)
+        self.assertIn("레퍼런스 내용을 재현하지 마세요", prompt)
+
     async def test_async_generation_enriches_reference_template_director_comments(self):
         preparation = build_reference_template_preparation(
             {
@@ -1076,7 +1197,8 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(scene["subtitle_text"], "크리에이터 준비만 1년 했는데 이걸 이제야 발견함.")
         prompt = generate_json.await_args.kwargs["prompt"]
         self.assertIn("contextTransformRules", prompt)
-        self.assertIn("원본 레퍼런스의 비주얼 역할", prompt)
+        self.assertIn("finalScript 기준", prompt)
+        self.assertIn("레퍼런스 내용을 재현하지 마세요", prompt)
         self.assertIn("취업준비", prompt)
         self.assertIn("크리에이터 준비", prompt)
 

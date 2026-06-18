@@ -592,8 +592,10 @@ def _build_reference_template_contract(reference_template: dict[str, Any]) -> di
         return {
             "mode": "reference_template",
             "instruction": (
-                "Use adaptedScenes as the source of truth. Each scene already contains the user's finalScript "
-                "and the reference visual structure. Do not run slot replacement or infer visuals from source-specific words."
+                "Use adaptedScenes as the source of truth for scene order and finalScript. "
+                "visualReference is a filming-pattern hint only: composition, distance, movement, cut rhythm, "
+                "reaction structure, and subtitle breathing. Do not infer content, characters, places, props, "
+                "or events from source-specific visual words."
             ),
             "preparation_id": _text(reference_template.get("referenceTemplatePreparationId"), 120),
             "adapted_scenes": _shrink_value(adapted_scenes, max_string=240, max_items=16),
@@ -604,11 +606,11 @@ def _build_reference_template_contract(reference_template: dict[str, Any]) -> di
             ),
             "strict_rules": [
                 "Preserve adaptedScenes order and one generated scene per adapted scene.",
-                "Use adaptedScenes[].finalScript as the script source for that scene.",
+                "Use adaptedScenes[].finalScript as the content source for that scene.",
                 "Use adaptedScenes[].sceneCore for story role, not source-specific wording.",
-                "Use adaptedScenes[].visualReference only for subject focus, composition, action, camera, and pacing.",
+                "Do not treat visualReference as source content; use it only as filming-pattern hints.",
                 "Do not use replacementDirectives, slots, or sourceMappings in this path.",
-                "Do not copy source-specific names, places, products, or props listed in avoidCopyingSpecifics.",
+                "Do not copy source-specific names, relationships, places, products, props, prices, menus, or events listed in avoidCopyingSpecifics.",
                 "Keep existing guideContent/scriptContent response shape unchanged.",
             ],
         }

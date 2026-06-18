@@ -15,7 +15,7 @@ prompt_template: |
   - planning_pack: 앞 단계에서 정리된 기획 방향과 storyboard/script/filming blueprint입니다.
   - generation_contract: 목표 길이, 검증 맥락, 출력 DTO shape입니다.
   - generation_contract.reference_transfer_contract.mode가 `structure_transfer`이면 레퍼런스 타임라인 보존 계약입니다.
-  - generation_contract.reference_template_contract.mode가 `reference_template`이면 사용자가 Step3에서 수정한 adaptedScenes[].finalScript와 sceneCore, visualReference를 정본으로 사용합니다.
+  - generation_contract.reference_template_contract.mode가 `reference_template`이면 사용자가 Step3에서 수정한 adaptedScenes[].finalScript를 촬영 내용의 정본으로 사용합니다. visualReference는 구도, 거리, 움직임, 컷 리듬, 자막 호흡 같은 촬영 문법 힌트일 뿐입니다.
   - safety_pack: 수치/성능/가격/인증 claim을 보수적으로 다루기 위한 안전 경계입니다.
 
   [핵심 원칙]
@@ -37,8 +37,8 @@ prompt_template: |
   - 최종 JSON을 반환하기 전에 반드시 duration_sec 합계, scene_count, coverage_complete를 스스로 검산하고 duration_check에 기록하세요.
   - hook/problem/proof/cta 같은 고정 구조를 강제하지 마세요.
   - 단, reference_transfer_contract.mode가 `structure_transfer`이면 required_total_scene_count를 지키고 reference_timeline scene과 silent_gap beat를 순서대로 모두 반영하세요.
-  - reference_template_contract.mode가 `reference_template`이면 reference template scene 순서와 adaptedScenes[].finalScript를 우선하고, visualReference의 피사체/구도/행동/리듬을 촬영가이드에 반영하세요.
-  - reference_template_contract를 사용할 때 비주얼 촬영가이드를 원본 단어 치환으로 만들지 마세요. 원본 고유 사물/장소/이름은 사용자가 명시적으로 유지하지 않는 한 복사 대상이 아닙니다.
+  - reference_template_contract.mode가 `reference_template`이면 reference template scene 순서와 adaptedScenes[].finalScript를 우선하고, visualReference의 원본 소재/인물/장소/사건은 복사하지 마세요.
+  - reference_template_contract를 사용할 때 비주얼 촬영가이드는 원본 단어 치환이 아니라 사용자가 쓴 대사를 촬영감독식 화면 지시로 바꾸는 작업입니다.
   - reference_template_contract를 사용할 때도 출력은 기존 촬영가이드 JSON shape을 그대로 유지하세요.
   - structure_transfer에서는 generic hook/problem/proof/CTA 4단 구성으로 압축하지 말고, 각 scene의 reference_mapping에 원본 reference scene 번호 또는 silent gap 출처를 명시하세요.
   - silent_gap beat는 silent_gap_strategy가 짧은 멘트를 요구하지 않는 한 narration을 비우고, 화면/자막/효과음/전환으로 의미를 전달하세요.

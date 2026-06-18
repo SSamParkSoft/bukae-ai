@@ -213,12 +213,18 @@ def _build_adapted_scene_filming_guide(
         avoid_copying = [item for item in avoid_copying if item]
         adaptation_guidance = _string_value(note.get("adaptationGuidance") or note.get("adaptation_guidance"), "")
         reference_device = _string_value(note.get("referenceDevice") or note.get("reference_device"), "")
+        source_specific_terms = _source_specific_terms_from_scene(scene, visual_reference, note)
+        visual_role_pattern = _remove_source_specific_terms(visual_role, source_specific_terms)
+        subject_focus_pattern = _remove_source_specific_terms(subject_focus, source_specific_terms)
+        shot_composition_pattern = _remove_source_specific_terms(shot_composition, source_specific_terms)
+        key_action_pattern = _remove_source_specific_terms(key_action, source_specific_terms)
         must_show = [
             item for item in [
-                subject_focus,
-                shot_composition,
-                key_action,
-                pacing_note,
+                _script_driven_subject_hint(final_script, scene_core),
+                _visual_pattern_hint("피사체", subject_focus_pattern),
+                _visual_pattern_hint("구도", shot_composition_pattern),
+                _visual_pattern_hint("행동", key_action_pattern),
+                _visual_pattern_hint("리듬", pacing_note),
             ] if item
         ][:4]
         if not must_show:
@@ -226,13 +232,14 @@ def _build_adapted_scene_filming_guide(
         forbidden_moves = ["원본 대사를 그대로 복제하지 않기"]
         forbidden_moves.extend([f"원본 고유 요소 '{item}' 그대로 복사 금지" for item in avoid_copying[:3]])
         director_note_parts = [
-            f"피사체는 {subject_focus} 중심으로 잡습니다." if subject_focus else "",
-            f"구도는 {shot_composition}를 참고합니다." if shot_composition else "",
+            _script_driven_subject_hint(final_script, scene_core),
+            f"피사체는 {subject_focus_pattern} 화면 문법만 참고하고 실제 대상은 사용자 대사 기준으로 정합니다." if subject_focus_pattern else "",
+            f"구도는 {shot_composition_pattern}의 화면 문법만 참고합니다." if shot_composition_pattern else "",
             f"카메라 거리는 {camera_distance}로 시작합니다." if camera_distance else "",
             f"움직임은 {camera_movement}를 사용합니다." if camera_movement else "",
-            f"화면 행동은 {key_action}이 드러나야 합니다." if key_action else "",
+            f"화면 행동은 {key_action_pattern} 구조만 참고하고, 실제 대상은 사용자 대사 기준으로 정합니다." if key_action_pattern else "",
             f"컷 리듬은 {pacing_note}를 기준으로 맞춥니다." if pacing_note else "",
-            "원본의 고유 사물이나 이름은 복사하지 말고, 사용자의 소재에서 같은 기능을 하는 요소로 바꾸세요.",
+            "원본 고유 인물, 장소, 가격, 메뉴, 제품명, 사건명은 촬영 지시에 쓰지 마세요.",
         ]
         director_note = " ".join(part for part in director_note_parts if part)
         generated_scenes.append(
@@ -245,7 +252,7 @@ def _build_adapted_scene_filming_guide(
                 "duration_sec": duration_sec,
                 "shot_type": camera_distance or _infer_reference_shot_type(shot_composition),
                 "camera_action": camera_movement or _infer_reference_camera_action(pacing_note),
-                "subject": subject_focus or visual_role or scene_core or final_script,
+                "subject": _script_driven_subject_hint(final_script, scene_core),
                 "narration": final_script,
                 "subtitle_text": final_script,
                 "transition": "레퍼런스 scene 순서 유지",
@@ -261,13 +268,13 @@ def _build_adapted_scene_filming_guide(
                 "subtitle_budget_chars": max(16, len(final_script) + 6) if final_script else 24,
                 "scene_emphasis": role or "reference_template",
                 "planning_rationale": (
-                    f"이 장면은 레퍼런스 Scene {scene_number}의 '{scene_core or role}' 역할을 유지합니다. "
-                    f"사용자가 Step3에서 확정한 대사 '{final_script or reference_script}'를 정본으로 사용합니다. "
-                    f"촬영 방향은 원본 단어 치환이 아니라 visualReference의 '{visual_role or subject_focus or shot_composition}' 구조를 사용해 콘티 정보로 전환합니다."
+                    f"이 장면은 레퍼런스 Scene {scene_number}의 '{scene_core or role}' 역할을 유지하되 "
+                    f"사용자가 Step3에서 확정한 대사 '{final_script or reference_script}'를 촬영 내용의 기준으로 사용합니다. "
+                    "레퍼런스 원본 소재가 아니라 구도, 거리, 움직임, 컷 리듬만 촬영 문법으로 전이합니다."
                 ),
                 "reference_mapping": (
-                    f"레퍼런스의 {reference_device or scene_core or 'scene 구조'}를 "
-                    f"사용자 대사와 {adaptation_guidance or '내 영상 맥락'}에 맞는 촬영 콘티로 전환합니다."
+                    f"레퍼런스의 {reference_device or scene_core or 'scene 구조'}에서 내용 단어는 제거하고 "
+                    "촬영 문법만 사용자 대사의 장면으로 옮깁니다."
                 ),
                 "director_note": director_note,
             }
@@ -285,9 +292,9 @@ def _build_adapted_scene_filming_guide(
         },
         "hook_strategy": _string_value(generated_scenes[0].get("narration") or generated_scenes[0].get("subtitle_text"), ""),
         "viral_point": "레퍼런스 scene 역할과 촬영 구조를 사용자 대사에 맞는 콘티로 전환합니다.",
-        "benchmark_rationale": "레퍼런스 템플릿 모드에서는 사용자가 수정한 scene script와 visualReference를 정본으로 사용합니다.",
+        "benchmark_rationale": "레퍼런스 템플릿 모드에서는 사용자가 수정한 scene script를 촬영 내용의 정본으로 사용하고, visualReference는 촬영 문법 힌트로만 사용합니다.",
         "camera_guide": {
-            "primary_angle": "각 scene의 visualReference 구도 기준",
+            "primary_angle": "사용자 finalScript 기준 피사체, 레퍼런스 visualReference는 구도/리듬 힌트",
             "movement": "원본 단어가 아니라 레퍼런스 촬영 구조와 컷 리듬을 전이",
             "face_instruction": "사용자 소재와 출연 가능 범위에 맞춰 피사체/표정을 대체합니다.",
         },
@@ -758,7 +765,10 @@ def _reference_template_director_comment_prompt(
     payload = {
         "instruction": {
             "goal": "씬별 AI 촬영감독 코멘트를 작성합니다.",
-            "keep_unchanged": ["narration", "subtitle_text", "subject", "shot_type", "camera_action", "transition"],
+            "source_of_content": "finalScript 기준으로 실제 찍을 대상/행동/감정을 해석합니다.",
+            "reference_usage": "레퍼런스는 구도, 거리, 움직임, 컷 리듬, 자막 호흡만 참고합니다.",
+            "do_not_copy": "원본 고유 소재 단어, 인물명, 관계명, 장소명, 가격, 메뉴, 제품명, 사건명을 촬영 지시에 재사용하지 않습니다.",
+            "keep_unchanged": ["narration", "subtitle_text", "transition"],
             "write": ["director_note", "planning_rationale", "reference_mapping", "emotion_target"],
             "tone": "촬영감독이 촬영자에게 직접 말하듯 구체적이고 실행 가능한 한국어",
         },
@@ -806,12 +816,13 @@ def _reference_template_director_comment_prompt(
     return (
         "아래 JSON을 보고 scenes 배열만 JSON schema에 맞춰 반환하세요. "
         "각 directorNote는 피사체, 구도, 손동작/표정, 자막 위치, 컷 길이, 전환 감각 중 최소 3가지를 포함하세요. "
-        "이 작업은 원본 레퍼런스의 비주얼 역할을 유지하되 사용자가 바꾼 slot 맥락으로 새 촬영 대상을 재해석하는 작업입니다. "
-        "contextTransformRules는 원본 비주얼 요소를 새 영상의 피사체/장소/소품/행동으로 옮기는 규칙입니다. "
-        "원본 비주얼이 버스정류장이고 새 값이 지하철이면, 촬영 코멘트는 지하철역/개찰구/플랫폼 같은 새 맥락의 실제 시각 요소를 제안하세요. "
-        "replacementDirectives의 originalText는 원본 레퍼런스 표현이므로 절대 다시 쓰지 말고 replacementText로 치환하세요. "
-        "planningRationale은 왜 이 장면이 필요한지 레퍼런스 구조와 사용자 치환 소재를 연결해 1-2문장으로 설명하세요. "
-        "referenceMapping은 원본 장면의 어떤 작동 원리를 새 소재로 옮겼는지 짧게 쓰세요. "
+        "이 작업은 레퍼런스 내용을 재현하지 마세요. finalScript 기준으로 실제 찍을 대상/행동/감정을 먼저 해석하세요. "
+        "레퍼런스는 구도, 거리, 움직임, 컷 리듬, 자막 호흡 같은 촬영 문법만 참고하세요. "
+        "원본 고유 소재 단어, 인물명, 관계명, 장소명, 가격, 메뉴, 제품명, 사건명을 촬영 지시에 재사용하지 마세요. "
+        "subject, shotType, cameraAction에 원본 내용이 남아 있어도 그대로 반복하지 말고 촬영감독식 일반 지시로 바꿔 설명하세요. "
+        "replacementDirectives의 originalText는 원본 레퍼런스 표현이므로 절대 다시 쓰지 마세요. "
+        "planningRationale은 사용자가 쓴 대사가 이 장면에서 어떤 화면으로 보여야 하는지와 레퍼런스 촬영 문법을 연결해 1-2문장으로 설명하세요. "
+        "referenceMapping은 원본 장면의 내용이 아니라 어떤 촬영 작동 원리를 새 대사로 옮겼는지 짧게 쓰세요. "
         "emotionTarget은 시청자가 받아야 할 감정을 짧게 쓰세요.\n\n"
         f"{json.dumps(payload, ensure_ascii=False, sort_keys=True)}"
     )
@@ -890,6 +901,67 @@ def _reference_template_director_note(*, visual_summary: str, subtitle: str, nar
         f"{subtitle_note} "
         "새 장면을 추가하지 말고, 사용자 입력으로 치환된 소재만 화면 안에서 바꿔 촬영하세요."
     )
+
+
+def _source_specific_terms_from_scene(scene: dict[str, Any], visual_reference: dict[str, Any], note: dict[str, Any]) -> list[str]:
+    values: list[str] = []
+    values.extend(
+        _string_value(item, "")
+        for item in list(visual_reference.get("avoidCopyingSpecifics") or visual_reference.get("avoid_copying_specifics") or [])
+    )
+    values.extend(
+        _string_value(item, "")
+        for item in list(note.get("sourceSpecificElements") or note.get("source_specific_elements") or [])
+    )
+    reference_script = _string_value(scene.get("referenceScript") or scene.get("reference_script"), "")
+    final_script = _string_value(scene.get("finalScript") or scene.get("final_script"), "")
+    for term in _extract_candidate_source_specific_terms(reference_script):
+        if term and term not in final_script:
+            values.append(term)
+    return _dedupe_nonempty(values)
+
+
+def _dedupe_nonempty(values: list[str]) -> list[str]:
+    seen: set[str] = set()
+    result: list[str] = []
+    for raw in values:
+        value = _string_value(raw, "").strip()
+        if not value or value in seen:
+            continue
+        seen.add(value)
+        result.append(value)
+    return result
+
+
+def _extract_candidate_source_specific_terms(text: str) -> list[str]:
+    terms: list[str] = []
+    for token in re.findall(r"[가-힣A-Za-z0-9]{2,}", text or ""):
+        if token.endswith(("원", "명", "개")) or token in {"손님", "사장", "직원", "할인", "환불"}:
+            terms.append(token)
+    return terms[:12]
+
+
+def _remove_source_specific_terms(text: str, terms: list[str]) -> str:
+    result = _string_value(text, "")
+    for term in terms:
+        if term:
+            result = result.replace(term, "").strip()
+    return " ".join(result.split())
+
+
+def _script_driven_subject_hint(final_script: str, scene_core: str) -> str:
+    if "?" in final_script:
+        return "말하는 인물의 질문과 상대 반응이 함께 보이게 촬영"
+    if scene_core:
+        return f"{scene_core}가 화면 행동으로 드러나게 촬영"
+    if final_script:
+        return "사용자가 쓴 대사의 핵심 대상과 반응을 촬영"
+    return "사용자가 수정한 대사에 맞는 핵심 장면"
+
+
+def _visual_pattern_hint(label: str, value: str) -> str:
+    text = _string_value(value, "")
+    return f"레퍼런스 {label} 패턴: {text}" if text else ""
 
 
 

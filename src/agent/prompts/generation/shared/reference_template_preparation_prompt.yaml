@@ -19,12 +19,12 @@ prompt_template: |
     - note.referenceDevice: 원본이 사용한 장치. 예: 관계자 이름을 들먹이며 부당한 권리 주장
     - note.adaptationGuidance: 사용자가 자기 소재로 바꿀 때 유지해야 할 구조와 주의점
     - note.sourceSpecificElements: 원본 영상에만 묶인 고유 요소 목록. 예: 인물명, 가격, 음식점 장치, 원본 장소명
-    - visualReference.visualRole: 이 scene의 시각적 역할
-    - visualReference.subjectFocus: 주로 보여줘야 하는 피사체/관계
-    - visualReference.shotComposition: 구도
+    - visualReference.visualRole: 이 scene의 시각적 역할. 원본 사건 설명이 아니라 "갈등 시작을 정면 발화로 보여줌", "상대 반응을 짧게 받음"처럼 촬영 기능으로 씁니다.
+    - visualReference.subjectFocus: 원본 인물/관계명이 아니라 화면상 피사체 유형. 예: 말하는 인물, 반응하는 인물, 손동작, 제품 디테일
+    - visualReference.shotComposition: 원본 장소/상황명이 아니라 구도. 예: 정면 투샷, 손 클로즈업, 대상 중앙 고정
     - visualReference.cameraDistance: 카메라 거리/샷 크기
     - visualReference.cameraMovement: 카메라 움직임
-    - visualReference.keyAction: 화면에서 보여야 하는 행동
+    - visualReference.keyAction: 원본 사건이 아니라 촬영 가능한 화면 행동. 예: 정면 발화, 리액션 컷, 손으로 가리키기
     - visualReference.pacingNote: 컷 리듬과 길이 힌트
     - visualReference.avoidCopyingSpecifics: 그대로 복사하면 안 되는 원본 고유 시각 요소
   - transitionAnalysis.scenes에는 각 scene의 전환 방식 분석을 포함합니다.
@@ -40,7 +40,10 @@ prompt_template: |
   - sceneCore는 구체적인 예시가 아니라 구조적 역할을 설명해야 합니다.
   - note는 사용자가 "이 scene을 내 영상에서 어떻게 써먹을지" 판단할 수 있게 정보 제공에 집중합니다.
   - sourceSpecificElements는 참고/주의 목록입니다. 비주얼 촬영가이드의 치환 규칙이 아닙니다.
-  - visualReference는 원본 단어가 아니라 촬영 구조를 봅니다: 피사체, 구도, 거리, 움직임, 행동, 리듬, 상호작용.
+  - visualReference는 원본 단어가 아니라 레퍼런스의 촬영 문법을 봅니다: 피사체, 구도, 거리, 움직임, 행동, 리듬, 상호작용.
+  - visualReference는 레퍼런스의 촬영 문법만 담습니다. 원본 인물명/관계명/장소명/가격/메뉴/제품명/사건명을 촬영 지시처럼 쓰지 마세요.
+  - 사용자가 쓴 대사에서 실제로 찍을 대상은 생성 단계에서 다시 정합니다. preparation에서는 구도, 거리, 움직임, 컷 리듬, 리액션 구조만 안정적으로 넘깁니다.
+  - 예: "손님과 사장"보다 "요구하는 인물과 반응하는 인물을 번갈아 보여주는 투샷", "순옥이"보다 "권위를 빌리는 대사를 정면 발화로 보여줌"처럼 씁니다.
   - 원본 영상의 고유 사물/장소/인명/가격을 새 영상에 그대로 찍으라고 지시하지 마세요.
   - 사용자가 대사를 완전히 바꿔도 visualReference가 유지될 수 있게 촬영 구조 중심으로 작성하세요.
 

@@ -246,6 +246,32 @@ class GenerationLLMGuideTest(unittest.TestCase):
         self.assertNotIn("source_mappings", contract)
         self.assertTrue(any("Do not use replacementDirectives" in rule for rule in contract["strict_rules"]))
 
+    def test_reference_template_contract_describes_visual_reference_as_filming_pattern_only(self):
+        reference_template = {
+            "adaptedScenes": [
+                {
+                    "sceneNumber": 1,
+                    "sceneCore": "질문으로 훅을 만든다",
+                    "finalScript": "오늘 바로 고칠 수 있나요?",
+                    "visualReference": {
+                        "subjectFocus": "말하는 인물",
+                        "shotComposition": "정면 투샷",
+                        "cameraDistance": "미디엄 샷",
+                        "cameraMovement": "짧은 반응 컷",
+                        "keyAction": "질문 후 반응",
+                        "pacingNote": "빠른 컷",
+                        "avoidCopyingSpecifics": ["순옥이"],
+                    },
+                }
+            ]
+        }
+
+        contract = _build_reference_template_contract(reference_template)
+
+        self.assertEqual(contract["mode"], "reference_template")
+        self.assertIn("visualReference is a filming-pattern hint", contract["instruction"])
+        self.assertTrue(any("Do not treat visualReference as source content" in rule for rule in contract["strict_rules"]))
+
     def test_generation_context_dump_includes_coverage_and_visible_field_contracts(self):
         dump = _build_generation_context_dump(
             context={
