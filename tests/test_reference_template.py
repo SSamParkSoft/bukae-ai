@@ -42,8 +42,9 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
     def test_reference_template_preparation_schema_is_scene_adaptation_only(self):
         schema = _reference_template_candidate_schema()
 
-        self.assertEqual(schema["required"], ["sceneAdaptationDrafts", "transitionAnalysis"])
+        self.assertEqual(schema["required"], ["sceneAdaptationDrafts", "fixedOverlayNote", "transitionAnalysis"])
         self.assertIn("sceneAdaptationDrafts", schema["properties"])
+        self.assertIn("fixedOverlayNote", schema["properties"])
         self.assertIn("transitionAnalysis", schema["properties"])
         self.assertNotIn("candidates", schema["properties"])
         self.assertNotIn("maxItems", schema["properties"]["sceneAdaptationDrafts"])
@@ -62,6 +63,7 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("subjectFocus", prompt)
         self.assertIn("말하는 인물, 반응하는 인물, 손동작, 제품 디테일", prompt)
         self.assertIn("사용자가 쓴 대사에서 실제로 찍을 대상은 생성 단계에서 다시 정합니다", prompt)
+        self.assertIn("fixedOverlayNote는 고정자막 카드 오른쪽 Note 패널에 그대로 표시될 코칭 문구입니다", prompt)
 
     def test_contract_rejects_raw_analysis_payload_in_generation_context(self):
         with self.assertRaises(ReferenceTemplateContractError):
@@ -146,6 +148,11 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
                             },
                         }
                     ],
+                    "fixedOverlayNote": {
+                        "cardRole": "반복 노출되는 제목형 고정자막을 한 번에 바꾸는 카드입니다.",
+                        "editingGuidance": "원본 제목을 새 영상의 전체 상황 제목으로 바꿉니다.",
+                        "sourceSpecificElements": ["여자친구 삐졌을 때 대처법"],
+                    },
                     "transitionAnalysis": {"scenes": []},
                 },
                 "analysisRawPayload": {
@@ -172,6 +179,8 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(draft["editableScript"], "5만 2천원 나오셨습니다")
         self.assertEqual(draft["overlayText"], ["여자친구 삐졌을 때 대처법"])
         self.assertEqual(draft["editableOverlayText"], ["여자친구 삐졌을 때 대처법"])
+        self.assertEqual(result["fixedOverlayNote"]["cardRole"], "반복 노출되는 제목형 고정자막을 한 번에 바꾸는 카드입니다.")
+        self.assertEqual(result["fixedOverlayNote"]["sourceSpecificElements"], ["여자친구 삐졌을 때 대처법"])
         self.assertEqual(draft["note"]["sourceSpecificElements"], ["5만 2천원"])
         self.assertEqual(draft["visualReference"]["avoidCopyingSpecifics"], ["순옥이"])
         self.assertIn("sceneOutline", result["generationContext"])
