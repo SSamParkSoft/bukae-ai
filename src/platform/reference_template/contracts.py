@@ -275,6 +275,10 @@ def _normalize_scene_adaptation_draft(scene: Any, index: int) -> dict[str, Any]:
         raise ReferenceTemplateContractError("sceneAdaptationDrafts[] must be objects")
     reference_script = _clip(_pick(scene, "referenceScript", "reference_script"), 1200)
     editable_script = _clip(_pick(scene, "editableScript", "editable_script"), 1200) or reference_script
+    overlay_text = _string_list(_pick(scene, "overlayText", "overlay_text"))[:8]
+    editable_overlay_text = _string_list(
+        _pick(scene, "editableOverlayText", "editable_overlay_text", "finalOverlayText", "final_overlay_text")
+    )[:8] or overlay_text
     return {
         "sceneNumber": _positive_int(_pick(scene, "sceneNumber", "scene_number"), index),
         "role": _clip(scene.get("role"), 80),
@@ -282,6 +286,8 @@ def _normalize_scene_adaptation_draft(scene: Any, index: int) -> dict[str, Any]:
         "sceneCore": _clip(_pick(scene, "sceneCore", "scene_core"), 360),
         "referenceScript": reference_script,
         "editableScript": editable_script,
+        "overlayText": overlay_text,
+        "editableOverlayText": editable_overlay_text,
         "note": _normalize_scene_note(scene.get("note") or {}),
         "visualReference": _normalize_visual_reference(
             _pick(scene, "visualReference", "visual_reference") or {}
@@ -306,6 +312,9 @@ def _normalize_adapted_scenes(value: Any) -> list[dict[str, Any]]:
                 "sceneCore": _clip(_pick(scene, "sceneCore", "scene_core"), 360),
                 "referenceScript": _clip(_pick(scene, "referenceScript", "reference_script"), 1200),
                 "finalScript": _clip(_pick(scene, "finalScript", "final_script"), 1200),
+                "overlayText": _string_list(
+                    _pick(scene, "overlayText", "overlay_text", "finalOverlayText", "final_overlay_text")
+                )[:8],
                 "note": _normalize_scene_note(scene.get("note") or {}),
                 "visualReference": _normalize_visual_reference(
                     _pick(scene, "visualReference", "visual_reference") or {}
