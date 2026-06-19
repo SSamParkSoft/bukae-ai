@@ -89,6 +89,12 @@ def build_reference_timeline(analysis_raw_payload: dict[str, Any]) -> list[dict[
                     raw_scene.get("display_script") or raw_scene.get("displayScript") or raw_scene.get("script"),
                     "",
                 ),
+                "overlay_text": _string_list(
+                    raw_scene.get("overlay_text")
+                    or raw_scene.get("overlayText")
+                    or raw_scene.get("global_overlay_text")
+                    or raw_scene.get("globalOverlayText")
+                ),
                 "visual_summary": _string_value(
                     raw_scene.get("visual_summary") or raw_scene.get("visualSummary") or raw_scene.get("summary"),
                     "",
@@ -209,6 +215,12 @@ def _first_non_empty_value(*values: Any) -> Any:
             continue
         return value
     return None
+
+
+def _string_list(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [str(item).strip() for item in value if str(item or "").strip()]
 
 
 def _parse_time_range(value: str) -> tuple[float, float] | None:

@@ -156,6 +156,7 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
                                 "timeRange": "00:00 - 00:05",
                                 "role": "hook",
                                 "spokenTranscript": "5만 2천원 나오셨습니다.",
+                                "overlayText": ["여자친구 삐졌을 때 대처법"],
                                 "visualSummary": "계산대 앞 대화",
                             }
                         ]
@@ -169,6 +170,8 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
         draft = result["sceneAdaptationDrafts"][0]
         self.assertEqual(draft["referenceScript"], "5만 2천원 나오셨습니다")
         self.assertEqual(draft["editableScript"], "5만 2천원 나오셨습니다")
+        self.assertEqual(draft["overlayText"], ["여자친구 삐졌을 때 대처법"])
+        self.assertEqual(draft["editableOverlayText"], ["여자친구 삐졌을 때 대처법"])
         self.assertEqual(draft["note"]["sourceSpecificElements"], ["5만 2천원"])
         self.assertEqual(draft["visualReference"]["avoidCopyingSpecifics"], ["순옥이"])
         self.assertIn("sceneOutline", result["generationContext"])

@@ -196,6 +196,7 @@ def _build_adapted_scene_filming_guide(
         role = _string_value(scene.get("role"), "reference_scene")
         final_script = _string_value(scene.get("finalScript") or scene.get("final_script"), "")
         reference_script = _string_value(scene.get("referenceScript") or scene.get("reference_script"), "")
+        overlay_text = _text_list(scene.get("overlayText") or scene.get("overlay_text") or [])
         scene_core = _string_value(scene.get("sceneCore") or scene.get("scene_core"), "")
         note = dict(scene.get("note") or {})
         visual_reference = dict(scene.get("visualReference") or scene.get("visual_reference") or {})
@@ -255,6 +256,7 @@ def _build_adapted_scene_filming_guide(
                 "subject": _script_driven_subject_hint(final_script, scene_core),
                 "narration": final_script,
                 "subtitle_text": final_script,
+                "overlay_text": overlay_text,
                 "transition": "레퍼런스 scene 순서 유지",
                 "reference_dimensions": ["reference_template", "scene_adaptation"],
                 "proof_insertion": "",
@@ -299,7 +301,7 @@ def _build_adapted_scene_filming_guide(
             "face_instruction": "사용자 소재와 출연 가능 범위에 맞춰 피사체/표정을 대체합니다.",
         },
         "layout_guide": {
-            "subtitle_zone": "대사가 길면 하단 중앙에 짧게 나누어 배치합니다.",
+            "subtitle_zone": "대사가 길면 하단 중앙에 짧게 나누어 배치하고, 고정자막은 별도 고정 표시물로 관리합니다.",
             "text_density": "사용자가 수정한 scene 대사를 읽기 쉬운 단위로 분리합니다.",
         },
         "differentiation": {},
@@ -311,6 +313,12 @@ def _build_adapted_scene_filming_guide(
         },
         "scenes": generated_scenes,
     }
+
+
+def _text_list(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [str(item).strip() for item in value if str(item or "").strip()]
 
 
 def _fit_reference_template_scene_durations(scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:

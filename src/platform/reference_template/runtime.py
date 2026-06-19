@@ -702,6 +702,7 @@ def _normalize_llm_scene_adaptation_drafts(
         visual_reference = raw.get("visualReference") or raw.get("visual_reference")
         if not isinstance(visual_reference, dict):
             visual_reference = {}
+        overlay_text = _scene_overlay_text(timeline_scene)
         normalized.append(
             {
                 "sceneNumber": scene_number,
@@ -710,6 +711,8 @@ def _normalize_llm_scene_adaptation_drafts(
                 "sceneCore": _clip(scene_core, 360),
                 "referenceScript": _clip(reference_script, 1200),
                 "editableScript": _clip(reference_script, 1200),
+                "overlayText": overlay_text,
+                "editableOverlayText": overlay_text,
                 "note": {
                     "sceneRole": _clip(note.get("sceneRole") or note.get("scene_role") or scene_core, 240),
                     "referenceDevice": _clip(note.get("referenceDevice") or note.get("reference_device"), 280),
@@ -744,6 +747,16 @@ def _normalize_llm_scene_adaptation_drafts(
         )
         seen.add(scene_number)
     return sorted(normalized, key=lambda item: int(item.get("sceneNumber") or 0))
+
+
+def _scene_overlay_text(scene: dict[str, Any]) -> list[str]:
+    raw = (
+        scene.get("overlay_text")
+        or scene.get("overlayText")
+        or scene.get("global_overlay_text")
+        or scene.get("globalOverlayText")
+    )
+    return _string_list(raw)[:8]
 
 
 def _normalize_llm_candidate_response(
@@ -877,6 +890,7 @@ def _reference_template_context_dump(*, context: dict[str, Any], timeline: list[
                     _script_source_text(scene, script_source_choice) if script_source_choice == "subtitle" else "",
                     _PROMPT_SCENE_TEXT_LIMIT,
                 ),
+                "overlayText": _scene_overlay_text(scene),
                 "visualSummary": _clip(scene.get("visual_summary"), 220),
             }
             for index, scene in enumerate(timeline[:_PROMPT_SCENE_LIMIT], start=1)
