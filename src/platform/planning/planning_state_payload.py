@@ -112,6 +112,7 @@ class PlanningReferenceTemplateContext(_StrictModel):
     replacementDirectives: list[dict[str, Any]] = Field(default_factory=list)
     sceneAdaptationDrafts: list[dict[str, Any]] = Field(default_factory=list)
     adaptedScenes: list[dict[str, Any]] = Field(default_factory=list)
+    fixedOverlayNote: dict[str, Any] = Field(default_factory=dict)
     generationContext: dict[str, Any] = Field(default_factory=dict)
 
 

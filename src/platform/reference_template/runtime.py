@@ -208,6 +208,7 @@ def _build_reference_template_payload(
             },
             "slots": slots,
             "sourceMappings": source_mappings,
+            "fixedOverlayNote": _normalize_llm_fixed_overlay_note(dict(llm_response or {}), timeline),
             "generationContext": generation_context,
         }
     )
@@ -272,6 +273,7 @@ def _build_scene_adaptation_template_payload(
             "sourceMappings": [],
             "replacementDirectives": [],
             "sceneAdaptationDrafts": scene_adaptation_drafts,
+            "fixedOverlayNote": _normalize_llm_fixed_overlay_note(dict(llm_response or {}), timeline),
             "generationContext": generation_context,
         }
     )
@@ -759,6 +761,35 @@ def _scene_overlay_text(scene: dict[str, Any]) -> list[str]:
     return _string_list(raw)[:8]
 
 
+def _normalize_llm_fixed_overlay_note(response: dict[str, Any], timeline: list[dict[str, Any]]) -> dict[str, Any]:
+    raw = response.get("fixedOverlayNote") or response.get("fixed_overlay_note")
+    note = raw if isinstance(raw, dict) else {}
+    overlay_text = _unique_ordered(
+        overlay
+        for scene in timeline[:_PROMPT_SCENE_LIMIT]
+        for overlay in _scene_overlay_text(scene)
+    )[:12]
+    source_specific_elements = (
+        _string_list(note.get("sourceSpecificElements") or note.get("source_specific_elements"))[:12]
+        or overlay_text
+    )
+    return {
+        "cardRole": _clip(
+            note.get("cardRole")
+            or note.get("card_role")
+            or "영상 전체 또는 여러 씬에 반복 노출되는 제목형 문구를 한 번에 수정하는 카드입니다.",
+            240,
+        ),
+        "editingGuidance": _clip(
+            note.get("editingGuidance")
+            or note.get("editing_guidance")
+            or "씬별 대사와 달리 상황 설명, 시리즈 제목, 고정 훅처럼 영상 전반에 유지될 문장으로 바꿔주세요.",
+            360,
+        ),
+        "sourceSpecificElements": source_specific_elements,
+    }
+
+
 def _normalize_llm_candidate_response(
     response: dict[str, Any],
     timeline: list[dict[str, Any]],
@@ -877,6 +908,11 @@ def _reference_template_context_dump(*, context: dict[str, Any], timeline: list[
         "benchmarkAnalysisId": context.get("benchmarkAnalysisId"),
         "scriptSourceChoice": script_source_choice,
         "videoTitle": _pick_title(context),
+        "fixedOverlayCandidates": _unique_ordered(
+            overlay
+            for scene in timeline[:_PROMPT_SCENE_LIMIT]
+            for overlay in _scene_overlay_text(scene)
+        )[:12],
         "scenes": [
             {
                 "sceneNumber": int(scene.get("scene_number") or index),
@@ -981,6 +1017,18 @@ def _reference_template_candidate_schema() -> dict[str, Any]:
                     ],
                 },
             },
+            "fixedOverlayNote": {
+                "type": "object",
+                "properties": {
+                    "cardRole": {"type": "string"},
+                    "editingGuidance": {"type": "string"},
+                    "sourceSpecificElements": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                    },
+                },
+                "required": ["cardRole", "editingGuidance", "sourceSpecificElements"],
+            },
             "transitionAnalysis": {
                 "type": "object",
                 "properties": {
@@ -1002,7 +1050,7 @@ def _reference_template_candidate_schema() -> dict[str, Any]:
                 "required": ["scenes"],
             },
         },
-        "required": ["sceneAdaptationDrafts", "transitionAnalysis"],
+        "required": ["sceneAdaptationDrafts", "fixedOverlayNote", "transitionAnalysis"],
     }
 
 

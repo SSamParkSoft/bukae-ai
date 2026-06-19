@@ -50,6 +50,7 @@ def normalize_reference_template_payload(payload: dict[str, Any]) -> dict[str, A
         _pick(payload, "sceneAdaptationDrafts", "scene_adaptation_drafts")
     )
     adapted_scenes = _normalize_adapted_scenes(_pick(payload, "adaptedScenes", "adapted_scenes"))
+    fixed_overlay_note = _normalize_fixed_overlay_note(_pick(payload, "fixedOverlayNote", "fixed_overlay_note"))
     generation_context = _normalize_generation_context(_pick(payload, "generationContext", "generation_context"))
 
     _validate_generation_context_budget(generation_context)
@@ -64,6 +65,7 @@ def normalize_reference_template_payload(payload: dict[str, Any]) -> dict[str, A
         "replacementDirectives": replacement_directives,
         "sceneAdaptationDrafts": scene_adaptation_drafts,
         "adaptedScenes": adapted_scenes,
+        "fixedOverlayNote": fixed_overlay_note,
         "generationContext": generation_context,
     }
 
@@ -108,6 +110,7 @@ def compact_reference_template_for_generation(payload: dict[str, Any]) -> dict[s
         "replacementDirectives": normalized["replacementDirectives"][:MAX_REPLACEMENT_DIRECTIVES],
         "sceneAdaptationDrafts": normalized["sceneAdaptationDrafts"][:MAX_SCENE_ADAPTATION_DRAFTS],
         "adaptedScenes": normalized["adaptedScenes"][:MAX_SCENE_ADAPTATION_DRAFTS],
+        "fixedOverlayNote": normalized["fixedOverlayNote"],
         "generationContext": dict(normalized["generationContext"]),
     }
 
@@ -351,6 +354,18 @@ def _normalize_visual_reference(value: Any) -> dict[str, Any]:
         "avoidCopyingSpecifics": _string_list(
             _pick(value, "avoidCopyingSpecifics", "avoid_copying_specifics")
         )[:8],
+    }
+
+
+def _normalize_fixed_overlay_note(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        value = {}
+    return {
+        "cardRole": _clip(_pick(value, "cardRole", "card_role"), 240),
+        "editingGuidance": _clip(_pick(value, "editingGuidance", "editing_guidance"), 360),
+        "sourceSpecificElements": _string_list(
+            _pick(value, "sourceSpecificElements", "source_specific_elements")
+        )[:12],
     }
 
 
