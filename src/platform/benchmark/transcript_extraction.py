@@ -32,7 +32,12 @@ _BOUNDARY_JOIN_MAX_GAP_SEC = 0.8
 _ADJACENT_TEXT_OVERLAP_MAX_GAP_SEC = 0.65
 _ADJACENT_TEXT_OVERLAP_MIN_WORDS = 4
 _ADJACENT_TEXT_OVERLAP_MIN_SIMILARITY = 0.72
+_SPEECH_CONFIRMATION_MIN_OVERLAP_SEC = 0.2
+_SPEECH_CONFIRMATION_MIN_OVERLAP_RATIO = 0.12
 _SCENE_TRANSCRIPT_TEXT_LIMIT = 260
+_GLOBAL_OVERLAY_MAX_NORMALIZED_CHARS = 60
+_GLOBAL_OVERLAY_ROLES = {"persistent_title", "brand_or_source"}
+_GLOBAL_OVERLAY_TYPES = {"persistent"}
 _WEAK_SPEECH_MAX_CHARS = 6
 _WEAK_SPEECH_PATTERNS = (
     "아",
@@ -62,6 +67,7 @@ def normalize_benchmark_transcript_payload(raw_payload: dict[str, Any] | None) -
     segments = _merge_adjacent_repeated_segments(segments)
     segments = _merge_adjacent_prefix_segments(segments)
     segments = _merge_adjacent_overlapping_text_segments(segments)
+    segments = _with_derived_overlay_scope(segments)
     spoken_texts = [segment["text"] for segment in segments if segment["type"] == "SPEECH"]
     screen_texts = [segment["text"] for segment in segments if segment["type"] == "ON_SCREEN_TEXT"]
     full_on_screen_text = _string_list(payload.get("full_on_screen_text")) or screen_texts
@@ -199,11 +205,15 @@ def merge_speech_transcript_with_screen_text(
     *,
     screen_text_payload: dict[str, Any] | None,
     speech_payload: dict[str, Any] | None,
+    speech_confirmation_payload: dict[str, Any] | None = None,
     use_speech_payload_segments: bool = False,
     pipeline_route: str | None = None,
 ) -> dict[str, Any]:
     screen_text_transcript = normalize_benchmark_transcript_payload(screen_text_payload)
     speech_transcript = normalize_benchmark_transcript_payload(speech_payload)
+    speech_confirmation_transcript = normalize_benchmark_transcript_payload(
+        speech_confirmation_payload if speech_confirmation_payload is not None else speech_payload
+    )
     gemini_speech_segments = [
         dict(segment)
         for segment in screen_text_transcript.get("segments", [])
@@ -216,10 +226,22 @@ def merge_speech_transcript_with_screen_text(
     ]
     speech_confirmation_segments = [
         dict(segment)
+        for segment in speech_confirmation_transcript.get("segments", [])
+        if segment.get("type") == "SPEECH"
+    ]
+    speech_payload_segments = [
+        dict(segment)
         for segment in speech_transcript.get("segments", [])
         if segment.get("type") == "SPEECH"
     ]
-    speech_segments = speech_confirmation_segments if use_speech_payload_segments else gemini_speech_segments
+    speech_segments = (
+        _filter_speech_segments_by_confirmation(
+            speech_payload_segments,
+            confirmation_segments=speech_confirmation_segments,
+        )
+        if use_speech_payload_segments
+        else gemini_speech_segments
+    )
     merged_segments = sorted(
         [*speech_segments, *screen_text_segments],
         key=lambda segment: (
@@ -242,6 +264,35 @@ def merge_speech_transcript_with_screen_text(
         }
     )
     return payload
+
+
+def _filter_speech_segments_by_confirmation(
+    segments: list[dict[str, Any]],
+    *,
+    confirmation_segments: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    if not segments or not confirmation_segments:
+        return []
+
+    confirmed: list[dict[str, Any]] = []
+    for segment in segments:
+        start = _number(segment.get("start_time_sec"))
+        end = _number(segment.get("end_time_sec"))
+        if start is None or end is None or end <= start:
+            continue
+        duration = max(0.001, end - start)
+        best_overlap = 0.0
+        for confirmation in confirmation_segments:
+            confirmation_start = _number(confirmation.get("start_time_sec"))
+            confirmation_end = _number(confirmation.get("end_time_sec"))
+            if confirmation_start is None or confirmation_end is None or confirmation_end <= confirmation_start:
+                continue
+            best_overlap = max(best_overlap, min(end, confirmation_end) - max(start, confirmation_start))
+        if best_overlap >= _SPEECH_CONFIRMATION_MIN_OVERLAP_SEC or (
+            best_overlap > 0 and best_overlap / duration >= _SPEECH_CONFIRMATION_MIN_OVERLAP_RATIO
+        ):
+            confirmed.append(segment)
+    return confirmed
 
 
 def build_benchmark_transcript_context(
@@ -318,6 +369,9 @@ def _compact_context_units(
             unit["subtitle_role"] = _string(segment.get("subtitle_role")) or "unknown"
             unit["is_overlay"] = bool(segment.get("is_overlay"))
             unit["overlay_type"] = _string(segment.get("overlay_type")) or "none"
+            unit["overlay_scope"] = _string(segment.get("overlay_scope")) or (
+                "local_overlay" if bool(segment.get("is_overlay")) else "display_caption"
+            )
         units.append(unit)
         counter += 1
     return units
@@ -853,7 +907,20 @@ def _assign_segments_to_best_analysis_scene(
     if not timed_scenes:
         return assigned
 
+    global_overlays = _global_overlay_representatives(segments)
+    for scene_index, scene_start, scene_end in timed_scenes:
+        for overlay in global_overlays:
+            assigned.setdefault(scene_index, []).append(
+                {
+                    **overlay,
+                    "start_time_sec": scene_start,
+                    "end_time_sec": scene_end,
+                }
+            )
+
     for segment in segments:
+        if segment.get("overlay_scope") == "global_overlay":
+            continue
         segment_start = _number(segment.get("start_time_sec"))
         segment_end = _number(segment.get("end_time_sec"))
         if segment_start is None or segment_end is None:
@@ -883,6 +950,98 @@ def _assign_segments_to_best_analysis_scene(
         if best_index is not None:
             assigned.setdefault(best_index, []).append(segment)
     return assigned
+
+
+def _global_overlay_representatives(segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    representatives: dict[str, dict[str, Any]] = {}
+    for segment in segments:
+        if segment.get("overlay_scope") != "global_overlay":
+            continue
+        normalized = _normalized_compare_text(segment.get("text"))
+        if not normalized or normalized in representatives:
+            continue
+        representatives[normalized] = dict(segment)
+    return list(representatives.values())
+
+
+def _with_derived_overlay_scope(segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    global_texts = _global_overlay_normalized_texts(segments)
+    result: list[dict[str, Any]] = []
+    for segment in segments:
+        scoped = dict(segment)
+        if scoped.get("type") != "ON_SCREEN_TEXT":
+            result.append(scoped)
+            continue
+        if not bool(scoped.get("is_overlay")):
+            scoped["overlay_scope"] = "display_caption"
+            result.append(scoped)
+            continue
+        normalized = _normalized_compare_text(scoped.get("text"))
+        scoped["overlay_scope"] = "global_overlay" if normalized in global_texts else "local_overlay"
+        result.append(scoped)
+    return result
+
+
+def _global_overlay_normalized_texts(segments: list[dict[str, Any]]) -> set[str]:
+    candidates: dict[str, list[dict[str, Any]]] = {}
+    chunk_keys: set[tuple[int, int, int]] = set()
+    for segment in segments:
+        if segment.get("type") != "ON_SCREEN_TEXT":
+            continue
+        chunk_keys.add(_overlay_chunk_key(segment))
+        if not _is_global_overlay_candidate(segment):
+            continue
+        normalized = _normalized_compare_text(segment.get("text"))
+        if not normalized:
+            continue
+        candidates.setdefault(normalized, []).append(segment)
+
+    if not candidates:
+        return set()
+
+    chunk_count = max(1, len(chunk_keys))
+    if chunk_count > 1:
+        return {
+            normalized
+            for normalized, grouped in candidates.items()
+            if len({_overlay_chunk_key(segment) for segment in grouped}) >= 2
+        }
+
+    brand_texts = {
+        normalized
+        for normalized, grouped in candidates.items()
+        if any(_string(segment.get("subtitle_role")) == "brand_or_source" for segment in grouped)
+    }
+    title_texts = {
+        normalized
+        for normalized, grouped in candidates.items()
+        if any(
+            _string(segment.get("subtitle_role")) == "persistent_title"
+            or _string(segment.get("overlay_type")) in _GLOBAL_OVERLAY_TYPES
+            for segment in grouped
+        )
+    }
+    if len(title_texts) > 1:
+        title_texts = set()
+    return brand_texts | title_texts
+
+
+def _is_global_overlay_candidate(segment: dict[str, Any]) -> bool:
+    if segment.get("type") != "ON_SCREEN_TEXT" or not bool(segment.get("is_overlay")):
+        return False
+    role = _string(segment.get("subtitle_role"))
+    overlay_type = _string(segment.get("overlay_type"))
+    if role not in _GLOBAL_OVERLAY_ROLES and overlay_type not in _GLOBAL_OVERLAY_TYPES:
+        return False
+    normalized = _normalized_compare_text(segment.get("text"))
+    return bool(normalized) and len(normalized) <= _GLOBAL_OVERLAY_MAX_NORMALIZED_CHARS
+
+
+def _overlay_chunk_key(segment: dict[str, Any]) -> tuple[int, int, int]:
+    parent_chunk = int(_number(segment.get("parent_chunk_index")) or _number(segment.get("chunk_index")) or 0)
+    subchunk = int(_number(segment.get("subchunk_index")) or 0)
+    chunk = int(_number(segment.get("chunk_index")) or parent_chunk or 0)
+    return (parent_chunk, subchunk, chunk)
 
 
 def _scene_indices_overlapping_segment(

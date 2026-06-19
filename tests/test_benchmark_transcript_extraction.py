@@ -376,6 +376,165 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(api_scenes[1]["overlay_text"], ["계속 뜨는 브랜드"])
         self.assertEqual(api_scenes[1]["display_script"], "장면 자막")
 
+    def test_repeated_persistent_overlay_across_chunks_is_global_for_every_scene(self):
+        normalized = {
+            "normalized_analysis_tabs": {
+                "structure": {
+                    "scenes": [
+                        {"scene_number": 1, "start_time_sec": 0.0, "end_time_sec": 5.0, "scene_transcript": {}},
+                        {"scene_number": 2, "start_time_sec": 5.0, "end_time_sec": 10.0, "scene_transcript": {}},
+                        {"scene_number": 3, "start_time_sec": 10.0, "end_time_sec": 15.0, "scene_transcript": {}},
+                        {"scene_number": 4, "start_time_sec": 15.0, "end_time_sec": 20.0, "scene_transcript": {}},
+                        {"scene_number": 5, "start_time_sec": 20.0, "end_time_sec": 25.0, "scene_transcript": {}},
+                    ]
+                }
+            }
+        }
+        transcript = merge_benchmark_transcript_chunks(
+            [
+                {
+                    "chunk_index": 1,
+                    "start_time_sec": 0.0,
+                    "end_time_sec": 19.5,
+                    "payload": {
+                        "segments": [
+                            {
+                                "type": "ON_SCREEN_TEXT",
+                                "start_time_sec": 0.0,
+                                "end_time_sec": 0.5,
+                                "text": "여자친구 삐졌을 때 대처법",
+                                "confidence": "OBSERVED",
+                                "subtitle_role": "persistent_title",
+                                "is_overlay": True,
+                                "overlay_type": "persistent",
+                            },
+                            {
+                                "type": "ON_SCREEN_TEXT",
+                                "start_time_sec": 6.0,
+                                "end_time_sec": 7.0,
+                                "text": "장면 자막",
+                                "confidence": "OBSERVED",
+                                "subtitle_role": "speech_caption",
+                                "is_overlay": False,
+                                "overlay_type": "none",
+                            },
+                        ]
+                    },
+                },
+                {
+                    "chunk_index": 2,
+                    "start_time_sec": 19.5,
+                    "end_time_sec": 25.4,
+                    "payload": {
+                        "segments": [
+                            {
+                                "type": "ON_SCREEN_TEXT",
+                                "start_time_sec": 0.0,
+                                "end_time_sec": 0.5,
+                                "text": "여자친구 삐졌을 때 대처법",
+                                "confidence": "OBSERVED",
+                                "subtitle_role": "persistent_title",
+                                "is_overlay": True,
+                                "overlay_type": "persistent",
+                            }
+                        ]
+                    },
+                },
+            ],
+            duration_sec=25.4,
+        )
+
+        result = apply_transcript_payload_to_normalized_analysis(normalized, transcript)
+        scenes = result["normalized_analysis_tabs"]["structure"]["scenes"]
+
+        for scene in scenes:
+            self.assertEqual(scene["scene_transcript"]["overlay_text"], ["여자친구 삐졌을 때 대처법"])
+            self.assertNotIn("여자친구 삐졌을 때 대처법", scene["scene_transcript"]["display_script"])
+        self.assertEqual(scenes[1]["scene_transcript"]["display_script"], "장면 자막")
+
+    def test_single_chunk_title_overlay_can_be_global_but_multiple_titles_stay_local(self):
+        normalized = {
+            "normalized_analysis_tabs": {
+                "structure": {
+                    "scenes": [
+                        {"scene_number": 1, "start_time_sec": 0.0, "end_time_sec": 5.0, "scene_transcript": {}},
+                        {"scene_number": 2, "start_time_sec": 5.0, "end_time_sec": 10.0, "scene_transcript": {}},
+                    ]
+                }
+            }
+        }
+        transcript = merge_benchmark_transcript_chunks(
+            [
+                {
+                    "chunk_index": 1,
+                    "start_time_sec": 0.0,
+                    "end_time_sec": 10.0,
+                    "payload": {
+                        "segments": [
+                            {
+                                "type": "ON_SCREEN_TEXT",
+                                "start_time_sec": 0.0,
+                                "end_time_sec": 0.5,
+                                "text": "오늘의 핵심",
+                                "confidence": "OBSERVED",
+                                "subtitle_role": "persistent_title",
+                                "is_overlay": True,
+                                "overlay_type": "persistent",
+                            }
+                        ]
+                    },
+                }
+            ],
+            duration_sec=10.0,
+        )
+
+        result = apply_transcript_payload_to_normalized_analysis(normalized, transcript)
+        scenes = result["normalized_analysis_tabs"]["structure"]["scenes"]
+
+        self.assertEqual(scenes[0]["scene_transcript"]["overlay_text"], ["오늘의 핵심"])
+        self.assertEqual(scenes[1]["scene_transcript"]["overlay_text"], ["오늘의 핵심"])
+
+        conflicting_transcript = merge_benchmark_transcript_chunks(
+            [
+                {
+                    "chunk_index": 1,
+                    "start_time_sec": 0.0,
+                    "end_time_sec": 10.0,
+                    "payload": {
+                        "segments": [
+                            {
+                                "type": "ON_SCREEN_TEXT",
+                                "start_time_sec": 0.0,
+                                "end_time_sec": 0.5,
+                                "text": "첫 번째 챕터",
+                                "confidence": "OBSERVED",
+                                "subtitle_role": "persistent_title",
+                                "is_overlay": True,
+                                "overlay_type": "persistent",
+                            },
+                            {
+                                "type": "ON_SCREEN_TEXT",
+                                "start_time_sec": 6.0,
+                                "end_time_sec": 6.5,
+                                "text": "두 번째 챕터",
+                                "confidence": "OBSERVED",
+                                "subtitle_role": "persistent_title",
+                                "is_overlay": True,
+                                "overlay_type": "persistent",
+                            },
+                        ]
+                    },
+                }
+            ],
+            duration_sec=10.0,
+        )
+
+        conflicted = apply_transcript_payload_to_normalized_analysis(normalized, conflicting_transcript)
+        conflicted_scenes = conflicted["normalized_analysis_tabs"]["structure"]["scenes"]
+
+        self.assertEqual(conflicted_scenes[0]["scene_transcript"]["overlay_text"], ["첫 번째 챕터"])
+        self.assertEqual(conflicted_scenes[1]["scene_transcript"]["overlay_text"], ["두 번째 챕터"])
+
     def test_scene_on_screen_text_keeps_all_assigned_items_beyond_display_limit(self):
         normalized = {
             "normalized_analysis_tabs": {
@@ -600,6 +759,73 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
                     "SPEECH",
                     "형님 저 요새 무기력증인데 어떻게 해야 할까요? 아 무정자증보다 낫잖아! 힘내 씨발!",
                 ),
+            ],
+        )
+
+    def test_narration_llm_payload_drops_subtitle_like_speech_without_fw_time_evidence(self):
+        payload = merge_speech_transcript_with_screen_text(
+            screen_text_payload={
+                "language": "ko",
+                "segments": [
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 0,
+                        "end_time_sec": 4,
+                        "text": "화면에만 보이는 자막",
+                        "confidence": "OBSERVED",
+                    },
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 8,
+                        "end_time_sec": 10,
+                        "text": "실제로 말한 문장",
+                        "confidence": "OBSERVED",
+                    },
+                ],
+            },
+            speech_payload={
+                "language": "ko",
+                "segments": [
+                    {
+                        "type": "SPEECH",
+                        "start_time_sec": 0,
+                        "end_time_sec": 4,
+                        "text": "화면에만 보이는 자막",
+                        "confidence": "OBSERVED",
+                    },
+                    {
+                        "type": "SPEECH",
+                        "start_time_sec": 8,
+                        "end_time_sec": 10,
+                        "text": "실제로 말한 문장",
+                        "confidence": "OBSERVED",
+                    },
+                ],
+            },
+            speech_confirmation_payload={
+                "language": "ko",
+                "segments": [
+                    {
+                        "type": "SPEECH",
+                        "start_time_sec": 8.1,
+                        "end_time_sec": 9.8,
+                        "text": "FW 단어는 신뢰하지 않지만 발화 시간은 신뢰",
+                        "confidence": "OBSERVED",
+                    },
+                ],
+            },
+            use_speech_payload_segments=True,
+            pipeline_route="mixed_narration_subtitle",
+        )
+
+        self.assertEqual(payload["full_spoken_transcript"], "실제로 말한 문장")
+        self.assertEqual(payload["full_on_screen_text"], ["화면에만 보이는 자막", "실제로 말한 문장"])
+        self.assertEqual(
+            [(segment["type"], segment["text"]) for segment in payload["segments"]],
+            [
+                ("ON_SCREEN_TEXT", "화면에만 보이는 자막"),
+                ("SPEECH", "실제로 말한 문장"),
+                ("ON_SCREEN_TEXT", "실제로 말한 문장"),
             ],
         )
 
