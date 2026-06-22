@@ -951,12 +951,14 @@ class GeminiDirectBenchmarkAnalysisEngine:
         source_video_asset: Any,
         fallback_video_input: GeminiVideoInputCandidate,
     ) -> GeminiVideoInputCandidate:
+        subtitle_ocr_fps = max(0.1, float(settings.benchmark_subtitle_ocr_video_fps or 2.0))
         muted_local_path = getattr(source_video_asset, "muted_ocr_local_path", None)
         if muted_local_path is not None:
             return GeminiVideoInputCandidate(
                 method="inline_muted_ocr_data",
                 mime_type=str(getattr(source_video_asset, "muted_ocr_content_type", "") or "video/webm"),
                 local_path=muted_local_path,
+                fps=subtitle_ocr_fps,
             )
         muted_public_url = str(getattr(source_video_asset, "muted_ocr_public_url", "") or "").strip()
         if muted_public_url:
@@ -964,6 +966,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 method="supabase_muted_ocr_signed_url",
                 file_uri=muted_public_url,
                 mime_type=str(getattr(source_video_asset, "muted_ocr_content_type", "") or "video/webm"),
+                fps=subtitle_ocr_fps,
             )
         return fallback_video_input
 

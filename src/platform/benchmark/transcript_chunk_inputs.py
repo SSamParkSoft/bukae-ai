@@ -110,6 +110,7 @@ class TranscriptChunkInputBuilder:
                             method="inline_clip_data",
                             mime_type="video/mp4",
                             local_path=clip_path,
+                            fps=fallback_video_input.fps,
                         ),
                         prompt_start_time_sec=0.0,
                         prompt_end_time_sec=round(max(0.0, end - start), 3),
