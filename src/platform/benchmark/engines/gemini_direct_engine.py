@@ -415,21 +415,27 @@ class GeminiDirectBenchmarkAnalysisEngine:
                             fallback_video_input=video_input,
                         )
                         narration_payload: dict[str, Any] | None = None
-                        should_extract_narration = (
-                            pipeline_route == "mixed_narration_subtitle"
-                            and bool(speech_trace.get("speech_tail_reached"))
-                            and int(speech_trace.get("speech_unit_count") or 0)
-                            >= int(speech_trace.get("speech_unit_threshold") or 0)
-                        )
+                        should_extract_narration = pipeline_route == "mixed_narration_subtitle"
                         narration_trace: dict[str, Any] = {
                             "enabled": bool(should_extract_narration),
-                            "status": "skipped",
+                            "status": "pending" if should_extract_narration else "skipped",
                             "reason": "pipeline_route_is_subtitle_dominant"
                             if pipeline_route != "mixed_narration_subtitle"
-                            else "speech_tail_or_unit_threshold_not_met",
+                            else "pipeline_route_is_mixed_narration_subtitle",
                             "pipeline_route": pipeline_route,
                             "speech_unit_count": speech_trace.get("speech_unit_count"),
                             "speech_unit_threshold": speech_trace.get("speech_unit_threshold"),
+                            "speech_units_per_10_sec": speech_trace.get("speech_units_per_10_sec"),
+                            "speech_units_per_10_sec_threshold": speech_trace.get(
+                                "speech_units_per_10_sec_threshold"
+                            ),
+                            "speech_end_ratio": speech_trace.get("speech_end_ratio"),
+                            "speech_end_ratio_threshold": speech_trace.get("speech_end_ratio_threshold"),
+                            "speech_avg_sec_per_unit": speech_trace.get("speech_avg_sec_per_unit"),
+                            "speech_avg_sec_per_unit_threshold": speech_trace.get(
+                                "speech_avg_sec_per_unit_threshold"
+                            ),
+                            "speech_route_reason": speech_trace.get("speech_route_reason"),
                             "speech_tail_gap_sec": speech_trace.get("speech_tail_gap_sec"),
                             "speech_tail_reached": speech_trace.get("speech_tail_reached"),
                             "speech_tail_tolerance_sec": speech_trace.get("speech_tail_tolerance_sec"),

@@ -3,6 +3,7 @@ settings.py
 
 Pydantic-settings 를 활용하여 .env 환경변수를 타입-세이프하게 로드합니다.
 """
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings
 
 class Settings(BaseSettings):
@@ -77,7 +78,35 @@ class Settings(BaseSettings):
     benchmark_faster_whisper_batch_size: int = 8
     benchmark_faster_whisper_vad_filter: bool = True
     benchmark_speech_probe_max_duration_seconds: float = 180.0
-    benchmark_speech_probe_unit_threshold: int = 7
+    benchmark_speech_probe_unit_threshold: int = Field(
+        default=7,
+        validation_alias=AliasChoices(
+            "MIN_SPEECH_UNIT_COUNT",
+            "BENCHMARK_SPEECH_PROBE_UNIT_THRESHOLD",
+            "BENCHMARK_SPEECH_PROBE_MIN_UNIT_COUNT",
+        ),
+    )
+    benchmark_speech_probe_min_units_per_10_sec: float = Field(
+        default=6.0,
+        validation_alias=AliasChoices(
+            "MIN_SPEECH_UNITS_PER_10_SEC",
+            "BENCHMARK_SPEECH_PROBE_MIN_UNITS_PER_10_SEC",
+        ),
+    )
+    benchmark_speech_probe_min_end_ratio: float = Field(
+        default=0.55,
+        validation_alias=AliasChoices(
+            "MIN_SPEECH_END_RATIO",
+            "BENCHMARK_SPEECH_PROBE_MIN_END_RATIO",
+        ),
+    )
+    benchmark_speech_probe_max_avg_sec_per_unit: float = Field(
+        default=1.5,
+        validation_alias=AliasChoices(
+            "MAX_AVG_SEC_PER_UNIT",
+            "BENCHMARK_SPEECH_PROBE_MAX_AVG_SEC_PER_UNIT",
+        ),
+    )
     benchmark_source_max_duration_seconds: float = 180.0
     benchmark_source_duration_limit_tolerance_seconds: float = 1.0
     benchmark_source_duration_probe_timeout_seconds: float = 30.0
