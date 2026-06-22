@@ -376,7 +376,7 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(api_scenes[1]["overlay_text"], ["계속 뜨는 브랜드"])
         self.assertEqual(api_scenes[1]["display_script"], "장면 자막")
 
-    def test_repeated_persistent_overlay_across_chunks_is_global_for_every_scene(self):
+    def test_repeated_persistent_title_across_chunks_stays_timed_not_global(self):
         normalized = {
             "normalized_analysis_tabs": {
                 "structure": {
@@ -447,12 +447,236 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         result = apply_transcript_payload_to_normalized_analysis(normalized, transcript)
         scenes = result["normalized_analysis_tabs"]["structure"]["scenes"]
 
-        for scene in scenes:
-            self.assertEqual(scene["scene_transcript"]["overlay_text"], ["여자친구 삐졌을 때 대처법"])
-            self.assertNotIn("여자친구 삐졌을 때 대처법", scene["scene_transcript"]["display_script"])
+        self.assertEqual(scenes[0]["scene_transcript"]["overlay_text"], ["여자친구 삐졌을 때 대처법"])
+        self.assertEqual(scenes[1]["scene_transcript"].get("overlay_text", []), [])
+        self.assertEqual(scenes[2]["scene_transcript"].get("overlay_text", []), [])
+        self.assertEqual(scenes[3]["scene_transcript"]["overlay_text"], ["여자친구 삐졌을 때 대처법"])
+        self.assertEqual(scenes[4]["scene_transcript"].get("overlay_text", []), [])
         self.assertEqual(scenes[1]["scene_transcript"]["display_script"], "장면 자막")
 
-    def test_single_chunk_title_overlay_can_be_global_but_multiple_titles_stay_local(self):
+    def test_repeated_brand_overlay_across_chunks_remains_global_for_every_scene(self):
+        normalized = {
+            "normalized_analysis_tabs": {
+                "structure": {
+                    "scenes": [
+                        {"scene_number": 1, "start_time_sec": 0.0, "end_time_sec": 5.0, "scene_transcript": {}},
+                        {"scene_number": 2, "start_time_sec": 5.0, "end_time_sec": 10.0, "scene_transcript": {}},
+                    ]
+                }
+            }
+        }
+        transcript = normalize_benchmark_transcript_payload(
+            {
+                "segments": [
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 0.0,
+                        "end_time_sec": 5.0,
+                        "text": "@bukae",
+                        "confidence": "OBSERVED",
+                        "chunk_index": 1,
+                        "subtitle_role": "brand_or_source",
+                        "is_overlay": True,
+                        "overlay_type": "persistent",
+                    },
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 5.0,
+                        "end_time_sec": 10.0,
+                        "text": "@bukae",
+                        "confidence": "OBSERVED",
+                        "chunk_index": 2,
+                        "subtitle_role": "brand_or_source",
+                        "is_overlay": True,
+                        "overlay_type": "persistent",
+                    },
+                ]
+            }
+        )
+
+        result = apply_transcript_payload_to_normalized_analysis(normalized, transcript)
+        scenes = result["normalized_analysis_tabs"]["structure"]["scenes"]
+
+        self.assertEqual(scenes[0]["scene_transcript"]["overlay_text"], ["@bukae"])
+        self.assertEqual(scenes[1]["scene_transcript"]["overlay_text"], ["@bukae"])
+
+    def test_persistent_titles_from_user_case_assign_by_observed_ranges(self):
+        normalized = {
+            "normalized_analysis_tabs": {
+                "structure": {
+                    "scenes": [
+                        {"scene_number": 1, "start_time_sec": 0.0, "end_time_sec": 2.0, "scene_transcript": {}},
+                        {"scene_number": 2, "start_time_sec": 2.0, "end_time_sec": 12.0, "scene_transcript": {}},
+                        {"scene_number": 3, "start_time_sec": 12.0, "end_time_sec": 21.0, "scene_transcript": {}},
+                    ]
+                }
+            }
+        }
+        transcript = normalize_benchmark_transcript_payload(
+            {
+                "segments": [
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 0.0,
+                        "end_time_sec": 12.5,
+                        "text": "T가 관계를 이어가고 싶을 때 :",
+                        "confidence": "OBSERVED",
+                        "subtitle_role": "persistent_title",
+                        "is_overlay": True,
+                        "overlay_type": "persistent",
+                    },
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 12.5,
+                        "end_time_sec": 21.2,
+                        "text": "아닐 때 :",
+                        "confidence": "OBSERVED",
+                        "subtitle_role": "persistent_title",
+                        "is_overlay": True,
+                        "overlay_type": "persistent",
+                    },
+                ]
+            }
+        )
+
+        result = apply_transcript_payload_to_normalized_analysis(normalized, transcript)
+        scenes = result["normalized_analysis_tabs"]["structure"]["scenes"]
+
+        self.assertEqual(scenes[0]["scene_transcript"]["overlay_text"], ["T가 관계를 이어가고 싶을 때 :"])
+        self.assertEqual(scenes[1]["scene_transcript"]["overlay_text"], ["T가 관계를 이어가고 싶을 때 :"])
+        self.assertEqual(scenes[2]["scene_transcript"]["overlay_text"], ["아닐 때 :"])
+
+    def test_contained_overlay_range_keeps_both_overlays_in_scene(self):
+        normalized = {
+            "normalized_analysis_tabs": {
+                "structure": {
+                    "scenes": [
+                        {"scene_number": 1, "start_time_sec": 0.0, "end_time_sec": 12.0, "scene_transcript": {}},
+                    ]
+                }
+            }
+        }
+        transcript = normalize_benchmark_transcript_payload(
+            {
+                "segments": [
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 0.0,
+                        "end_time_sec": 12.0,
+                        "text": "큰 고정자막",
+                        "confidence": "OBSERVED",
+                        "subtitle_role": "persistent_title",
+                        "is_overlay": True,
+                        "overlay_type": "persistent",
+                    },
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 1.0,
+                        "end_time_sec": 6.0,
+                        "text": "보조 고정자막",
+                        "confidence": "OBSERVED",
+                        "subtitle_role": "content_caption",
+                        "is_overlay": True,
+                        "overlay_type": "persistent",
+                    },
+                ]
+            }
+        )
+
+        result = apply_transcript_payload_to_normalized_analysis(normalized, transcript)
+        scene = result["normalized_analysis_tabs"]["structure"]["scenes"][0]
+
+        self.assertEqual(scene["scene_transcript"]["overlay_text"], ["큰 고정자막", "보조 고정자막"])
+
+    def test_boundary_overlapping_titles_assign_to_respective_scenes(self):
+        normalized = {
+            "normalized_analysis_tabs": {
+                "structure": {
+                    "scenes": [
+                        {"scene_number": 1, "start_time_sec": 0.0, "end_time_sec": 12.0, "scene_transcript": {}},
+                        {"scene_number": 2, "start_time_sec": 12.0, "end_time_sec": 21.0, "scene_transcript": {}},
+                    ]
+                }
+            }
+        }
+        transcript = normalize_benchmark_transcript_payload(
+            {
+                "segments": [
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 0.0,
+                        "end_time_sec": 12.0,
+                        "text": "앞 오버레이",
+                        "confidence": "OBSERVED",
+                        "subtitle_role": "persistent_title",
+                        "is_overlay": True,
+                        "overlay_type": "persistent",
+                    },
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 11.0,
+                        "end_time_sec": 21.0,
+                        "text": "뒤 오버레이",
+                        "confidence": "OBSERVED",
+                        "subtitle_role": "persistent_title",
+                        "is_overlay": True,
+                        "overlay_type": "persistent",
+                    },
+                ]
+            }
+        )
+
+        result = apply_transcript_payload_to_normalized_analysis(normalized, transcript)
+        scenes = result["normalized_analysis_tabs"]["structure"]["scenes"]
+
+        self.assertEqual(scenes[0]["scene_transcript"]["overlay_text"], ["앞 오버레이"])
+        self.assertEqual(scenes[1]["scene_transcript"]["overlay_text"], ["뒤 오버레이"])
+
+    def test_short_boundary_overlay_goes_to_later_scene_only(self):
+        normalized = {
+            "normalized_analysis_tabs": {
+                "structure": {
+                    "scenes": [
+                        {"scene_number": 1, "start_time_sec": 0.0, "end_time_sec": 12.0, "scene_transcript": {}},
+                        {"scene_number": 2, "start_time_sec": 12.0, "end_time_sec": 21.0, "scene_transcript": {}},
+                    ]
+                }
+            }
+        }
+        transcript = normalize_benchmark_transcript_payload(
+            {
+                "segments": [
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 0.0,
+                        "end_time_sec": 12.0,
+                        "text": "앞 오버레이",
+                        "confidence": "OBSERVED",
+                        "subtitle_role": "persistent_title",
+                        "is_overlay": True,
+                        "overlay_type": "persistent",
+                    },
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 11.0,
+                        "end_time_sec": 13.0,
+                        "text": "짧은 뒤 오버레이",
+                        "confidence": "OBSERVED",
+                        "subtitle_role": "persistent_title",
+                        "is_overlay": True,
+                        "overlay_type": "persistent",
+                    },
+                ]
+            }
+        )
+
+        result = apply_transcript_payload_to_normalized_analysis(normalized, transcript)
+        scenes = result["normalized_analysis_tabs"]["structure"]["scenes"]
+
+        self.assertEqual(scenes[0]["scene_transcript"]["overlay_text"], ["앞 오버레이"])
+        self.assertEqual(scenes[1]["scene_transcript"]["overlay_text"], ["짧은 뒤 오버레이"])
+
+    def test_single_chunk_title_overlay_stays_timed_not_global(self):
         normalized = {
             "normalized_analysis_tabs": {
                 "structure": {
@@ -492,7 +716,7 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         scenes = result["normalized_analysis_tabs"]["structure"]["scenes"]
 
         self.assertEqual(scenes[0]["scene_transcript"]["overlay_text"], ["오늘의 핵심"])
-        self.assertEqual(scenes[1]["scene_transcript"]["overlay_text"], ["오늘의 핵심"])
+        self.assertEqual(scenes[1]["scene_transcript"].get("overlay_text", []), [])
 
         conflicting_transcript = merge_benchmark_transcript_chunks(
             [

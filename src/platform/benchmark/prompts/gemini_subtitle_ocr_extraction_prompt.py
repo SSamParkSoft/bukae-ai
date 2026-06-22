@@ -39,10 +39,13 @@ role 분류:
 overlay 검수:
 - role을 먼저 분류한 뒤, 마지막에 overlay 여부를 별도로 다시 판별하세요.
 - role과 overlay는 서로 배타적이지 않습니다.
-- 어떤 role이든 여러 scene에 걸쳐 지속되거나 같은 위치에 반복/고정되어 보이면 is_overlay=true입니다.
-- 겹치면 일단 overlay로 판별하세요.
-- 브랜드 계정명이 계속 떠 있으면 role=brand_or_source, is_overlay=true입니다.
-- 영상 제목이 계속 떠 있으면 role=persistent_title, is_overlay=true입니다.
+- overlay는 화면에서 같은 높이/위치에 유지되거나 반복 고정되어 보이는 텍스트입니다.
+- 짧게 한 번 나타났다가 사라지는 텍스트는 overlay가 아닙니다. 이런 경우 is_overlay=false로 두세요.
+- 발화 내용에 맞춰 계속 바뀌는 일반 자막은 speech_caption이며, 같은 위치에 나타나더라도 is_overlay=false입니다.
+- persistent_title로 판단하려면 제목/주제 텍스트가 짧게 사라지지 않고 같은 높이/위치에서 유지되어야 합니다.
+- persistent_title 또는 is_overlay=true로 판단한 segment는 실제 영상에서 관측한 전체 노출 구간을 start_time_sec와 end_time_sec에 반드시 반영하세요.
+- overlay인지 애매하거나 지속 시간을 확인할 수 없으면 is_overlay=false 또는 subtitle_role=unknown/content_caption으로 낮추세요.
+- 브랜드 계정명, 워터마크, 출처가 계속 떠 있으면 role=brand_or_source, is_overlay=true입니다.
 - 발화 자막이 짧게 등장했다 사라지면 role=speech_caption, is_overlay=false입니다.
 
 출력 스키마:
