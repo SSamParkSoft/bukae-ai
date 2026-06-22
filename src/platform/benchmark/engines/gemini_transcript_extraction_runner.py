@@ -22,11 +22,21 @@ from src.platform.benchmark.prompts.gemini_subtitle_ocr_extraction_prompt import
     build_gemini_benchmark_subtitle_ocr_chunk_prompt,
     build_gemini_benchmark_subtitle_ocr_compact_retry_prompt,
 )
+from src.platform.benchmark.prompts.gemini_transcript_boundary_prompt import (
+    GEMINI_TRANSCRIPT_BOUNDARY_RESPONSE_SCHEMA,
+    build_gemini_transcript_boundary_prompt,
+)
 from src.platform.benchmark.source_materializer import PreparedBenchmarkSource
 from src.platform.benchmark.speech_transcription import (
     BenchmarkSpeechTranscriptionError,
     is_faster_whisper_enabled,
     transcribe_benchmark_speech_with_faster_whisper,
+)
+from src.platform.benchmark.transcript_chunk_boundaries import (
+    build_chunk_ranges_from_boundaries,
+    build_transcript_boundary_candidates,
+    fallback_transcript_boundary,
+    previous_tail_from_chunk_payload,
 )
 from src.platform.benchmark.transcript_chunk_inputs import TranscriptChunkInputBuilder
 from src.platform.benchmark.transcript_extraction import (
@@ -257,7 +267,15 @@ class GeminiBenchmarkTranscriptExtractionRunner:
         timeout_seconds = max(1.0, float(settings.benchmark_transcript_extraction_timeout_seconds or 45.0))
         chunk_builder = TranscriptChunkInputBuilder()
         chunk_ranges = chunk_builder.chunk_ranges(duration_sec)
+        boundary_selection_trace: dict[str, Any] | None = None
         if len(chunk_ranges) > 1:
+            chunk_ranges, boundary_selection_trace = self._select_narration_chunk_boundaries(
+                model_name=transcript_model_name,
+                video_part=video_part,
+                speech_trace=speech_trace,
+                duration_sec=duration_sec,
+                chunk_ranges=chunk_ranges,
+            )
             payload, trace = self._extract_chunked_transcript(
                 model_name=transcript_model_name,
                 context=context,
@@ -286,10 +304,12 @@ class GeminiBenchmarkTranscriptExtractionRunner:
                 progress_complete_stage="narration_chunk_extracted",
                 progress_stage_label="나레이션 문장을 구간별로 추출하고 있습니다.",
                 progress_complete_stage_label="나레이션 구간 추출을 완료했습니다.",
+                use_previous_narration_tail_context=True,
             )
             return payload, {
                 **trace,
                 "mode": "benchmark_narration_extraction",
+                **({"boundary_selection": boundary_selection_trace} if boundary_selection_trace else {}),
             }
         prompt_text = build_gemini_benchmark_narration_extraction_prompt(
             speech_payload=speech_payload,
@@ -589,6 +609,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
         progress_complete_stage: str = "transcript_chunk_extracted",
         progress_stage_label: str = "자막과 대사 흐름을 구간별로 추출하고 있습니다.",
         progress_complete_stage_label: str = "자막과 대사 흐름 구간 추출을 완료했습니다.",
+        use_previous_narration_tail_context: bool = False,
     ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
         prompt_builder = _require_transcript_prompt_builder(prompt_builder, mode=mode)
         compact_prompt_builder = _require_transcript_prompt_builder(compact_prompt_builder, mode=mode)
@@ -597,6 +618,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
         failed_chunks: list[dict[str, Any]] = []
         chunk_traces: list[dict[str, Any]] = []
         retry_max_attempts = max(1, int(settings.benchmark_transcript_extraction_chunk_retry_max_attempts or 1))
+        previous_narration_tail: dict[str, Any] | None = None
         chunk_input_plan = chunk_builder.build(
             prepared_source=prepared_source,
             fallback_video_input=video_input,
@@ -635,6 +657,11 @@ class GeminiBenchmarkTranscriptExtractionRunner:
                             local_clip=chunk_input.clipped,
                             original_start_time_sec=chunk_start,
                             original_end_time_sec=chunk_end,
+                            **(
+                                {"previous_narration_tail": previous_narration_tail}
+                                if use_previous_narration_tail_context
+                                else {}
+                            ),
                         ),
                         response_schema=response_schema,
                     )
@@ -655,6 +682,16 @@ class GeminiBenchmarkTranscriptExtractionRunner:
                             "response_char_count": len(str(getattr(transcript_response, "text", "") or "")),
                             "finish_reason": finish_reason(transcript_response),
                             "latency_ms": int((time.perf_counter() - chunk_started_at) * 1000),
+                            **(
+                                {
+                                    "previous_tail_context_used": bool(previous_narration_tail),
+                                    "previous_narration_tail_text": str(
+                                        (previous_narration_tail or {}).get("text") or ""
+                                    ),
+                                }
+                                if use_previous_narration_tail_context
+                                else {}
+                            ),
                             **usage_payload(transcript_response),
                         }
                         chunks.append(
@@ -667,6 +704,8 @@ class GeminiBenchmarkTranscriptExtractionRunner:
                                 "clipped": chunk_input.clipped,
                             }
                         )
+                        if use_previous_narration_tail_context:
+                            previous_narration_tail = previous_tail_from_chunk_payload(transcript_payload)
                         chunk_traces.append(chunk_trace)
                         self._emit_chunk_observability(
                             model_name=model_name,
@@ -702,7 +741,8 @@ class GeminiBenchmarkTranscriptExtractionRunner:
                         else:
                             logger.warning(
                                 "[GeminiDirectBenchmarkAnalysisEngine] transcript chunk timeout; retrying "
-                                f"project_id={context.project_id} benchmark_submission_id={context.benchmark_submission_id} "
+                                f"project_id={context.project_id} "
+                                f"benchmark_submission_id={context.benchmark_submission_id} "
                                 f"chunk_index={chunk_index} attempt={attempt}/{retry_max_attempts}"
                             )
                     except Exception as exc:
@@ -766,22 +806,28 @@ class GeminiBenchmarkTranscriptExtractionRunner:
                                 break
                             failed_chunks.append(chunk_trace)
                             logger.warning(
-                                "[GeminiDirectBenchmarkAnalysisEngine] transcript chunk max_tokens retry failed; continuing "
-                                f"project_id={context.project_id} benchmark_submission_id={context.benchmark_submission_id} "
-                                f"chunk_index={chunk_index} status={chunk_trace['status']} type={type(exc).__name__} detail={exc}"
+                                "[GeminiDirectBenchmarkAnalysisEngine] transcript chunk max_tokens retry failed; "
+                                "continuing "
+                                f"project_id={context.project_id} "
+                                f"benchmark_submission_id={context.benchmark_submission_id} "
+                                f"chunk_index={chunk_index} status={chunk_trace['status']} "
+                                f"type={type(exc).__name__} detail={exc}"
                             )
                             break
                         if attempt >= retry_max_attempts:
                             failed_chunks.append(chunk_trace)
                             logger.warning(
                                 "[GeminiDirectBenchmarkAnalysisEngine] transcript chunk extraction failed; continuing "
-                                f"project_id={context.project_id} benchmark_submission_id={context.benchmark_submission_id} "
-                                f"chunk_index={chunk_index} status={chunk_trace['status']} type={type(exc).__name__} detail={exc}"
+                                f"project_id={context.project_id} "
+                                f"benchmark_submission_id={context.benchmark_submission_id} "
+                                f"chunk_index={chunk_index} status={chunk_trace['status']} "
+                                f"type={type(exc).__name__} detail={exc}"
                             )
                         else:
                             logger.warning(
                                 "[GeminiDirectBenchmarkAnalysisEngine] transcript chunk extraction failed; retrying "
-                                f"project_id={context.project_id} benchmark_submission_id={context.benchmark_submission_id} "
+                                f"project_id={context.project_id} "
+                                f"benchmark_submission_id={context.benchmark_submission_id} "
                                 f"chunk_index={chunk_index} attempt={attempt}/{retry_max_attempts} "
                                 f"type={type(exc).__name__} detail={exc}"
                             )
@@ -846,6 +892,83 @@ class GeminiBenchmarkTranscriptExtractionRunner:
             segment_count=transcript_trace["segment_count"],
         )
         return merged_payload, transcript_trace
+
+    def _select_narration_chunk_boundaries(
+        self,
+        *,
+        model_name: str,
+        video_part: Any,
+        speech_trace: dict[str, Any] | None,
+        duration_sec: float | None,
+        chunk_ranges: list[tuple[float, float]],
+    ) -> tuple[list[tuple[float, float]], dict[str, Any]]:
+        duration = float(duration_sec or 0.0)
+        if duration <= 0.0 or len(chunk_ranges) <= 1:
+            return chunk_ranges, {"mode": "not_applicable", "selected_boundaries": []}
+        words = [
+            dict(segment)
+            for segment in (speech_trace or {}).get("faster_whisper_segments") or []
+            if isinstance(segment, dict)
+        ]
+        if not words:
+            return chunk_ranges, {"mode": "no_speech_probe_words", "selected_boundaries": []}
+
+        selected_boundaries: list[float] = []
+        decisions: list[dict[str, Any]] = []
+        for target_sec in [end for _start, end in chunk_ranges[:-1]]:
+            candidates = build_transcript_boundary_candidates(words, target_sec=float(target_sec))
+            if not candidates:
+                selected_boundaries.append(float(target_sec))
+                decisions.append(
+                    {
+                        "target_sec": round(float(target_sec), 3),
+                        "status": "fallback_no_candidates",
+                        "selected_boundary_sec": round(float(target_sec), 3),
+                        "candidate_count": 0,
+                    }
+                )
+                continue
+
+            selected = fallback_transcript_boundary(candidates, target_sec=float(target_sec), hard_end_sec=duration)
+            status = "fallback_nearest_candidate"
+            try:
+                response = self._generate_transcript_extraction_response(
+                    model_name=model_name,
+                    video_part=video_part,
+                    prompt_text=build_gemini_transcript_boundary_prompt(
+                        target_sec=float(target_sec),
+                        candidates=candidates,
+                    ),
+                    response_schema=GEMINI_TRANSCRIPT_BOUNDARY_RESPONSE_SCHEMA,
+                )
+                payload = self._parse_response_payload(response)
+                candidate_selected = _optional_float(payload.get("selected_boundary_sec"))
+                if candidate_selected is not None and _matches_boundary_candidate(candidate_selected, candidates):
+                    selected = candidate_selected
+                    status = "llm_selected"
+            except Exception as exc:
+                logger.warning(
+                    "[GeminiDirectBenchmarkAnalysisEngine] narration chunk boundary chooser failed; using fallback "
+                    f"type={type(exc).__name__} detail={exc}"
+                )
+
+            selected_boundaries.append(float(selected))
+            decisions.append(
+                {
+                    "target_sec": round(float(target_sec), 3),
+                    "status": status,
+                    "selected_boundary_sec": round(float(selected), 3),
+                    "candidate_count": len(candidates),
+                }
+            )
+
+        ranges = build_chunk_ranges_from_boundaries(duration_sec=duration, selected_boundaries=selected_boundaries)
+        return ranges, {
+            "mode": "llm_selected_sentence_boundary",
+            "selected_boundaries": [round(value, 3) for value in selected_boundaries],
+            "chunk_ranges": [{"start_time_sec": start, "end_time_sec": end} for start, end in ranges],
+            "decisions": decisions,
+        }
 
     def _try_subrange_transcript_chunk_retry(
         self,
@@ -1576,6 +1699,14 @@ def _optional_float(value: Any) -> float | None:
         return float(value)
     except (TypeError, ValueError):
         return None
+
+
+def _matches_boundary_candidate(selected_sec: float, candidates: list[dict[str, Any]]) -> bool:
+    return any(
+        abs(float(selected_sec) - float(candidate.get("time_sec") or -9999.0)) <= 0.15
+        for candidate in candidates
+        if isinstance(candidate, dict)
+    )
 
 
 def transcript_chunk_failure_trace(

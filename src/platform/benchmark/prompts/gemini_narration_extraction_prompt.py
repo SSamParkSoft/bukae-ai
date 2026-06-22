@@ -5,7 +5,6 @@ from typing import Any
 
 from src.utils.json_safety import make_json_safe
 
-
 _BASE_PROMPT = """
 당신은 BUKAE의 나레이션 추출 엔진입니다.
 목표는 원본 영상에서 실제 사람이 말한 발화/나레이션만 문장 단위 timeline으로 복원하는 것입니다.
@@ -79,31 +78,38 @@ def build_gemini_benchmark_narration_chunk_prompt(
     local_clip: bool = False,
     original_start_time_sec: float | None = None,
     original_end_time_sec: float | None = None,
+    previous_narration_tail: dict[str, Any] | None = None,
 ) -> str:
     base = build_gemini_benchmark_narration_extraction_prompt(
         speech_payload=speech_payload,
         speech_trace=speech_trace,
     )
+    previous_tail_block = _previous_tail_prompt_block(previous_narration_tail)
     if local_clip:
         original_start = float(original_start_time_sec or 0.0)
         original_end = float(original_end_time_sec or original_start)
         return (
             f"{base}\n\n"
             "추가 범위 제한:\n"
-            f"- 이번 호출 영상은 원본 영상의 {original_start:.1f}초부터 {original_end:.1f}초까지를 실제로 잘라낸 clip입니다.\n"
-            f"- 이 clip 안에서 실제로 들리는 발화만 {start_time_sec:.1f}초부터 {end_time_sec:.1f}초까지 문장 단위로 복원합니다.\n"
+            f"- 이번 호출 영상은 원본 영상의 {original_start:.1f}초부터 {original_end:.1f}초까지를 "
+            "실제로 잘라낸 clip입니다.\n"
+            f"- 이 clip 안에서 실제로 들리는 발화만 {start_time_sec:.1f}초부터 "
+            f"{end_time_sec:.1f}초까지 문장 단위로 복원합니다.\n"
             "- start_time_sec와 end_time_sec는 반드시 clip 내부 0초 기준 상대 시간으로 작성합니다.\n"
             "- 원본 전체 영상 기준 시간이 아니라 clip 기준 시간을 씁니다. 서버가 원본 시간으로 보정합니다.\n"
             "- clip 밖에서만 들리는 발화나 화면 문구는 포함하지 않습니다.\n"
             "- 구간 경계에 걸친 문장은 들리는 만큼만 포함하고 confidence를 PARTIAL로 둡니다.\n"
+            f"{previous_tail_block}"
         )
     return (
         f"{base}\n\n"
         "추가 범위 제한:\n"
-        f"- 이번 호출에서는 영상 전체가 아니라 {start_time_sec:.1f}초부터 {end_time_sec:.1f}초까지의 구간만 나레이션 추출합니다.\n"
+        f"- 이번 호출에서는 영상 전체가 아니라 {start_time_sec:.1f}초부터 "
+        f"{end_time_sec:.1f}초까지의 구간만 나레이션 추출합니다.\n"
         "- start_time_sec와 end_time_sec는 반드시 전체 영상 기준 절대 시간으로 작성합니다.\n"
         "- 지정 구간 밖에서만 들리는 발화나 화면 문구는 포함하지 않습니다.\n"
         "- 구간 경계에 걸친 문장은 들리는 만큼만 포함하고 confidence를 PARTIAL로 둡니다.\n"
+        f"{previous_tail_block}"
     )
 
 
@@ -115,8 +121,12 @@ def build_gemini_benchmark_narration_compact_retry_prompt(
     end_time_sec: float,
     failure_excerpt: str,
 ) -> str:
+    base = build_gemini_benchmark_narration_extraction_prompt(
+        speech_payload=speech_payload,
+        speech_trace=speech_trace,
+    )
     return (
-        f"{build_gemini_benchmark_narration_extraction_prompt(speech_payload=speech_payload, speech_trace=speech_trace)}\n\n"
+        f"{base}\n\n"
         "추가 재시도 지시:\n"
         f"- 이전 나레이션 추출 호출이 출력 길이 문제로 실패했습니다. 실패 단서: {str(failure_excerpt)[:900]}\n"
         f"- {start_time_sec:.1f}초부터 {end_time_sec:.1f}초까지 실제로 들리는 발화만 다시 추출합니다.\n"
@@ -128,6 +138,21 @@ def _speech_trace_for_prompt(value: dict[str, Any]) -> dict[str, Any]:
     trace = dict(value)
     trace.pop("faster_whisper_segments", None)
     return trace
+
+
+def _previous_tail_prompt_block(previous_narration_tail: dict[str, Any] | None) -> str:
+    if not previous_narration_tail:
+        return ""
+    text = " ".join(str(previous_narration_tail.get("text") or "").split())
+    if not text:
+        return ""
+    return (
+        "\n이전 청크 LLM 나레이션 경계 context:\n"
+        f"- 이전 청크는 다음 문장으로 끝났습니다: \"{text}\"\n"
+        "- 이 문장 또는 이 문장의 꼬리 fragment를 이번 청크 SPEECH segment로 다시 출력하지 마세요.\n"
+        "- 예: 마지막 어절, 종결어미, 짧은 반복 조각은 새 발화가 아니라 경계 context입니다.\n"
+        "- 단, 이 문장 이후 새로 시작되는 발화는 정상적으로 추출하세요.\n"
+    )
 
 
 GEMINI_BENCHMARK_NARRATION_RESPONSE_SCHEMA: dict[str, Any] = {
