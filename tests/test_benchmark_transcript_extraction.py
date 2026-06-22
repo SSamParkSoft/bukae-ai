@@ -3761,6 +3761,66 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         )
         self.assertEqual(payload["coverage_report"]["deduped_segment_count"], 1)
 
+    def test_concatenates_short_boundary_suffix_fragment_without_space(self):
+        payload = merge_benchmark_transcript_chunks(
+            [
+                {
+                    "chunk_index": 1,
+                    "start_time_sec": 0.0,
+                    "end_time_sec": 19.6,
+                    "payload": {
+                        "segments": [
+                            {
+                                "index": 1,
+                                "start_time_sec": 18.4,
+                                "end_time_sec": 19.6,
+                                "type": "SPEECH",
+                                "text": "이런 옷 절대 안 입",
+                                "confidence": "PARTIAL",
+                                "notes": "Segment truncated at the 19.6s limit.",
+                            }
+                        ]
+                    },
+                },
+                {
+                    "chunk_index": 2,
+                    "start_time_sec": 19.6,
+                    "end_time_sec": 27.884,
+                    "payload": {
+                        "segments": [
+                            {
+                                "index": 1,
+                                "start_time_sec": 19.6,
+                                "end_time_sec": 19.8,
+                                "type": "SPEECH",
+                                "text": "습니다.",
+                                "confidence": "PARTIAL",
+                                "notes": "Completes the sentence fragment from the previous chunk.",
+                            },
+                            {
+                                "index": 2,
+                                "start_time_sec": 19.9,
+                                "end_time_sec": 23.34,
+                                "type": "SPEECH",
+                                "text": "여러분이 생각하는 특징이 또 있다면 댓글로 남겨주세요.",
+                                "confidence": "OBSERVED",
+                                "notes": "",
+                            },
+                        ]
+                    },
+                },
+            ],
+            duration_sec=27.884,
+        )
+
+        speech_segments = [segment for segment in payload["segments"] if segment["type"] == "SPEECH"]
+        self.assertEqual(
+            payload["full_spoken_transcript"],
+            "이런 옷 절대 안 입습니다. 여러분이 생각하는 특징이 또 있다면 댓글로 남겨주세요.",
+        )
+        self.assertEqual(speech_segments[0]["text"], "이런 옷 절대 안 입습니다.")
+        self.assertEqual(speech_segments[1]["text"], "여러분이 생각하는 특징이 또 있다면 댓글로 남겨주세요.")
+
     def test_merges_chunk_script_source_without_promoting_reaction_audio(self):
         payload = merge_benchmark_transcript_chunks(
             [

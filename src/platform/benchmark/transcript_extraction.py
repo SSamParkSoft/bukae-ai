@@ -1694,6 +1694,10 @@ def _merge_chunk_segments(segments: list[dict[str, Any]]) -> tuple[list[dict[str
         if merged and _is_boundary_suffix_replay_fragment(merged[-1], segment):
             stats["deduped_segment_count"] += 1
             continue
+        if merged and _is_adjacent_suffix_fragment(merged[-1], segment):
+            merged[-1] = _join_adjacent_suffix_fragment(merged[-1], segment)
+            stats["boundary_merge_count"] += 1
+            continue
         if merged and _should_join_boundary_fragments(merged[-1], segment):
             merged[-1] = _join_boundary_fragments(merged[-1], segment)
             stats["boundary_merge_count"] += 1
@@ -1789,6 +1793,8 @@ def _should_join_boundary_fragments(left: dict[str, Any], right: dict[str, Any])
         return False
     if _is_duplicate_segment(left, right):
         return False
+    if _ends_context_sentence(_string(left.get("text"))):
+        return False
     if not (_near_chunk_end(left) and _near_chunk_start(right)):
         return False
     combined = f"{_string(left.get('text'))} {_string(right.get('text'))}".strip()
@@ -1801,6 +1807,15 @@ def _join_boundary_fragments(left: dict[str, Any], right: dict[str, Any]) -> dic
     result["text"] = f"{_string(left.get('text'))} {_string(right.get('text'))}".strip()
     result["confidence"] = "PARTIAL"
     result["notes"] = _join_note_parts(left.get("notes"), right.get("notes"), "merged_boundary_fragment")
+    return result
+
+
+def _join_adjacent_suffix_fragment(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]:
+    result = dict(left)
+    result["end_time_sec"] = round(max(float(left["end_time_sec"]), float(right["end_time_sec"])), 3)
+    result["text"] = f"{_string(left.get('text')).rstrip()}{_string(right.get('text')).lstrip()}".strip()
+    result["confidence"] = _merged_confidence([left, right])
+    result["notes"] = _join_note_parts(left.get("notes"), right.get("notes"), "청크 경계 어미 조각 병합")
     return result
 
 
@@ -1993,6 +2008,9 @@ def _merge_adjacent_overlapping_text_segments(segments: list[dict[str, Any]]) ->
             merged.append(segment)
             continue
         previous = merged[-1]
+        if _is_adjacent_suffix_fragment(previous, segment):
+            merged[-1] = _join_adjacent_suffix_fragment(previous, segment)
+            continue
         overlap_words = _adjacent_overlap_word_count(previous, segment)
         if overlap_words > 0:
             result = dict(previous)
@@ -2032,6 +2050,23 @@ def _merge_adjacent_overlapping_text_segments(segments: list[dict[str, Any]]) ->
     for index, segment in enumerate(merged, 1):
         segment["index"] = index
     return merged
+
+
+def _is_adjacent_suffix_fragment(left: dict[str, Any], right: dict[str, Any]) -> bool:
+    if left.get("type") != right.get("type") or left.get("type") != "SPEECH":
+        return False
+    gap = float(right["start_time_sec"]) - float(left["end_time_sec"])
+    if gap < -0.05 or gap > 0.35:
+        return False
+    left_text = _string(left.get("text")).strip()
+    right_text = _string(right.get("text")).strip()
+    if not left_text or not right_text or " " in right_text:
+        return False
+    if _ends_context_sentence(left_text):
+        return False
+    if len(right_text) > 8:
+        return False
+    return right_text.startswith(("습니다", "니다", "세요", "어요", "아요", "요", "다", "죠"))
 
 
 def _adjacent_overlap_word_count(left: dict[str, Any], right: dict[str, Any]) -> int:
