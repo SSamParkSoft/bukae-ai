@@ -3657,9 +3657,44 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         candidates = build_transcript_boundary_candidates(words, target_sec=20.0)
 
         self.assertEqual(candidates[0]["time_sec"], 19.6)
+        self.assertEqual(candidates[0]["safe_cut_sec"], 19.78)
+        self.assertEqual(candidates[0]["next_speech_start_sec"], 19.9)
+        self.assertEqual(candidates[0]["padding_sec"], 0.18)
         self.assertEqual(candidates[0]["reason"], "speech_sentence_end")
         self.assertEqual(candidates[0]["source"], "faster_whisper_timing")
         self.assertNotIn("sentence_text", candidates[0])
+
+    def test_resolves_safe_cut_from_selected_sentence_boundary(self):
+        from src.platform.benchmark.transcript_chunk_boundaries import (
+            build_transcript_boundary_candidates,
+            safe_cut_for_boundary,
+        )
+
+        words = [
+            {"text": "안", "start_time_sec": 19.08, "end_time_sec": 19.32},
+            {"text": "입습니다.", "start_time_sec": 19.32, "end_time_sec": 19.6},
+            {"text": "여러분이", "start_time_sec": 19.9, "end_time_sec": 20.66},
+        ]
+
+        candidates = build_transcript_boundary_candidates(words, target_sec=20.0)
+
+        self.assertEqual(
+            safe_cut_for_boundary(candidates, selected_boundary_sec=19.6, hard_end_sec=27.884),
+            19.78,
+        )
+
+    def test_safe_cut_does_not_expand_into_large_silence_gap(self):
+        from src.platform.benchmark.transcript_chunk_boundaries import build_transcript_boundary_candidates
+
+        words = [
+            {"text": "입습니다.", "start_time_sec": 19.32, "end_time_sec": 19.6},
+            {"text": "다음은", "start_time_sec": 22.0, "end_time_sec": 22.4},
+        ]
+
+        candidates = build_transcript_boundary_candidates(words, target_sec=20.0)
+
+        self.assertEqual(candidates[0]["safe_cut_sec"], 19.9)
+        self.assertEqual(candidates[0]["padding_sec"], 0.3)
 
     def test_builds_zero_overlap_chunk_ranges_from_selected_boundaries(self):
         from src.platform.benchmark.transcript_chunk_boundaries import build_chunk_ranges_from_boundaries
@@ -3683,6 +3718,8 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertIn("previous_chunk_llm_narration", prompt)
         self.assertIn("Faster Whisper", prompt)
         self.assertIn("타이밍 후보", prompt)
+        self.assertIn("safe_cut_sec", prompt)
+        self.assertIn("직접 고르지 마세요", prompt)
         self.assertIn("문장 텍스트 source로 사용하지 마세요", prompt)
 
     def test_narration_chunk_prompt_excludes_previous_llm_tail(self):
@@ -3760,6 +3797,66 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
             "이런 옷 절대 안 입습니다. 여러분이 생각하는 특징이 또 있다면 댓글로 남겨주세요.",
         )
         self.assertEqual(payload["coverage_report"]["deduped_segment_count"], 1)
+
+    def test_concatenates_short_boundary_suffix_fragment_without_space(self):
+        payload = merge_benchmark_transcript_chunks(
+            [
+                {
+                    "chunk_index": 1,
+                    "start_time_sec": 0.0,
+                    "end_time_sec": 19.6,
+                    "payload": {
+                        "segments": [
+                            {
+                                "index": 1,
+                                "start_time_sec": 18.4,
+                                "end_time_sec": 19.6,
+                                "type": "SPEECH",
+                                "text": "이런 옷 절대 안 입",
+                                "confidence": "PARTIAL",
+                                "notes": "Segment truncated at the 19.6s limit.",
+                            }
+                        ]
+                    },
+                },
+                {
+                    "chunk_index": 2,
+                    "start_time_sec": 19.6,
+                    "end_time_sec": 27.884,
+                    "payload": {
+                        "segments": [
+                            {
+                                "index": 1,
+                                "start_time_sec": 19.6,
+                                "end_time_sec": 19.8,
+                                "type": "SPEECH",
+                                "text": "습니다.",
+                                "confidence": "PARTIAL",
+                                "notes": "Completes the sentence fragment from the previous chunk.",
+                            },
+                            {
+                                "index": 2,
+                                "start_time_sec": 19.9,
+                                "end_time_sec": 23.34,
+                                "type": "SPEECH",
+                                "text": "여러분이 생각하는 특징이 또 있다면 댓글로 남겨주세요.",
+                                "confidence": "OBSERVED",
+                                "notes": "",
+                            },
+                        ]
+                    },
+                },
+            ],
+            duration_sec=27.884,
+        )
+
+        speech_segments = [segment for segment in payload["segments"] if segment["type"] == "SPEECH"]
+        self.assertEqual(
+            payload["full_spoken_transcript"],
+            "이런 옷 절대 안 입습니다. 여러분이 생각하는 특징이 또 있다면 댓글로 남겨주세요.",
+        )
+        self.assertEqual(speech_segments[0]["text"], "이런 옷 절대 안 입습니다.")
+        self.assertEqual(speech_segments[1]["text"], "여러분이 생각하는 특징이 또 있다면 댓글로 남겨주세요.")
 
     def test_merges_chunk_script_source_without_promoting_reaction_audio(self):
         payload = merge_benchmark_transcript_chunks(
