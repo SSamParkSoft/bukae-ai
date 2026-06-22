@@ -825,7 +825,9 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(scene["narration"], "이 신발 오늘 바로 수선 가능해요?")
         self.assertEqual(scene["subtitle_text"], "이 신발 오늘 바로 수선 가능해요?")
-        self.assertEqual(scene["transition"], "")
+        self.assertEqual(scene["transition"], "바로 다음 장면으로 전환")
+        self.assertIn("이 신발 오늘 바로 수선 가능해요?", scene["shot_type"])
+        self.assertNotIn("미디엄 샷", scene["shot_type"])
         self.assertNotIn("순옥이", joined)
         self.assertNotIn("음식점", joined)
         self.assertNotIn("할인", joined)
@@ -850,15 +852,16 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertNotEqual(_infer_reference_camera_action("인물이 화면 왼쪽으로 움직입니다."), "레퍼런스 움직임 유지")
 
-    def test_reference_template_director_text_rewrites_shot_jargon(self):
+    def test_reference_template_director_text_rejects_shot_jargon_without_rewriting(self):
         from src.platform.generation.reference_template_filming_guide_builder import (
             _merge_reference_template_director_comment,
         )
 
         scene = {
             "scene_number": 1,
-            "director_note": "",
-            "planning_rationale": "",
+            "shot_type": "방문자가 음식 전체와 매장 분위기를 함께 볼 수 있게 촬영",
+            "director_note": "방문자가 음식 전체와 매장 분위기를 함께 볼 수 있게 촬영하세요.",
+            "planning_rationale": "방문 권유 대사가 화면 행동으로 보이게 합니다.",
             "reference_mapping": "",
             "emotion_target": "",
         }
@@ -867,19 +870,18 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
             scene,
             {
                 1: {
+                    "shot_type": "롱샷",
                     "director_note": "바스트 샷으로 시작하고 다음 컷은 풀샷으로 공간을 보여주세요.",
                     "planning_rationale": "클로즈업이 필요합니다.",
+                    "reference_mapping": "전환 리듬만 유지합니다.",
                 }
             },
         )
 
-        combined = f"{updated['director_note']} {updated['planning_rationale']}"
-        self.assertIn("가슴 위까지 보이게 촬영", combined)
-        self.assertIn("인물 전체와 주변 공간이 함께 보이도록 넓게 촬영", combined)
-        self.assertIn("얼굴이나 표정이 읽히도록 가까운 거리에서 촬영", combined)
-        self.assertNotIn("바스트 샷", combined)
-        self.assertNotIn("풀샷", combined)
-        self.assertNotIn("클로즈업", combined)
+        self.assertEqual(updated["shot_type"], "방문자가 음식 전체와 매장 분위기를 함께 볼 수 있게 촬영")
+        self.assertEqual(updated["director_note"], "방문자가 음식 전체와 매장 분위기를 함께 볼 수 있게 촬영하세요.")
+        self.assertEqual(updated["planning_rationale"], "방문 권유 대사가 화면 행동으로 보이게 합니다.")
+        self.assertEqual(updated["reference_mapping"], "전환 리듬만 유지합니다.")
 
     def test_generation_runtime_replaces_custom_slots_and_flattens_subtitle_lists(self):
         preparation = build_reference_template_preparation(
