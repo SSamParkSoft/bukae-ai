@@ -38,6 +38,8 @@ _SCENE_TRANSCRIPT_TEXT_LIMIT = 260
 _GLOBAL_OVERLAY_MAX_NORMALIZED_CHARS = 60
 _GLOBAL_OVERLAY_ROLES = {"persistent_title", "brand_or_source"}
 _GLOBAL_OVERLAY_TYPES = {"persistent"}
+_OVERLAY_BOUNDARY_OVERLAP_MAX_SEC = 1.25
+_OVERLAY_BOUNDARY_OVERLAP_MAX_SCENE_RATIO = 0.25
 _WEAK_SPEECH_MAX_CHARS = 6
 _WEAK_SPEECH_PATTERNS = (
     "아",
@@ -942,6 +944,12 @@ def _assign_segments_to_best_analysis_scene(
                 if fallback_index is None:
                     fallback_index = _best_overlap_scene_index(timed_scenes, segment_start, segment_end)
                 scene_indices = [fallback_index] if fallback_index is not None else []
+            scene_indices = _filter_overlay_boundary_scene_indices(
+                timed_scenes,
+                segment_start,
+                segment_end,
+                scene_indices,
+            )
             for scene_index in scene_indices:
                 assigned.setdefault(scene_index, []).append(segment)
             continue
@@ -1005,6 +1013,7 @@ def _global_overlay_normalized_texts(segments: list[dict[str, Any]]) -> set[str]
             normalized
             for normalized, grouped in candidates.items()
             if len({_overlay_chunk_key(segment) for segment in grouped}) >= 2
+            and any(_string(segment.get("subtitle_role")) == "brand_or_source" for segment in grouped)
         }
 
     brand_texts = {
@@ -1012,18 +1021,7 @@ def _global_overlay_normalized_texts(segments: list[dict[str, Any]]) -> set[str]
         for normalized, grouped in candidates.items()
         if any(_string(segment.get("subtitle_role")) == "brand_or_source" for segment in grouped)
     }
-    title_texts = {
-        normalized
-        for normalized, grouped in candidates.items()
-        if any(
-            _string(segment.get("subtitle_role")) == "persistent_title"
-            or _string(segment.get("overlay_type")) in _GLOBAL_OVERLAY_TYPES
-            for segment in grouped
-        )
-    }
-    if len(title_texts) > 1:
-        title_texts = set()
-    return brand_texts | title_texts
+    return brand_texts
 
 
 def _is_global_overlay_candidate(segment: dict[str, Any]) -> bool:
@@ -1054,6 +1052,31 @@ def _scene_indices_overlapping_segment(
         if max(segment_start, scene_start) < min(segment_end, scene_end):
             result.append(scene_index)
     return result
+
+
+def _filter_overlay_boundary_scene_indices(
+    timed_scenes: list[tuple[int, float, float]],
+    segment_start: float,
+    segment_end: float,
+    scene_indices: list[int],
+) -> list[int]:
+    if len(scene_indices) <= 1:
+        return scene_indices
+    best_index = _best_overlap_scene_index(timed_scenes, segment_start, segment_end)
+    filtered: list[int] = []
+    for scene_index, scene_start, scene_end in timed_scenes:
+        if scene_index not in scene_indices:
+            continue
+        overlap = max(0.0, min(segment_end, scene_end) - max(segment_start, scene_start))
+        scene_duration = max(0.1, scene_end - scene_start)
+        is_boundary_bleed = (
+            scene_index != best_index
+            and overlap <= _OVERLAY_BOUNDARY_OVERLAP_MAX_SEC
+            and overlap / scene_duration <= _OVERLAY_BOUNDARY_OVERLAP_MAX_SCENE_RATIO
+        )
+        if not is_boundary_bleed:
+            filtered.append(scene_index)
+    return filtered or scene_indices
 
 
 def _first_scene_index_for_segment_start(
