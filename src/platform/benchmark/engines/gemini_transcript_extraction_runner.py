@@ -135,15 +135,11 @@ class GeminiBenchmarkTranscriptExtractionRunner:
                 for segment in (speech_trace.get("faster_whisper_segments") or speech_payload.get("segments") or [])
                 if isinstance(segment, dict)
             ]
-            speech_unit_count = len(faster_whisper_segments)
-            threshold = benchmark_speech_probe_unit_threshold()
-            tail_gap_sec = _speech_tail_gap_sec(duration_sec=duration_sec, segments=faster_whisper_segments)
-            tail_reached = tail_gap_sec is not None and tail_gap_sec <= 5.0
-            route = (
-                "mixed_narration_subtitle"
-                if tail_reached and speech_unit_count >= threshold
-                else "subtitle_dominant"
+            route_metrics = _speech_probe_route_metrics(
+                duration_sec=duration_sec,
+                segments=faster_whisper_segments,
             )
+            route = route_metrics["pipeline_route"]
             log_benchmark_workflow(
                 logger,
                 message="나레이션 영상으로 판단" if route == "mixed_narration_subtitle" else "자막 중심 영상으로 판단",
@@ -152,21 +148,23 @@ class GeminiBenchmarkTranscriptExtractionRunner:
                 benchmark_submission_id=context.benchmark_submission_id,
                 pipeline_route=route,
                 route_decision=route,
-                speech_unit_count=speech_unit_count,
-                speech_unit_threshold=threshold,
-                speech_tail_reached=tail_reached,
-                speech_tail_gap_sec=tail_gap_sec,
+                speech_unit_count=route_metrics["speech_unit_count"],
+                speech_unit_threshold=route_metrics["speech_unit_threshold"],
+                speech_units_per_10_sec=route_metrics["speech_units_per_10_sec"],
+                speech_units_per_10_sec_threshold=route_metrics["speech_units_per_10_sec_threshold"],
+                speech_end_ratio=route_metrics["speech_end_ratio"],
+                speech_end_ratio_threshold=route_metrics["speech_end_ratio_threshold"],
+                speech_avg_sec_per_unit=route_metrics["speech_avg_sec_per_unit"],
+                speech_avg_sec_per_unit_threshold=route_metrics["speech_avg_sec_per_unit_threshold"],
+                speech_tail_reached=route_metrics["speech_tail_reached"],
+                speech_tail_gap_sec=route_metrics["speech_tail_gap_sec"],
+                speech_route_reason=route_metrics["speech_route_reason"],
             )
             return speech_payload, {
                 **speech_trace,
-                "faster_whisper_segment_count": speech_unit_count,
+                **route_metrics,
+                "faster_whisper_segment_count": route_metrics["speech_unit_count"],
                 "faster_whisper_segments": faster_whisper_segments,
-                "speech_unit_count": speech_unit_count,
-                "speech_unit_threshold": threshold,
-                "speech_tail_gap_sec": tail_gap_sec,
-                "speech_tail_reached": tail_reached,
-                "speech_tail_tolerance_sec": 5.0,
-                "pipeline_route": route,
                 "source_local_path": str(speech_path),
             }
         except BenchmarkSpeechTranscriptionError as exc:
@@ -1468,6 +1466,95 @@ def _require_transcript_response_schema(
 
 def benchmark_speech_probe_unit_threshold() -> int:
     return max(1, int(getattr(settings, "benchmark_speech_probe_unit_threshold", 7) or 7))
+
+
+def benchmark_speech_probe_min_units_per_10_sec() -> float:
+    return max(0.0, float(getattr(settings, "benchmark_speech_probe_min_units_per_10_sec", 6.0) or 0.0))
+
+
+def benchmark_speech_probe_min_end_ratio() -> float:
+    return max(0.0, float(getattr(settings, "benchmark_speech_probe_min_end_ratio", 0.55) or 0.0))
+
+
+def benchmark_speech_probe_max_avg_sec_per_unit() -> float:
+    configured = float(getattr(settings, "benchmark_speech_probe_max_avg_sec_per_unit", 1.5) or 0.0)
+    return configured if configured > 0.0 else 1.5
+
+
+def _speech_probe_route_metrics(
+    *,
+    duration_sec: float | None,
+    segments: list[dict[str, Any]],
+) -> dict[str, Any]:
+    speech_unit_count = len(segments)
+    unit_threshold = benchmark_speech_probe_unit_threshold()
+    units_per_10_sec_threshold = benchmark_speech_probe_min_units_per_10_sec()
+    end_ratio_threshold = benchmark_speech_probe_min_end_ratio()
+    avg_sec_per_unit_threshold = benchmark_speech_probe_max_avg_sec_per_unit()
+    tail_gap_sec = _speech_tail_gap_sec(duration_sec=duration_sec, segments=segments)
+    tail_reached = tail_gap_sec is not None and tail_gap_sec <= 5.0
+    valid_end_times = [
+        end_time
+        for end_time in (
+            _optional_float(segment.get("end_time_sec"))
+            for segment in segments
+            if isinstance(segment, dict)
+        )
+        if end_time is not None
+    ]
+    last_end_sec = max(valid_end_times) if valid_end_times else None
+
+    speech_units_per_10_sec = None
+    speech_end_ratio = None
+    speech_avg_sec_per_unit = None
+    route = "subtitle_dominant"
+    reason = "insufficient_speech_signal"
+
+    if duration_sec is None or duration_sec <= 0.0:
+        reason = "invalid_duration"
+    elif speech_unit_count <= 0:
+        reason = "no_speech_units"
+    elif last_end_sec is None:
+        reason = "no_valid_speech_end_time"
+    else:
+        speech_units_per_10_sec = round((speech_unit_count / duration_sec) * 10.0, 3)
+        speech_end_ratio = round(last_end_sec / duration_sec, 3)
+        speech_avg_sec_per_unit = round(last_end_sec / speech_unit_count, 3)
+        passes_unit_count = speech_unit_count >= unit_threshold
+        passes_density = speech_units_per_10_sec >= units_per_10_sec_threshold
+        passes_end_ratio = speech_end_ratio >= end_ratio_threshold
+        passes_avg_unit = speech_avg_sec_per_unit <= avg_sec_per_unit_threshold
+        if passes_unit_count and passes_density and passes_end_ratio and passes_avg_unit:
+            route = "mixed_narration_subtitle"
+            reason = "speech_signal_passed_density_end_ratio_and_avg_unit"
+        else:
+            failed_checks = []
+            if not passes_unit_count:
+                failed_checks.append("unit_count")
+            if not passes_density:
+                failed_checks.append("units_per_10_sec")
+            if not passes_end_ratio:
+                failed_checks.append("end_ratio")
+            if not passes_avg_unit:
+                failed_checks.append("avg_sec_per_unit")
+            reason = "failed_" + "_".join(failed_checks)
+
+    return {
+        "speech_unit_count": speech_unit_count,
+        "speech_unit_threshold": unit_threshold,
+        "speech_units_per_10_sec": speech_units_per_10_sec,
+        "speech_units_per_10_sec_threshold": units_per_10_sec_threshold,
+        "speech_end_ratio": speech_end_ratio,
+        "speech_end_ratio_threshold": end_ratio_threshold,
+        "speech_avg_sec_per_unit": speech_avg_sec_per_unit,
+        "speech_avg_sec_per_unit_threshold": avg_sec_per_unit_threshold,
+        "speech_last_end_sec": round(last_end_sec, 3) if last_end_sec is not None else None,
+        "speech_tail_gap_sec": tail_gap_sec,
+        "speech_tail_reached": tail_reached,
+        "speech_tail_tolerance_sec": 5.0,
+        "speech_route_reason": reason,
+        "pipeline_route": route,
+    }
 
 
 def _speech_tail_gap_sec(*, duration_sec: float | None, segments: list[dict[str, Any]]) -> float | None:
