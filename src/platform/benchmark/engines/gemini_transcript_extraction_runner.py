@@ -33,10 +33,12 @@ from src.platform.benchmark.speech_transcription import (
     transcribe_benchmark_speech_with_faster_whisper,
 )
 from src.platform.benchmark.transcript_chunk_boundaries import (
+    boundary_candidate_for_selection,
     build_chunk_ranges_from_boundaries,
     build_transcript_boundary_candidates,
     fallback_transcript_boundary,
     previous_tail_from_chunk_payload,
+    safe_cut_for_boundary,
 )
 from src.platform.benchmark.transcript_chunk_inputs import TranscriptChunkInputBuilder
 from src.platform.benchmark.transcript_extraction import (
@@ -943,7 +945,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
                 )
                 payload = self._parse_response_payload(response)
                 candidate_selected = _optional_float(payload.get("selected_boundary_sec"))
-                if candidate_selected is not None and _matches_boundary_candidate(candidate_selected, candidates):
+                if candidate_selected is not None and boundary_candidate_for_selection(candidate_selected, candidates):
                     selected = candidate_selected
                     status = "llm_selected"
             except Exception as exc:
@@ -952,12 +954,25 @@ class GeminiBenchmarkTranscriptExtractionRunner:
                     f"type={type(exc).__name__} detail={exc}"
                 )
 
-            selected_boundaries.append(float(selected))
+            safe_cut = safe_cut_for_boundary(candidates, selected_boundary_sec=float(selected), hard_end_sec=duration)
+            selected_boundaries.append(float(safe_cut))
+            matched_candidate = boundary_candidate_for_selection(float(selected), candidates) or {}
             decisions.append(
                 {
                     "target_sec": round(float(target_sec), 3),
                     "status": status,
                     "selected_boundary_sec": round(float(selected), 3),
+                    "safe_cut_sec": round(float(safe_cut), 3),
+                    **(
+                        {"next_speech_start_sec": matched_candidate["next_speech_start_sec"]}
+                        if "next_speech_start_sec" in matched_candidate
+                        else {}
+                    ),
+                    **(
+                        {"padding_sec": matched_candidate["padding_sec"]}
+                        if "padding_sec" in matched_candidate
+                        else {}
+                    ),
                     "candidate_count": len(candidates),
                 }
             )
@@ -1699,14 +1714,6 @@ def _optional_float(value: Any) -> float | None:
         return float(value)
     except (TypeError, ValueError):
         return None
-
-
-def _matches_boundary_candidate(selected_sec: float, candidates: list[dict[str, Any]]) -> bool:
-    return any(
-        abs(float(selected_sec) - float(candidate.get("time_sec") or -9999.0)) <= 0.15
-        for candidate in candidates
-        if isinstance(candidate, dict)
-    )
 
 
 def transcript_chunk_failure_trace(

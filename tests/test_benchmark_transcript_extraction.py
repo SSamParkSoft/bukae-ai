@@ -3657,9 +3657,44 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         candidates = build_transcript_boundary_candidates(words, target_sec=20.0)
 
         self.assertEqual(candidates[0]["time_sec"], 19.6)
+        self.assertEqual(candidates[0]["safe_cut_sec"], 19.78)
+        self.assertEqual(candidates[0]["next_speech_start_sec"], 19.9)
+        self.assertEqual(candidates[0]["padding_sec"], 0.18)
         self.assertEqual(candidates[0]["reason"], "speech_sentence_end")
         self.assertEqual(candidates[0]["source"], "faster_whisper_timing")
         self.assertNotIn("sentence_text", candidates[0])
+
+    def test_resolves_safe_cut_from_selected_sentence_boundary(self):
+        from src.platform.benchmark.transcript_chunk_boundaries import (
+            build_transcript_boundary_candidates,
+            safe_cut_for_boundary,
+        )
+
+        words = [
+            {"text": "안", "start_time_sec": 19.08, "end_time_sec": 19.32},
+            {"text": "입습니다.", "start_time_sec": 19.32, "end_time_sec": 19.6},
+            {"text": "여러분이", "start_time_sec": 19.9, "end_time_sec": 20.66},
+        ]
+
+        candidates = build_transcript_boundary_candidates(words, target_sec=20.0)
+
+        self.assertEqual(
+            safe_cut_for_boundary(candidates, selected_boundary_sec=19.6, hard_end_sec=27.884),
+            19.78,
+        )
+
+    def test_safe_cut_does_not_expand_into_large_silence_gap(self):
+        from src.platform.benchmark.transcript_chunk_boundaries import build_transcript_boundary_candidates
+
+        words = [
+            {"text": "입습니다.", "start_time_sec": 19.32, "end_time_sec": 19.6},
+            {"text": "다음은", "start_time_sec": 22.0, "end_time_sec": 22.4},
+        ]
+
+        candidates = build_transcript_boundary_candidates(words, target_sec=20.0)
+
+        self.assertEqual(candidates[0]["safe_cut_sec"], 19.9)
+        self.assertEqual(candidates[0]["padding_sec"], 0.3)
 
     def test_builds_zero_overlap_chunk_ranges_from_selected_boundaries(self):
         from src.platform.benchmark.transcript_chunk_boundaries import build_chunk_ranges_from_boundaries
@@ -3683,6 +3718,8 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertIn("previous_chunk_llm_narration", prompt)
         self.assertIn("Faster Whisper", prompt)
         self.assertIn("타이밍 후보", prompt)
+        self.assertIn("safe_cut_sec", prompt)
+        self.assertIn("직접 고르지 마세요", prompt)
         self.assertIn("문장 텍스트 source로 사용하지 마세요", prompt)
 
     def test_narration_chunk_prompt_excludes_previous_llm_tail(self):
