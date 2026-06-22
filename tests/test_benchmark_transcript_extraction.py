@@ -21,7 +21,7 @@ from src.platform.benchmark.engines.gemini_transcript_extraction_runner import (
     transcript_chunk_progress_percent,
     transcript_chunk_retry_progress_percent,
 )
-from src.platform.benchmark.gemini_video_inputs import GeminiVideoInputCandidate
+from src.platform.benchmark.gemini_video_inputs import GeminiVideoInputCandidate, GeminiVideoPartFactory
 from src.platform.benchmark.prompts.gemini_narration_extraction_prompt import (
     GEMINI_BENCHMARK_NARRATION_RESPONSE_SCHEMA,
     build_gemini_benchmark_narration_chunk_prompt,
@@ -110,6 +110,40 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertIsNone(parallel_context.progress_callback)
         self.assertEqual(parallel_context.project_id, context.project_id)
         self.assertIsNot(parallel_context, context)
+
+    def test_subtitle_ocr_video_input_uses_configured_fps(self):
+        engine = GeminiDirectBenchmarkAnalysisEngine()
+        fallback = GeminiVideoInputCandidate(method="inline_data", local_path=Path("source.mp4"), mime_type="video/mp4")
+        source_video_asset = SimpleNamespace(
+            muted_ocr_local_path=Path("muted_ocr.webm"),
+            muted_ocr_content_type="video/webm",
+            muted_ocr_public_url="",
+        )
+
+        with patch.object(settings, "benchmark_subtitle_ocr_video_fps", 2.0):
+            candidate = engine._subtitle_ocr_video_input(
+                source_video_asset=source_video_asset,
+                fallback_video_input=fallback,
+            )
+
+        self.assertEqual(candidate.method, "inline_muted_ocr_data")
+        self.assertEqual(candidate.fps, 2.0)
+
+    def test_gemini_video_part_uses_candidate_fps(self):
+        with TemporaryDirectory() as temp_dir:
+            video_path = Path(temp_dir) / "muted_ocr.webm"
+            video_path.write_bytes(b"fake video")
+
+            part = GeminiVideoPartFactory().build(
+                video_input=GeminiVideoInputCandidate(
+                    method="inline_muted_ocr_data",
+                    local_path=video_path,
+                    mime_type="video/webm",
+                    fps=2.0,
+                )
+            )
+
+        self.assertEqual(part.video_metadata.fps, 2.0)
 
     def test_build_benchmark_transcript_context_preserves_sentence_and_unit_ids(self):
         context = build_benchmark_transcript_context(
@@ -1766,6 +1800,7 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
                         method="inline_data",
                         local_path=source_path,
                         mime_type="video/mp4",
+                        fps=2.0,
                     ),
                     chunk_ranges=[(0.0, 20.0), (16.0, 36.0), (32.0, 56.0)],
                     duration_sec=56.0,
@@ -1781,6 +1816,7 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
             self.assertEqual([chunk_input.video_input.method for chunk_input in chunk_inputs], ["inline_clip_data"] * 3)
             self.assertEqual([chunk_input.prompt_start_time_sec for chunk_input in chunk_inputs], [0.0, 0.0, 0.0])
             self.assertEqual([chunk_input.prompt_end_time_sec for chunk_input in chunk_inputs], [20.0, 20.0, 24.0])
+            self.assertEqual([chunk_input.video_input.fps for chunk_input in chunk_inputs], [2.0, 2.0, 2.0])
             self.assertEqual([command[0] for command in commands], ["ffmpeg", "ffmpeg", "ffmpeg"])
             self.assertEqual([commands[0][commands[0].index("-ss") + 1], commands[1][commands[1].index("-ss") + 1]], ["0.000", "16.000"])
             self.assertTrue(all(chunk_input.video_input.local_path.exists() for chunk_input in chunk_inputs))

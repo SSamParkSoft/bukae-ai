@@ -17,6 +17,7 @@ class GeminiVideoInputCandidate:
     file_uri: str = ""
     mime_type: str = ""
     local_path: Path | None = None
+    fps: float = 1.0
 
 
 class GeminiVideoInputCandidateBuilder:
@@ -100,16 +101,25 @@ class GeminiVideoPartFactory:
         if video_input.method in {"inline_data", "inline_clip_data", "inline_muted_ocr_data"}:
             if video_input.local_path is None:
                 raise RuntimeError("Gemini inline input requires local_path")
-            return self._inline_video_part(local_path=video_input.local_path, mime_type=video_input.mime_type)
+            return self._inline_video_part(
+                local_path=video_input.local_path,
+                mime_type=video_input.mime_type,
+                fps=video_input.fps,
+            )
 
         if not video_input.file_uri:
             raise RuntimeError(f"Gemini video input candidate has no file_uri: {video_input.method}")
-        return self._file_data_video_part(file_uri=video_input.file_uri, mime_type=video_input.mime_type)
+        return self._file_data_video_part(
+            file_uri=video_input.file_uri,
+            mime_type=video_input.mime_type,
+            fps=video_input.fps,
+        )
 
     @staticmethod
-    def _file_data_video_part(*, file_uri: str, mime_type: str) -> Any:
+    def _file_data_video_part(*, file_uri: str, mime_type: str, fps: float) -> Any:
         file_uri = str(file_uri or "").strip()
         mime_type = str(mime_type or "").strip()
+        video_fps = max(0.1, float(fps or 1.0))
         file_data = (
             types.FileData(file_uri=file_uri, mime_type=mime_type)
             if mime_type
@@ -117,17 +127,18 @@ class GeminiVideoPartFactory:
         )
         return types.Part(
             file_data=file_data,
-            video_metadata=types.VideoMetadata(fps=1.0),
+            video_metadata=types.VideoMetadata(fps=video_fps),
         )
 
     @staticmethod
-    def _inline_video_part(*, local_path: Path, mime_type: str) -> Any:
+    def _inline_video_part(*, local_path: Path, mime_type: str, fps: float) -> Any:
+        video_fps = max(0.1, float(fps or 1.0))
         return types.Part(
             inline_data=types.Blob(
                 data=Path(local_path).read_bytes(),
                 mime_type=str(mime_type or "video/mp4"),
             ),
-            video_metadata=types.VideoMetadata(fps=1.0),
+            video_metadata=types.VideoMetadata(fps=video_fps),
         )
 
 

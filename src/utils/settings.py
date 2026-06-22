@@ -69,6 +69,7 @@ class Settings(BaseSettings):
     benchmark_transcript_extraction_subrange_retry_seconds: float = 8.0
     benchmark_transcript_extraction_clip_min_duration_seconds: float = 40.0
     benchmark_transcript_extraction_clip_timeout_seconds: float = 30.0
+    benchmark_subtitle_ocr_video_fps: float = 2.0
     benchmark_speech_transcription_provider: str = ""
     benchmark_short_video_speech_transcription_max_seconds: float = 10.0
     benchmark_faster_whisper_model_name: str = "large-v3"
