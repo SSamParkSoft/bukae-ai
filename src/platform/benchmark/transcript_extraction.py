@@ -40,6 +40,8 @@ _GLOBAL_OVERLAY_ROLES = {"persistent_title", "brand_or_source"}
 _GLOBAL_OVERLAY_TYPES = {"persistent"}
 _OVERLAY_BOUNDARY_OVERLAP_MAX_SEC = 1.25
 _OVERLAY_BOUNDARY_OVERLAP_MAX_SCENE_RATIO = 0.25
+_BOUNDARY_SUFFIX_FRAGMENT_MAX_SEC = 0.8
+_BOUNDARY_SUFFIX_FRAGMENT_MAX_GAP_SEC = 0.5
 _WEAK_SPEECH_MAX_CHARS = 6
 _WEAK_SPEECH_PATTERNS = (
     "아",
@@ -1689,6 +1691,9 @@ def _merge_chunk_segments(segments: list[dict[str, Any]]) -> tuple[list[dict[str
             merged[duplicate_index] = _merge_duplicate_segments(merged[duplicate_index], segment)
             stats["deduped_segment_count"] += 1
             continue
+        if merged and _is_boundary_suffix_replay_fragment(merged[-1], segment):
+            stats["deduped_segment_count"] += 1
+            continue
         if merged and _should_join_boundary_fragments(merged[-1], segment):
             merged[-1] = _join_boundary_fragments(merged[-1], segment)
             stats["boundary_merge_count"] += 1
@@ -1746,6 +1751,22 @@ def _merge_duplicate_segments(left: dict[str, Any], right: dict[str, Any]) -> di
     result["confidence"] = _merged_confidence([left, right])
     result["notes"] = _join_note_parts(left.get("notes"), right.get("notes"), "overlap segment 병합")
     return result
+
+
+def _is_boundary_suffix_replay_fragment(left: dict[str, Any], right: dict[str, Any]) -> bool:
+    if left.get("type") != "SPEECH" or right.get("type") != "SPEECH":
+        return False
+    right_duration = float(right["end_time_sec"]) - float(right["start_time_sec"])
+    if right_duration <= 0 or right_duration > _BOUNDARY_SUFFIX_FRAGMENT_MAX_SEC:
+        return False
+    gap = float(right["start_time_sec"]) - float(left["end_time_sec"])
+    if gap < -0.1 or gap > _BOUNDARY_SUFFIX_FRAGMENT_MAX_GAP_SEC:
+        return False
+    left_text = _normalized_compare_text(left.get("text"))
+    right_text = _normalized_compare_text(right.get("text"))
+    if not left_text or not right_text or len(right_text) > len(left_text):
+        return False
+    return left_text.endswith(right_text)
 
 
 def _preferred_duplicate_segment(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]:

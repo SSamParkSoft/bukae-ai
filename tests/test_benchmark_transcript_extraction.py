@@ -3642,6 +3642,125 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(payload["segments"][0]["text"], "지금 저장하세요")
         self.assertEqual(payload["segments"][1]["text"], "지금 저장하세요")
 
+    def test_builds_sentence_end_boundary_candidates_from_fw_timing_only(self):
+        from src.platform.benchmark.transcript_chunk_boundaries import build_transcript_boundary_candidates
+
+        words = [
+            {"text": "이런", "start_time_sec": 18.4, "end_time_sec": 18.72},
+            {"text": "옷", "start_time_sec": 18.72, "end_time_sec": 18.92},
+            {"text": "절대", "start_time_sec": 18.92, "end_time_sec": 19.08},
+            {"text": "안", "start_time_sec": 19.08, "end_time_sec": 19.32},
+            {"text": "입습니다.", "start_time_sec": 19.32, "end_time_sec": 19.6},
+            {"text": "여러분이", "start_time_sec": 19.9, "end_time_sec": 20.66},
+        ]
+
+        candidates = build_transcript_boundary_candidates(words, target_sec=20.0)
+
+        self.assertEqual(candidates[0]["time_sec"], 19.6)
+        self.assertEqual(candidates[0]["reason"], "speech_sentence_end")
+        self.assertEqual(candidates[0]["source"], "faster_whisper_timing")
+        self.assertNotIn("sentence_text", candidates[0])
+
+    def test_builds_zero_overlap_chunk_ranges_from_selected_boundaries(self):
+        from src.platform.benchmark.transcript_chunk_boundaries import build_chunk_ranges_from_boundaries
+
+        ranges = build_chunk_ranges_from_boundaries(duration_sec=27.884, selected_boundaries=[19.6])
+
+        self.assertEqual(ranges, [(0.0, 19.6), (19.6, 27.884)])
+
+    def test_boundary_prompt_forbids_fw_wording_as_tail_source(self):
+        from src.platform.benchmark.prompts.gemini_transcript_boundary_prompt import (
+            build_gemini_transcript_boundary_prompt,
+        )
+
+        prompt = build_gemini_transcript_boundary_prompt(
+            target_sec=20.0,
+            candidates=[{"time_sec": 19.6, "reason": "speech_sentence_end"}],
+            previous_tail={"text": "이런 옷 절대 안 입습니다.", "source": "previous_chunk_llm_narration"},
+            nearby_display_texts=["이런 옷 절대 안 입습니다", "여러분이 생각하는 특징이"],
+        )
+
+        self.assertIn("previous_chunk_llm_narration", prompt)
+        self.assertIn("Faster Whisper", prompt)
+        self.assertIn("타이밍 후보", prompt)
+        self.assertIn("문장 텍스트 source로 사용하지 마세요", prompt)
+
+    def test_narration_chunk_prompt_excludes_previous_llm_tail(self):
+        prompt = build_gemini_benchmark_narration_chunk_prompt(
+            speech_payload={},
+            speech_trace={},
+            start_time_sec=19.6,
+            end_time_sec=27.884,
+            previous_narration_tail={
+                "text": "이런 옷 절대 안 입습니다.",
+                "source": "previous_chunk_llm_narration",
+                "end_time_sec": 19.6,
+            },
+        )
+
+        self.assertIn("이전 청크 LLM 나레이션", prompt)
+        self.assertIn("이런 옷 절대 안 입습니다.", prompt)
+        self.assertIn("꼬리 fragment", prompt)
+        self.assertIn("다시 출력하지 마세요", prompt)
+
+    def test_drops_boundary_tail_fragment_replayed_after_previous_llm_sentence(self):
+        payload = merge_benchmark_transcript_chunks(
+            [
+                {
+                    "chunk_index": 1,
+                    "start_time_sec": 0.0,
+                    "end_time_sec": 19.6,
+                    "payload": {
+                        "segments": [
+                            {
+                                "index": 1,
+                                "start_time_sec": 18.4,
+                                "end_time_sec": 19.6,
+                                "type": "SPEECH",
+                                "text": "이런 옷 절대 안 입습니다.",
+                                "confidence": "OBSERVED",
+                                "notes": "",
+                            }
+                        ]
+                    },
+                },
+                {
+                    "chunk_index": 2,
+                    "start_time_sec": 19.6,
+                    "end_time_sec": 27.884,
+                    "payload": {
+                        "segments": [
+                            {
+                                "index": 1,
+                                "start_time_sec": 19.6,
+                                "end_time_sec": 19.8,
+                                "type": "SPEECH",
+                                "text": "입습니다.",
+                                "confidence": "PARTIAL",
+                                "notes": "",
+                            },
+                            {
+                                "index": 2,
+                                "start_time_sec": 19.9,
+                                "end_time_sec": 23.34,
+                                "type": "SPEECH",
+                                "text": "여러분이 생각하는 특징이 또 있다면 댓글로 남겨주세요.",
+                                "confidence": "OBSERVED",
+                                "notes": "",
+                            },
+                        ]
+                    },
+                },
+            ],
+            duration_sec=27.884,
+        )
+
+        self.assertEqual(
+            payload["full_spoken_transcript"],
+            "이런 옷 절대 안 입습니다. 여러분이 생각하는 특징이 또 있다면 댓글로 남겨주세요.",
+        )
+        self.assertEqual(payload["coverage_report"]["deduped_segment_count"], 1)
+
     def test_merges_chunk_script_source_without_promoting_reaction_audio(self):
         payload = merge_benchmark_transcript_chunks(
             [
