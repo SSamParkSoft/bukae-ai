@@ -232,11 +232,15 @@ def _build_adapted_scene_filming_guide(
             must_show = [scene_core or final_script or "사용자가 수정한 대사에 맞는 핵심 장면"]
         forbidden_moves = ["원본 대사를 그대로 복제하지 않기"]
         forbidden_moves.extend([f"원본 고유 요소 '{item}' 그대로 복사 금지" for item in avoid_copying[:3]])
+        shot_instruction = _script_based_shot_instruction(
+            final_script=final_script,
+            scene_core=scene_core,
+            must_show=must_show,
+        )
         director_note_parts = [
             _script_driven_subject_hint(final_script, scene_core),
             f"피사체는 {subject_focus_pattern} 화면 문법만 참고하고 실제 대상은 사용자 대사 기준으로 정합니다." if subject_focus_pattern else "",
-            f"구도는 {_replace_shot_jargon(shot_composition_pattern)}의 화면 문법만 참고합니다." if shot_composition_pattern else "",
-            f"카메라 거리는 {_replace_shot_jargon(camera_distance)}로 시작합니다." if camera_distance else "",
+            f"구도는 사용자 대사의 핵심 대상이 먼저 읽히도록 배치하고, 레퍼런스의 화면 질서만 참고합니다.",
             f"움직임은 {camera_movement}를 사용합니다." if camera_movement else "",
             f"화면 행동은 {key_action_pattern} 구조만 참고하고, 실제 대상은 사용자 대사 기준으로 정합니다." if key_action_pattern else "",
             f"컷 리듬은 {pacing_note}를 기준으로 맞춥니다." if pacing_note else "",
@@ -251,13 +255,13 @@ def _build_adapted_scene_filming_guide(
                 "role_purpose": scene_core or _string_value(note.get("sceneRole") or note.get("scene_role"), "레퍼런스 scene 역할 유지"),
                 "time_range": _format_time_range(start_sec, end_sec),
                 "duration_sec": duration_sec,
-                "shot_type": camera_distance or _infer_reference_shot_type(shot_composition),
+                "shot_type": shot_instruction,
                 "camera_action": camera_movement or _infer_reference_camera_action(pacing_note),
                 "subject": _script_driven_subject_hint(final_script, scene_core),
                 "narration": final_script,
                 "subtitle_text": final_script,
                 "overlay_text": overlay_text,
-                "transition": "",
+                "transition": _reference_template_transition_label(scene),
                 "reference_dimensions": ["reference_template", "scene_adaptation"],
                 "proof_insertion": "",
                 "must_show": must_show,
@@ -646,27 +650,36 @@ def _infer_reference_camera_action(visual_summary: str) -> str:
     return "카메라를 크게 움직이지 않고 피사체가 잘 보이게 유지"
 
 
-_SHOT_JARGON_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"익스트림\s*클로즈\s*업|익스트림\s*클로즈업", re.IGNORECASE), "대상의 아주 작은 디테일까지 크게 보이게 촬영"),
-    (re.compile(r"클로즈\s*업|클로즈업", re.IGNORECASE), "얼굴이나 표정이 읽히도록 가까운 거리에서 촬영"),
-    (re.compile(r"바스트\s*샷|바스트샷", re.IGNORECASE), "가슴 위까지 보이게 촬영"),
-    (re.compile(r"웨이스트\s*샷|웨이스트샷", re.IGNORECASE), "허리 위까지 보이게 촬영"),
-    (re.compile(r"미디엄\s*클로즈\s*업|미디엄\s*클로즈업", re.IGNORECASE), "상반신과 표정이 함께 보이도록 촬영"),
-    (re.compile(r"미디엄\s*샷|미디엄샷", re.IGNORECASE), "상반신과 주변 상황이 함께 보이도록 촬영"),
-    (re.compile(r"풀\s*샷|풀샷|와이드\s*샷|와이드샷", re.IGNORECASE), "인물 전체와 주변 공간이 함께 보이도록 넓게 촬영"),
-    (re.compile(r"디테일\s*샷|디테일샷", re.IGNORECASE), "손동작이나 대상의 디테일이 보이도록 가까이 촬영"),
+_FORBIDDEN_SHOT_JARGON_PATTERN = re.compile(
+    r"익스트림\s*클로즈\s*업|익스트림\s*클로즈업|클로즈\s*업|클로즈업|바스트\s*샷|바스트샷|"
+    r"웨이스트\s*샷|웨이스트샷|미디엄\s*클로즈\s*업|미디엄\s*클로즈업|미디엄\s*샷|미디엄샷|"
+    r"풀\s*샷|풀샷|와이드\s*샷|와이드샷|디테일\s*샷|디테일샷|롱\s*샷|롱샷",
+    re.IGNORECASE,
 )
 
 
-def _sanitize_reference_template_display_text(value: str) -> str:
-    return _replace_shot_jargon(value)
+def _contains_forbidden_shot_jargon(value: str) -> bool:
+    return bool(_FORBIDDEN_SHOT_JARGON_PATTERN.search(_string_value(value, "")))
 
 
-def _replace_shot_jargon(value: str) -> str:
-    result = _string_value(value, "")
-    for pattern, replacement in _SHOT_JARGON_REPLACEMENTS:
-        result = pattern.sub(replacement, result)
-    return result
+def _script_based_shot_instruction(
+    *,
+    final_script: str,
+    scene_core: str,
+    must_show: list[str],
+) -> str:
+    script = _string_value(final_script, "")
+    core = _string_value(scene_core, "")
+    visible_target = _script_driven_subject_hint(script, core)
+    if script:
+        return f"{visible_target}이 대사 '{script}'의 의미와 함께 바로 이해되도록 촬영"
+    if core:
+        return f"{visible_target}이 장면 목적 '{core}'와 함께 바로 이해되도록 촬영"
+    for item in must_show:
+        cleaned = _string_value(item, "")
+        if cleaned:
+            return f"{cleaned}이 화면에서 먼저 이해되도록 촬영"
+    return "사용자가 정한 장면 목적이 화면에서 먼저 이해되도록 촬영"
 
 
 def _reference_template_visual_subject(
@@ -800,7 +813,7 @@ def _reference_template_director_comment_prompt(
             "reference_usage": "레퍼런스는 구도, 거리, 움직임, 컷 리듬, 자막 호흡만 참고합니다.",
             "do_not_copy": "원본 고유 소재 단어, 인물명, 관계명, 장소명, 가격, 메뉴, 제품명, 사건명을 촬영 지시에 재사용하지 않습니다.",
             "keep_unchanged": ["narration", "subtitle_text", "transition"],
-            "write": ["director_note", "planning_rationale", "reference_mapping", "emotion_target"],
+            "write": ["shot_type", "director_note", "planning_rationale", "reference_mapping", "emotion_target"],
             "tone": "촬영감독이 촬영자에게 직접 말하듯 구체적이고 실행 가능한 한국어",
         },
         "slotValues": [
@@ -830,6 +843,7 @@ def _reference_template_director_comment_prompt(
                 "cameraAction": scene.get("camera_action"),
                 "transition": scene.get("transition"),
                 "mustShow": scene.get("must_show"),
+                "finalScript": scene.get("narration") or scene.get("subtitle_text"),
                 "narration": scene.get("narration"),
                 "subtitleText": scene.get("subtitle_text"),
                 "currentDirectorNote": scene.get("director_note"),
@@ -846,6 +860,7 @@ def _reference_template_director_comment_prompt(
     }
     return (
         "아래 JSON을 보고 scenes 배열만 JSON schema에 맞춰 반환하세요. "
+        "shotType은 롱샷, 풀샷, 바스트샷, 클로즈업, 미디엄샷 같은 촬영 용어를 쓰지 말고 finalScript에서 무엇을 보여줘야 하는지 기준으로 한 문장 촬영 지시로 쓰세요. "
         "각 directorNote는 피사체, 구도, 손동작/표정, 자막 위치, 컷 길이, 전환 감각 중 최소 3가지를 포함하세요. "
         "이 작업은 레퍼런스 내용을 재현하지 마세요. finalScript 기준으로 실제 찍을 대상/행동/감정을 먼저 해석하세요. "
         "레퍼런스는 구도, 거리, 움직임, 컷 리듬, 자막 호흡 같은 촬영 문법만 참고하세요. "
@@ -869,6 +884,7 @@ def _reference_template_director_comment_schema() -> dict[str, Any]:
                     "type": "object",
                     "properties": {
                         "sceneNumber": {"type": "integer"},
+                        "shotType": {"type": "string"},
                         "directorNote": {"type": "string"},
                         "planningRationale": {"type": "string"},
                         "referenceMapping": {"type": "string"},
@@ -876,6 +892,7 @@ def _reference_template_director_comment_schema() -> dict[str, Any]:
                     },
                     "required": [
                         "sceneNumber",
+                        "shotType",
                         "directorNote",
                         "planningRationale",
                         "referenceMapping",
@@ -897,6 +914,7 @@ def _reference_template_director_comments_by_scene(response: dict[str, Any]) -> 
         if scene_number <= 0:
             continue
         result[scene_number] = {
+            "shot_type": _string_value(raw.get("shotType") or raw.get("shot_type"), ""),
             "director_note": _string_value(raw.get("directorNote") or raw.get("director_note"), ""),
             "planning_rationale": _string_value(raw.get("planningRationale") or raw.get("planning_rationale"), ""),
             "reference_mapping": _string_value(raw.get("referenceMapping") or raw.get("reference_mapping"), ""),
@@ -914,8 +932,10 @@ def _merge_reference_template_director_comment(
     if not comment:
         return scene
     updated = dict(scene)
-    for key in ("director_note", "planning_rationale", "reference_mapping", "emotion_target"):
-        value = _sanitize_reference_template_display_text(_string_value(comment.get(key), ""))
+    for key in ("shot_type", "director_note", "planning_rationale", "reference_mapping", "emotion_target"):
+        value = _string_value(comment.get(key), "")
+        if _contains_forbidden_shot_jargon(value):
+            continue
         if value:
             updated[key] = value
     return updated
