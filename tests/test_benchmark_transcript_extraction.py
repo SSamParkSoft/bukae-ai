@@ -22,13 +22,13 @@ from src.platform.benchmark.engines.gemini_transcript_extraction_runner import (
     transcript_chunk_retry_progress_percent,
 )
 from src.platform.benchmark.gemini_video_inputs import GeminiVideoInputCandidate
-from src.platform.benchmark.prompts.gemini_subtitle_ocr_extraction_prompt import (
-    GEMINI_BENCHMARK_SUBTITLE_OCR_EXTRACTION_PROMPT,
-)
 from src.platform.benchmark.prompts.gemini_narration_extraction_prompt import (
     GEMINI_BENCHMARK_NARRATION_RESPONSE_SCHEMA,
     build_gemini_benchmark_narration_chunk_prompt,
     build_gemini_benchmark_narration_compact_retry_prompt,
+)
+from src.platform.benchmark.prompts.gemini_subtitle_ocr_extraction_prompt import (
+    GEMINI_BENCHMARK_SUBTITLE_OCR_EXTRACTION_PROMPT,
 )
 from src.platform.benchmark.prompts.gemini_transcript_extraction_prompt import (
     build_gemini_benchmark_transcript_chunk_prompt,
@@ -375,6 +375,199 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(api_scenes[1]["on_screen_text"], ["계속 뜨는 브랜드", "계속 뜨는 브랜드 장면 자막"])
         self.assertEqual(api_scenes[1]["overlay_text"], ["계속 뜨는 브랜드"])
         self.assertEqual(api_scenes[1]["display_script"], "장면 자막")
+
+    def test_scene_boundary_expands_to_cover_owned_transcript_units(self):
+        normalized = {
+            "benchmark_breakdown": {
+                "scenes": [
+                    {
+                        "scene_number": 1,
+                        "start_time_sec": 0.0,
+                        "end_time_sec": 2.78,
+                        "duration_sec": 2.78,
+                        "scene_transcript": {"spoken_sentence_ids": ["ss_001"], "display_unit_ids": ["d_001", "d_002"]},
+                    },
+                    {
+                        "scene_number": 2,
+                        "start_time_sec": 2.78,
+                        "end_time_sec": 6.58,
+                        "duration_sec": 3.8,
+                        "time_range": "00:03 - 00:07",
+                        "visual_summary": "몸이 좋은 남성 사진이 나옵니다.",
+                        "scene_transcript": {
+                            "spoken_sentence_ids": ["ss_002", "ss_003"],
+                            "display_unit_ids": ["d_003", "d_004", "d_005", "d_006"],
+                        },
+                    },
+                    {
+                        "scene_number": 3,
+                        "start_time_sec": 6.58,
+                        "end_time_sec": 14.04,
+                        "duration_sec": 7.46,
+                        "time_range": "00:07 - 00:14",
+                        "visual_summary": "깔끔한 외모의 남성 사진이 나옵니다.",
+                        "scene_transcript": {"spoken_sentence_ids": ["ss_004"], "display_unit_ids": ["d_007", "d_008"]},
+                    },
+                ]
+            },
+            "normalized_analysis_tabs": {
+                "structure": {
+                    "scenes": [
+                        {
+                            "scene_number": 1,
+                            "start_time_sec": 0.0,
+                            "end_time_sec": 2.78,
+                            "duration_sec": 2.78,
+                            "scene_transcript": {"spoken_sentence_ids": ["ss_001"], "display_unit_ids": ["d_001", "d_002"]},
+                        },
+                        {
+                            "scene_number": 2,
+                            "start_time_sec": 2.78,
+                            "end_time_sec": 6.58,
+                            "duration_sec": 3.8,
+                            "time_range": "00:03 - 00:07",
+                            "visual_summary": "몸이 좋은 남성 사진이 나옵니다.",
+                            "scene_transcript": {
+                                "spoken_sentence_ids": ["ss_002", "ss_003"],
+                                "display_unit_ids": ["d_003", "d_004", "d_005", "d_006"],
+                            },
+                        },
+                        {
+                            "scene_number": 3,
+                            "start_time_sec": 6.58,
+                            "end_time_sec": 14.04,
+                            "duration_sec": 7.46,
+                            "time_range": "00:07 - 00:14",
+                            "visual_summary": "깔끔한 외모의 남성 사진이 나옵니다.",
+                            "scene_transcript": {"spoken_sentence_ids": ["ss_004"], "display_unit_ids": ["d_007", "d_008"]},
+                        },
+                    ]
+                }
+            },
+        }
+        transcript = normalize_benchmark_transcript_payload(
+            {
+                "segments": [
+                    {
+                        "type": "SPEECH",
+                        "start_time_sec": 0.0,
+                        "end_time_sec": 2.78,
+                        "text": "남자가 봤을 때도 잘생긴 남자 특징 정리해볼게요.",
+                        "confidence": "OBSERVED",
+                    },
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 0.0,
+                        "end_time_sec": 1.5,
+                        "text": "남자가 봐도 잘생긴 남자 특징",
+                        "confidence": "OBSERVED",
+                        "is_overlay": False,
+                        "overlay_type": "none",
+                    },
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 1.5,
+                        "end_time_sec": 2.5,
+                        "text": "존잘남 분석 들어갑니다!",
+                        "confidence": "OBSERVED",
+                        "is_overlay": False,
+                        "overlay_type": "none",
+                    },
+                    {
+                        "type": "SPEECH",
+                        "start_time_sec": 2.94,
+                        "end_time_sec": 4.18,
+                        "text": "일단 몸이 좋습니다.",
+                        "confidence": "OBSERVED",
+                    },
+                    {
+                        "type": "SPEECH",
+                        "start_time_sec": 4.36,
+                        "end_time_sec": 8.1,
+                        "text": "키가 크거나 어깨가 넓거나 팔근육이 있어서 아우라가 있습니다.",
+                        "confidence": "OBSERVED",
+                    },
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 2.5,
+                        "end_time_sec": 4.5,
+                        "text": "일단 몸이 좋습니다",
+                        "confidence": "OBSERVED",
+                        "is_overlay": False,
+                        "overlay_type": "none",
+                    },
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 4.5,
+                        "end_time_sec": 5.5,
+                        "text": "키가 크거나 어깨가 넓거나",
+                        "confidence": "OBSERVED",
+                        "is_overlay": False,
+                        "overlay_type": "none",
+                    },
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 5.5,
+                        "end_time_sec": 7.0,
+                        "text": "팔근육이 있어서",
+                        "confidence": "OBSERVED",
+                        "is_overlay": False,
+                        "overlay_type": "none",
+                    },
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 7.0,
+                        "end_time_sec": 8.5,
+                        "text": "아우라가 있습니다",
+                        "confidence": "OBSERVED",
+                        "is_overlay": False,
+                        "overlay_type": "none",
+                    },
+                    {
+                        "type": "SPEECH",
+                        "start_time_sec": 8.36,
+                        "end_time_sec": 14.04,
+                        "text": "그리고 머리, 눈썹, 수염 같은 잔털 관리가 진짜 깔끔하고 무엇보다 피부가 좋습니다.",
+                        "confidence": "OBSERVED",
+                    },
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 8.5,
+                        "end_time_sec": 9.5,
+                        "text": "그리고 머리",
+                        "confidence": "OBSERVED",
+                        "is_overlay": False,
+                        "overlay_type": "none",
+                    },
+                    {
+                        "type": "ON_SCREEN_TEXT",
+                        "start_time_sec": 9.5,
+                        "end_time_sec": 10.5,
+                        "text": "눈썹, 수염같은",
+                        "confidence": "OBSERVED",
+                        "is_overlay": False,
+                        "overlay_type": "none",
+                    },
+                ],
+                "speech_confirmation_segments": [
+                    {"type": "SPEECH", "start_time_sec": 7.16, "end_time_sec": 7.88, "text": "아우라가", "confidence": "OBSERVED"},
+                    {"type": "SPEECH", "start_time_sec": 7.88, "end_time_sec": 8.1, "text": "있습니다.", "confidence": "OBSERVED"},
+                    {"type": "SPEECH", "start_time_sec": 8.36, "end_time_sec": 9.1, "text": "그리고", "confidence": "OBSERVED"},
+                ],
+            }
+        )
+
+        result = apply_transcript_payload_to_normalized_analysis(normalized, transcript)
+
+        scenes = result["normalized_analysis_tabs"]["structure"]["scenes"]
+        breakdown_scenes = result["benchmark_breakdown"]["scenes"]
+        self.assertEqual(scenes[1]["end_time_sec"], 8.5)
+        self.assertEqual(scenes[1]["duration_sec"], 5.72)
+        self.assertEqual(scenes[2]["start_time_sec"], 8.5)
+        self.assertEqual(breakdown_scenes[1]["end_time_sec"], 8.5)
+        self.assertEqual(breakdown_scenes[2]["start_time_sec"], 8.5)
+        self.assertIn("아우라가 있습니다", scenes[1]["scene_transcript"]["spoken_transcript"])
+        self.assertIn("아우라가 있습니다", result["benchmark_scene_transcripts"]["scenes"][1]["spoken_transcript"])
 
     def test_repeated_persistent_title_across_chunks_stays_timed_not_global(self):
         normalized = {
