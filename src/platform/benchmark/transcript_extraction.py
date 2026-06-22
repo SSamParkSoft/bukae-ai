@@ -187,8 +187,9 @@ def apply_transcript_payload_to_normalized_analysis(
             if isinstance(segment, dict) and segment.get("type") == "SPEECH" and _string(segment.get("text"))
         ]
     )
+    aligned_scenes = _align_scene_boundaries_to_owned_transcript_units(scenes, transcript["segments"])
     merged_scenes = _merge_analysis_scene_transcripts(
-        scenes,
+        aligned_scenes,
         transcript["segments"],
         transcript_has_speech=transcript_has_speech,
     )
@@ -198,6 +199,19 @@ def apply_transcript_payload_to_normalized_analysis(
     elif tabs.get("scenes"):
         tabs["scenes"] = merged_scenes
     payload["normalized_analysis_tabs"] = tabs
+    breakdown = dict(payload.get("benchmark_breakdown") or {})
+    breakdown_scenes = list(breakdown.get("scenes") or [])
+    if breakdown_scenes:
+        aligned_breakdown_scenes = _align_scene_boundaries_to_owned_transcript_units(
+            breakdown_scenes,
+            transcript["segments"],
+        )
+        breakdown["scenes"] = _merge_analysis_scene_transcripts(
+            aligned_breakdown_scenes,
+            transcript["segments"],
+            transcript_has_speech=transcript_has_speech,
+        )
+        payload["benchmark_breakdown"] = breakdown
     payload["benchmark_scene_transcripts"] = _build_api_scene_transcripts(merged_scenes, transcript)
     payload["benchmark_transcript"] = transcript
     return payload
@@ -891,6 +905,89 @@ def _merge_analysis_scene_transcripts(
     ]
 
 
+def _align_scene_boundaries_to_owned_transcript_units(
+    scenes: list[Any],
+    segments: list[dict[str, Any]],
+) -> list[Any]:
+    if not scenes:
+        return scenes
+    references = _transcript_reference_maps(segments)
+    if not references["ranges_by_id"]:
+        return scenes
+
+    aligned: list[Any] = [dict(scene) if isinstance(scene, dict) else scene for scene in scenes]
+    for index, scene in enumerate(aligned):
+        if not isinstance(scene, dict):
+            continue
+        start = _number(scene.get("start_time_sec"))
+        end = _number(scene.get("end_time_sec"))
+        if start is None or end is None or end <= start:
+            continue
+        owned_range = _owned_transcript_time_range(scene, references["ranges_by_id"])
+        if owned_range is None:
+            continue
+        owned_start, owned_end = owned_range
+        previous_end = (
+            _number(aligned[index - 1].get("end_time_sec"))
+            if index > 0 and isinstance(aligned[index - 1], dict)
+            else None
+        )
+        if owned_start < start and (previous_end is None or owned_start >= previous_end):
+            start = owned_start
+        if owned_end > end:
+            end = owned_end
+        _set_scene_time_range(scene, start, end)
+
+    for index in range(1, len(aligned)):
+        previous = aligned[index - 1]
+        current = aligned[index]
+        if not isinstance(previous, dict) or not isinstance(current, dict):
+            continue
+        previous_end = _number(previous.get("end_time_sec"))
+        current_start = _number(current.get("start_time_sec"))
+        current_end = _number(current.get("end_time_sec"))
+        if previous_end is None or current_start is None or current_end is None:
+            continue
+        if previous_end > current_start and previous_end < current_end:
+            _set_scene_time_range(current, previous_end, current_end)
+    return aligned
+
+
+def _owned_transcript_time_range(
+    scene: dict[str, Any],
+    ranges_by_id: dict[str, tuple[float, float]],
+) -> tuple[float, float] | None:
+    transcript = dict(scene.get("scene_transcript") or {})
+    ranges = [
+        ranges_by_id[item_id]
+        for item_id in _scene_owned_transcript_ids(transcript)
+        if item_id in ranges_by_id
+    ]
+    if not ranges:
+        return None
+    return min(start for start, _ in ranges), max(end for _, end in ranges)
+
+
+def _scene_owned_transcript_ids(transcript: dict[str, Any]) -> list[str]:
+    return _dedupe_texts(
+        [
+            *_string_list(transcript.get("spoken_sentence_ids")),
+            *_string_list(transcript.get("display_sentence_ids")),
+            *_string_list(transcript.get("spoken_unit_ids")),
+            *_string_list(transcript.get("display_unit_ids")),
+        ]
+    )
+
+
+def _set_scene_time_range(scene: dict[str, Any], start: float, end: float) -> None:
+    rounded_start = round(start, 3)
+    rounded_end = round(end, 3)
+    scene["start_time_sec"] = rounded_start
+    scene["end_time_sec"] = rounded_end
+    scene["duration_sec"] = round(max(0.0, rounded_end - rounded_start), 3)
+    scene["time_range"] = _format_time_range(rounded_start, rounded_end)
+
+
 def _assign_segments_to_best_analysis_scene(
     scenes: list[Any],
     segments: list[dict[str, Any]],
@@ -909,6 +1006,20 @@ def _assign_segments_to_best_analysis_scene(
     if not timed_scenes:
         return assigned
 
+    references = _transcript_reference_maps(segments)
+    owned_segment_keys: set[tuple[Any, ...]] = set()
+    for index, scene in enumerate(scenes):
+        if not isinstance(scene, dict):
+            continue
+        transcript = dict(scene.get("scene_transcript") or {})
+        for item_id in _scene_owned_transcript_ids(transcript):
+            for segment in references["segments_by_id"].get(item_id, []):
+                if segment.get("overlay_scope") == "global_overlay":
+                    continue
+                assigned.setdefault(index, [])
+                _append_unique_segment(assigned[index], segment)
+                owned_segment_keys.add(_segment_identity(segment))
+
     global_overlays = _global_overlay_representatives(segments)
     for scene_index, scene_start, scene_end in timed_scenes:
         for overlay in global_overlays:
@@ -921,6 +1032,8 @@ def _assign_segments_to_best_analysis_scene(
             )
 
     for segment in segments:
+        if _segment_identity(segment) in owned_segment_keys:
+            continue
         if segment.get("overlay_scope") == "global_overlay":
             continue
         segment_start = _number(segment.get("start_time_sec"))
@@ -958,6 +1071,95 @@ def _assign_segments_to_best_analysis_scene(
         if best_index is not None:
             assigned.setdefault(best_index, []).append(segment)
     return assigned
+
+
+def _append_unique_segment(target: list[dict[str, Any]], segment: dict[str, Any]) -> None:
+    identity = _segment_identity(segment)
+    if any(_segment_identity(existing) == identity for existing in target):
+        return
+    target.append(segment)
+
+
+def _segment_identity(segment: dict[str, Any]) -> tuple[Any, ...]:
+    return (
+        segment.get("type"),
+        _number(segment.get("start_time_sec")),
+        _number(segment.get("end_time_sec")),
+        _string(segment.get("text")),
+        _number(segment.get("index")),
+        _number(segment.get("chunk_index")),
+    )
+
+
+def _transcript_reference_maps(segments: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    speech_source_segments = _context_source_segments(segments, segment_type="SPEECH")
+    display_source_segments = _context_source_segments(segments, segment_type="ON_SCREEN_TEXT")
+    speech_units = _compact_context_units(segments, segment_type="SPEECH", prefix="s")
+    display_units = _compact_context_units(segments, segment_type="ON_SCREEN_TEXT", prefix="d")
+    sentence_units = _compact_context_sentence_units(
+        speech_units=speech_units,
+        display_units=display_units,
+    )
+
+    unit_segments: dict[str, list[dict[str, Any]]] = {}
+    ranges_by_id: dict[str, tuple[float, float]] = {}
+    for unit, segment in [
+        *zip(speech_units, speech_source_segments, strict=False),
+        *zip(display_units, display_source_segments, strict=False),
+    ]:
+        unit_id = _string(unit.get("unit_id"))
+        if not unit_id or _is_global_overlay_unit(unit):
+            continue
+        unit_segments[unit_id] = [segment]
+        unit_range = _range_from_item(unit)
+        if unit_range is not None:
+            ranges_by_id[unit_id] = unit_range
+
+    segments_by_id: dict[str, list[dict[str, Any]]] = dict(unit_segments)
+    for sentence in [*sentence_units.get("spoken", []), *sentence_units.get("display", [])]:
+        sentence_id = _string(sentence.get("sentence_id"))
+        unit_ids = _string_list(sentence.get("unit_ids"))
+        sentence_segments = [
+            segment
+            for unit_id in unit_ids
+            for segment in unit_segments.get(unit_id, [])
+        ]
+        if sentence_id and sentence_segments:
+            segments_by_id[sentence_id] = sentence_segments
+        sentence_range = _range_from_item(sentence)
+        if sentence_id and sentence_range is not None:
+            ranges_by_id[sentence_id] = sentence_range
+
+    return {
+        "segments_by_id": segments_by_id,
+        "ranges_by_id": ranges_by_id,
+    }
+
+
+def _context_source_segments(segments: list[dict[str, Any]], *, segment_type: str) -> list[dict[str, Any]]:
+    result = []
+    for segment in segments:
+        if not isinstance(segment, dict) or segment.get("type") != segment_type:
+            continue
+        text = _string(segment.get("text"))
+        start = _number(segment.get("start_time_sec"))
+        end = _number(segment.get("end_time_sec"))
+        if not text or start is None or end is None or end <= start:
+            continue
+        result.append(segment)
+    return result
+
+
+def _range_from_item(item: dict[str, Any]) -> tuple[float, float] | None:
+    start = _number(item.get("start_time_sec"))
+    end = _number(item.get("end_time_sec"))
+    if start is None or end is None or end <= start:
+        return None
+    return start, end
+
+
+def _is_global_overlay_unit(unit: dict[str, Any]) -> bool:
+    return bool(unit.get("is_overlay")) and _string(unit.get("overlay_scope")) == "global_overlay"
 
 
 def _global_overlay_representatives(segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
