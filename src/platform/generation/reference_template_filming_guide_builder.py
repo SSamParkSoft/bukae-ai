@@ -235,8 +235,8 @@ def _build_adapted_scene_filming_guide(
         director_note_parts = [
             _script_driven_subject_hint(final_script, scene_core),
             f"피사체는 {subject_focus_pattern} 화면 문법만 참고하고 실제 대상은 사용자 대사 기준으로 정합니다." if subject_focus_pattern else "",
-            f"구도는 {shot_composition_pattern}의 화면 문법만 참고합니다." if shot_composition_pattern else "",
-            f"카메라 거리는 {camera_distance}로 시작합니다." if camera_distance else "",
+            f"구도는 {_replace_shot_jargon(shot_composition_pattern)}의 화면 문법만 참고합니다." if shot_composition_pattern else "",
+            f"카메라 거리는 {_replace_shot_jargon(camera_distance)}로 시작합니다." if camera_distance else "",
             f"움직임은 {camera_movement}를 사용합니다." if camera_movement else "",
             f"화면 행동은 {key_action_pattern} 구조만 참고하고, 실제 대상은 사용자 대사 기준으로 정합니다." if key_action_pattern else "",
             f"컷 리듬은 {pacing_note}를 기준으로 맞춥니다." if pacing_note else "",
@@ -257,7 +257,7 @@ def _build_adapted_scene_filming_guide(
                 "narration": final_script,
                 "subtitle_text": final_script,
                 "overlay_text": overlay_text,
-                "transition": "레퍼런스 scene 순서 유지",
+                "transition": "",
                 "reference_dimensions": ["reference_template", "scene_adaptation"],
                 "proof_insertion": "",
                 "must_show": must_show,
@@ -630,20 +630,43 @@ def _positive_int(value: Any, fallback: int) -> int:
 def _infer_reference_shot_type(visual_summary: str) -> str:
     text = visual_summary.lower()
     if "클로즈" in text or "표정" in visual_summary or "얼굴" in visual_summary:
-        return "클로즈업"
+        return "얼굴이나 표정이 읽히도록 가까운 거리에서 촬영"
     if "손" in visual_summary or "제품" in visual_summary or "물건" in visual_summary:
-        return "디테일 샷"
+        return "손동작이나 대상의 디테일이 보이도록 가까이 촬영"
     if "화면" in visual_summary or "자막" in visual_summary:
-        return "화면 중심 샷"
-    return "레퍼런스 구도 유지"
+        return "화면 정보와 자막이 읽히도록 정면 중심으로 촬영"
+    return "레퍼런스의 피사체 배치와 거리감을 참고해 촬영"
 
 
 def _infer_reference_camera_action(visual_summary: str) -> str:
     if "움직" in visual_summary or "이동" in visual_summary:
-        return "레퍼런스 움직임 유지"
+        return "피사체 움직임을 따라가며 안정적으로 촬영"
     if "줌" in visual_summary:
-        return "줌 움직임 유지"
-    return "고정샷"
+        return "필요한 정보가 커지도록 천천히 줌 움직임 사용"
+    return "카메라를 크게 움직이지 않고 피사체가 잘 보이게 유지"
+
+
+_SHOT_JARGON_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"익스트림\s*클로즈\s*업|익스트림\s*클로즈업", re.IGNORECASE), "대상의 아주 작은 디테일까지 크게 보이게 촬영"),
+    (re.compile(r"클로즈\s*업|클로즈업", re.IGNORECASE), "얼굴이나 표정이 읽히도록 가까운 거리에서 촬영"),
+    (re.compile(r"바스트\s*샷|바스트샷", re.IGNORECASE), "가슴 위까지 보이게 촬영"),
+    (re.compile(r"웨이스트\s*샷|웨이스트샷", re.IGNORECASE), "허리 위까지 보이게 촬영"),
+    (re.compile(r"미디엄\s*클로즈\s*업|미디엄\s*클로즈업", re.IGNORECASE), "상반신과 표정이 함께 보이도록 촬영"),
+    (re.compile(r"미디엄\s*샷|미디엄샷", re.IGNORECASE), "상반신과 주변 상황이 함께 보이도록 촬영"),
+    (re.compile(r"풀\s*샷|풀샷|와이드\s*샷|와이드샷", re.IGNORECASE), "인물 전체와 주변 공간이 함께 보이도록 넓게 촬영"),
+    (re.compile(r"디테일\s*샷|디테일샷", re.IGNORECASE), "손동작이나 대상의 디테일이 보이도록 가까이 촬영"),
+)
+
+
+def _sanitize_reference_template_display_text(value: str) -> str:
+    return _replace_shot_jargon(value)
+
+
+def _replace_shot_jargon(value: str) -> str:
+    result = _string_value(value, "")
+    for pattern, replacement in _SHOT_JARGON_REPLACEMENTS:
+        result = pattern.sub(replacement, result)
+    return result
 
 
 def _reference_template_visual_subject(
@@ -892,7 +915,7 @@ def _merge_reference_template_director_comment(
         return scene
     updated = dict(scene)
     for key in ("director_note", "planning_rationale", "reference_mapping", "emotion_target"):
-        value = _string_value(comment.get(key), "")
+        value = _sanitize_reference_template_display_text(_string_value(comment.get(key), ""))
         if value:
             updated[key] = value
     return updated
