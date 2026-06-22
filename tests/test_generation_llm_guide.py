@@ -203,6 +203,7 @@ class GenerationLLMGuideTest(unittest.TestCase):
         self.assertIn("target_duration_sec는 최종 영상의 최대 길이", prompt)
         self.assertIn("duration_check.scene_duration_sum_sec는 실제 scenes[].duration_sec 합계", prompt)
         self.assertIn("reference_template_contract.mode가 `reference_template`", prompt)
+        self.assertIn("shot_type은 촬영 용어만 쓰지 말고", prompt)
 
     def test_reference_template_contract_compacts_generation_payload_for_llm(self):
         contract = _build_reference_template_contract(
@@ -306,6 +307,7 @@ class GenerationLLMGuideTest(unittest.TestCase):
         self.assertIn("30종류 맛", coverage["core_features_or_benefits"])
         self.assertEqual(coverage["proof_source"], "단면의 촉촉함을 보여주는 클로즈업")
         self.assertIn("planning_rationale", dump["visible_field_contract"])
+        self.assertIn("촬영자가 바로 이해할 수 있게 풀어서", dump["visible_field_contract"]["shot_type"])
         self.assertIn("reference_transfer_requirements", dump)
 
     def test_reference_transfer_contract_includes_exact_ordered_mapping_sequence(self):
