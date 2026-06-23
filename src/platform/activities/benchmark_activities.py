@@ -13,6 +13,7 @@ from src.utils.json_safety import make_json_safe
 from src.utils.metrics import track_temporal_activity
 from src.utils.settings import settings
 from src.platform.workflows.failure_classification import classify_project_failure
+from src.platform.observability.stage_logging import benchmark_progress_stage, log_stage_event
 
 
 def _payload_summary(payload: dict[str, Any]) -> dict[str, Any]:
@@ -104,6 +105,7 @@ async def _persist_benchmark_progress(progress: dict[str, Any]) -> None:
 async def handle_benchmark_submission(context: dict[str, Any]) -> dict[str, Any]:
     started_at = perf_counter()
     summary = _payload_summary(context)
+    log_stage_event(activity.logger, event="stage.started", stage="benchmark.analysis", summary=summary)
     activity.logger.info(
         (
             "benchmark AI activity 시작: "
@@ -137,6 +139,17 @@ async def handle_benchmark_submission(context: dict[str, Any]) -> dict[str, Any]
             ),
             extra=progress,
         )
+        log_stage_event(
+            activity.logger,
+            event="stage.progress",
+            stage=benchmark_progress_stage(progress.get("stage")),
+            summary=summary,
+            extra={
+                "percent": progress.get("percent"),
+                "latency_ms": progress.get("latencyMs"),
+                "progress_stage": progress.get("stage"),
+            },
+        )
 
     async with async_concurrency_limit(
         "activity.benchmark",
@@ -147,6 +160,15 @@ async def handle_benchmark_submission(context: dict[str, Any]) -> dict[str, Any]
             result = await build_benchmark_analysis_async(context, progress_callback=_heartbeat_progress)
         except Exception as exc:
             failure = classify_project_failure(exc)
+            log_stage_event(
+                activity.logger,
+                event="stage.failed",
+                stage="benchmark.analysis",
+                summary=summary,
+                started_at=started_at,
+                failure=failure,
+                exception=exc,
+            )
             activity.logger.error(
                 (
                     "benchmark AI activity 실패 분류: "
@@ -179,6 +201,18 @@ async def handle_benchmark_submission(context: dict[str, Any]) -> dict[str, Any]
         segments=benchmark_stage_timings,
     )
     result_summary = _benchmark_result_summary(result)
+    log_stage_event(
+        activity.logger,
+        event="stage.completed",
+        stage="benchmark.analysis",
+        summary=summary,
+        started_at=started_at,
+        extra={
+            "scene_count": result_summary.get("scene_count"),
+            "frame_bank_frames": result_summary.get("frame_bank_frames"),
+            "clip_category": result_summary.get("clip_category"),
+        },
+    )
     activity.logger.info(
         (
             "benchmark AI activity 완료: "

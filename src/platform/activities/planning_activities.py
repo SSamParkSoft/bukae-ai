@@ -7,6 +7,8 @@ from temporalio import activity
 from src.platform.latency_observability import attach_planning_latency_trace
 from src.platform.planning.pt1_question_engine import build_fast_pt1_question_result
 from src.platform.runtime_entrypoints import build_planning_detail_result_async, build_planning_result_async
+from src.platform.observability.stage_logging import log_stage_event
+from src.platform.workflows.failure_classification import classify_project_failure
 from src.utils.concurrency import async_concurrency_limit
 from src.utils.metrics import track_temporal_activity
 from src.utils.settings import settings
@@ -324,6 +326,7 @@ def _log_pt2_questions(event_name: str, result: dict[str, Any], summary: dict[st
 async def handle_intake_submission(context: dict[str, Any]) -> dict[str, Any]:
     started_at = perf_counter()
     summary = _planning_context_summary(context)
+    log_stage_event(activity.logger, event="stage.started", stage="planning.intake", summary=summary)
     activity.logger.info(
         (
             "planning AI activity 시작(intake): "
@@ -333,18 +336,43 @@ async def handle_intake_submission(context: dict[str, Any]) -> dict[str, Any]:
         ),
         extra=summary,
     )
-    async with async_concurrency_limit(
-        "activity.planning",
-        settings.planning_activity_concurrency,
-        logger=activity.logger,
-    ):
-        if _is_reference_template_flow(context):
-            result = _reference_template_intake_result()
-        else:
-            result = await build_fast_pt1_question_result(context, allow_llm=True)
+    try:
+        async with async_concurrency_limit(
+            "activity.planning",
+            settings.planning_activity_concurrency,
+            logger=activity.logger,
+        ):
+            if _is_reference_template_flow(context):
+                result = _reference_template_intake_result()
+            else:
+                result = await build_fast_pt1_question_result(context, allow_llm=True)
+    except Exception as exc:
+        failure = classify_project_failure(exc)
+        log_stage_event(
+            activity.logger,
+            event="stage.failed",
+            stage="planning.intake",
+            summary=summary,
+            started_at=started_at,
+            failure=failure,
+            exception=exc,
+        )
+        raise
     _log_pt1_questions("planning PT1 질문 생성 결과(intake)", result, summary)
     duration_ms = round((perf_counter() - started_at) * 1000, 2)
     attach_planning_latency_trace(result, total_latency_ms=duration_ms)
+    log_stage_event(
+        activity.logger,
+        event="stage.completed",
+        stage="planning.intake",
+        summary=summary,
+        started_at=started_at,
+        extra={
+            "planning_status": result.get("planningStatus"),
+            "ready_for_approval": result.get("readyForApproval"),
+            "question_count": len(list(result.get("clarifyingQuestions") or [])),
+        },
+    )
     activity.logger.info(
         (
             "planning AI activity 완료(intake): "
@@ -368,6 +396,7 @@ async def handle_intake_submission(context: dict[str, Any]) -> dict[str, Any]:
 async def handle_planning_message(context: dict[str, Any]) -> dict[str, Any]:
     started_at = perf_counter()
     summary = _planning_context_summary(context)
+    log_stage_event(activity.logger, event="stage.started", stage="planning.message", summary=summary)
     activity.logger.info(
         (
             "planning AI activity 시작(message): "
@@ -392,48 +421,76 @@ async def handle_planning_message(context: dict[str, Any]) -> dict[str, Any]:
     )
     latest_message = _latest_message_for_planning(context)
     message_type = str(latest_message.get("message_type") or "free_text")
-    async with async_concurrency_limit(
-        "activity.planning",
-        settings.planning_activity_concurrency,
-        logger=activity.logger,
-    ):
-        if message_type == "slot_answer":
-            result = await build_fast_pt1_question_result(
-                context,
-                allow_llm=True,
-                allow_text_classification=True,
-            )
-            resolved_planning_mode = "pt1_fast"
-            _log_pt1_questions("planning PT1 질문 갱신 결과(slot_answer)", result, summary)
-        elif message_type == "finalize_planning":
-            result = await build_planning_result_async(
-                context,
-                planning_mode="finalize",
-                force_ready=True,
-            )
-            resolved_planning_mode = "finalize"
-        elif _is_reference_template_slot_values_message(message_type):
-            result = await build_planning_result_async(
-                context,
-                planning_mode="finalize",
-                force_ready=True,
-            )
-            result["clarifyingQuestions"] = []
-            result["planningMode"] = "finalize"
-            result["planningStatus"] = "READY_FOR_APPROVAL"
-            result["readyForApproval"] = True
-            result.setdefault("planningArtifacts", {})["ready_to_finalize"] = True
-            result.setdefault("planningSurface", {})["ready_to_finalize"] = True
-            resolved_planning_mode = "reference_template_finalize"
-        else:
-            result = await build_planning_detail_result_async(
-                context,
-                planning_mode="revise" if message_type != "refresh_request" else "refresh",
-            )
-            resolved_planning_mode = "detail_interview"
-        _log_pt2_questions("planning PT2 질문 생성/충분성 결과(message)", result, summary)
+    try:
+        async with async_concurrency_limit(
+            "activity.planning",
+            settings.planning_activity_concurrency,
+            logger=activity.logger,
+        ):
+            if message_type == "slot_answer":
+                result = await build_fast_pt1_question_result(
+                    context,
+                    allow_llm=True,
+                    allow_text_classification=True,
+                )
+                resolved_planning_mode = "pt1_fast"
+                _log_pt1_questions("planning PT1 질문 갱신 결과(slot_answer)", result, summary)
+            elif message_type == "finalize_planning":
+                result = await build_planning_result_async(
+                    context,
+                    planning_mode="finalize",
+                    force_ready=True,
+                )
+                resolved_planning_mode = "finalize"
+            elif _is_reference_template_slot_values_message(message_type):
+                result = await build_planning_result_async(
+                    context,
+                    planning_mode="finalize",
+                    force_ready=True,
+                )
+                result["clarifyingQuestions"] = []
+                result["planningMode"] = "finalize"
+                result["planningStatus"] = "READY_FOR_APPROVAL"
+                result["readyForApproval"] = True
+                result.setdefault("planningArtifacts", {})["ready_to_finalize"] = True
+                result.setdefault("planningSurface", {})["ready_to_finalize"] = True
+                resolved_planning_mode = "reference_template_finalize"
+            else:
+                result = await build_planning_detail_result_async(
+                    context,
+                    planning_mode="revise" if message_type != "refresh_request" else "refresh",
+                )
+                resolved_planning_mode = "detail_interview"
+            _log_pt2_questions("planning PT2 질문 생성/충분성 결과(message)", result, summary)
+    except Exception as exc:
+        failure = classify_project_failure(exc)
+        log_stage_event(
+            activity.logger,
+            event="stage.failed",
+            stage="planning.message",
+            summary=summary,
+            started_at=started_at,
+            failure=failure,
+            exception=exc,
+            extra={"message_type": message_type},
+        )
+        raise
     duration_ms = round((perf_counter() - started_at) * 1000, 2)
     attach_planning_latency_trace(result, total_latency_ms=duration_ms)
+    log_stage_event(
+        activity.logger,
+        event="stage.completed",
+        stage="planning.message",
+        summary=summary,
+        started_at=started_at,
+        extra={
+            "message_type": message_type,
+            "resolved_planning_mode": resolved_planning_mode,
+            "planning_status": result.get("planningStatus"),
+            "ready_for_approval": result.get("readyForApproval"),
+            "question_count": len(list(result.get("clarifyingQuestions") or [])),
+        },
+    )
     activity.logger.info(
         (
             "planning AI activity 완료(message): "
@@ -458,6 +515,7 @@ async def handle_planning_message(context: dict[str, Any]) -> dict[str, Any]:
 async def handle_brief_revision_request(context: dict[str, Any]) -> dict[str, Any]:
     started_at = perf_counter()
     summary = _planning_context_summary(context)
+    log_stage_event(activity.logger, event="stage.started", stage="planning.revision", summary=summary)
     activity.logger.info(
         (
             "planning AI activity 시작(revision): "
@@ -467,14 +525,39 @@ async def handle_brief_revision_request(context: dict[str, Any]) -> dict[str, An
         ),
         extra=summary,
     )
-    async with async_concurrency_limit(
-        "activity.planning",
-        settings.planning_activity_concurrency,
-        logger=activity.logger,
-    ):
-        result = await build_planning_result_async(context, planning_mode="revise", force_ready=False)
+    try:
+        async with async_concurrency_limit(
+            "activity.planning",
+            settings.planning_activity_concurrency,
+            logger=activity.logger,
+        ):
+            result = await build_planning_result_async(context, planning_mode="revise", force_ready=False)
+    except Exception as exc:
+        failure = classify_project_failure(exc)
+        log_stage_event(
+            activity.logger,
+            event="stage.failed",
+            stage="planning.revision",
+            summary=summary,
+            started_at=started_at,
+            failure=failure,
+            exception=exc,
+        )
+        raise
     duration_ms = round((perf_counter() - started_at) * 1000, 2)
     attach_planning_latency_trace(result, total_latency_ms=duration_ms)
+    log_stage_event(
+        activity.logger,
+        event="stage.completed",
+        stage="planning.revision",
+        summary=summary,
+        started_at=started_at,
+        extra={
+            "planning_status": result.get("planningStatus"),
+            "ready_for_approval": result.get("readyForApproval"),
+            "question_count": len(list(result.get("clarifyingQuestions") or [])),
+        },
+    )
     activity.logger.info(
         (
             "planning AI activity 완료(revision): "
