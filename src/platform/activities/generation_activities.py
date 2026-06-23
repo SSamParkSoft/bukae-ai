@@ -4,8 +4,10 @@ from time import perf_counter
 from temporalio import activity
 
 from src.platform.latency_observability import attach_generation_latency_trace
+from src.platform.observability.stage_logging import log_stage_event
 from src.platform.reference_template.runtime import build_reference_template_preparation_async
 from src.platform.runtime_entrypoints import build_generation_result_async
+from src.platform.workflows.failure_classification import classify_project_failure
 from src.utils.concurrency import async_concurrency_limit
 from src.utils.metrics import track_temporal_activity
 from src.utils.settings import settings
@@ -59,6 +61,7 @@ async def handle_brief_approval(payload: dict[str, Any]) -> dict[str, Any]:
 async def handle_generation_request(context: dict[str, Any]) -> dict[str, Any]:
     started_at = perf_counter()
     summary = _generation_context_summary(context)
+    log_stage_event(activity.logger, event="stage.started", stage="generation.guide", summary=summary)
     activity.logger.info(
         (
             "generation AI activity 시작: "
@@ -69,17 +72,42 @@ async def handle_generation_request(context: dict[str, Any]) -> dict[str, Any]:
         ),
         extra=summary,
     )
-    async with async_concurrency_limit(
-        "activity.generation",
-        settings.generation_activity_concurrency,
-        logger=activity.logger,
-    ):
-        result = await build_generation_result_async(context)
+    try:
+        async with async_concurrency_limit(
+            "activity.generation",
+            settings.generation_activity_concurrency,
+            logger=activity.logger,
+        ):
+            result = await build_generation_result_async(context)
+    except Exception as exc:
+        failure = classify_project_failure(exc)
+        log_stage_event(
+            activity.logger,
+            event="stage.failed",
+            stage="generation.guide",
+            summary=summary,
+            started_at=started_at,
+            failure=failure,
+            exception=exc,
+        )
+        raise
     duration_ms = round((perf_counter() - started_at) * 1000, 2)
     attach_generation_latency_trace(result, total_latency_ms=duration_ms)
     artifact_count = len(list(result.get("artifacts") or []))
     has_scorecard = result.get("generationScorecard") is not None
     script_length, script_preview = _script_preview(result)
+    log_stage_event(
+        activity.logger,
+        event="stage.completed",
+        stage="generation.guide",
+        summary=summary,
+        started_at=started_at,
+        extra={
+            "artifact_count": artifact_count,
+            "has_scorecard": has_scorecard,
+            "script_length": script_length,
+        },
+    )
     activity.logger.info(
         (
             "generation AI activity 완료: "
@@ -104,12 +132,19 @@ async def handle_generation_request(context: dict[str, Any]) -> dict[str, Any]:
 @activity.defn
 @track_temporal_activity("reference_template_preparation")
 async def handle_reference_template_preparation(context: dict[str, Any]) -> dict[str, Any]:
+    started_at = perf_counter()
     summary = {
         "project_id": context.get("projectId"),
         "preparation_id": context.get("preparationId"),
         "benchmark_analysis_id": context.get("benchmarkAnalysisId"),
         "keys": sorted(context.keys()),
     }
+    log_stage_event(
+        activity.logger,
+        event="stage.started",
+        stage="generation.reference_template.prepare",
+        summary=summary,
+    )
     activity.logger.info(
         (
             "reference template preparation AI activity 시작: "
@@ -118,12 +153,33 @@ async def handle_reference_template_preparation(context: dict[str, Any]) -> dict
         ),
         extra=summary,
     )
-    async with async_concurrency_limit(
-        "activity.reference_template_preparation",
-        settings.generation_activity_concurrency,
-        logger=activity.logger,
-    ):
-        result = await build_reference_template_preparation_async(context)
+    try:
+        async with async_concurrency_limit(
+            "activity.reference_template_preparation",
+            settings.generation_activity_concurrency,
+            logger=activity.logger,
+        ):
+            result = await build_reference_template_preparation_async(context)
+    except Exception as exc:
+        failure = classify_project_failure(exc)
+        log_stage_event(
+            activity.logger,
+            event="stage.failed",
+            stage="generation.reference_template.prepare",
+            summary=summary,
+            started_at=started_at,
+            failure=failure,
+            exception=exc,
+        )
+        raise
+    log_stage_event(
+        activity.logger,
+        event="stage.completed",
+        stage="generation.reference_template.prepare",
+        summary=summary,
+        started_at=started_at,
+        extra={"slot_count": len(list(result.get("slots") or []))},
+    )
     activity.logger.info(
         (
             "reference template preparation AI activity 완료: "
