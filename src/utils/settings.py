@@ -167,7 +167,7 @@ class Settings(BaseSettings):
     generation_llm_guide_enabled: bool = False
     generation_guide_model_name: str = "gemini-3.1-flash-lite"
     generation_variant_max_count: int = 4
-    generation_reference_captures_enabled: bool = False
+    generation_reference_captures_enabled: bool = True
     generation_reference_capture_max_per_scene: int = 4
 
     # Observability

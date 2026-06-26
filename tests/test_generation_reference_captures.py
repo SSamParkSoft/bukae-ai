@@ -12,13 +12,13 @@ from src.platform.generation.reference_captures import (
 )
 
 
-def test_reference_capture_settings_default_off(monkeypatch):
+def test_reference_capture_settings_default_on(monkeypatch):
     monkeypatch.delenv("GENERATION_REFERENCE_CAPTURES_ENABLED", raising=False)
     monkeypatch.delenv("GENERATION_REFERENCE_CAPTURE_MAX_PER_SCENE", raising=False)
 
     config = Settings(_env_file=None)
 
-    assert config.generation_reference_captures_enabled is False
+    assert config.generation_reference_captures_enabled is True
     assert config.generation_reference_capture_max_per_scene == 4
 
 
