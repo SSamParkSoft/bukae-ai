@@ -4,6 +4,7 @@ from time import perf_counter
 from temporalio import activity
 
 from src.platform.latency_observability import attach_generation_latency_trace
+from src.platform.generation.reference_captures import attach_reference_captures_to_generation_result
 from src.platform.observability.stage_logging import log_stage_event
 from src.platform.reference_template.runtime import build_reference_template_preparation_async
 from src.platform.runtime_entrypoints import build_generation_result_async
@@ -79,6 +80,7 @@ async def handle_generation_request(context: dict[str, Any]) -> dict[str, Any]:
             logger=activity.logger,
         ):
             result = await build_generation_result_async(context)
+            result = attach_reference_captures_to_generation_result(result, context=context)
     except Exception as exc:
         failure = classify_project_failure(exc)
         log_stage_event(
