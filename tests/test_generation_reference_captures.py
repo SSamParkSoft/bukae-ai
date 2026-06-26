@@ -1,0 +1,190 @@
+from pathlib import Path
+from types import SimpleNamespace
+
+from src.utils.settings import Settings
+from src.platform.generation.reference_captures import (
+    attach_reference_captures_to_generation_result,
+    build_reference_capture_storage_key,
+    format_capture_label,
+    materialize_scene_reference_captures,
+    resolve_reference_capture_source,
+    select_capture_timestamps,
+)
+
+
+def test_reference_capture_settings_default_off(monkeypatch):
+    monkeypatch.delenv("GENERATION_REFERENCE_CAPTURES_ENABLED", raising=False)
+    monkeypatch.delenv("GENERATION_REFERENCE_CAPTURE_MAX_PER_SCENE", raising=False)
+
+    config = Settings(_env_file=None)
+
+    assert config.generation_reference_captures_enabled is False
+    assert config.generation_reference_capture_max_per_scene == 4
+
+
+def test_reference_capture_settings_env_override(monkeypatch):
+    monkeypatch.setenv("GENERATION_REFERENCE_CAPTURES_ENABLED", "true")
+    monkeypatch.setenv("GENERATION_REFERENCE_CAPTURE_MAX_PER_SCENE", "3")
+
+    config = Settings(_env_file=None)
+
+    assert config.generation_reference_captures_enabled is True
+    assert config.generation_reference_capture_max_per_scene == 3
+
+
+def test_reference_captures_default_disabled():
+    config = SimpleNamespace(
+        generation_reference_captures_enabled=False,
+        generation_reference_capture_max_per_scene=4,
+    )
+    calls = []
+
+    captures = materialize_scene_reference_captures(
+        source="source.mp4",
+        project_id="project-1",
+        generation_request_id="generation-1",
+        scene={"start_time_sec": 12, "end_time_sec": 22},
+        scene_number=1,
+        config=config,
+        extractor=lambda *_args: calls.append("extract"),
+        uploader=lambda *_args: "https://example.test/capture.webp",
+    )
+
+    assert captures == []
+    assert calls == []
+
+
+def test_select_capture_timestamps_for_long_scene():
+    assert select_capture_timestamps(12.0, 22.0, max_captures=5) == [13.0, 15.0, 17.0, 19.0, 21.0]
+
+
+def test_select_capture_timestamps_caps_short_scene():
+    assert select_capture_timestamps(0.0, 3.0, max_captures=4) == [1.05, 1.95]
+    assert select_capture_timestamps(3.0, 3.0, max_captures=4) == []
+
+
+def test_format_capture_label():
+    assert format_capture_label(1.2) == "00:01"
+    assert format_capture_label(62.0) == "01:02"
+
+
+def test_build_reference_capture_storage_key_sanitizes_path_parts():
+    assert build_reference_capture_storage_key(
+        project_id="project/1",
+        generation_request_id="generation:2",
+        scene_number=3,
+        capture_index=4,
+    ) == "projects/project-1/generations/generation-2/reference-captures/scene-003-04.webp"
+
+
+def test_materialize_scene_reference_captures_uploads_images():
+    config = SimpleNamespace(
+        generation_reference_captures_enabled=True,
+        generation_reference_capture_max_per_scene=3,
+    )
+    extracted = []
+    uploaded = []
+
+    def extractor(source: str, timestamp_sec: float, output_path: Path) -> None:
+        extracted.append((source, timestamp_sec, output_path.name))
+        output_path.write_bytes(b"webp")
+
+    def uploader(local_path: Path, storage_key: str, content_type: str) -> str:
+        uploaded.append((local_path.name, storage_key, content_type))
+        return f"https://storage.test/{storage_key}"
+
+    captures = materialize_scene_reference_captures(
+        source="source.mp4",
+        project_id="project-1",
+        generation_request_id="generation-1",
+        scene={"start_time_sec": 3, "end_time_sec": 12},
+        scene_number=2,
+        config=config,
+        extractor=extractor,
+        uploader=uploader,
+    )
+
+    assert [capture["label"] for capture in captures] == ["00:05", "00:08", "00:10"]
+    assert len(extracted) == 3
+    assert len(uploaded) == 3
+    assert captures[0]["image_url"].endswith("scene-002-01.webp")
+
+
+def test_materialize_scene_reference_captures_skips_failed_frame():
+    config = SimpleNamespace(
+        generation_reference_captures_enabled=True,
+        generation_reference_capture_max_per_scene=3,
+    )
+
+    def extractor(_source: str, timestamp_sec: float, output_path: Path) -> None:
+        if timestamp_sec == 7.5:
+            raise RuntimeError("boom")
+        output_path.write_bytes(b"webp")
+
+    captures = materialize_scene_reference_captures(
+        source="source.mp4",
+        project_id="project-1",
+        generation_request_id="generation-1",
+        scene={"start_time_sec": 3, "end_time_sec": 12},
+        scene_number=2,
+        config=config,
+        extractor=extractor,
+        uploader=lambda _path, key, _content_type: f"https://storage.test/{key}",
+    )
+
+    assert [capture["label"] for capture in captures] == ["00:05", "00:10"]
+
+
+def test_attach_reference_captures_to_generation_result_merges_scene_field():
+    config = SimpleNamespace(
+        generation_reference_captures_enabled=True,
+        generation_reference_capture_max_per_scene=3,
+    )
+    result = {
+        "guideContent": {
+            "filming_guide": {
+                "scenes": [
+                    {"scene_no": 1, "start_time_sec": 0, "end_time_sec": 3, "visual": "hook"},
+                ],
+            },
+        },
+    }
+    context = {
+        "projectId": "project-1",
+        "generationRequestId": "generation-1",
+        "analysisRawPayload": {"source_asset": {"public_url": "https://source.test/video.webm"}},
+    }
+
+    updated = attach_reference_captures_to_generation_result(
+        result,
+        context=context,
+        config=config,
+        extractor=lambda _source, _timestamp, output_path: output_path.write_bytes(b"webp"),
+        uploader=lambda _path, key, _content_type: f"https://storage.test/{key}",
+    )
+
+    captures = updated["guideContent"]["filming_guide"]["scenes"][0]["reference_captures"]
+    assert len(captures) == 2
+    assert captures[0]["image_url"].endswith("scene-001-01.webp")
+
+
+def test_attach_reference_captures_disabled_leaves_result_unchanged():
+    config = SimpleNamespace(
+        generation_reference_captures_enabled=False,
+        generation_reference_capture_max_per_scene=3,
+    )
+    result = {"guideContent": {"filming_guide": {"scenes": []}}}
+
+    assert attach_reference_captures_to_generation_result(result, context={}, config=config) is result
+
+
+def test_resolve_reference_capture_source_from_nested_payload():
+    assert resolve_reference_capture_source({
+        "analysisRawPayload": {
+            "source_asset": {
+                "source_video": {
+                    "public_url": "https://source.test/video.webm",
+                },
+            },
+        },
+    }) == "https://source.test/video.webm"
