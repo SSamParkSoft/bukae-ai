@@ -8,6 +8,7 @@ from src.platform.generation.reference_captures import (
     format_capture_label,
     materialize_scene_reference_captures,
     resolve_reference_capture_source,
+    resolve_scene_time_window,
     select_capture_timestamps,
 )
 
@@ -110,6 +111,31 @@ def test_materialize_scene_reference_captures_uploads_images():
     assert captures[0]["image_url"].endswith("scene-002-01.webp")
 
 
+def test_materialize_scene_reference_captures_reads_generation_time_range():
+    config = SimpleNamespace(
+        generation_reference_captures_enabled=True,
+        generation_reference_capture_max_per_scene=4,
+    )
+    extracted = []
+
+    captures = materialize_scene_reference_captures(
+        source="source.mp4",
+        project_id="project-1",
+        generation_request_id="generation-1",
+        scene={"time_range": "0.0s − 2.0s", "duration_sec": 2.0},
+        scene_number=1,
+        config=config,
+        extractor=lambda _source, timestamp, output_path: (
+            extracted.append(timestamp),
+            output_path.write_bytes(b"webp"),
+        ),
+        uploader=lambda _path, key, _content_type: f"https://storage.test/{key}",
+    )
+
+    assert extracted == [0.7, 1.3]
+    assert [capture["label"] for capture in captures] == ["00:01", "00:01"]
+
+
 def test_materialize_scene_reference_captures_skips_failed_frame():
     config = SimpleNamespace(
         generation_reference_captures_enabled=True,
@@ -188,3 +214,9 @@ def test_resolve_reference_capture_source_from_nested_payload():
             },
         },
     }) == "https://source.test/video.webm"
+
+
+def test_resolve_scene_time_window_supports_generation_time_range():
+    assert resolve_scene_time_window({"time_range": "12.0s − 22.0s"}) == (12.0, 22.0)
+    assert resolve_scene_time_window({"timeRange": "00:12 - 00:22"}) == (12.0, 22.0)
+    assert resolve_scene_time_window({"duration_sec": 2}) == (0.0, 2.0)

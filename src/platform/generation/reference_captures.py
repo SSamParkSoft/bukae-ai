@@ -112,8 +112,7 @@ def materialize_scene_reference_captures(
     if not is_reference_captures_enabled(config) or not source:
         return []
 
-    start_sec = _number(scene.get("start_time_sec") or scene.get("startTimeSec"))
-    end_sec = _number(scene.get("end_time_sec") or scene.get("endTimeSec"))
+    start_sec, end_sec = resolve_scene_time_window(scene)
     timestamps = select_capture_timestamps(
         start_sec,
         end_sec,
@@ -261,6 +260,23 @@ def resolve_reference_capture_source(context: dict[str, Any]) -> str:
     return ""
 
 
+def resolve_scene_time_window(scene: dict[str, Any]) -> tuple[float, float]:
+    explicit_start = _number(scene.get("start_time_sec") or scene.get("startTimeSec"))
+    explicit_end = _number(scene.get("end_time_sec") or scene.get("endTimeSec"))
+    if explicit_end > explicit_start:
+        return explicit_start, explicit_end
+
+    time_range = _parse_time_range(scene.get("time_range") or scene.get("timeRange") or scene.get("timestamp"))
+    if time_range[1] > time_range[0]:
+        return time_range
+
+    duration_sec = _number(scene.get("duration_sec") or scene.get("durationSec"))
+    if duration_sec > 0:
+        return 0.0, duration_sec
+
+    return 0.0, 0.0
+
+
 def _upload_reference_capture(local_path: Path, storage_key: str, content_type: str) -> str:
     return upload_file_to_supabase_storage(
         local_path=local_path,
@@ -276,6 +292,33 @@ def _number(value: Any) -> float:
         return float(str(value).strip())
     except (TypeError, ValueError):
         return 0.0
+
+
+def _parse_time_range(value: Any) -> tuple[float, float]:
+    text = str(value or "").strip()
+    if not text:
+        return 0.0, 0.0
+    for separator in ("−", "–", "~", "-"):
+        if separator not in text:
+            continue
+        left, right = text.split(separator, 1)
+        return _parse_time_sec(left), _parse_time_sec(right)
+    return 0.0, 0.0
+
+
+def _parse_time_sec(value: Any) -> float:
+    text = str(value or "").strip().lower()
+    if not text:
+        return 0.0
+    text = text.replace("seconds", "").replace("second", "").replace("secs", "").replace("sec", "")
+    text = text.replace("s", "").replace("초", "").strip()
+    if ":" in text:
+        parts = [part.strip() for part in text.split(":")]
+        total = 0.0
+        for part in parts:
+            total = total * 60 + _number(part)
+        return total
+    return _number(text)
 
 
 def _safe_path_part(value: str) -> str:
