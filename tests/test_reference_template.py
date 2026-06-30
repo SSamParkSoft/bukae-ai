@@ -835,6 +835,54 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("촬영 문법", scene["reference_mapping"])
         self.assertTrue(any("말하는 인물" in item or "반응" in item for item in scene["must_show"]))
 
+    def test_reference_template_filming_guide_renumbers_sparse_adapted_scenes(self):
+        context = {
+            "selectedCreationMode": "reference_template",
+            "analysisRawPayload": {
+                "generation_validation_context": {
+                    "cps": 8.0,
+                    "silence_ratio": 0.1,
+                }
+            },
+            "referenceTemplate": {
+                "selectedCreationMode": "reference_template",
+                "displayFramework": {"scenes": []},
+                "slots": [],
+                "sourceMappings": [],
+                "replacementDirectives": [],
+                "generationContext": {},
+                "adaptedScenes": [
+                    {
+                        "sceneNumber": 1,
+                        "role": "hook",
+                        "timeRange": "00:00 - 00:05",
+                        "sceneCore": "첫 장면",
+                        "referenceScript": "원본 1",
+                        "finalScript": "내 대사 1",
+                        "note": {},
+                        "visualReference": {},
+                    },
+                    {
+                        "sceneNumber": 8,
+                        "role": "cta",
+                        "timeRange": "00:05 - 00:10",
+                        "sceneCore": "마지막 장면",
+                        "referenceScript": "원본 8",
+                        "finalScript": "내 대사 2",
+                        "note": {},
+                        "visualReference": {},
+                    },
+                ],
+            },
+        }
+
+        result = render_generation_result(context)
+        scenes = result["guideContent"]["filming_guide"]["scenes"]
+
+        self.assertEqual([scene["scene_number"] for scene in scenes], [1, 2])
+        self.assertEqual([scene["source_scene_number"] for scene in scenes], [1, 8])
+        self.assertIn("레퍼런스 Scene 8", scenes[1]["planning_rationale"])
+
     def test_reference_template_shot_type_uses_filming_instruction_language(self):
         from src.platform.generation.reference_template_filming_guide_builder import (
             _infer_reference_camera_action,

@@ -186,7 +186,8 @@ def _build_adapted_scene_filming_guide(
     generated_scenes = []
     cursor = 0.0
     for index, scene in enumerate(adapted_scenes, start=1):
-        scene_number = _positive_int(scene.get("sceneNumber") or scene.get("scene_number"), index)
+        scene_number = index
+        source_scene_number = _positive_int(scene.get("sceneNumber") or scene.get("scene_number"), index)
         start_sec, end_sec = _parse_time_range(
             scene.get("timeRange") or scene.get("time_range"),
             fallback_start=cursor,
@@ -250,6 +251,7 @@ def _build_adapted_scene_filming_guide(
         generated_scenes.append(
             {
                 "scene_number": scene_number,
+                "source_scene_number": source_scene_number,
                 "beat_id": f"adapted_scene_{scene_number}",
                 "scene_role": role or "reference_scene",
                 "role_purpose": scene_core or _string_value(note.get("sceneRole") or note.get("scene_role"), "레퍼런스 scene 역할 유지"),
@@ -274,7 +276,7 @@ def _build_adapted_scene_filming_guide(
                 "subtitle_budget_chars": max(16, len(final_script) + 6) if final_script else 24,
                 "scene_emphasis": role or "reference_template",
                 "planning_rationale": (
-                    f"이 장면은 레퍼런스 Scene {scene_number}의 '{scene_core or role}' 역할을 유지하되 "
+                    f"이 장면은 레퍼런스 Scene {source_scene_number}의 '{scene_core or role}' 역할을 유지하되 "
                     f"사용자가 Step3에서 확정한 대사 '{final_script or reference_script}'를 촬영 내용의 기준으로 사용합니다. "
                     "레퍼런스 원본 소재가 아니라 구도, 거리, 움직임, 컷 리듬만 촬영 문법으로 전이합니다."
                 ),
