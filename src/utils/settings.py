@@ -169,6 +169,10 @@ class Settings(BaseSettings):
     generation_variant_max_count: int = 4
     generation_reference_captures_enabled: bool = True
     generation_reference_capture_max_per_scene: int = 4
+    generation_reference_capture_seconds_per_image: float = 2.5
+    generation_reference_capture_timeout_seconds: int = 30.0
+    generation_reference_capture_ffmpeg_concurrency: int = 2
+    generation_reference_capture_upload_concurrency: int = 4
 
     # Observability
     otel_service_name: str = "bukae-ai-agent"

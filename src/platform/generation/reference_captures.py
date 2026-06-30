@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import logging
+import math
 import subprocess
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
@@ -19,12 +21,41 @@ class ReferenceCaptureError(RuntimeError):
     pass
 
 
+@dataclass(frozen=True)
+class ReferenceCaptureTimestamp:
+    timestamp_sec: float
+    reason: str | None = None
+    source: str = "ai"
+
+
+FALLBACK_CAPTURE_POSITIONS_BY_COUNT = {
+    1: [0.5],
+    2: [1 / 3, 2 / 3],
+    3: [0.25, 0.5, 0.75],
+    4: [0.2, 0.4, 0.6, 0.8],
+}
+
+
 def is_reference_captures_enabled(config: Any = settings) -> bool:
     return bool(getattr(config, "generation_reference_captures_enabled", False))
 
 
 def max_captures_per_scene(config: Any = settings) -> int:
-    return max(1, min(5, int(getattr(config, "generation_reference_capture_max_per_scene", 4) or 4)))
+    return max(1, min(4, int(getattr(config, "generation_reference_capture_max_per_scene", 4) or 4)))
+
+
+def calculate_reference_capture_limit(duration_sec: float | int | None, *, config: Any = settings) -> int:
+    try:
+        duration = float(duration_sec or 0)
+    except (TypeError, ValueError):
+        return 0
+    if duration <= 0:
+        return 0
+    try:
+        seconds_per_image = float(getattr(config, "generation_reference_capture_seconds_per_image", 2.5) or 2.5)
+    except (TypeError, ValueError):
+        seconds_per_image = 2.5
+    return max(1, min(max_captures_per_scene(config), math.ceil(duration / max(seconds_per_image, 0.1))))
 
 
 def select_capture_timestamps(start_sec: float, end_sec: float, *, max_captures: int = 4) -> list[float]:
@@ -32,15 +63,48 @@ def select_capture_timestamps(start_sec: float, end_sec: float, *, max_captures:
         return []
 
     duration = end_sec - start_sec
-    count = max(1, min(5, int(max_captures or 4)))
-    if duration <= 4:
-        ratios = [0.35, 0.65][: min(count, 2)]
-    elif duration < 10:
-        ratios = [0.25, 0.5, 0.75][: min(count, 3)]
-    else:
-        ratios = [0.1, 0.3, 0.5, 0.7, 0.9][:count]
+    count = max(1, min(4, int(max_captures or 4)))
+    ratios = FALLBACK_CAPTURE_POSITIONS_BY_COUNT.get(count, FALLBACK_CAPTURE_POSITIONS_BY_COUNT[4])
 
     return [round(start_sec + duration * ratio, 2) for ratio in ratios]
+
+
+def select_valid_reference_timestamps(
+    scene: dict[str, Any],
+    hints: list[dict[str, Any]] | tuple[dict[str, Any], ...] | None = None,
+    *,
+    config: Any = settings,
+) -> list[ReferenceCaptureTimestamp]:
+    start_sec, end_sec = resolve_scene_time_window(scene)
+    duration_sec = max(0.0, end_sec - start_sec)
+    max_count = calculate_reference_capture_limit(duration_sec, config=config)
+    if max_count <= 0:
+        return []
+
+    valid: list[ReferenceCaptureTimestamp] = []
+    for hint in hints or _reference_capture_hints_from_scene(scene):
+        if not isinstance(hint, dict):
+            continue
+        timestamp_sec = _number(hint.get("timestamp_sec") or hint.get("timestampSec") or hint.get("time_sec") or hint.get("timeSec"))
+        if timestamp_sec < start_sec or timestamp_sec > end_sec:
+            continue
+        if any(abs(item.timestamp_sec - timestamp_sec) < 0.25 for item in valid):
+            continue
+        valid.append(ReferenceCaptureTimestamp(
+            timestamp_sec=round(timestamp_sec, 2),
+            reason=str(hint.get("reason") or "").strip() or None,
+            source="ai",
+        ))
+        if len(valid) >= max_count:
+            return valid
+
+    if valid:
+        return valid
+
+    return [
+        ReferenceCaptureTimestamp(timestamp_sec=timestamp, source="fallback")
+        for timestamp in select_capture_timestamps(start_sec, end_sec, max_captures=max_count)
+    ]
 
 
 def format_capture_label(timestamp_sec: float | None) -> str:
@@ -113,11 +177,7 @@ def materialize_scene_reference_captures(
         return []
 
     start_sec, end_sec = resolve_scene_time_window(scene)
-    timestamps = select_capture_timestamps(
-        start_sec,
-        end_sec,
-        max_captures=max_captures_per_scene(config),
-    )
+    timestamps = select_valid_reference_timestamps(scene, config=config)
     if not timestamps:
         return []
 
@@ -125,7 +185,8 @@ def materialize_scene_reference_captures(
     captures: list[dict[str, Any]] = []
     with tempfile.TemporaryDirectory(prefix="bukae-reference-captures-") as temp_dir:
         temp_path = Path(temp_dir)
-        for index, timestamp_sec in enumerate(timestamps, start=1):
+        for index, timestamp in enumerate(timestamps, start=1):
+            timestamp_sec = timestamp.timestamp_sec
             output_path = temp_path / f"scene-{int(scene_number):03d}-{index:02d}.webp"
             storage_key = build_reference_capture_storage_key(
                 project_id=project_id,
@@ -147,9 +208,11 @@ def materialize_scene_reference_captures(
                 )
                 continue
             captures.append({
+                "image_path": storage_key,
                 "image_url": image_url,
                 "timestamp_sec": timestamp_sec,
                 "label": format_capture_label(timestamp_sec),
+                **({"reason": timestamp.reason} if timestamp.reason else {}),
             })
     return captures
 
@@ -285,6 +348,16 @@ def _upload_reference_capture(local_path: Path, storage_key: str, content_type: 
     ).signed_url
 
 
+def _reference_capture_hints_from_scene(scene: dict[str, Any]) -> list[dict[str, Any]]:
+    direct = scene.get("reference_capture_hints") or scene.get("referenceCaptureHints")
+    if isinstance(direct, list):
+        return [item for item in direct if isinstance(item, dict)]
+    nested = scene.get("reference_captures") or scene.get("referenceCaptures")
+    if isinstance(nested, list):
+        return [item for item in nested if isinstance(item, dict) and ("timestamp_sec" in item or "timestampSec" in item)]
+    return []
+
+
 def _number(value: Any) -> float:
     if isinstance(value, (int, float)):
         return float(value)
@@ -295,6 +368,16 @@ def _number(value: Any) -> float:
 
 
 def _parse_time_range(value: Any) -> tuple[float, float]:
+    if isinstance(value, dict):
+        start = _number(value.get("start_sec") or value.get("startSec") or value.get("start_time_sec") or value.get("startTimeSec"))
+        end = _number(value.get("end_sec") or value.get("endSec") or value.get("end_time_sec") or value.get("endTimeSec"))
+        if end > start:
+            return start, end
+        duration = _number(value.get("duration_sec") or value.get("durationSec"))
+        if duration > 0:
+            return start, start + duration
+        return 0.0, 0.0
+
     text = str(value or "").strip()
     if not text:
         return 0.0, 0.0

@@ -1111,6 +1111,7 @@ def _normalize_scenes(
             "planning_rationale": _string_value(scene.get("planning_rationale"), ""),
             "reference_mapping": _string_value(scene.get("reference_mapping"), ""),
             "director_note": _string_value(scene.get("director_note"), ""),
+            "reference_capture_hints": _normalize_reference_capture_hints(scene.get("reference_capture_hints")),
         }
         missing = [field for field in required_text_fields if not normalized_scene[field]]
         if missing:
@@ -1272,6 +1273,17 @@ def _response_schema() -> dict[str, Any]:
             "planning_rationale": {"type": "string"},
             "reference_mapping": {"type": "string"},
             "director_note": {"type": "string"},
+            "reference_capture_hints": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "timestamp_sec": {"type": "number"},
+                        "reason": {"type": "string"},
+                    },
+                    "required": ["timestamp_sec", "reason"],
+                },
+            },
         },
         "required": _required_scene_fields(),
     }
@@ -1467,6 +1479,28 @@ def _duration_min_from_seed(*, seed_guide: dict[str, Any], max_duration_sec: int
     if min_duration_sec <= 0 or min_duration_sec >= max_duration_sec:
         return None
     return min_duration_sec
+
+
+def _normalize_reference_capture_hints(value: Any) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        return []
+
+    hints: list[dict[str, Any]] = []
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        try:
+            timestamp_sec = round(float(item.get("timestamp_sec")), 2)
+        except (TypeError, ValueError):
+            continue
+        if timestamp_sec < 0:
+            continue
+        reason = _string_value(item.get("reason"), "")
+        hints.append({
+            "timestamp_sec": timestamp_sec,
+            "reason": reason,
+        })
+    return hints[:4]
 
 
 def _positive_float(value: Any) -> float:

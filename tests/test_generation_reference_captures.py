@@ -5,11 +5,13 @@ from src.utils.settings import Settings
 from src.platform.generation.reference_captures import (
     attach_reference_captures_to_generation_result,
     build_reference_capture_storage_key,
+    calculate_reference_capture_limit,
     format_capture_label,
     materialize_scene_reference_captures,
     resolve_reference_capture_source,
     resolve_scene_time_window,
     select_capture_timestamps,
+    select_valid_reference_timestamps,
 )
 
 
@@ -55,13 +57,48 @@ def test_reference_captures_default_disabled():
     assert calls == []
 
 
-def test_select_capture_timestamps_for_long_scene():
-    assert select_capture_timestamps(12.0, 22.0, max_captures=5) == [13.0, 15.0, 17.0, 19.0, 21.0]
+def test_reference_capture_limit_scales_by_scene_duration():
+    assert calculate_reference_capture_limit(0.1) == 1
+    assert calculate_reference_capture_limit(2.5) == 1
+    assert calculate_reference_capture_limit(2.6) == 2
+    assert calculate_reference_capture_limit(5.0) == 2
+    assert calculate_reference_capture_limit(5.1) == 3
+    assert calculate_reference_capture_limit(7.6) == 4
+    assert calculate_reference_capture_limit(10.0) == 4
+    assert calculate_reference_capture_limit(20.0) == 4
+
+
+def test_select_capture_timestamps_for_long_scene_fallback():
+    assert select_capture_timestamps(12.0, 22.0, max_captures=4) == [14.0, 16.0, 18.0, 20.0]
 
 
 def test_select_capture_timestamps_caps_short_scene():
-    assert select_capture_timestamps(0.0, 3.0, max_captures=4) == [1.05, 1.95]
+    assert select_capture_timestamps(0.0, 3.0, max_captures=2) == [1.0, 2.0]
     assert select_capture_timestamps(3.0, 3.0, max_captures=4) == []
+
+
+def test_ai_reference_capture_hints_are_primary_and_limited():
+    scene = {"scene_id": "scene-1", "time_range": {"start_sec": 10.0, "end_sec": 20.0, "duration_sec": 10.0}}
+    hints = [
+        {"timestamp_sec": 11.0, "reason": "first valid"},
+        {"timestamp_sec": 12.0, "reason": "second valid"},
+        {"timestamp_sec": 21.0, "reason": "outside"},
+    ]
+
+    timestamps = select_valid_reference_timestamps(scene, hints)
+
+    assert [item.timestamp_sec for item in timestamps] == [11.0, 12.0]
+    assert [item.reason for item in timestamps] == ["first valid", "second valid"]
+    assert [item.source for item in timestamps] == ["ai", "ai"]
+
+
+def test_reference_capture_fallback_only_when_ai_hints_are_empty_or_invalid():
+    scene = {"scene_id": "scene-1", "time_range": {"start_sec": 10.0, "end_sec": 20.0, "duration_sec": 10.0}}
+
+    timestamps = select_valid_reference_timestamps(scene, [{"timestamp_sec": 99.0, "reason": "outside"}])
+
+    assert [item.timestamp_sec for item in timestamps] == [12.0, 14.0, 16.0, 18.0]
+    assert all(item.source == "fallback" for item in timestamps)
 
 
 def test_format_capture_label():
@@ -108,6 +145,7 @@ def test_materialize_scene_reference_captures_uploads_images():
     assert [capture["label"] for capture in captures] == ["00:05", "00:08", "00:10"]
     assert len(extracted) == 3
     assert len(uploaded) == 3
+    assert captures[0]["image_path"].endswith("scene-002-01.webp")
     assert captures[0]["image_url"].endswith("scene-002-01.webp")
 
 
@@ -132,8 +170,8 @@ def test_materialize_scene_reference_captures_reads_generation_time_range():
         uploader=lambda _path, key, _content_type: f"https://storage.test/{key}",
     )
 
-    assert extracted == [0.7, 1.3]
-    assert [capture["label"] for capture in captures] == ["00:01", "00:01"]
+    assert extracted == [1.0]
+    assert [capture["label"] for capture in captures] == ["00:01"]
 
 
 def test_materialize_scene_reference_captures_skips_failed_frame():
@@ -191,6 +229,7 @@ def test_attach_reference_captures_to_generation_result_merges_scene_field():
 
     captures = updated["guideContent"]["filming_guide"]["scenes"][0]["reference_captures"]
     assert len(captures) == 2
+    assert captures[0]["image_path"].endswith("scene-001-01.webp")
     assert captures[0]["image_url"].endswith("scene-001-01.webp")
 
 
