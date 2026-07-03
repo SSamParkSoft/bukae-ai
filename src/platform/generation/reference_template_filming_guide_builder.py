@@ -6,6 +6,7 @@ import re
 from typing import Any
 
 from src.agent.llm_client import llm_client
+from src.platform.benchmark.visual_motion_analysis import compact_visual_motion_beats
 from src.utils.settings import settings
 
 
@@ -26,10 +27,12 @@ class ReferenceTemplateFilmingGuideBuilder:
         *,
         filming_guide: dict[str, Any],
         reference_template: dict[str, Any],
+        visual_motion_analysis: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         return await _enrich_reference_template_director_comments_async(
             filming_guide=filming_guide,
             reference_template=reference_template,
+            visual_motion_analysis=visual_motion_analysis,
         )
 
 
@@ -762,6 +765,7 @@ async def _enrich_reference_template_director_comments_async(
     *,
     filming_guide: dict[str, Any],
     reference_template: dict[str, Any],
+    visual_motion_analysis: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     scenes = [scene for scene in list(filming_guide.get("scenes") or []) if isinstance(scene, dict)]
     if not scenes:
@@ -775,6 +779,7 @@ async def _enrich_reference_template_director_comments_async(
             prompt=_reference_template_director_comment_prompt(
                 filming_guide=filming_guide,
                 reference_template=reference_template,
+                visual_motion_analysis=visual_motion_analysis,
             ),
             schema=_reference_template_director_comment_schema(),
             route="quality",
@@ -802,6 +807,7 @@ def _reference_template_director_comment_prompt(
     *,
     filming_guide: dict[str, Any],
     reference_template: dict[str, Any],
+    visual_motion_analysis: dict[str, Any] | None = None,
 ) -> str:
     context_transform_rules = _reference_template_context_transform_rules(reference_template)
     context_rules_by_scene_number = _context_transform_rules_by_scene_number(
@@ -835,6 +841,7 @@ def _reference_template_director_comment_prompt(
             for directive in _reference_template_replacement_directives(reference_template)
         ],
         "contextTransformRules": context_transform_rules,
+        "visualMotionSignals": compact_visual_motion_beats(visual_motion_analysis),
         "scenes": [
             {
                 "sceneNumber": scene.get("scene_number"),
@@ -863,7 +870,7 @@ def _reference_template_director_comment_prompt(
     return (
         "아래 JSON을 보고 scenes 배열만 JSON schema에 맞춰 반환하세요. "
         "shotType은 롱샷, 풀샷, 바스트샷, 클로즈업, 미디엄샷 같은 촬영 용어를 쓰지 말고 finalScript에서 무엇을 보여줘야 하는지 기준으로 한 문장 촬영 지시로 쓰세요. "
-        "각 directorNote는 피사체, 구도, 손동작/표정, 자막 위치, 컷 길이, 전환 감각 중 최소 3가지를 포함하세요. "
+        "각 directorNote는 촬영 현장에서 줄 수 있는 표정, 시선, 손동작, 몸 방향, 리액션 타이밍, 감정 톤, 미세 행동을 중심으로 쓰세요. "
         "이 작업은 레퍼런스 내용을 재현하지 마세요. finalScript 기준으로 실제 찍을 대상/행동/감정을 먼저 해석하세요. "
         "레퍼런스는 구도, 거리, 움직임, 컷 리듬, 자막 호흡 같은 촬영 문법만 참고하세요. "
         "원본 고유 소재 단어, 인물명, 관계명, 장소명, 가격, 메뉴, 제품명, 사건명을 촬영 지시에 재사용하지 마세요. "

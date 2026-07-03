@@ -65,6 +65,7 @@ async def _render_single_generation_result_async(context: dict[str, Any]) -> dic
         reference_template_guide = await _enrich_reference_template_director_comments_async(
             filming_guide=reference_template_guide,
             reference_template=dict(parts["strategy_context"].get("reference_template") or {}),
+            visual_motion_analysis=dict(parts["strategy_context"].get("visual_motion_analysis") or {}),
         )
         return _finish_single_generation_result(
             context=context,
@@ -155,6 +156,8 @@ def _build_generation_render_parts(context: dict[str, Any]) -> dict[str, Any]:
     strategy_context["winning_angle"] = dict(project_brief.get("winning_angle") or {})
     strategy_context["evidence_pack"] = list(adaptation_rules.get("evidence_pack") or [])
     strategy_context["revision_hints"] = revision_hints
+    if isinstance(analysis_raw_payload.get("visual_motion_analysis"), dict):
+        strategy_context["visual_motion_analysis"] = dict(analysis_raw_payload.get("visual_motion_analysis") or {})
     return {
         "validation_context": validation_context,
         "benchmark_breakdown": benchmark_breakdown,
@@ -177,10 +180,12 @@ async def _enrich_reference_template_director_comments_async(
     *,
     filming_guide: dict[str, Any],
     reference_template: dict[str, Any],
+    visual_motion_analysis: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     return await ReferenceTemplateFilmingGuideBuilder().enrich_director_comments_async(
         filming_guide=filming_guide,
         reference_template=reference_template,
+        visual_motion_analysis=visual_motion_analysis,
     )
 
 

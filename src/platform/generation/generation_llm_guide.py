@@ -8,6 +8,7 @@ from src.agent.llm_client import llm_client
 from src.agent.sanitized_context import sanitize_for_llm, sanitize_text
 from src.platform.generation.generation_duration import DEFAULT_GENERATION_MAX_DURATION_SEC
 from src.platform.generation.generation_filming_guide import build_filming_guide
+from src.platform.benchmark.visual_motion_analysis import compact_visual_motion_beats
 from src.utils.settings import settings
 
 _PROMPT_NAME = "generation_filming_guide_prompt"
@@ -198,7 +199,7 @@ def _build_generation_context_dump(
                 "camera_action": "카메라 움직임을 한국어로 작성합니다.",
                 "planning_rationale": "기획 및 산출 근거입니다. 레퍼런스 근거, 사용자 입력, scene 목적을 한국어 3문장 이상으로 설명합니다.",
                 "reference_mapping": "레퍼런스 전이 규칙입니다. 무엇을 무엇으로 바꿨는지 한국어로 설명합니다.",
-                "director_note": "AI 디렉팅으로 노출됩니다. 구도, 배치, 표정/손동작, 컷 길이, 자막 위치, 전환, 효과음을 한국어 지시문으로 작성합니다.",
+                "director_note": "AI 디렉팅으로 노출됩니다. 현장에서 배우/피사체에게 줄 표정, 시선, 손동작, 몸 방향, 리액션 타이밍, 감정 톤, 미세 행동 중심의 한국어 지시문으로 작성합니다.",
                 "narration": "입으로 말할 수 있는 자연스러운 한국어 문장입니다.",
                 "subtitle_text": "화면에 올릴 짧은 한국어 자막입니다. narration과 같은 문장을 반복하지 않습니다.",
             },
@@ -283,7 +284,7 @@ def _build_generation_context_dump_v2(
                 "camera_action": "카메라 움직임을 한국어로 작성합니다.",
                 "planning_rationale": "기획 및 산출 근거입니다. 레퍼런스 근거, 사용자 입력, scene 목적을 한국어 3문장 이상으로 설명합니다.",
                 "reference_mapping": "레퍼런스 전이 규칙입니다. 무엇을 무엇으로 바꿨는지 한국어로 설명합니다.",
-                "director_note": "AI 디렉팅으로 노출됩니다. 구도, 배치, 표정/손동작, 컷 길이, 자막 위치, 전환, 효과음을 한국어 지시문으로 작성합니다.",
+                "director_note": "AI 디렉팅으로 노출됩니다. 현장에서 배우/피사체에게 줄 표정, 시선, 손동작, 몸 방향, 리액션 타이밍, 감정 톤, 미세 행동 중심의 한국어 지시문으로 작성합니다.",
                 "narration": "입으로 말할 수 있는 자연스러운 한국어 문장입니다.",
                 "subtitle_text": "화면에 올릴 짧은 한국어 자막입니다. narration과 같은 문장을 반복하지 않습니다.",
             },
@@ -537,6 +538,7 @@ def _build_reference_video_pack(
             _compact_reference_scene(scene)
             for scene in _select_representative_items(scenes, max_items=8)
         ],
+        "visual_motion_beats": compact_visual_motion_beats(analysis_raw_payload.get("visual_motion_analysis")),
         "evidence_beats": [
             _compact_reference_evidence(item)
             for item in _select_representative_items(_as_list(evidence), max_items=6)

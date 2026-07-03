@@ -129,7 +129,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
             stage="speech_probe",
             stage_label="영상의 음성 흐름을 먼저 확인하고 있습니다.",
             stage_index=3,
-            percent=34,
+            percent=30,
         )
         log_benchmark_workflow(
             logger,
@@ -248,7 +248,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
             mode="benchmark_subtitle_ocr_extraction",
             stage="subtitle_extraction",
             stage_label="화면 자막만 분리해서 추출하고 있습니다.",
-            percent=48,
+            percent=35,
         )
 
     def extract_narration_with_timeout(
@@ -328,7 +328,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
             mode="benchmark_narration_extraction",
             stage="narration_extraction",
             stage_label="나레이션 문장을 추출하고 있습니다.",
-            percent=58,
+            percent=40,
         )
 
     def _extract_single_transcript_payload(
@@ -535,7 +535,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
             stage="speech_transcription_started",
             stage_label="실제 들리는 나레이션을 음성 인식으로 확인하고 있습니다.",
             stage_index=7,
-            percent=76,
+            percent=42,
         )
         try:
             logger.info(
@@ -555,7 +555,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
                 stage="speech_transcription_completed",
                 stage_label="나레이션 음성 확인을 마무리했습니다.",
                 stage_index=7,
-                percent=78,
+                percent=45,
             )
             return merged_payload, {
                 **transcript_trace,
@@ -1539,7 +1539,7 @@ class GeminiBenchmarkTranscriptExtractionRunner:
             stage="transcript_extraction_completed",
             stage_label="자막과 대사 흐름 추출을 마무리했습니다.",
             stage_index=7,
-            percent=78,
+            percent=45,
         )
 
 
@@ -1744,9 +1744,9 @@ def transcript_chunk_failure_trace(
 def transcript_chunk_progress_percent(completed_chunks: int, chunk_count: int) -> int:
     total = max(1, int(chunk_count or 1))
     completed = max(0, min(int(completed_chunks or 0), total))
-    progress_window = 12
-    percent = 64 + round((completed / total) * progress_window)
-    return max(64, min(76, int(percent)))
+    progress_window = 10
+    percent = 35 + round((completed / total) * progress_window)
+    return max(35, min(45, int(percent)))
 
 
 def transcript_chunk_retry_progress_percent(
