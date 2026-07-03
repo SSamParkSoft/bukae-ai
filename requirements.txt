@@ -21,3 +21,6 @@ faster-whisper>=1.1.1
 # ==========================================
 numpy>=1.26.0
 PyYAML>=6.0
+opencv-python-headless>=4.10.0.84
+mediapipe>=0.10.14
+scenedetect[opencv]>=0.6.4

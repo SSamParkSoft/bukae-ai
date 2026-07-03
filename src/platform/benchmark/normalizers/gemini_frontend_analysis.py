@@ -171,6 +171,11 @@ def build_gemini_direct_analysis_raw_payload(
     scene_pacing_metrics = _derive_scene_pacing_metrics(tabs)
     benchmark_scene_transcripts = _normalized_benchmark_scene_transcripts(normalized_payload, scenes)
     scene_script_resolution_debug = normalized_payload.get("scene_script_resolution_debug")
+    visual_motion_analysis = (
+        dict(normalized_payload.get("visual_motion_analysis") or {})
+        if isinstance(normalized_payload.get("visual_motion_analysis"), dict)
+        else {}
+    )
     structure = dict(tabs.get("structure") or {})
     structure["pacingMetrics"] = {
         "avgCutDurationSec": scene_pacing_metrics["avg_cut_duration_sec"],
@@ -215,6 +220,8 @@ def build_gemini_direct_analysis_raw_payload(
             },
             "vision_metrics": {
                 "scene_count": len(scenes),
+                "visual_motion_scene_count": len(list(visual_motion_analysis.get("scenes") or [])),
+                "visual_motion_sampled_frame_count": visual_motion_analysis.get("sampled_frame_count", 0),
                 "object_timeline": [],
             },
             "clip_classification": {
@@ -235,6 +242,8 @@ def build_gemini_direct_analysis_raw_payload(
     }
     if isinstance(scene_script_resolution_debug, dict):
         raw_payload["scene_script_resolution_debug"] = scene_script_resolution_debug
+    if visual_motion_analysis:
+        raw_payload["visual_motion_analysis"] = visual_motion_analysis
     return raw_payload
 
 

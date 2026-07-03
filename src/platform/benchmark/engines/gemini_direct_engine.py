@@ -60,6 +60,7 @@ from src.platform.benchmark.transcript_extraction import (
     build_benchmark_transcript_context,
     merge_speech_transcript_with_screen_text,
 )
+from src.platform.benchmark.visual_motion_analysis import build_visual_motion_analysis
 from src.platform.benchmark.workflow_logging import log_benchmark_workflow
 from src.platform.observability.ai_events import emit_gemini_observability_event_sync
 from src.utils.concurrency import thread_concurrency_limit
@@ -153,8 +154,8 @@ class GeminiDirectBenchmarkAnalysisEngine:
             context,
             stage="analysis_normalization",
             stage_label="분석 결과를 바로 활용할 수 있는 형태로 준비하고 있습니다.",
-            stage_index=8,
-            percent=94,
+            stage_index=15,
+            percent=96,
         )
         subtitle_ocr_raw_payload = _subtitle_ocr_raw_payload(token_probe.get("transcript_extraction"))
         public_token_probe = {
@@ -262,7 +263,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 stage="source_materialization",
                 stage_label="레퍼런스 영상 원본을 준비하고 있습니다.",
                 stage_index=2,
-                percent=15,
+                percent=12,
             )
             prepared_source = prepare_benchmark_source(
                 source_url=context.source_url,
@@ -284,7 +285,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 stage="source_video_asset_upload",
                 stage_label="분석용 영상 자산을 저장하고 있습니다.",
                 stage_index=3,
-                percent=30,
+                percent=20,
             )
             source_video_asset = create_benchmark_source_video_asset(
                 prepared_source=prepared_source,
@@ -297,7 +298,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 stage="thumbnail_materialization",
                 stage_label="레퍼런스 썸네일을 준비하고 있습니다.",
                 stage_index=4,
-                percent=40,
+                percent=25,
             )
             thumbnail_asset = create_benchmark_thumbnail_asset(
                 prepared_source=prepared_source,
@@ -354,7 +355,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                     stage="pipeline_routing",
                     stage_label="영상이 자막 중심인지, 나레이션+자막형인지 분류하고 있습니다.",
                     stage_index=4,
-                    percent=42,
+                    percent=28,
                 )
             stage_timings.append(
                 _stage_timing(
@@ -456,7 +457,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                                 stage="transcript_parallel_extraction",
                                 stage_label="화면 자막과 나레이션을 동시에 분리하고 있습니다.",
                                 stage_index=6,
-                                percent=48,
+                                percent=35,
                             )
                             with ThreadPoolExecutor(max_workers=2, thread_name_prefix="benchmark-transcript") as executor:
                                 subtitle_future = executor.submit(
@@ -500,7 +501,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                                 stage="transcript_parallel_extracted",
                                 stage_label="화면 자막과 나레이션 분리를 완료했습니다.",
                                 stage_index=6,
-                                percent=58,
+                                percent=45,
                             )
                         else:
                             log_benchmark_workflow(
@@ -590,8 +591,8 @@ class GeminiDirectBenchmarkAnalysisEngine:
                         context,
                         stage="gemini_token_count",
                         stage_label="영상 분석 입력 규모를 확인하고 있습니다.",
-                        stage_index=5,
-                        percent=45,
+                        stage_index=9,
+                        percent=58,
                     )
                     token_started_at = time.perf_counter()
                     token_result = self._count_tokens_with_retry(
@@ -617,8 +618,8 @@ class GeminiDirectBenchmarkAnalysisEngine:
                         context,
                         stage="gemini_generate_content",
                         stage_label="후킹, 전개, CTA, 연출 포인트를 분석하고 있습니다.",
-                        stage_index=6,
-                        percent=58,
+                        stage_index=10,
+                        percent=66,
                     )
                     generation_started_at = time.perf_counter()
                     log_benchmark_workflow(
@@ -643,8 +644,8 @@ class GeminiDirectBenchmarkAnalysisEngine:
                         context,
                         stage="gemini_response_received",
                         stage_label="영상 분석 응답을 수신해 후처리하고 있습니다.",
-                        stage_index=7,
-                        percent=62,
+                        stage_index=11,
+                        percent=74,
                     )
                     selected_input_method = video_input.method
                     selected_video_part = video_part
@@ -720,6 +721,32 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 source_duration_sec=prepared_source.duration_sec,
                 stage_timings=stage_timings,
                 transcript_payload=transcript_payload,
+            )
+            visual_motion_started_at = time.perf_counter()
+            self._emit_progress(
+                context,
+                stage="visual_motion_analysis",
+                stage_label="인물의 표정과 손동작, 화면 움직임을 분석하고 있습니다.",
+                stage_index=14,
+                percent=95,
+            )
+            visual_motion_analysis = build_visual_motion_analysis(
+                local_video_path=prepared_source.local_path,
+                scenes=_analysis_scenes(parsed_payload),
+                duration_sec=prepared_source.duration_sec,
+            )
+            parsed_payload["visual_motion_analysis"] = visual_motion_analysis
+            stage_timings.append(
+                _stage_timing(
+                    name="visual_motion_analysis",
+                    display_name="Visual motion analysis",
+                    started_at=visual_motion_started_at,
+                    metadata={
+                        "status": visual_motion_analysis.get("status"),
+                        "sampled_frame_count": visual_motion_analysis.get("sampled_frame_count"),
+                        "scene_count": len(list(visual_motion_analysis.get("scenes") or [])),
+                    },
+                )
             )
         finally:
             if prepared_source is not None:
@@ -824,8 +851,8 @@ class GeminiDirectBenchmarkAnalysisEngine:
             context,
             stage="analysis_refinement",
             stage_label="부캐AI가 레퍼런스가 주목받은 흐름을 정리하고 있습니다.",
-            stage_index=8,
-            percent=82,
+            stage_index=12,
+            percent=84,
         )
         validation = validate_gemini_frontend_analysis_scene_contract(
             parsed_payload,
@@ -857,8 +884,8 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 context,
                 stage="analysis_refinement",
                 stage_label="장면마다 참고할 만한 표현을 자연스럽게 다듬고 있습니다.",
-                stage_index=8,
-                percent=84,
+                stage_index=13,
+                percent=88,
             )
             logger.warning(
                 "[GeminiDirectBenchmarkAnalysisEngine] benchmark 분석 보정 요청 "
@@ -887,8 +914,8 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 context,
                 stage="analysis_refinement",
                 stage_label="레퍼런스의 강점이 잘 드러나도록 문장을 정리하고 있습니다.",
-                stage_index=8,
-                percent=88,
+                stage_index=14,
+                percent=92,
             )
             validation = validate_gemini_frontend_analysis_scene_contract(
                 candidate_payload,
@@ -987,7 +1014,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 "stage": stage,
                 "stageLabel": stage_label,
                 "stageIndex": stage_index,
-                "stageTotal": 9,
+                "stageTotal": 16,
                 "percent": percent,
                 "status": "RUNNING",
             }
