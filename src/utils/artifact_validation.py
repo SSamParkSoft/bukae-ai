@@ -8,6 +8,7 @@ class ArtifactValidationError(ValueError):
 
 
 _HTTP_URL_ADAPTER = TypeAdapter(AnyHttpUrl)
+TRUSTED_REFERENCE_TIMELINE_FLAG = "_trusted_reference_timeline_preserved"
 
 
 def build_generation_validation_context(
@@ -205,7 +206,13 @@ def validate_generated_outputs(filming_guide: dict, script_markdown: str, valida
             raise ArtifactValidationError("each scene must include subject, camera_action, and director_note")
 
     duration = meta.get("target_duration_sec")
-    if duration is None or float(duration) < 15 or float(duration) > 60:
+    preserves_reference_timeline = bool(
+        validation_context
+        and validation_context.get(TRUSTED_REFERENCE_TIMELINE_FLAG) is True
+    )
+    if duration is None or float(duration) <= 0:
+        raise ArtifactValidationError("target_duration_sec must be positive")
+    if not preserves_reference_timeline and (float(duration) < 15 or float(duration) > 60):
         raise ArtifactValidationError("target_duration_sec must be between 15 and 60")
 
     max_duration = float(duration)

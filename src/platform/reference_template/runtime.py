@@ -24,9 +24,8 @@ _PROMPT_NAME = "reference_template_preparation_prompt"
 _MAX_LLM_ATTEMPTS = 2
 _MAX_LLM_CANDIDATES = 20
 _MAX_DISPLAY_SLOTS = 12
-_PROMPT_SCENE_LIMIT = 16
 _PROMPT_SCENE_TEXT_LIMIT = 420
-_LLM_MAX_OUTPUT_TOKENS = 4096
+_LLM_MAX_OUTPUT_TOKENS = 16384
 _LLM_TIMEOUT_SECONDS = 45.0
 _TRANSITION_LABELS = {
     "cut": "바로 다음 장면으로 전환",
@@ -142,7 +141,7 @@ def _build_reference_template_payload(
     ]
     source_mappings = []
 
-    for index, scene in enumerate(timeline[:16], start=1):
+    for index, scene in enumerate(timeline, start=1):
         scene_id = f"reference_scene_{int(scene.get('scene_number') or index)}"
         scene_number = int(scene.get("scene_number") or index)
         transition = transition_by_scene.get(scene_number) or _default_transition_analysis()
@@ -223,7 +222,7 @@ def _build_scene_adaptation_template_payload(
 ) -> dict[str, Any]:
     transition_by_scene = _transition_analysis_by_scene(context, dict(llm_response or {}))
     display_scenes = []
-    for index, draft in enumerate(scene_adaptation_drafts[:_PROMPT_SCENE_LIMIT], start=1):
+    for index, draft in enumerate(scene_adaptation_drafts, start=1):
         scene_number = _positive_int(draft.get("sceneNumber"), index)
         transition = transition_by_scene.get(scene_number) or _default_transition_analysis()
         display_scenes.append(
@@ -247,13 +246,12 @@ def _build_scene_adaptation_template_payload(
         "scriptSourceChoice": _script_source_choice(context),
         "sceneOutline": [
             {
+                "sceneId": f"reference_scene_{draft.get('sceneNumber')}",
                 "sceneNumber": draft.get("sceneNumber"),
                 "timeRange": draft.get("timeRange"),
                 "role": _clip(draft.get("role"), 48),
-                "sceneCore": _clip(draft.get("sceneCore"), 120),
-                "referenceScript": _clip(draft.get("referenceScript"), 160),
             }
-            for draft in scene_adaptation_drafts[:_PROMPT_SCENE_LIMIT]
+            for draft in scene_adaptation_drafts
         ],
         "sceneAdaptationRule": (
             "Use each scene's editableScript/finalScript as the script source. "
@@ -297,23 +295,9 @@ def _compact_scene_outline_for_template_context(display_scenes: list[dict[str, A
             "sceneNumber": scene.get("sceneNumber"),
             "timeRange": scene.get("timeRange"),
             "role": _clip(scene.get("role"), 48),
-            "subtitle": _clip(scene.get("subtitle"), 80),
-            "spokenTranscript": _clip(scene.get("spokenTranscript"), 100),
-            "visualSummary": _clip(scene.get("visualSummary"), 100),
-            "transition": _compact_transition_for_template_context(scene.get("transition")),
         }
-        for scene in display_scenes[:_PROMPT_SCENE_LIMIT]
+        for scene in display_scenes
     ]
-
-
-def _compact_transition_for_template_context(value: Any) -> dict[str, Any]:
-    if not isinstance(value, dict):
-        return _default_transition_analysis()
-    return {
-        "type": _string_value(value.get("type"), "unknown"),
-        "label": _clip(value.get("label"), 80),
-        "confidence": value.get("confidence", 0.0),
-    }
 
 
 def normalize_reference_template_generation_context(context: dict[str, Any]) -> dict[str, Any]:
@@ -407,17 +391,25 @@ def _merge_reference_template_payload_overrides(
         )
 
     for key in (
-        "generationContext",
-        "generation_context",
         "replacementDirectives",
         "replacement_directives",
-        "adaptedScenes",
-        "adapted_scenes",
-        "sceneAdaptationDrafts",
-        "scene_adaptation_drafts",
     ):
         if key in user_payload:
             merged[key] = user_payload[key]
+    base_scenes = list(
+        (payload.get("displayFramework") or payload.get("display_framework") or {}).get("scenes") or []
+    )
+    for camel_key, snake_key in (
+        ("adaptedScenes", "adapted_scenes"),
+        ("sceneAdaptationDrafts", "scene_adaptation_drafts"),
+    ):
+        if camel_key in user_payload or snake_key in user_payload:
+            raw_scenes = user_payload.get(camel_key) if camel_key in user_payload else user_payload.get(snake_key)
+            merged[camel_key] = _canonicalize_user_scene_collection(
+                raw_scenes,
+                base_scenes=base_scenes,
+                field_name=camel_key,
+            )
     payload_slots = list(merged.get("slots") or [])
     custom_slots = list(user_payload.get("customSlots") or user_payload.get("custom_slots") or [])
     if custom_slots:
@@ -438,12 +430,23 @@ def _coerce_user_display_framework(
         for scene in base_scenes
         if isinstance(scene, dict)
     }
-    final_scripts_by_scene_id = {
-        _string_value(scene.get("sceneId") or scene.get("scene_id"), ""): _string_value(scene.get("script"), "")
-        for scene in list(final_script_scenes or [])
-        if isinstance(scene, dict)
-    }
+    final_scripts_by_scene_id: dict[str, str] = {}
+    for scene in list(final_script_scenes or []):
+        if not isinstance(scene, dict):
+            raise ReferenceTemplateContractError("finalScriptScenes[] must be objects")
+        scene_id = _string_value(scene.get("sceneId") or scene.get("scene_id"), "")
+        if not scene_id or scene_id not in base_by_id:
+            raise ReferenceTemplateContractError("finalScriptScenes contains an unknown scene")
+        if scene_id in final_scripts_by_scene_id:
+            raise ReferenceTemplateContractError("finalScriptScenes contains duplicate scenes")
+        final_scripts_by_scene_id[scene_id] = _string_value(scene.get("script"), "")
     raw_scenes = list(value.get("scenes") or []) if isinstance(value, dict) else list(value or []) if isinstance(value, list) else []
+    if base_scenes:
+        raw_scenes = _canonicalize_user_scene_collection(
+            raw_scenes,
+            base_scenes=base_scenes,
+            field_name="displayFramework.scenes",
+        )
     scenes: list[dict[str, Any]] = []
     for index, raw_scene in enumerate(raw_scenes, start=1):
         if not isinstance(raw_scene, dict):
@@ -461,16 +464,13 @@ def _coerce_user_display_framework(
             or raw_scene.get("spoken_transcript"),
             "",
         )
-        scene_number = _positive_int(
-            raw_scene.get("sceneNumber") or raw_scene.get("scene_number") or base_scene.get("sceneNumber"),
-            _scene_number_from_scene_id(scene_id, index),
-        )
+        scene_number = _positive_int(base_scene.get("sceneNumber"), _scene_number_from_scene_id(scene_id, index))
         scenes.append(
             {
                 **base_scene,
                 "sceneId": scene_id,
                 "sceneNumber": scene_number,
-                "timeRange": _string_value(raw_scene.get("timeRange") or raw_scene.get("time_range") or base_scene.get("timeRange"), ""),
+                "timeRange": _string_value(base_scene.get("timeRange"), ""),
                 "role": _string_value(raw_scene.get("role") or raw_scene.get("title") or base_scene.get("role"), ""),
                 "subtitle": body,
                 "spokenTranscript": body,
@@ -490,6 +490,63 @@ def _coerce_user_display_framework(
         "summary": _string_value(base.get("summary"), ""),
         "scenes": scenes,
     }
+
+
+def _canonicalize_user_scene_collection(
+    value: Any,
+    *,
+    base_scenes: list[dict[str, Any]],
+    field_name: str,
+) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        raise ReferenceTemplateContractError(f"{field_name} must be a list")
+    if not base_scenes:
+        return [dict(scene) for scene in value if isinstance(scene, dict)]
+
+    canonical_by_number = {
+        _positive_int(scene.get("sceneNumber") or scene.get("scene_number"), index): dict(scene)
+        for index, scene in enumerate(base_scenes, start=1)
+        if isinstance(scene, dict)
+    }
+    canonical_number_by_id = {
+        _string_value(
+            scene.get("sceneId") or scene.get("scene_id"),
+            f"reference_scene_{scene_number}",
+        ): scene_number
+        for scene_number, scene in canonical_by_number.items()
+    }
+    provided_by_number: dict[int, dict[str, Any]] = {}
+    for raw_scene in value:
+        if not isinstance(raw_scene, dict):
+            raise ReferenceTemplateContractError(f"{field_name}[] must be objects")
+        scene_id = _string_value(
+            raw_scene.get("sceneId") or raw_scene.get("scene_id") or raw_scene.get("blockId") or raw_scene.get("block_id"),
+            "",
+        )
+        scene_number = canonical_number_by_id.get(scene_id, 0) if scene_id else 0
+        if scene_number <= 0:
+            scene_number = _positive_int(raw_scene.get("sceneNumber") or raw_scene.get("scene_number"), 0)
+        if scene_number not in canonical_by_number:
+            raise ReferenceTemplateContractError(f"{field_name} contains an unknown scene")
+        if scene_number in provided_by_number:
+            raise ReferenceTemplateContractError(f"{field_name} contains duplicate scenes")
+        provided_by_number[scene_number] = dict(raw_scene)
+
+    if set(provided_by_number) != set(canonical_by_number):
+        raise ReferenceTemplateContractError(f"{field_name} must map every canonical scene exactly once")
+
+    normalized: list[dict[str, Any]] = []
+    for scene_number, canonical in canonical_by_number.items():
+        raw_scene = provided_by_number[scene_number]
+        normalized.append(
+            {
+                **raw_scene,
+                "sceneId": canonical.get("sceneId") or canonical.get("scene_id") or f"reference_scene_{scene_number}",
+                "sceneNumber": scene_number,
+                "timeRange": canonical.get("timeRange") or canonical.get("time_range") or "",
+            }
+        )
+    return normalized
 
 
 def _scene_number_from_scene_id(scene_id: str, fallback: int) -> int:
@@ -678,22 +735,34 @@ def _normalize_llm_scene_adaptation_drafts(
     if not isinstance(raw_scenes, list):
         return []
 
-    normalized: list[dict[str, Any]] = []
-    seen: set[int] = set()
-    for index, raw in enumerate(raw_scenes[:_PROMPT_SCENE_LIMIT], start=1):
+    if not raw_scenes:
+        return []
+
+    canonical_by_number = {
+        int(scene.get("scene_number") or index): scene
+        for index, scene in enumerate(timeline, start=1)
+    }
+    raw_by_number: dict[int, dict[str, Any]] = {}
+    for raw in raw_scenes:
         if not isinstance(raw, dict):
-            continue
-        scene_number = _positive_int(raw.get("sceneNumber") or raw.get("scene_number"), index)
-        if scene_number in seen:
-            continue
-        timeline_scene = _find_scene(timeline, scene_number)
+            raise ReferenceTemplateContractError("sceneAdaptationDrafts[] must be objects")
+        scene_number = _positive_int(raw.get("sceneNumber") or raw.get("scene_number"), 0)
+        if scene_number not in canonical_by_number:
+            raise ReferenceTemplateContractError("sceneAdaptationDrafts contains an unknown scene")
+        if scene_number in raw_by_number:
+            raise ReferenceTemplateContractError("sceneAdaptationDrafts contains duplicate scenes")
+        raw_by_number[scene_number] = raw
+    if set(raw_by_number) != set(canonical_by_number):
+        raise ReferenceTemplateContractError("sceneAdaptationDrafts must map every canonical scene exactly once")
+
+    normalized: list[dict[str, Any]] = []
+    for scene_number, timeline_scene in canonical_by_number.items():
+        raw = raw_by_number[scene_number]
         reference_script = _clean_candidate_text(
             raw.get("referenceScript")
             or raw.get("reference_script")
             or _script_source_text(timeline_scene, script_source_choice)
         )
-        if not reference_script:
-            continue
         scene_core = _clean_candidate_text(
             raw.get("sceneCore")
             or raw.get("scene_core")
@@ -709,7 +778,7 @@ def _normalize_llm_scene_adaptation_drafts(
             {
                 "sceneNumber": scene_number,
                 "role": _clip(raw.get("role") or timeline_scene.get("role") or timeline_scene.get("scene_function"), 80),
-                "timeRange": _clip(raw.get("timeRange") or raw.get("time_range") or timeline_scene.get("time_range"), 40),
+                "timeRange": _clip(timeline_scene.get("time_range"), 40),
                 "sceneCore": _clip(scene_core, 360),
                 "referenceScript": _clip(reference_script, 1200),
                 "editableScript": _clip(reference_script, 1200),
@@ -747,8 +816,7 @@ def _normalize_llm_scene_adaptation_drafts(
                 },
             }
         )
-        seen.add(scene_number)
-    return sorted(normalized, key=lambda item: int(item.get("sceneNumber") or 0))
+    return normalized
 
 
 def _scene_overlay_text(scene: dict[str, Any]) -> list[str]:
@@ -766,7 +834,7 @@ def _normalize_llm_fixed_overlay_note(response: dict[str, Any], timeline: list[d
     note = raw if isinstance(raw, dict) else {}
     overlay_text = _unique_ordered(
         overlay
-        for scene in timeline[:_PROMPT_SCENE_LIMIT]
+        for scene in timeline
         for overlay in _scene_overlay_text(scene)
     )[:12]
     source_specific_elements = (
@@ -879,7 +947,7 @@ def _locate_candidate_in_scene(
 
 
 def _find_scene(timeline: list[dict[str, Any]], scene_number: int) -> dict[str, Any]:
-    for index, scene in enumerate(timeline[:_PROMPT_SCENE_LIMIT], start=1):
+    for index, scene in enumerate(timeline, start=1):
         if int(scene.get("scene_number") or index) == scene_number:
             return scene
     if scene_number <= 0 and timeline:
@@ -910,7 +978,7 @@ def _reference_template_context_dump(*, context: dict[str, Any], timeline: list[
         "videoTitle": _pick_title(context),
         "fixedOverlayCandidates": _unique_ordered(
             overlay
-            for scene in timeline[:_PROMPT_SCENE_LIMIT]
+            for scene in timeline
             for overlay in _scene_overlay_text(scene)
         )[:12],
         "scenes": [
@@ -929,7 +997,7 @@ def _reference_template_context_dump(*, context: dict[str, Any], timeline: list[
                 "overlayText": _scene_overlay_text(scene),
                 "visualSummary": _clip(scene.get("visual_summary"), 220),
             }
-            for index, scene in enumerate(timeline[:_PROMPT_SCENE_LIMIT], start=1)
+            for index, scene in enumerate(timeline, start=1)
         ],
     }
     return json.dumps(payload, ensure_ascii=False, sort_keys=True)

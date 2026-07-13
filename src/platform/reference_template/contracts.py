@@ -8,11 +8,9 @@ from typing import Any
 REFERENCE_TEMPLATE_CREATION_MODE = "reference_template"
 REFERENCE_TEMPLATE_CONTRACT_VERSION = "reference_template.v1"
 
-MAX_DISPLAY_SCENES = 16
 MAX_SLOTS = 24
 MAX_SOURCE_MAPPINGS = 32
 MAX_REPLACEMENT_DIRECTIVES = 32
-MAX_SCENE_ADAPTATION_DRAFTS = 16
 MAX_GENERATION_CONTEXT_CHARS = 12000
 _TRANSITION_LABELS = {
     "cut": "바로 다음 장면으로 전환",
@@ -89,7 +87,7 @@ def compact_reference_template_for_generation(payload: dict[str, Any]) -> dict[s
                     "transition": _normalize_transition(scene.get("transition")),
                     "slotIds": list(scene.get("slotIds") or [])[:8],
                 }
-                for scene in list(normalized["displayFramework"].get("scenes") or [])[:MAX_DISPLAY_SCENES]
+                for scene in list(normalized["displayFramework"].get("scenes") or [])
                 if isinstance(scene, dict)
             ],
         },
@@ -108,8 +106,8 @@ def compact_reference_template_for_generation(payload: dict[str, Any]) -> dict[s
         ],
         "sourceMappings": normalized["sourceMappings"][:MAX_SOURCE_MAPPINGS],
         "replacementDirectives": normalized["replacementDirectives"][:MAX_REPLACEMENT_DIRECTIVES],
-        "sceneAdaptationDrafts": normalized["sceneAdaptationDrafts"][:MAX_SCENE_ADAPTATION_DRAFTS],
-        "adaptedScenes": normalized["adaptedScenes"][:MAX_SCENE_ADAPTATION_DRAFTS],
+        "sceneAdaptationDrafts": normalized["sceneAdaptationDrafts"],
+        "adaptedScenes": normalized["adaptedScenes"],
         "fixedOverlayNote": normalized["fixedOverlayNote"],
         "generationContext": dict(normalized["generationContext"]),
     }
@@ -126,7 +124,7 @@ def _normalize_display_framework(value: Any) -> dict[str, Any]:
         "summary": _clip(value.get("summary"), 500),
         "scenes": [
             _normalize_display_scene(scene, index)
-            for index, scene in enumerate(scenes[:MAX_DISPLAY_SCENES], 1)
+            for index, scene in enumerate(scenes, 1)
         ],
     }
 
@@ -269,7 +267,7 @@ def _normalize_scene_adaptation_drafts(value: Any) -> list[dict[str, Any]]:
         raise ReferenceTemplateContractError("sceneAdaptationDrafts must be a list")
     return [
         _normalize_scene_adaptation_draft(scene, index)
-        for index, scene in enumerate(value[:MAX_SCENE_ADAPTATION_DRAFTS], 1)
+        for index, scene in enumerate(value, 1)
     ]
 
 
@@ -304,7 +302,7 @@ def _normalize_adapted_scenes(value: Any) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         raise ReferenceTemplateContractError("adaptedScenes must be a list")
     normalized: list[dict[str, Any]] = []
-    for index, scene in enumerate(value[:MAX_SCENE_ADAPTATION_DRAFTS], 1):
+    for index, scene in enumerate(value, 1):
         if not isinstance(scene, dict):
             raise ReferenceTemplateContractError("adaptedScenes[] must be objects")
         normalized.append(
@@ -418,7 +416,7 @@ def _shrink_nested(value: Any, *, max_string: int = 600, max_items: int = 24, de
     if isinstance(value, list):
         return [
             _shrink_nested(item, max_string=max_string, max_items=max_items, depth=depth + 1)
-            for item in value[:max_items]
+            for item in value
         ]
     if isinstance(value, str):
         return _clip(value, max_string)
