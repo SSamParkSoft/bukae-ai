@@ -55,7 +55,8 @@ def calculate_reference_capture_limit(duration_sec: float | int | None, *, confi
         seconds_per_image = float(getattr(config, "generation_reference_capture_seconds_per_image", 2.5) or 2.5)
     except (TypeError, ValueError):
         seconds_per_image = 2.5
-    return max(1, min(max_captures_per_scene(config), math.ceil(duration / max(seconds_per_image, 0.1))))
+    interval = max(seconds_per_image, 0.1)
+    return max(1, min(max_captures_per_scene(config), math.floor(duration / interval) + 1))
 
 
 def select_capture_timestamps(start_sec: float, end_sec: float, *, max_captures: int = 4) -> list[float]:
@@ -86,7 +87,7 @@ def select_valid_reference_timestamps(
         if not isinstance(hint, dict):
             continue
         timestamp_sec = _number(hint.get("timestamp_sec") or hint.get("timestampSec") or hint.get("time_sec") or hint.get("timeSec"))
-        if timestamp_sec < start_sec or timestamp_sec > end_sec:
+        if timestamp_sec < start_sec or timestamp_sec >= end_sec:
             continue
         if any(abs(item.timestamp_sec - timestamp_sec) < 0.25 for item in valid):
             continue

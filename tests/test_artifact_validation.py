@@ -5,6 +5,7 @@ import unittest
 from src.utils.artifact_manifest import build_generation_artifact_manifest
 from src.utils.artifact_validation import (
     ArtifactValidationError,
+    TRUSTED_REFERENCE_TIMELINE_FLAG,
     build_generation_strategy_context,
     build_generation_validation_context,
     validate_final_artifacts,
@@ -18,6 +19,67 @@ from src.utils.storage_paths import (
 
 
 class ArtifactValidationTest(unittest.TestCase):
+    @staticmethod
+    def _long_reference_guide(*, forged_meta: bool = False):
+        meta = {"target_duration_sec": 80}
+        if forged_meta:
+            meta[TRUSTED_REFERENCE_TIMELINE_FLAG] = True
+        return {
+            "meta": meta,
+            "production_specs": {
+                "target_cps": 5.0,
+                "target_silence_ratio": 0.2,
+                "recommended_cut_count": 16,
+            },
+            "camera_guide": {"face_instruction": "원본 장면 구성 유지"},
+            "differentiation": {},
+            "scenes": [
+                {
+                    "scene_number": index,
+                    "duration_sec": 5.0,
+                    "subject": f"원본 장면 {index}",
+                    "camera_action": "원본 카메라 동작 유지",
+                    "director_note": "원본 씬 경계 유지",
+                }
+                for index in range(1, 17)
+            ],
+        }
+
+    @staticmethod
+    def _long_reference_script():
+        return "| 타임라인 |\n| :--- |\n" + "\n".join(
+            f"| scene {index} |" for index in range(1, 17)
+        )
+
+    def test_validate_generated_outputs_accepts_long_trusted_reference_timeline(self):
+        validation_context = build_generation_validation_context(
+            total_cuts=16,
+            cps=5.0,
+            silence_ratio=0.2,
+            face_appears_in_video=False,
+        )
+        validation_context[TRUSTED_REFERENCE_TIMELINE_FLAG] = True
+
+        validate_generated_outputs(
+            self._long_reference_guide(),
+            self._long_reference_script(),
+            validation_context,
+        )
+
+    def test_validate_generated_outputs_rejects_long_generic_timeline(self):
+        with self.assertRaisesRegex(ArtifactValidationError, "between 15 and 60"):
+            validate_generated_outputs(
+                self._long_reference_guide(),
+                self._long_reference_script(),
+            )
+
+    def test_validate_generated_outputs_does_not_trust_forged_output_meta(self):
+        with self.assertRaisesRegex(ArtifactValidationError, "between 15 and 60"):
+            validate_generated_outputs(
+                self._long_reference_guide(forged_meta=True),
+                self._long_reference_script(),
+            )
+
     def test_validate_generated_outputs_accepts_non_empty_values(self):
         validate_generated_outputs(
             {

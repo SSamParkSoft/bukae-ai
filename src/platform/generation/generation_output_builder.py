@@ -14,7 +14,10 @@ from src.platform.runtime_surfaces import (
     build_generation_qa_surface,
     build_variant_scorecard,
 )
-from src.utils.artifact_validation import validate_generated_outputs
+from src.utils.artifact_validation import (
+    TRUSTED_REFERENCE_TIMELINE_FLAG,
+    validate_generated_outputs,
+)
 
 
 class GenerationOutputBuilder:
@@ -27,6 +30,10 @@ class GenerationOutputBuilder:
     ) -> dict[str, Any]:
         validation_context = dict(parts.get("validation_context") or {})
         strategy_context = dict(parts.get("strategy_context") or {})
+        reference_template = dict(strategy_context.get("reference_template") or {})
+        validation_context[TRUSTED_REFERENCE_TIMELINE_FLAG] = (
+            reference_template.get("selectedCreationMode") == "reference_template"
+        )
         script_content = build_script_markdown(filming_guide)
         script_payload = build_script_payload(filming_guide, script_content)
         output_audit_report = build_output_audit_report(

@@ -59,9 +59,9 @@ def test_reference_captures_default_disabled():
 
 def test_reference_capture_limit_scales_by_scene_duration():
     assert calculate_reference_capture_limit(0.1) == 1
-    assert calculate_reference_capture_limit(2.5) == 1
+    assert calculate_reference_capture_limit(2.5) == 2
     assert calculate_reference_capture_limit(2.6) == 2
-    assert calculate_reference_capture_limit(5.0) == 2
+    assert calculate_reference_capture_limit(5.0) == 3
     assert calculate_reference_capture_limit(5.1) == 3
     assert calculate_reference_capture_limit(7.6) == 4
     assert calculate_reference_capture_limit(10.0) == 4
@@ -99,6 +99,38 @@ def test_reference_capture_fallback_only_when_ai_hints_are_empty_or_invalid():
 
     assert [item.timestamp_sec for item in timestamps] == [12.0, 14.0, 16.0, 18.0]
     assert all(item.source == "fallback" for item in timestamps)
+
+
+def test_reference_capture_hint_at_scene_end_uses_interior_fallback():
+    scene = {"scene_id": "scene-1", "time_range": {"start_sec": 90.0, "end_sec": 95.0}}
+
+    timestamps = select_valid_reference_timestamps(
+        scene,
+        [{"timestamp_sec": 95.0, "reason": "belongs to the next half-open window"}],
+    )
+
+    assert [item.timestamp_sec for item in timestamps] == [91.25, 92.5, 93.75]
+    assert all(90.0 <= item.timestamp_sec < 95.0 for item in timestamps)
+    assert all(item.source == "fallback" for item in timestamps)
+
+
+def test_reference_capture_counts_are_summed_from_actual_scene_lengths():
+    scenes = [
+        {"time_range": "0.0s - 5.0s"},
+        {"time_range": "5.0s - 15.0s"},
+        {"time_range": "15.0s - 17.0s"},
+    ]
+
+    captures_by_scene = [select_valid_reference_timestamps(scene) for scene in scenes]
+
+    assert [len(captures) for captures in captures_by_scene] == [3, 4, 1]
+    assert sum(map(len, captures_by_scene)) == 8
+    assert all(
+        start <= capture.timestamp_sec < end
+        for scene, captures in zip(scenes, captures_by_scene)
+        for capture in captures
+        for start, end in [resolve_scene_time_window(scene)]
+    )
 
 
 def test_format_capture_label():
@@ -172,6 +204,33 @@ def test_materialize_scene_reference_captures_reads_generation_time_range():
 
     assert extracted == [1.0]
     assert [capture["label"] for capture in captures] == ["00:01"]
+
+
+def test_materialize_scene_reference_captures_preserves_source_timestamps_after_sixty_seconds():
+    config = SimpleNamespace(
+        generation_reference_captures_enabled=True,
+        generation_reference_capture_max_per_scene=4,
+        generation_reference_capture_seconds_per_image=2.5,
+    )
+    extracted = []
+
+    captures = materialize_scene_reference_captures(
+        source="source.mp4",
+        project_id="project-1",
+        generation_request_id="generation-1",
+        scene={"time_range": "90.0s - 95.0s", "duration_sec": 5.0},
+        scene_number=18,
+        config=config,
+        extractor=lambda _source, timestamp, output_path: (
+            extracted.append(timestamp),
+            output_path.write_bytes(b"webp"),
+        ),
+        uploader=lambda _path, key, _content_type: f"https://storage.test/{key}",
+    )
+
+    assert extracted == [91.25, 92.5, 93.75]
+    assert len(captures) == 3
+    assert all(90.0 <= timestamp < 95.0 for timestamp in extracted)
 
 
 def test_materialize_scene_reference_captures_skips_failed_frame():
