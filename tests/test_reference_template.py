@@ -186,6 +186,273 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("sceneOutline", result["generationContext"])
         self.assertNotIn("analysisRawPayload", result["generationContext"])
 
+    def test_step3_preserves_all_canonical_scenes_and_ignores_llm_timing(self):
+        canonical_scenes = [
+            {
+                "sceneNumber": index,
+                "timeRange": f"{(index - 1) * 5}.0s - {index * 5}.0s",
+                "role": "body",
+                "spokenTranscript": f"원본 대사 {index}",
+                "onScreenText": f"원본 자막 {index}",
+                "visualSummary": f"원본 장면 {index}",
+            }
+            for index in range(1, 41)
+        ]
+        llm_drafts = [
+            {
+                "sceneNumber": index,
+                "timeRange": "0.0s - 1.0s",
+                "role": "body",
+                "sceneCore": f"장면 역할 {index}",
+                "referenceScript": f"원본 대사 {index}",
+                "visualReference": {},
+            }
+            for index in range(1, 41)
+        ]
+
+        preparation = build_reference_template_preparation(
+            {
+                "referenceTemplateCandidateResponse": {
+                    "sceneAdaptationDrafts": llm_drafts,
+                    "transitionAnalysis": {"scenes": []},
+                },
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {"scenes": canonical_scenes}
+                },
+            }
+        )
+
+        expected_ranges = [scene["timeRange"] for scene in canonical_scenes]
+        self.assertEqual(len(preparation["displayFramework"]["scenes"]), 40)
+        self.assertEqual(len(preparation["sceneAdaptationDrafts"]), 40)
+        self.assertEqual(len(preparation["generationContext"]["sceneOutline"]), 40)
+        self.assertEqual(
+            [scene["timeRange"] for scene in preparation["sceneAdaptationDrafts"]],
+            expected_ranges,
+        )
+
+        compact = normalize_reference_template_generation_context(
+            {
+                "selectedCreationMode": "reference_template",
+                "referenceTemplate": preparation,
+                "referenceTemplatePayload": {
+                    "displayFramework": [
+                        {
+                            "blockId": f"reference_scene_{index}",
+                            "sceneNumber": index + 1000,
+                            "timeRange": "999.0s - 1000.0s",
+                            "body": f"사용자 대사 {index}",
+                        }
+                        for index in range(1, 41)
+                    ],
+                    "adaptedScenes": [
+                        {
+                            "sceneNumber": index,
+                            "timeRange": "999.0s - 1000.0s",
+                            "finalScript": f"최종 대사 {index}",
+                        }
+                        for index in range(1, 41)
+                    ],
+                },
+            }
+        )
+
+        self.assertEqual(compact["displayFrameworkSummary"]["sceneCount"], 40)
+        self.assertEqual(len(compact["displayFrameworkSummary"]["scenes"]), 40)
+        self.assertEqual(len(compact["sceneAdaptationDrafts"]), 40)
+        self.assertEqual(len(compact["adaptedScenes"]), 40)
+        self.assertEqual(len(compact["generationContext"]["sceneOutline"]), 40)
+        self.assertEqual(
+            [scene["timeRange"] for scene in compact["displayFrameworkSummary"]["scenes"]],
+            expected_ranges,
+        )
+        self.assertEqual(
+            [scene["sceneNumber"] for scene in compact["displayFrameworkSummary"]["scenes"]],
+            list(range(1, 41)),
+        )
+        self.assertEqual(
+            [scene["timeRange"] for scene in compact["adaptedScenes"]],
+            expected_ranges,
+        )
+
+    def test_step3_compacts_realistic_long_text_without_dropping_40_scene_identity(self):
+        long_script = "현실적인 레퍼런스 대사와 화면 설명을 충분히 길게 유지합니다. " * 12
+        canonical_scenes = [
+            {
+                "sceneNumber": index,
+                "timeRange": f"{(index - 1) * 4}.0s - {index * 4}.0s",
+                "role": "제품의 사용 맥락과 시청자 반응을 연결하는 본문 장면",
+                "spokenTranscript": f"{index}번 {long_script}",
+                "onScreenText": f"{index}번 핵심 자막 {long_script}",
+                "visualSummary": f"{index}번 장면의 인물, 제품, 행동, 구도 설명 {long_script}",
+            }
+            for index in range(1, 41)
+        ]
+        preparation = build_reference_template_preparation(
+            {
+                "referenceTemplateCandidateResponse": {
+                    "sceneAdaptationDrafts": [
+                        {
+                            "sceneNumber": index,
+                            "role": "제품의 사용 맥락과 시청자 반응을 연결하는 본문 장면",
+                            "sceneCore": long_script,
+                            "referenceScript": f"{index}번 {long_script}",
+                            "note": {
+                                "adaptationGuidance": long_script,
+                            },
+                            "visualReference": {
+                                "visualRole": long_script,
+                                "shotComposition": long_script,
+                            },
+                        }
+                        for index in range(1, 41)
+                    ],
+                    "transitionAnalysis": {"scenes": []},
+                },
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {"scenes": canonical_scenes}
+                },
+            }
+        )
+
+        outline = preparation["generationContext"]["sceneOutline"]
+        self.assertLessEqual(
+            len(json.dumps(preparation["generationContext"], ensure_ascii=False, sort_keys=True)),
+            MAX_GENERATION_CONTEXT_CHARS,
+        )
+        self.assertEqual(len(outline), 40)
+        self.assertEqual(
+            [(scene["sceneId"], scene["sceneNumber"], scene["timeRange"]) for scene in outline],
+            [
+                (
+                    f"reference_scene_{index}",
+                    index,
+                    f"{(index - 1) * 4}.0s - {index * 4}.0s",
+                )
+                for index in range(1, 41)
+            ],
+        )
+
+    def test_step3_rejects_missing_duplicate_and_unknown_scene_mappings(self):
+        canonical_scenes = [
+            {
+                "sceneNumber": index,
+                "timeRange": f"{index - 1}.0s - {index}.0s",
+                "spokenTranscript": f"원본 대사 {index}",
+            }
+            for index in range(1, 4)
+        ]
+
+        def draft(scene_number: int) -> dict:
+            return {
+                "sceneNumber": scene_number,
+                "referenceScript": f"원본 대사 {scene_number}",
+                "visualReference": {},
+            }
+
+        invalid_mappings = {
+            "missing": [draft(1), draft(2)],
+            "duplicate": [draft(1), draft(1), draft(3)],
+            "unknown": [draft(1), draft(2), draft(99)],
+        }
+        for label, scene_drafts in invalid_mappings.items():
+            with self.subTest(label=label), self.assertRaises(ReferenceTemplateContractError):
+                build_reference_template_preparation(
+                    {
+                        "referenceTemplateCandidateResponse": {
+                            "sceneAdaptationDrafts": scene_drafts,
+                            "transitionAnalysis": {"scenes": []},
+                        },
+                        "analysisRawPayload": {
+                            "benchmark_scene_transcripts": {"scenes": canonical_scenes}
+                        },
+                    }
+                )
+
+        preparation = build_reference_template_preparation(
+            {
+                "referenceTemplateCandidates": [_candidate(1, "원본 대사 1", "핵심 문구")],
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {"scenes": canonical_scenes}
+                },
+            }
+        )
+        invalid_display_mappings = {
+            "missing": [
+                {"blockId": "reference_scene_1", "body": "수정 1"},
+                {"blockId": "reference_scene_2", "body": "수정 2"},
+            ],
+            "duplicate": [
+                {"blockId": "reference_scene_1", "body": "수정 1"},
+                {"blockId": "reference_scene_1", "body": "중복 1"},
+                {"blockId": "reference_scene_3", "body": "수정 3"},
+            ],
+            "unknown": [
+                {"blockId": "reference_scene_1", "body": "수정 1"},
+                {"blockId": "reference_scene_2", "body": "수정 2"},
+                {"blockId": "reference_scene_99", "body": "알 수 없음"},
+            ],
+        }
+        for label, display_scenes in invalid_display_mappings.items():
+            with self.subTest(user_mapping=label), self.assertRaises(ReferenceTemplateContractError):
+                normalize_reference_template_generation_context(
+                    {
+                        "selectedCreationMode": "reference_template",
+                        "referenceTemplate": preparation,
+                        "referenceTemplatePayload": {"displayFramework": display_scenes},
+                    }
+                )
+
+    def test_step3_preserves_visual_only_scene_with_empty_reference_script(self):
+        preparation = build_reference_template_preparation(
+            {
+                "referenceTemplateCandidateResponse": {
+                    "sceneAdaptationDrafts": [
+                        {
+                            "sceneNumber": 1,
+                            "referenceScript": "첫 장면 대사",
+                            "sceneCore": "첫 장면",
+                            "visualReference": {},
+                        },
+                        {
+                            "sceneNumber": 2,
+                            "referenceScript": "",
+                            "sceneCore": "대사 없이 제품을 보여주는 장면",
+                            "visualReference": {
+                                "visualRole": "제품 디테일을 보여준다",
+                            },
+                        },
+                    ],
+                    "transitionAnalysis": {"scenes": []},
+                },
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [
+                            {
+                                "sceneNumber": 1,
+                                "timeRange": "0.0s - 3.0s",
+                                "spokenTranscript": "첫 장면 대사",
+                            },
+                            {
+                                "sceneNumber": 2,
+                                "timeRange": "3.0s - 6.0s",
+                                "spokenTranscript": "",
+                                "visualSummary": "제품 디테일 클로즈업",
+                            },
+                        ]
+                    }
+                },
+            }
+        )
+
+        self.assertEqual(len(preparation["sceneAdaptationDrafts"]), 2)
+        self.assertEqual(len(preparation["displayFramework"]["scenes"]), 2)
+        silent_scene = preparation["sceneAdaptationDrafts"][1]
+        self.assertEqual(silent_scene["sceneNumber"], 2)
+        self.assertEqual(silent_scene["timeRange"], "3.0s - 6.0s")
+        self.assertEqual(silent_scene["referenceScript"], "")
+        self.assertEqual(silent_scene["visualReference"]["visualRole"], "제품 디테일을 보여준다")
+
     def test_preparation_uses_selected_subtitle_source_for_slots(self):
         result = build_reference_template_preparation(
             {
@@ -687,7 +954,7 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("# Shotlist", result["scriptContent"])
         self.assertIn("## Scene 2", result["scriptContent"])
 
-    def test_generation_runtime_scales_long_reference_template_duration_under_sixty_seconds(self):
+    def test_generation_runtime_preserves_long_reference_template_timeline(self):
         scenes = [
             {
                 "sceneNumber": index,
@@ -722,9 +989,12 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
         )
 
         guide = result["guideContent"]["filming_guide"]
-        self.assertEqual(guide["meta"]["target_duration_sec"], 60)
-        self.assertLessEqual(sum(scene["duration_sec"] for scene in guide["scenes"]), 60.1)
-        self.assertEqual(guide["scenes"][-1]["time_range"], "56.2s - 60.0s")
+        self.assertEqual(guide["meta"]["target_duration_sec"], 80.0)
+        self.assertEqual(len(guide["scenes"]), 16)
+        self.assertEqual(
+            [scene["time_range"] for scene in guide["scenes"]],
+            [f"{(index - 1) * 5:.1f}s - {index * 5:.1f}s" for index in range(1, 17)],
+        )
 
     def test_generation_runtime_does_not_copy_script_into_visual_guide_when_visual_is_missing(self):
         preparation = build_reference_template_preparation(

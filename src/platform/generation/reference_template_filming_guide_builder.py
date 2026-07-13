@@ -149,9 +149,7 @@ def _build_reference_template_filming_guide(
         )
 
     validation_context = dict(validation_context or {})
-    generated_scenes = _fit_reference_template_scene_durations(generated_scenes)
-    scene_duration_total = round(sum(float(scene.get("duration_sec") or 0.0) for scene in generated_scenes), 2)
-    target_duration_sec = min(60, max(15, int(round(scene_duration_total))))
+    target_duration_sec = _reference_template_timeline_end(generated_scenes)
     return _apply_replacement_directives_to_filming_guide({
         "meta": {
             "target_duration_sec": target_duration_sec,
@@ -292,9 +290,7 @@ def _build_adapted_scene_filming_guide(
         )
 
     validation_context = dict(validation_context or {})
-    generated_scenes = _fit_reference_template_scene_durations(generated_scenes)
-    scene_duration_total = round(sum(float(scene.get("duration_sec") or 0.0) for scene in generated_scenes), 2)
-    target_duration_sec = min(60, max(15, int(round(scene_duration_total))))
+    target_duration_sec = _reference_template_timeline_end(generated_scenes)
     return {
         "meta": {
             "target_duration_sec": target_duration_sec,
@@ -330,26 +326,13 @@ def _text_list(value: Any) -> list[str]:
     return [str(item).strip() for item in value if str(item or "").strip()]
 
 
-def _fit_reference_template_scene_durations(scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    total = round(sum(float(scene.get("duration_sec") or 0.0) for scene in scenes), 2)
-    if total <= 60.0:
-        return scenes
-
-    ratio = 60.0 / total
-    fitted: list[dict[str, Any]] = []
-    cursor = 0.0
-    for index, scene in enumerate(scenes):
-        updated = dict(scene)
-        if index == len(scenes) - 1:
-            duration = round(max(0.5, 60.0 - cursor), 2)
-        else:
-            duration = round(max(0.5, float(scene.get("duration_sec") or 0.0) * ratio), 2)
-        end = round(min(60.0, cursor + duration), 2)
-        updated["duration_sec"] = round(max(0.1, end - cursor), 2)
-        updated["time_range"] = _format_time_range(cursor, end)
-        fitted.append(updated)
-        cursor = end
-    return fitted
+def _reference_template_timeline_end(scenes: list[dict[str, Any]]) -> float:
+    """Return the canonical source timeline end without fitting or resegmenting scenes."""
+    timeline_end = 0.0
+    for scene in scenes:
+        _, end_sec = _parse_time_range(scene.get("time_range"), fallback_start=timeline_end)
+        timeline_end = max(timeline_end, end_sec)
+    return round(timeline_end, 2)
 
 
 def _reference_template_replacement_directives(reference_template: dict[str, Any]) -> list[dict[str, str]]:
