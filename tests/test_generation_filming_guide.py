@@ -46,6 +46,27 @@ class GenerationFilmingGuideTest(unittest.TestCase):
         )
         self.assertEqual([scene["scene_number"] for scene in guide["scenes"]], [1, 2, 3])
 
+    def test_reference_template_filming_guide_preserves_authoritative_source_time_range(self):
+        guide = ReferenceTemplateFilmingGuideBuilder().build(
+            {
+                "reference_template": {
+                    "selectedCreationMode": "reference_template",
+                    "adaptedScenes": [
+                        {
+                            "sceneNumber": 1,
+                            "sourceSceneIds": ["source_scene_1"],
+                            "sourceTimeRange": "10.0s - 20.0s",
+                            "timeRange": "0.0s - 2.0s",
+                            "finalScript": "새 대사",
+                            "sceneCore": "분할 장면",
+                        }
+                    ],
+                }
+            }
+        )
+
+        self.assertEqual(guide["scenes"][0]["source_time_range"], "10.0s - 20.0s")
+
     def test_build_filming_guide_defaults_to_sixty_second_max_duration(self):
         guide = build_filming_guide(
             context={

@@ -551,12 +551,28 @@ def _canonicalize_user_scene_collection(
     normalized: list[dict[str, Any]] = []
     for scene_number, canonical in canonical_by_number.items():
         raw_scene = provided_by_number[scene_number]
+        canonical_source_scene_ids = _canonical_source_scene_ids(canonical, scene_number)
+        provided_source_scene_ids = _unique_strings(
+            raw_scene.get("sourceSceneIds")
+            if "sourceSceneIds" in raw_scene
+            else raw_scene.get("source_scene_ids")
+        )
+        if provided_source_scene_ids and provided_source_scene_ids != canonical_source_scene_ids:
+            raise ReferenceTemplateContractError(
+                f"{field_name} cannot overwrite canonical sourceSceneIds"
+            )
         normalized.append(
             {
                 **raw_scene,
                 "sceneId": canonical.get("sceneId") or canonical.get("scene_id") or f"reference_scene_{scene_number}",
                 "sceneNumber": scene_number,
                 "timeRange": canonical.get("timeRange") or canonical.get("time_range") or "",
+                "sourceSceneIds": canonical_source_scene_ids,
+                "sourceTimeRange": (
+                    canonical.get("sourceTimeRange")
+                    or canonical.get("source_time_range")
+                    or ""
+                ),
             }
         )
     return normalized
@@ -905,6 +921,20 @@ def _unique_strings(value: Any) -> list[str]:
         if text and text not in result:
             result.append(text)
     return result
+
+
+def _canonical_source_scene_ids(scene: dict[str, Any], scene_number: int) -> list[str]:
+    source_ids = _unique_strings(
+        scene.get("sourceSceneIds")
+        if "sourceSceneIds" in scene
+        else scene.get("source_scene_ids")
+    )
+    return source_ids or [
+        _string_value(
+            scene.get("sceneId") or scene.get("scene_id"),
+            f"reference_scene_{scene_number}",
+        )
+    ]
 
 
 def _merge_reference_source_scenes(scenes: list[dict[str, Any]]) -> dict[str, Any]:

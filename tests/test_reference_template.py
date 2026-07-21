@@ -102,6 +102,50 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(scene["spokenTranscript"], "")
         self.assertEqual(result["sourceMappings"], [])
 
+    def test_user_payload_cannot_overwrite_canonical_source_scene_ids(self):
+        preparation = build_reference_template_preparation(
+            {
+                "referenceTemplateCandidateResponse": {
+                    "sceneAdaptationDrafts": [
+                        {
+                            "sceneNumber": 1,
+                            "sourceSceneIds": ["source_scene_1"],
+                            "timeRange": "0.0s - 2.0s",
+                            "sourceTimeRange": "10.0s - 12.0s",
+                            "sceneCore": "정본 장면",
+                        }
+                    ],
+                    "transitionAnalysis": {"scenes": []},
+                },
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [
+                            {"sceneNumber": 1, "sceneId": "source_scene_1", "startSec": 10, "endSec": 12}
+                        ]
+                    }
+                },
+            }
+        )
+
+        with self.assertRaises(ReferenceTemplateContractError):
+            normalize_reference_template_generation_context(
+                {
+                    "selectedCreationMode": "reference_template",
+                    "referenceTemplate": preparation,
+                    "referenceTemplatePayload": {
+                        "adaptedScenes": [
+                            {
+                                "sceneNumber": 1,
+                                "sourceSceneIds": ["unknown_scene"],
+                                "sourceTimeRange": "0.0s - 1.0s",
+                                "timeRange": "0.0s - 1.0s",
+                                "finalScript": "사용자 대사",
+                            }
+                        ]
+                    },
+                }
+            )
+
     def test_reference_template_preparation_schema_is_scene_adaptation_only(self):
         schema = _reference_template_candidate_schema()
 

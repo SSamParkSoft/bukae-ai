@@ -76,7 +76,12 @@ def select_valid_reference_timestamps(
     *,
     config: Any = settings,
 ) -> list[ReferenceCaptureTimestamp]:
-    start_sec, end_sec = resolve_scene_time_window(scene)
+    source_time_range = scene.get("source_time_range") or scene.get("sourceTimeRange")
+    start_sec, end_sec = resolve_scene_time_window(
+        {**scene, "time_range": source_time_range}
+        if source_time_range
+        else scene
+    )
     duration_sec = max(0.0, end_sec - start_sec)
     max_count = calculate_reference_capture_limit(duration_sec, config=config)
     if max_count <= 0:
@@ -178,16 +183,21 @@ def materialize_scene_reference_captures(
     if not is_reference_captures_enabled(config) or not source:
         return []
 
-    start_sec, end_sec = resolve_scene_time_window(scene)
+    source_time_range = scene.get("source_time_range") or scene.get("sourceTimeRange")
+    capture_scene = (
+        {**scene, "time_range": source_time_range}
+        if source_time_range
+        else scene
+    )
+    start_sec, end_sec = resolve_scene_time_window(capture_scene)
     canonical_source_scene_ids = _text_list(
         source_scene_ids
         or scene.get("source_scene_ids")
         or scene.get("sourceSceneIds")
     )
-    source_time_range = scene.get("source_time_range") or scene.get("sourceTimeRange")
     if not source_time_range:
         source_time_range = {"start_sec": start_sec, "end_sec": end_sec}
-    timestamps = select_valid_reference_timestamps(scene, config=config)
+    timestamps = select_valid_reference_timestamps(capture_scene, config=config)
     if not timestamps:
         return []
 
