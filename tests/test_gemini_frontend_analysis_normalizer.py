@@ -281,6 +281,38 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
         )
         self.assertEqual(len(normalized["normalized_analysis_tabs"]["structure"]["scenes"]), 1)
 
+    def test_benchmark_scene_transcript_builder_preserves_scene_identity_fields(self):
+        payload = _sample_payload()
+        scene = payload["normalized_analysis_tabs"]["structure"]["scenes"][0]
+        scene.update(
+            {
+                "scene_id": "source_scene_001",
+                "scene_title": "첫 장면",
+                "scene_point": "문제를 바로 보여줌",
+            }
+        )
+
+        normalized = normalize_gemini_frontend_analysis(
+            payload,
+            source_url="https://www.tiktok.com/@demo/video/1",
+        )
+        raw = build_gemini_direct_analysis_raw_payload(
+            normalized,
+            source_url="https://www.tiktok.com/@demo/video/1",
+        )
+
+        self.assertEqual(
+            {
+                key: raw["benchmark_scene_transcripts"]["scenes"][0][key]
+                for key in ("scene_id", "scene_title", "scene_point")
+            },
+            {
+                "scene_id": "source_scene_001",
+                "scene_title": "첫 장면",
+                "scene_point": "문제를 바로 보여줌",
+            },
+        )
+
     def test_rejects_scene_timeline_that_ends_more_than_two_seconds_before_source_duration(self):
         payload = _sample_payload()
         payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 60

@@ -63,6 +63,38 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         for segment in invalid_segments:
             with self.subTest(segment=segment), self.assertRaises(BenchmarkTranscriptNormalizationError):
                 normalize_benchmark_transcript_payload({"segments": [segment]})
+
+    def test_api_scene_transcript_builder_preserves_scene_identity_fields(self):
+        result = apply_transcript_payload_to_normalized_analysis(
+            {
+                "normalized_analysis_tabs": {
+                    "structure": {
+                        "scenes": [
+                            {
+                                "scene_number": 1,
+                                "scene_id": "source_scene_001",
+                                "scene_title": "첫 장면",
+                                "scene_point": "문제 제기",
+                                "scene_role": "도입",
+                                "start_time_sec": 0,
+                                "end_time_sec": 2,
+                                "visual_summary": "문제를 보여줌",
+                            }
+                        ]
+                    }
+                }
+            },
+            {
+                "segments": [
+                    {"type": "SPEECH", "start_time_sec": 0, "end_time_sec": 1, "text": "문제입니다"}
+                ]
+            },
+        )
+
+        scene = result["benchmark_scene_transcripts"]["scenes"][0]
+        self.assertEqual(scene["scene_id"], "source_scene_001")
+        self.assertEqual(scene["scene_title"], "첫 장면")
+        self.assertEqual(scene["scene_point"], "문제 제기")
     def _transcript_runner(self):
         return GeminiBenchmarkTranscriptExtractionRunner(
             create_client=lambda: None,

@@ -400,6 +400,9 @@ def _normalize_scene(scene: Any) -> dict[str, Any]:
         raise GeminiFrontendAnalysisNormalizationError("structure.scenes items must be objects")
     result = dict(scene)
     result["scene_number"] = int(_number(result.get("scene_number")) or 0)
+    result["scene_id"] = _string(result.get("scene_id") or result.get("sceneId"))
+    result["scene_title"] = _string(result.get("scene_title") or result.get("sceneTitle"))
+    result["scene_point"] = _string(result.get("scene_point") or result.get("scenePoint"))
     result["scene_role"] = _normalize_scene_role(result.get("scene_role"))
     result["scene_title"] = _required_text(result.get("scene_title"), "structure.scenes.scene_title")
     for key in ("start_time_sec", "end_time_sec", "duration_sec"):
@@ -666,6 +669,9 @@ def _build_benchmark_scene_transcripts(scenes: list[dict[str, Any]]) -> dict[str
         "scenes": [
             {
                 "scene_number": scene.get("scene_number"),
+                "scene_id": scene.get("scene_id"),
+                "scene_title": scene.get("scene_title"),
+                "scene_point": scene.get("scene_point"),
                 "scene_role": scene.get("scene_role"),
                 "time_range": scene.get("time_range"),
                 "start_time_sec": scene.get("start_time_sec"),

@@ -731,6 +731,9 @@ def _build_api_scene_transcript(
     )
     return {
         "scene_number": index,
+        "scene_id": _string(context_scene.get("scene_id") or context_scene.get("sceneId")),
+        "scene_title": _string(context_scene.get("scene_title") or context_scene.get("sceneTitle")),
+        "scene_point": _string(context_scene.get("scene_point") or context_scene.get("scenePoint")),
         "scene_role": _string(context_scene.get("scene_role")),
         "time_range": _format_time_range(start, end),
         "start_time_sec": round(start, 3),
