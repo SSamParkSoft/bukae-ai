@@ -33,6 +33,7 @@ from src.platform.benchmark.normalizers.gemini_frontend_analysis import (
     normalize_gemini_frontend_analysis,
     validate_gemini_frontend_analysis_scene_contract,
 )
+from src.platform.benchmark.script_tracks import build_benchmark_script_tracks
 from src.platform.benchmark.prompts.gemini_direct_analysis_prompt import (
     GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT,
     GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA,
@@ -72,7 +73,6 @@ class GeminiDirectAnalysisResponseError(RuntimeError):
 
 
 _BENCHMARK_ANALYSIS_REPAIR_MAX_ATTEMPTS = 2
-_BENCHMARK_ANALYSIS_MAX_SCENE_DURATION_SEC = 10.0
 
 
 class GeminiDirectBenchmarkAnalysisEngine:
@@ -99,6 +99,14 @@ class GeminiDirectBenchmarkAnalysisEngine:
             model_name=model_name,
         )
         transcript_payload = token_probe.get("benchmark_transcript")
+        benchmark_script_tracks = (
+            build_benchmark_script_tracks(
+                transcript_payload,
+                source_duration_sec=_optional_float(token_probe.get("source_duration_sec")),
+            )
+            if isinstance(transcript_payload, dict)
+            else None
+        )
         normalized_payload = normalize_gemini_frontend_analysis(
             raw_payload,
             source_url=context.source_url,
@@ -166,6 +174,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
             normalized_payload,
             source_url=context.source_url,
             token_probe=public_token_probe,
+            benchmark_script_tracks=benchmark_script_tracks,
         )
         log_benchmark_workflow(
             logger,
@@ -860,6 +869,13 @@ class GeminiDirectBenchmarkAnalysisEngine:
             transcript_payload=transcript_payload,
         )
         if validation.passed:
+            self._emit_progress(
+                context,
+                stage="analysis_refinement",
+                stage_label="레퍼런스 구조 검증을 완료했습니다.",
+                stage_index=14,
+                percent=92,
+            )
             log_benchmark_workflow(
                 logger,
                 message="장면 구조 검증 통과",
@@ -909,13 +925,6 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 candidate_payload=candidate_payload,
             )
             candidate_payload = sanitize_scene_transcript_repetition(candidate_payload)
-            self._emit_progress(
-                context,
-                stage="analysis_refinement",
-                stage_label="레퍼런스의 강점이 잘 드러나도록 문장을 정리하고 있습니다.",
-                stage_index=14,
-                percent=92,
-            )
             validation = validate_gemini_frontend_analysis_scene_contract(
                 candidate_payload,
                 source_url=context.source_url,
@@ -938,6 +947,13 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 )
             )
             if validation.passed:
+                self._emit_progress(
+                    context,
+                    stage="analysis_refinement",
+                    stage_label="레퍼런스 구조 검증을 완료했습니다.",
+                    stage_index=14,
+                    percent=92,
+                )
                 logger.info(
                     "[GeminiDirectBenchmarkAnalysisEngine] benchmark 분석 보정 완료 "
                     f"project_id={context.project_id} benchmark_submission_id={context.benchmark_submission_id} "
@@ -1187,7 +1203,7 @@ def _benchmark_transcript_context_prompt(transcript_context: dict[str, Any]) -> 
         "이 JSON은 별도 OCR/나레이션 추출 단계에서 만든 근거이므로 scene boundary와 scene_transcript 작성 시 우선 참고하세요.\n"
         "단, 최종 응답 schema는 기존 benchmark analysis JSON만 유지하고 이 context 객체 자체를 출력하지 마세요.\n"
         "각 sentence는 정확히 한 scene에만 배정하되, 한 scene에는 여러 sentence가 들어갈 수 있습니다.\n"
-        "기본은 완결 문장 단위로 끊고, 너무 짧은 문장은 실제 흐름이 이어질 때 10초 이내 scene 안에 함께 배정하세요.\n"
+        "transcript evidence는 scene 역할과 전체 시간 coverage를 확인하는 근거로만 사용하세요. scene 경계를 고정된 문장 길이로 강제하지 마세요.\n"
         "display와 narration은 같은 scene timing에 맞춰 정렬하세요. subtitle_dominant route에서는 display timing을 우선 근거로 삼으세요.\n"
         f"{json.dumps(compact_context, ensure_ascii=False, separators=(',', ':'))}"
     )
@@ -1236,18 +1252,15 @@ def _build_benchmark_analysis_repair_prompt(
         "- coverage_start 실패가 있으면 영상 시작부 누락 scene을 앞에 추가하세요.\n"
         "- timeline_gap 실패가 있으면 끝 누락으로 처리하지 말고, 기존 앞/뒤 scene 사이에 빠진 중간 구간만 다시 관찰해서 scene을 삽입하세요.\n"
         "- timeline_gap 보정 시 기존 뒤쪽 scene을 앞으로 당겨 덮어쓰지 말고, 비어 있는 start/end 사이에 실제로 보이는 장면과 자막만 채우세요.\n"
-        f"- scene_duration 실패가 있으면 해당 scene을 실제 시간 흐름에 맞춰 {_BENCHMARK_ANALYSIS_MAX_SCENE_DURATION_SEC:g}초 이하 scene 여러 개로 분리하세요.\n"
-        "- dense_scene 실패가 있으면 해당 scene 안에 몰린 자막/나레이션/행동 단계를 시간 순서대로 여러 scene으로 분리하세요.\n"
         "- 빠진 transcript sentence가 있으면 해당 sentence를 정확히 한 scene에는 배정하세요. 같은 sentence를 여러 scene에 중복 배정하지 마세요.\n"
         "- 한 scene에 여러 transcript sentence가 들어갈 수 있습니다.\n"
-        f"- 가능한 각 scene은 {_BENCHMARK_ANALYSIS_MAX_SCENE_DURATION_SEC:g}초 이내를 유지하세요.\n"
-        "- 문장 중간에서 scene을 끊지 마세요.\n"
+        "- 장면의 역할이 실제로 바뀌는 지점에서만 scene 경계를 조정하세요.\n"
+        "- 마지막 scene이 길더라도 역할이 유지되고 영상 끝까지 커버하면 그대로 유지하세요.\n"
+        "- scene_title과 scene_role은 해당 구간에서 실제로 관찰한 내용과 기능을 한국어로 작성하세요.\n"
         "- display와 narration은 동일 scene timing에 맞춰 정렬하되, subtitle_dominant route에서는 display timing을 우선하세요.\n"
-        "- scene_role은 hook, problem_setup, proof_or_demo, payoff, cta, resolution 중 하나만 쓰세요. context, intro, setup 같은 임의 라벨은 쓰지 마세요.\n"
+        "- 누락 구간은 앞뒤 role scene을 임의로 늘리지 말고 영상을 다시 확인해 실제 역할 구간으로 보완하세요.\n"
         "- 앞에 이미 나온 문장을 이유 없이 뒤로 회귀시키지 마세요. 단, 영상 뒤에서 실제로 다시 나온 문장은 해당 뒤 구간에 유지하세요.\n"
         "- scene start_time_sec/end_time_sec는 0초부터 원본 영상 마지막 초까지 2초 이내 오차로 이어져야 합니다.\n"
-        f"- 모든 scene duration_sec는 {_BENCHMARK_ANALYSIS_MAX_SCENE_DURATION_SEC:g}초 이하여야 합니다.\n"
-        "- 20초 이상 영상은 최소 3개, 30초 이상 영상은 최소 4개, 40초 이상 영상은 최소 6개, 60초 이상 영상은 최소 8개 scene으로 전체 흐름을 따라가야 합니다.\n"
         "- 관찰하지 않은 장면, 자막, 나레이션을 만들지 마세요.\n\n"
         "앞단 transcript evidence:\n"
         f"{transcript_context_json}\n\n"

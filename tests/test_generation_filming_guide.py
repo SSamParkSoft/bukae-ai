@@ -1,9 +1,72 @@
 import unittest
 
 from src.platform.generation.generation_filming_guide import build_filming_guide
+from src.platform.generation.reference_template_filming_guide_builder import ReferenceTemplateFilmingGuideBuilder
 
 
 class GenerationFilmingGuideTest(unittest.TestCase):
+    def test_reference_template_filming_guide_preserves_split_merge_source_scene_ids(self):
+        guide = ReferenceTemplateFilmingGuideBuilder().build(
+            {
+                "reference_template": {
+                    "selectedCreationMode": "reference_template",
+                    "adaptedScenes": [
+                        {
+                            "sceneNumber": 1,
+                            "sourceSceneIds": ["source_scene_1"],
+                            "timeRange": "0.0s - 2.0s",
+                            "role": "도입",
+                            "finalScript": "첫 장면 앞",
+                            "sceneCore": "첫 장면",
+                        },
+                        {
+                            "sceneNumber": 2,
+                            "sourceSceneIds": ["source_scene_1"],
+                            "timeRange": "2.0s - 4.0s",
+                            "role": "도입",
+                            "finalScript": "첫 장면 뒤",
+                            "sceneCore": "첫 장면",
+                        },
+                        {
+                            "sceneNumber": 3,
+                            "sourceSceneIds": ["source_scene_2", "source_scene_3"],
+                            "timeRange": "4.0s - 9.0s",
+                            "role": "마무리",
+                            "finalScript": "합친 장면",
+                            "sceneCore": "두 장면 결합",
+                        },
+                    ]
+                }
+            }
+        )
+
+        self.assertEqual(
+            [scene["source_scene_ids"] for scene in guide["scenes"]],
+            [["source_scene_1"], ["source_scene_1"], ["source_scene_2", "source_scene_3"]],
+        )
+        self.assertEqual([scene["scene_number"] for scene in guide["scenes"]], [1, 2, 3])
+
+    def test_reference_template_filming_guide_preserves_authoritative_source_time_range(self):
+        guide = ReferenceTemplateFilmingGuideBuilder().build(
+            {
+                "reference_template": {
+                    "selectedCreationMode": "reference_template",
+                    "adaptedScenes": [
+                        {
+                            "sceneNumber": 1,
+                            "sourceSceneIds": ["source_scene_1"],
+                            "sourceTimeRange": "10.0s - 20.0s",
+                            "timeRange": "0.0s - 2.0s",
+                            "finalScript": "새 대사",
+                            "sceneCore": "분할 장면",
+                        }
+                    ],
+                }
+            }
+        )
+
+        self.assertEqual(guide["scenes"][0]["source_time_range"], "10.0s - 20.0s")
+
     def test_build_filming_guide_defaults_to_sixty_second_max_duration(self):
         guide = build_filming_guide(
             context={

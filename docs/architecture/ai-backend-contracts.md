@@ -51,8 +51,13 @@
   - `public_url`은 응답용 signed URL이며 DB에 장기 신뢰값으로 저장하지 않는다.
   - AI worker는 `analysisRawPayload.normalized_analysis_tabs.structure.scenes[].scene_transcript`를 함께 저장한다.
   - `scene_transcript`는 실제 관찰된 음성/자막/화면 문구만 담고, 분석 요약이나 추정 멘트를 대본처럼 채우지 않는다.
+  - `analysisRawPayload.normalized_analysis_tabs.structure.scenes[]`는 AI가 관찰한 역할 경계를 보존한다. 각 scene은 `scene_title`, 한국어 자유 텍스트 `scene_role`, `scene_point`, 유효한 절대 `start_time_sec`/`end_time_sec`를 가진다.
+  - scene에는 고정된 10초 상한, 영상 길이별 최소 scene 수, transcript density hard fail을 적용하지 않는다. 대신 영상 시작부터 끝까지의 coverage, 시간 순서, 공백, 범위·타입 정합성만 기계 검증한다.
   - scene별 고정/반복 자막은 `overlay_text`로 분리하고, 본문 자막 `on_screen_text`와 섞지 않는다.
   - Spring은 `GET /api/v1/projects/{projectId}/benchmark-analysis/scene-transcripts`에서 최신 완료 분석의 장면별 대본을 typed DTO로 노출한다.
+  - AI raw payload에는 transcript extraction 완료 후 `benchmark_script_tracks`를 저장한다. 버전은 `benchmark_script_tracks.v1`이며 `fixed_overlays`, `narration_segments`, `screen_text_events`를 가진다.
+  - 각 canonical `SPEECH` unit(`s_NNN`)은 narration segment에 정확히 한 번, 각 `ON_SCREEN_TEXT` unit(`d_NNN`)은 fixed overlay 또는 screen-text event에 정확히 한 번 소유되어야 한다. `coverage_report.uncovered_ranges`가 남으면 partial success로 저장하지 않는다.
+  - Backend의 scene-transcript DTO는 `scriptTracksVersion`, `transcriptMode`, `fixedOverlays`, `narrationSegments`, `screenTextEvents`를 기존 `scenes`에 additive하게 노출한다. 버전이 없으면 새 script surface는 unavailable이다.
   - 기존 `/benchmark-analysis` 응답은 무거운 transcript payload를 포함하지 않고 분석 화면용 primary surface만 유지한다.
   - `planning_workspace_entered` planning message는 pt.2 detail mode 진입 기록이다.
   - `slot_answer`는 pt.1 슬롯 저장 / 경량 병합 대상으로 보고, 답변마다 blueprint / critic / repair pipeline을 실행하지 않는다.
@@ -117,6 +122,10 @@
   - `selectedCreationMode: "reference_template"`
   - `referenceTemplatePreparationId: string | null`
   - `referenceTemplate`: 템플릿 준비 결과. 최상위 key는 `displayFramework`, `slots`, `sourceMappings`, `generationContext`다.
+  - canonical reference scene outline의 각 scene은 `sceneId`, `sceneNumber`, `timeRange`, `role`, `sceneTitle`, `scenePoint`와 `sourceSceneIds`를 보존한다. `sourceSceneIds`는 원본 scene ID의 권위 있는 매핑이며 파일명이나 장면 번호로 재구성하지 않는다.
+  - `sceneAdaptationDrafts`와 `adaptedScenes`는 원본 1개를 여러 생성 scene으로 split하거나 여러 원본을 하나의 생성 scene으로 merge할 수 있다. 각 생성 scene은 `sourceSceneIds: string[]`를 반드시 보존하고, `sourceTimeRange`는 해당 원본 전체 범위를 보존한다.
+  - reference template script는 scene transcript가 아니라 `benchmark_script_tracks.v1`의 narration/subtitle track을 우선 사용한다. track이 없으면 해당 script surface는 unavailable이며 추정 문장을 채우지 않는다.
+  - reference capture metadata는 `image_path`, `image_url`, `source_scene_ids`, `source_time_range`를 함께 반환한다. storage key는 생성 scene 번호로 만들 수 있지만 source identity는 `source_scene_ids`만 신뢰한다.
   - `referenceTemplateSlotValues`: 최종 생성 시 사용자가 입력한 slot 값 map이다.
   - AI worker는 `referenceTemplate.generationContext`에 `analysisRawPayload` 원문이 들어오면 contract failure로 처리한다.
   - AI worker는 compact reference template context를 generation strategy와 LLM prompt contract에 주입하되, 기존 `guideContent` / `scriptContent` 결과 shape은 유지한다.

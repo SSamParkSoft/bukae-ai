@@ -217,7 +217,7 @@ Gemini direct 분석은 프론트에 보이는 필드 안에서 충분히 구체
 3. 구조 역할: 훅, 증명, payoff, CTA, 정리 중 어떤 역할인지
 4. 전이 규칙: 다음 기획에서 무엇을 가져가고 무엇을 그대로 복제하면 안 되는지
 
-`scene_role`은 카테고리별 hard-coding이 아니라 장면의 실제 역할로 판단한다.
+`scene_role`은 카테고리 enum이 아니라 장면의 실제 역할을 설명하는 한국어 자유 텍스트다. `scene_title`은 해당 역할 구간의 관찰 가능한 핵심을 담는다.
 
 - `problem_setup`: 실제 불편, 갈등, 오해, 결핍, 위험, 한계가 명확한 경우에만 사용
 - `proof_or_demo`: 제품/방법/레시피/주장/스토리를 화면 행동이나 근거로 보여주는 장면
@@ -239,7 +239,7 @@ Gemini direct 분석은 프론트에 보이는 필드 안에서 충분히 구체
 - `structure.scenes.length`는 주요 전개 구간 수일 수 있으므로 사용자 노출 문장에서는 컷 수처럼 말하지 않는다.
 - normalizer는 평균 컷 길이 문장이 `storySegments` 기반 계산과 충돌하면 실패시킨다.
 
-정규화 단계의 hard fail은 DTO 구조, 필수 필드, 타입, scene 수, pacing 수치 정합성처럼 기계적으로 확인 가능한 계약 위반에만 사용한다.
+정규화 단계의 hard fail은 DTO 구조, 필수 필드, 타입, 전체 timeline coverage·순서·공백·시간 범위, pacing 수치 정합성처럼 기계적으로 확인 가능한 계약 위반에만 사용한다. scene 길이 상한, 영상 길이별 최소 scene 수, transcript density는 실패 사유가 아니다.
 `coreAnalysis`, `directorComment`, `trendContext`, `ctaStrategy` 같은 분석문 품질은 코드의 문구 목록이나 글자 수 기준으로 실패시키지 않는다.
 
 ## 실패 처리
@@ -310,7 +310,10 @@ python scripts/check_social_downloader_health.py --url "https://www.instagram.co
 5. `gemini_token_count` 55%: 입력 토큰 확인
 6. `gemini_generate_content` 70%: 영상 구조, 후킹, CTA, 연출 포인트 분석
 7. `gemini_file_cleanup` 85%: Gemini 임시 업로드 파일 삭제
-8. `analysis_normalization` 90%: 프론트 표시용 DTO 정리
-9. `completed` 100%: 분석 완료
+8. `analysis_refinement` 88%: 구조 보정 후보를 생성하는 중
+9. `analysis_refinement` 92%: 구조 validation 통과 후 확정
+10. `visual_motion_analysis` 95%: 시각 후처리 시작
+11. `analysis_normalization` 96%: 프론트 표시용 DTO 정리
+12. `completed` 100%: 분석 완료
 
 YouTube direct URL 경로에서는 파일 업로드/처리/삭제 stage가 생략될 수 있다. Instagram/TikTok 경로에서는 다운로드와 Gemini Files API 단계 때문에 YouTube보다 오래 걸릴 수 있다.

@@ -167,7 +167,12 @@ def test_materialize_scene_reference_captures_uploads_images():
         source="source.mp4",
         project_id="project-1",
         generation_request_id="generation-1",
-        scene={"start_time_sec": 3, "end_time_sec": 12},
+        scene={
+            "start_time_sec": 3,
+            "end_time_sec": 12,
+            "source_scene_ids": ["source_scene_2", "source_scene_3"],
+            "source_time_range": "3.0s - 12.0s",
+        },
         scene_number=2,
         config=config,
         extractor=extractor,
@@ -179,6 +184,8 @@ def test_materialize_scene_reference_captures_uploads_images():
     assert len(uploaded) == 3
     assert captures[0]["image_path"].endswith("scene-002-01.webp")
     assert captures[0]["image_url"].endswith("scene-002-01.webp")
+    assert captures[0]["source_scene_ids"] == ["source_scene_2", "source_scene_3"]
+    assert captures[0]["source_time_range"] == "3.0s - 12.0s"
 
 
 def test_materialize_scene_reference_captures_reads_generation_time_range():
@@ -204,6 +211,36 @@ def test_materialize_scene_reference_captures_reads_generation_time_range():
 
     assert extracted == [1.0]
     assert [capture["label"] for capture in captures] == ["00:01"]
+
+
+def test_materialize_scene_reference_captures_reads_authoritative_source_time_range():
+    config = SimpleNamespace(
+        generation_reference_captures_enabled=True,
+        generation_reference_capture_max_per_scene=4,
+    )
+    extracted = []
+
+    captures = materialize_scene_reference_captures(
+        source="source.mp4",
+        project_id="project-1",
+        generation_request_id="generation-1",
+        scene={
+            "time_range": "0.0s - 2.0s",
+            "source_time_range": "10.0s - 12.0s",
+            "duration_sec": 2.0,
+            "source_scene_ids": ["source_scene_1"],
+        },
+        scene_number=1,
+        config=config,
+        extractor=lambda _source, timestamp, output_path: (
+            extracted.append(timestamp),
+            output_path.write_bytes(b"webp"),
+        ),
+        uploader=lambda _path, key, _content_type: f"https://storage.test/{key}",
+    )
+
+    assert extracted == [11.0]
+    assert captures[0]["source_time_range"] == "10.0s - 12.0s"
 
 
 def test_materialize_scene_reference_captures_preserves_source_timestamps_after_sixty_seconds():

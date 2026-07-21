@@ -36,7 +36,9 @@ from src.platform.benchmark.prompts.gemini_transcript_extraction_prompt import (
 )
 from src.platform.benchmark.source_materializer import PreparedBenchmarkSource
 from src.platform.benchmark.transcript_chunk_inputs import TranscriptChunkInputBuilder
+from src.platform.benchmark.script_tracks import build_benchmark_script_tracks, BenchmarkScriptTrackValidationError
 from src.platform.benchmark.transcript_extraction import (
+    BenchmarkTranscriptNormalizationError,
     _assign_segments_to_best_analysis_scene,
     apply_transcript_payload_to_normalized_analysis,
     build_benchmark_transcript_context,
@@ -48,6 +50,51 @@ from src.utils.settings import settings
 
 
 class BenchmarkTranscriptExtractionTest(unittest.TestCase):
+    def test_rejects_transcript_segments_without_valid_type_or_time_bounds(self):
+        invalid_segments = [
+            {"start_time_sec": 0, "end_time_sec": 1, "text": "type 없음"},
+            {"type": "SPEECH", "end_time_sec": 1, "text": "start 없음"},
+            {"type": "SPEECH", "start_time_sec": 0, "text": "end 없음"},
+            {"type": "UNKNOWN", "start_time_sec": 0, "end_time_sec": 1, "text": "잘못된 type"},
+            {"type": "SPEECH", "start_time_sec": float("nan"), "end_time_sec": 1, "text": "NaN"},
+            {"type": "SPEECH", "start_time_sec": 1, "end_time_sec": 1, "text": "빈 구간"},
+        ]
+
+        for segment in invalid_segments:
+            with self.subTest(segment=segment), self.assertRaises(BenchmarkTranscriptNormalizationError):
+                normalize_benchmark_transcript_payload({"segments": [segment]})
+
+    def test_api_scene_transcript_builder_preserves_scene_identity_fields(self):
+        result = apply_transcript_payload_to_normalized_analysis(
+            {
+                "normalized_analysis_tabs": {
+                    "structure": {
+                        "scenes": [
+                            {
+                                "scene_number": 1,
+                                "scene_id": "source_scene_001",
+                                "scene_title": "첫 장면",
+                                "scene_point": "문제 제기",
+                                "scene_role": "도입",
+                                "start_time_sec": 0,
+                                "end_time_sec": 2,
+                                "visual_summary": "문제를 보여줌",
+                            }
+                        ]
+                    }
+                }
+            },
+            {
+                "segments": [
+                    {"type": "SPEECH", "start_time_sec": 0, "end_time_sec": 1, "text": "문제입니다"}
+                ]
+            },
+        )
+
+        scene = result["benchmark_scene_transcripts"]["scenes"][0]
+        self.assertEqual(scene["scene_id"], "source_scene_001")
+        self.assertEqual(scene["scene_title"], "첫 장면")
+        self.assertEqual(scene["scene_point"], "문제 제기")
     def _transcript_runner(self):
         return GeminiBenchmarkTranscriptExtractionRunner(
             create_client=lambda: None,
@@ -79,6 +126,27 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(events[0]["stage"], "transcript_subrange_retry")
         self.assertEqual(events[0]["percent"], 76)
         self.assertNotIn("metadata", events[0])
+
+    def test_merged_transcript_preserves_uncovered_ranges_for_script_track_failure(self):
+        merged = merge_speech_transcript_with_screen_text(
+            screen_text_payload={
+                "segments": [
+                    {"type": "ON_SCREEN_TEXT", "start_time_sec": 0, "end_time_sec": 1, "text": "자막", "is_overlay": False}
+                ],
+                "coverage_report": {
+                    "uncovered_ranges": [{"start_time_sec": 8, "end_time_sec": 10, "reason": "failed"}]
+                },
+            },
+            speech_payload={
+                "segments": [
+                    {"type": "SPEECH", "start_time_sec": 0, "end_time_sec": 1, "text": "발화"}
+                ],
+            },
+        )
+
+        self.assertEqual(len(merged["coverage_report"]["uncovered_ranges"]), 1)
+        with self.assertRaises(BenchmarkScriptTrackValidationError):
+            build_benchmark_script_tracks(merged)
 
     def test_transcript_segments_are_not_spread_by_scene_speech_capacity(self):
         scenes = [
@@ -279,8 +347,8 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertNotIn("raw_payload", prompt)
 
     def test_transcript_chunk_progress_leaves_room_for_analysis_refinement(self):
-        self.assertEqual(transcript_chunk_progress_percent(0, 3), 64)
-        self.assertEqual(transcript_chunk_progress_percent(3, 3), 76)
+        self.assertEqual(transcript_chunk_progress_percent(0, 3), 35)
+        self.assertEqual(transcript_chunk_progress_percent(3, 3), 45)
 
     def test_normalizer_preserves_subtitle_role_and_overlay_contract(self):
         payload = normalize_benchmark_transcript_payload(
@@ -1021,10 +1089,10 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(scene["display_script"], "첫째, 둘째, 셋째, 넷째, 다섯째, 여섯째, ㄷㅂ ㄷㅂ")
 
     def test_transcript_chunk_retry_progress_stays_inside_current_chunk_window(self):
-        self.assertEqual(transcript_chunk_retry_progress_percent(1, 2, subchunk_index=1, subchunk_count=3), 66)
-        self.assertEqual(transcript_chunk_retry_progress_percent(1, 2, subchunk_index=3, subchunk_count=3), 68)
-        self.assertEqual(transcript_chunk_retry_progress_percent(2, 2, subchunk_index=1, subchunk_count=3), 72)
-        self.assertEqual(transcript_chunk_retry_progress_percent(2, 2, subchunk_index=3, subchunk_count=3), 74)
+        self.assertEqual(transcript_chunk_retry_progress_percent(1, 2, subchunk_index=1, subchunk_count=3), 36)
+        self.assertEqual(transcript_chunk_retry_progress_percent(1, 2, subchunk_index=3, subchunk_count=3), 39)
+        self.assertEqual(transcript_chunk_retry_progress_percent(2, 2, subchunk_index=1, subchunk_count=3), 41)
+        self.assertEqual(transcript_chunk_retry_progress_percent(2, 2, subchunk_index=3, subchunk_count=3), 44)
 
     def test_transcript_prompt_prioritizes_primary_caption_zone_without_ignoring_other_text(self):
         prompt = build_gemini_benchmark_transcript_chunk_prompt(
@@ -2301,7 +2369,7 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(result["traces"][0]["retry_depth"], 1)
         self.assertEqual([event["stage"] for event in runner.progress_events], ["transcript_subrange_retry"] * 2)
         self.assertEqual([event["metadata"]["subchunk_index"] for event in runner.progress_events], [1, 2])
-        self.assertEqual([event["percent"] for event in runner.progress_events], [72, 74])
+        self.assertEqual([event["percent"] for event in runner.progress_events], [42, 43])
 
     def test_max_token_chunk_failure_skips_full_chunk_retry_and_uses_subranges(self):
         class FakeRunner(GeminiBenchmarkTranscriptExtractionRunner):

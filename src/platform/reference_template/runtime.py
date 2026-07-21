@@ -15,6 +15,7 @@ from src.platform.reference_template.contracts import (
     normalize_reference_template_payload,
 )
 from src.platform.reference_transfer import (
+    ReferenceTransferContractError,
     build_reference_timeline,
     compact_reference_transfer_context,
     normalize_reference_transfer_request,
@@ -142,7 +143,10 @@ def _build_reference_template_payload(
     source_mappings = []
 
     for index, scene in enumerate(timeline, start=1):
-        scene_id = f"reference_scene_{int(scene.get('scene_number') or index)}"
+        scene_id = _string_value(
+            scene.get("scene_id"),
+            f"reference_scene_{int(scene.get('scene_number') or index)}",
+        )
         scene_number = int(scene.get("scene_number") or index)
         transition = transition_by_scene.get(scene_number) or _default_transition_analysis()
         active_field_name = _script_source_field_name(scene, script_source_choice)
@@ -161,7 +165,10 @@ def _build_reference_template_payload(
         display_scenes.append(
             {
                 "sceneId": scene_id,
+                "sourceSceneIds": [scene_id],
                 "sceneNumber": scene.get("scene_number") or index,
+                "sceneTitle": scene.get("scene_title") or "",
+                "scenePoint": scene.get("scene_point") or "",
                 "timeRange": scene.get("time_range") or "",
                 "role": scene.get("role") or scene.get("scene_function") or "",
                 "scriptSource": script_source_choice,
@@ -228,7 +235,10 @@ def _build_scene_adaptation_template_payload(
         display_scenes.append(
             {
                 "sceneId": f"reference_scene_{scene_number}",
+                "sourceSceneIds": list(draft.get("sourceSceneIds") or []),
                 "sceneNumber": scene_number,
+                "sceneTitle": draft.get("sceneTitle") or "",
+                "scenePoint": draft.get("scenePoint") or draft.get("sceneCore") or "",
                 "timeRange": draft.get("timeRange") or "",
                 "role": draft.get("role") or "",
                 "scriptSource": "scene_adaptation",
@@ -247,7 +257,10 @@ def _build_scene_adaptation_template_payload(
         "sceneOutline": [
             {
                 "sceneId": f"reference_scene_{draft.get('sceneNumber')}",
+                "sourceSceneIds": list(draft.get("sourceSceneIds") or []),
                 "sceneNumber": draft.get("sceneNumber"),
+                "sceneTitle": _clip(draft.get("sceneTitle"), 120),
+                "scenePoint": _clip(draft.get("scenePoint") or draft.get("sceneCore"), 80),
                 "timeRange": draft.get("timeRange"),
                 "role": _clip(draft.get("role"), 48),
             }
@@ -538,12 +551,28 @@ def _canonicalize_user_scene_collection(
     normalized: list[dict[str, Any]] = []
     for scene_number, canonical in canonical_by_number.items():
         raw_scene = provided_by_number[scene_number]
+        canonical_source_scene_ids = _canonical_source_scene_ids(canonical, scene_number)
+        provided_source_scene_ids = _unique_strings(
+            raw_scene.get("sourceSceneIds")
+            if "sourceSceneIds" in raw_scene
+            else raw_scene.get("source_scene_ids")
+        )
+        if provided_source_scene_ids and provided_source_scene_ids != canonical_source_scene_ids:
+            raise ReferenceTemplateContractError(
+                f"{field_name} cannot overwrite canonical sourceSceneIds"
+            )
         normalized.append(
             {
                 **raw_scene,
                 "sceneId": canonical.get("sceneId") or canonical.get("scene_id") or f"reference_scene_{scene_number}",
                 "sceneNumber": scene_number,
                 "timeRange": canonical.get("timeRange") or canonical.get("time_range") or "",
+                "sourceSceneIds": canonical_source_scene_ids,
+                "sourceTimeRange": (
+                    canonical.get("sourceTimeRange")
+                    or canonical.get("source_time_range")
+                    or ""
+                ),
             }
         )
     return normalized
@@ -742,27 +771,74 @@ def _normalize_llm_scene_adaptation_drafts(
         int(scene.get("scene_number") or index): scene
         for index, scene in enumerate(timeline, start=1)
     }
-    raw_by_number: dict[int, dict[str, Any]] = {}
-    for raw in raw_scenes:
-        if not isinstance(raw, dict):
-            raise ReferenceTemplateContractError("sceneAdaptationDrafts[] must be objects")
-        scene_number = _positive_int(raw.get("sceneNumber") or raw.get("scene_number"), 0)
-        if scene_number not in canonical_by_number:
-            raise ReferenceTemplateContractError("sceneAdaptationDrafts contains an unknown scene")
-        if scene_number in raw_by_number:
-            raise ReferenceTemplateContractError("sceneAdaptationDrafts contains duplicate scenes")
-        raw_by_number[scene_number] = raw
-    if set(raw_by_number) != set(canonical_by_number):
-        raise ReferenceTemplateContractError("sceneAdaptationDrafts must map every canonical scene exactly once")
+    canonical_by_id = {
+        str(scene.get("scene_id") or f"reference_scene_{number}"): scene
+        for number, scene in canonical_by_number.items()
+    }
+    explicit_source_ids = any(
+        isinstance(raw, dict) and ("sourceSceneIds" in raw or "source_scene_ids" in raw)
+        for raw in raw_scenes
+    )
+    if not explicit_source_ids:
+        raw_by_number: dict[int, dict[str, Any]] = {}
+        for raw in raw_scenes:
+            if not isinstance(raw, dict):
+                raise ReferenceTemplateContractError("sceneAdaptationDrafts[] must be objects")
+            scene_number = _positive_int(raw.get("sceneNumber") or raw.get("scene_number"), 0)
+            if scene_number not in canonical_by_number:
+                raise ReferenceTemplateContractError("sceneAdaptationDrafts contains an unknown scene")
+            if scene_number in raw_by_number:
+                raise ReferenceTemplateContractError("sceneAdaptationDrafts contains duplicate scenes")
+            raw_by_number[scene_number] = raw
+        if set(raw_by_number) != set(canonical_by_number):
+            raise ReferenceTemplateContractError("sceneAdaptationDrafts must map every canonical scene exactly once")
+        source_specs = [
+            (scene_number, [
+                str(canonical_by_number[scene_number].get("scene_id") or f"reference_scene_{scene_number}")
+            ], raw_by_number[scene_number], False)
+            for scene_number in canonical_by_number
+        ]
+    else:
+        source_specs = []
+        covered_ids: set[str] = set()
+        used_output_numbers: set[int] = set()
+        for index, raw in enumerate(raw_scenes, start=1):
+            if not isinstance(raw, dict):
+                raise ReferenceTemplateContractError("sceneAdaptationDrafts[] must be objects")
+            raw_ids = raw.get("sourceSceneIds") if "sourceSceneIds" in raw else raw.get("source_scene_ids")
+            source_ids = _unique_strings(raw_ids)
+            if not source_ids:
+                scene_number = _positive_int(raw.get("sceneNumber") or raw.get("scene_number"), 0)
+                if scene_number not in canonical_by_number:
+                    raise ReferenceTemplateContractError("sceneAdaptationDrafts contains an unknown scene")
+                source_ids = [
+                    str(canonical_by_number[scene_number].get("scene_id") or f"reference_scene_{scene_number}")
+                ]
+            unknown = [source_id for source_id in source_ids if source_id not in canonical_by_id]
+            if unknown:
+                raise ReferenceTemplateContractError("sceneAdaptationDrafts contains an unknown source scene")
+            requested_number = _positive_int(raw.get("sceneNumber") or raw.get("scene_number"), 0)
+            output_number = requested_number if requested_number > 0 and requested_number not in used_output_numbers else index
+            used_output_numbers.add(output_number)
+            covered_ids.update(source_ids)
+            source_specs.append((output_number, source_ids, raw, True))
+        if covered_ids != set(canonical_by_id):
+            raise ReferenceTemplateContractError("sceneAdaptationDrafts must cover every canonical source scene")
 
     normalized: list[dict[str, Any]] = []
-    for scene_number, timeline_scene in canonical_by_number.items():
-        raw = raw_by_number[scene_number]
+    for scene_number, source_scene_ids, raw, is_split_merge in source_specs:
+        source_scenes = [canonical_by_id[source_id] for source_id in source_scene_ids]
+        timeline_scene = source_scenes[0]
+        if len(source_scenes) > 1:
+            timeline_scene = _merge_reference_source_scenes(source_scenes)
         reference_script = _clean_candidate_text(
-            raw.get("referenceScript")
-            or raw.get("reference_script")
-            or _script_source_text(timeline_scene, script_source_choice)
+            _script_source_text(timeline_scene, script_source_choice)
         )
+        raw_reference_script = _clean_candidate_text(raw.get("referenceScript") or raw.get("reference_script"))
+        if raw_reference_script and reference_script and not _scripts_equal(raw_reference_script, reference_script):
+            raise ReferenceTransferContractError(
+                "referenceScript must match the canonical benchmark script track"
+            )
         scene_core = _clean_candidate_text(
             raw.get("sceneCore")
             or raw.get("scene_core")
@@ -777,8 +853,25 @@ def _normalize_llm_scene_adaptation_drafts(
         normalized.append(
             {
                 "sceneNumber": scene_number,
+                "sourceSceneIds": list(source_scene_ids),
                 "role": _clip(raw.get("role") or timeline_scene.get("role") or timeline_scene.get("scene_function"), 80),
-                "timeRange": _clip(timeline_scene.get("time_range"), 40),
+                "timeRange": _clip(
+                    (raw.get("timeRange") or raw.get("time_range")) if is_split_merge else timeline_scene.get("time_range"),
+                    40,
+                ),
+                "sourceTimeRange": _clip(timeline_scene.get("time_range"), 40),
+                "sceneTitle": _clip(
+                    raw.get("sceneTitle")
+                    or raw.get("scene_title")
+                    or timeline_scene.get("scene_title"),
+                    120,
+                ),
+                "scenePoint": _clip(
+                    raw.get("scenePoint")
+                    or raw.get("scene_point")
+                    or timeline_scene.get("scene_point"),
+                    220,
+                ),
                 "sceneCore": _clip(scene_core, 360),
                 "referenceScript": _clip(reference_script, 1200),
                 "editableScript": _clip(reference_script, 1200),
@@ -819,9 +912,54 @@ def _normalize_llm_scene_adaptation_drafts(
     return normalized
 
 
+def _unique_strings(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    result: list[str] = []
+    for item in value:
+        text = str(item or "").strip()
+        if text and text not in result:
+            result.append(text)
+    return result
+
+
+def _canonical_source_scene_ids(scene: dict[str, Any], scene_number: int) -> list[str]:
+    source_ids = _unique_strings(
+        scene.get("sourceSceneIds")
+        if "sourceSceneIds" in scene
+        else scene.get("source_scene_ids")
+    )
+    return source_ids or [
+        _string_value(
+            scene.get("sceneId") or scene.get("scene_id"),
+            f"reference_scene_{scene_number}",
+        )
+    ]
+
+
+def _merge_reference_source_scenes(scenes: list[dict[str, Any]]) -> dict[str, Any]:
+    first = dict(scenes[0])
+    first["start_sec"] = min(float(scene.get("start_sec") or 0.0) for scene in scenes)
+    first["end_sec"] = max(float(scene.get("end_sec") or 0.0) for scene in scenes)
+    first["duration_sec"] = round(max(0.0, first["end_sec"] - first["start_sec"]), 2)
+    first["time_range"] = f"{first['start_sec']:.2f}s - {first['end_sec']:.2f}s"
+    for field in ("spoken_transcript", "track_spoken_transcript", "on_screen_text", "track_on_screen_text", "display_script", "visual_summary", "scene_point"):
+        values = [_string_value(scene.get(field), "") for scene in scenes]
+        values = [value for value in values if value]
+        if values:
+            first[field] = " ".join(dict.fromkeys(values))
+    first["overlay_text"] = _unique_ordered(
+        overlay
+        for scene in scenes
+        for overlay in _scene_overlay_text(scene)
+    )
+    return first
+
+
 def _scene_overlay_text(scene: dict[str, Any]) -> list[str]:
     raw = (
-        scene.get("overlay_text")
+        scene.get("track_overlay_text")
+        or scene.get("overlay_text")
         or scene.get("overlayText")
         or scene.get("global_overlay_text")
         or scene.get("globalOverlayText")
@@ -1023,8 +1161,15 @@ def _reference_template_candidate_schema() -> dict[str, Any]:
                     "type": "object",
                     "properties": {
                         "sceneNumber": {"type": "integer"},
+                        "sourceSceneIds": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                        },
                         "role": {"type": "string"},
                         "timeRange": {"type": "string"},
+                        "sourceTimeRange": {"type": "string"},
+                        "sceneTitle": {"type": "string"},
+                        "scenePoint": {"type": "string"},
                         "sceneCore": {"type": "string"},
                         "referenceScript": {"type": "string"},
                         "editableScript": {"type": "string"},
@@ -1168,8 +1313,12 @@ def _script_source_field_name(scene: dict[str, Any], script_source_choice: str) 
 
 def _script_source_text(scene: dict[str, Any], script_source_choice: str) -> str:
     if script_source_choice == "subtitle":
-        return _string_value(scene.get("on_screen_text") or scene.get("display_script"), "")
-    return _string_value(scene.get("spoken_transcript"), "")
+        return _string_value(scene.get("track_on_screen_text"), "")
+    return _string_value(scene.get("track_spoken_transcript"), "")
+
+
+def _scripts_equal(left: str, right: str) -> bool:
+    return " ".join(str(left or "").split()) == " ".join(str(right or "").split())
 
 
 def _field_group(field_name: str) -> str:

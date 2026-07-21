@@ -18,6 +18,8 @@ from src.platform.reference_template import (
 )
 from src.platform.reference_template.contracts import MAX_GENERATION_CONTEXT_CHARS
 from src.platform.reference_template.runtime import _reference_template_candidate_schema
+from src.platform.reference_transfer import ReferenceTransferContractError
+from src.platform.benchmark.script_tracks import build_benchmark_script_tracks
 
 
 def _candidate(
@@ -38,7 +40,146 @@ def _candidate(
     }
 
 
+def _v1_script_tracks(
+    *,
+    narration: list[str] | tuple[str, ...] = (),
+    subtitles: list[str] | tuple[str, ...] = (),
+    narration_ranges: list[tuple[float, float]] | tuple[tuple[float, float], ...] | None = None,
+    subtitle_ranges: list[tuple[float, float]] | tuple[tuple[float, float], ...] | None = None,
+) -> dict:
+    segments = []
+    cursor = 0.0
+    for segment_type, texts, ranges in (
+        ("SPEECH", narration, narration_ranges),
+        ("ON_SCREEN_TEXT", subtitles, subtitle_ranges),
+    ):
+        if ranges is not None and len(ranges) != len(texts):
+            raise AssertionError(f"{segment_type} fixture ranges must match text count")
+        for index, text in enumerate(texts):
+            if ranges is None:
+                start_time, end_time = cursor, cursor + 1.0
+            else:
+                start_time, end_time = ranges[index]
+            segments.append(
+                {
+                    "type": segment_type,
+                    "start_time_sec": start_time,
+                    "end_time_sec": end_time,
+                    "text": text,
+                    "is_overlay": False,
+                }
+            )
+            cursor = max(cursor, end_time)
+    return build_benchmark_script_tracks({"segments": segments})
+
+
 class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
+    def test_reference_script_is_derived_from_v1_tracks_not_llm_text(self):
+        with self.assertRaises(ReferenceTransferContractError):
+            build_reference_template_preparation(
+                {
+                    "referenceTemplateCandidateResponse": {
+                        "sceneAdaptationDrafts": [
+                            {
+                                "sceneNumber": 1,
+                                "sourceSceneIds": ["source_scene_1"],
+                                "referenceScript": "LLM이 임의로 바꾼 대사",
+                                "sceneCore": "도입",
+                            }
+                        ],
+                        "transitionAnalysis": {"scenes": []},
+                    },
+                    "analysisRawPayload": {
+                        "benchmark_scene_transcripts": {
+                            "scenes": [
+                                {
+                                    "sceneNumber": 1,
+                                    "sceneId": "source_scene_1",
+                                    "startSec": 0,
+                                    "endSec": 2,
+                                    "spokenTranscript": "legacy 대사",
+                                }
+                            ]
+                        },
+                        "benchmark_script_tracks": {
+                            "version": "benchmark_script_tracks.v1",
+                            "narration_segments": [
+                                {"start_time_sec": 0, "end_time_sec": 2, "text": "canonical 대사"}
+                            ],
+                            "screen_text_events": [],
+                            "fixed_overlays": [],
+                        },
+                    },
+                }
+            )
+
+    def test_reference_script_is_unavailable_without_v1_tracks(self):
+        result = build_reference_template_preparation(
+            {
+                "referenceTemplateCandidates": [_candidate(1, "LLM legacy candidate", "문구")],
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [
+                            {
+                                "sceneNumber": 1,
+                                "startSec": 0,
+                                "endSec": 2,
+                                "spokenTranscript": "legacy scene transcript",
+                            }
+                        ]
+                    },
+                },
+            }
+        )
+
+        scene = result["displayFramework"]["scenes"][0]
+        self.assertEqual(scene["spokenTranscript"], "")
+        self.assertEqual(result["sourceMappings"], [])
+
+    def test_user_payload_cannot_overwrite_canonical_source_scene_ids(self):
+        preparation = build_reference_template_preparation(
+            {
+                "referenceTemplateCandidateResponse": {
+                    "sceneAdaptationDrafts": [
+                        {
+                            "sceneNumber": 1,
+                            "sourceSceneIds": ["source_scene_1"],
+                            "timeRange": "0.0s - 2.0s",
+                            "sourceTimeRange": "10.0s - 12.0s",
+                            "sceneCore": "정본 장면",
+                        }
+                    ],
+                    "transitionAnalysis": {"scenes": []},
+                },
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [
+                            {"sceneNumber": 1, "sceneId": "source_scene_1", "startSec": 10, "endSec": 12}
+                        ]
+                    }
+                },
+            }
+        )
+
+        with self.assertRaises(ReferenceTemplateContractError):
+            normalize_reference_template_generation_context(
+                {
+                    "selectedCreationMode": "reference_template",
+                    "referenceTemplate": preparation,
+                    "referenceTemplatePayload": {
+                        "adaptedScenes": [
+                            {
+                                "sceneNumber": 1,
+                                "sourceSceneIds": ["unknown_scene"],
+                                "sourceTimeRange": "0.0s - 1.0s",
+                                "timeRange": "0.0s - 1.0s",
+                                "finalScript": "사용자 대사",
+                            }
+                        ]
+                    },
+                }
+            )
+
     def test_reference_template_preparation_schema_is_scene_adaptation_only(self):
         schema = _reference_template_candidate_schema()
 
@@ -96,6 +237,10 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
                             }
                         ]
                     },
+                    "benchmark_script_tracks": _v1_script_tracks(
+                        narration=["난생 처음으로 히피펌을 하러 왔는데요. 무려 이별 당일 찍어놓은 영상이에요."],
+                        subtitles=["아침 루틴"],
+                    ),
                     "heavy_field": "x" * 5000,
                 },
             }
@@ -167,7 +312,11 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
                                 "visualSummary": "계산대 앞 대화",
                             }
                         ]
-                    }
+                    },
+                    "benchmark_script_tracks": _v1_script_tracks(
+                        narration=["5만 2천원 나오셨습니다."],
+                        subtitles=["여자친구 삐졌을 때 대처법"],
+                    ),
                 },
             }
         )
@@ -185,6 +334,84 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(draft["visualReference"]["avoidCopyingSpecifics"], ["순옥이"])
         self.assertIn("sceneOutline", result["generationContext"])
         self.assertNotIn("analysisRawPayload", result["generationContext"])
+
+    def test_scene_adaptation_supports_source_scene_split_and_merge(self):
+        result = build_reference_template_preparation(
+            {
+                "referenceTemplateCandidateResponse": {
+                    "sceneAdaptationDrafts": [
+                        {
+                            "sceneNumber": 1,
+                            "sourceSceneIds": ["source_scene_1"],
+                            "timeRange": "00:00 - 00:02",
+                            "referenceScript": "첫 장면 앞부분",
+                            "sceneCore": "첫 장면을 둘로 나눔",
+                        },
+                        {
+                            "sceneNumber": 2,
+                            "sourceSceneIds": ["source_scene_1"],
+                            "timeRange": "00:02 - 00:04",
+                            "referenceScript": "첫 장면 뒷부분",
+                            "sceneCore": "첫 장면을 둘로 나눔",
+                        },
+                        {
+                            "sceneNumber": 3,
+                            "sourceSceneIds": ["source_scene_2", "source_scene_3"],
+                            "timeRange": "00:04 - 00:09",
+                            "referenceScript": "두 장면을 하나로 합침",
+                            "sceneCore": "두 장면의 공통 흐름",
+                        },
+                    ],
+                    "transitionAnalysis": {"scenes": []},
+                },
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [
+                            {
+                                "sceneNumber": 1,
+                                "sceneId": "source_scene_1",
+                                "sceneTitle": "첫 장면",
+                                "scenePoint": "첫 장면의 핵심",
+                                "timeRange": "00:00 - 00:04",
+                                "role": "도입",
+                                "spokenTranscript": "원본 첫 장면",
+                            },
+                            {
+                                "sceneNumber": 2,
+                                "sceneId": "source_scene_2",
+                                "timeRange": "00:04 - 00:07",
+                                "role": "전개",
+                                "spokenTranscript": "원본 두 번째 장면",
+                            },
+                            {
+                                "sceneNumber": 3,
+                                "sceneId": "source_scene_3",
+                                "timeRange": "00:07 - 00:09",
+                                "role": "마무리",
+                                "spokenTranscript": "원본 세 번째 장면",
+                            },
+                        ]
+                    }
+                },
+            }
+        )
+
+        drafts = result["sceneAdaptationDrafts"]
+        self.assertEqual(len(drafts), 3)
+        self.assertEqual([draft["sourceSceneIds"] for draft in drafts], [
+            ["source_scene_1"],
+            ["source_scene_1"],
+            ["source_scene_2", "source_scene_3"],
+        ])
+        self.assertEqual([scene["sourceSceneIds"] for scene in result["displayFramework"]["scenes"]], [
+            ["source_scene_1"],
+            ["source_scene_1"],
+            ["source_scene_2", "source_scene_3"],
+        ])
+        self.assertEqual(drafts[0]["timeRange"], "00:00 - 00:02")
+        self.assertEqual(drafts[2]["sourceTimeRange"], "4.00s - 9.00s")
+        self.assertEqual(result["displayFramework"]["scenes"][0]["sceneTitle"], "첫 장면")
+        self.assertEqual(result["displayFramework"]["scenes"][0]["scenePoint"], "첫 장면의 핵심")
 
     def test_step3_preserves_all_canonical_scenes_and_ignores_llm_timing(self):
         canonical_scenes = [
@@ -466,11 +693,16 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
                         "scenes": [
                             {
                                 "sceneNumber": 1,
+                                "timeRange": "0.0s - 2.0s",
                                 "spokenTranscript": "나레이션 훅으로 시작합니다.",
                                 "onScreenText": "화면 자막 훅",
                             }
                         ]
-                    }
+                    },
+                    "benchmark_script_tracks": _v1_script_tracks(
+                        narration=["나레이션 훅으로 시작합니다."],
+                        subtitles=["화면 자막 훅"],
+                    ),
                 },
             }
         )
@@ -495,11 +727,16 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
                         "scenes": [
                             {
                                 "sceneNumber": 1,
+                                "timeRange": "0.0s - 2.0s",
                                 "spokenTranscript": "나레이션 훅으로 시작합니다.",
                                 "onScreenText": "화면 자막 훅",
                             }
                         ]
-                    }
+                    },
+                    "benchmark_script_tracks": _v1_script_tracks(
+                        narration=["나레이션 훅으로 시작합니다."],
+                        subtitles=["화면 자막 훅"],
+                    ),
                 },
             }
         )
@@ -525,11 +762,16 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
                             "scenes": [
                                 {
                                     "sceneNumber": 1,
+                                    "timeRange": "0.0s - 2.0s",
                                     "spokenTranscript": "나레이션 훅으로 시작합니다.",
                                     "onScreenText": "화면 자막 훅",
                                 }
                             ]
-                        }
+                        },
+                        "benchmark_script_tracks": _v1_script_tracks(
+                            narration=["나레이션 훅으로 시작합니다."],
+                            subtitles=["화면 자막 훅"],
+                        ),
                     },
                 }
             )
@@ -567,7 +809,11 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
                                 "visualSummary": "메모지를 보여주는 장면",
                             }
                         ]
-                    }
+                    },
+                    "benchmark_script_tracks": _v1_script_tracks(
+                        narration=["취업 준비만 1년 했는데 이걸 이제야 발견함."],
+                        subtitles=["취업준비만 1년 했는데 이걸 이제야 발견함..."],
+                    ),
                 },
             }
         )
@@ -623,18 +869,29 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
                         "scenes": [
                             {
                                 "sceneNumber": 1,
+                                "timeRange": "0.0s - 2.0s",
                                 "spokenTranscript": "스윙스를 떠난 오카시 멤버들 이야기를 나눴습니다.",
                             },
                             {
                                 "sceneNumber": 2,
+                                "timeRange": "2.0s - 4.0s",
                                 "spokenTranscript": "스윙스 형이랑 길게 얘기를 나눴어요.",
                             },
                             {
                                 "sceneNumber": 3,
+                                "timeRange": "4.0s - 6.0s",
                                 "spokenTranscript": "마지막에 스윙스 형이 응원한다고 했습니다.",
                             },
                         ]
-                    }
+                    },
+                    "benchmark_script_tracks": _v1_script_tracks(
+                        narration=[
+                            "스윙스를 떠난 오카시 멤버들 이야기를 나눴습니다.",
+                            "스윙스 형이랑 길게 얘기를 나눴어요.",
+                            "마지막에 스윙스 형이 응원한다고 했습니다.",
+                        ],
+                        narration_ranges=[(0.0, 0.5), (2.0, 2.5), (4.0, 4.5)],
+                    ),
                 },
             }
         )
@@ -668,8 +925,9 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
                 ],
                 "analysisRawPayload": {
                     "benchmark_scene_transcripts": {
-                        "scenes": [{"sceneNumber": 1, "spokenTranscript": source_text}]
-                    }
+                        "scenes": [{"sceneNumber": 1, "timeRange": "0.0s - 10.0s", "spokenTranscript": source_text}]
+                    },
+                    "benchmark_script_tracks": _v1_script_tracks(narration=[source_text]),
                 }
             }
         )
@@ -701,8 +959,9 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
                 ],
                 "analysisRawPayload": {
                     "benchmark_scene_transcripts": {
-                        "scenes": [{"sceneNumber": 1, "spokenTranscript": source_text}]
-                    }
+                        "scenes": [{"sceneNumber": 1, "timeRange": "0.0s - 10.0s", "spokenTranscript": source_text}]
+                    },
+                    "benchmark_script_tracks": _v1_script_tracks(narration=[source_text]),
                 }
             }
         )
@@ -907,7 +1166,16 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
                                 "visualSummary": "출연자의 표정 변화가 보이는 클로즈업",
                             },
                         ]
-                    }
+                    },
+                    "benchmark_script_tracks": _v1_script_tracks(
+                        narration=[
+                            "스윙스를 떠난 오카시 이야기를 나눕니다.",
+                            "오카시 멤버들이 바로 보여드릴게요.",
+                        ],
+                        subtitles=["스윙스 이슈", "오카시 멤버"],
+                        narration_ranges=[(0.0, 0.5), (3.5, 4.0)],
+                        subtitle_ranges=[(0.0, 0.5), (3.5, 4.0)],
+                    ),
                 },
             }
         )
@@ -1216,7 +1484,11 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
                                 "visualSummary": "작성할 문항을 보여주며 공고 분석 장면을 촬영합니다.",
                             }
                         ]
-                    }
+                    },
+                    "benchmark_script_tracks": _v1_script_tracks(
+                        narration=["취업준비만 1년 했는데 이걸 이제야 발견함."],
+                        subtitles=["취업준비만 1년 했는데 이걸 이제야 발견함."],
+                    ),
                 },
             }
         )
@@ -1540,7 +1812,11 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
                                 "visualSummary": "메모지를 든 손을 화면 중앙에 보여주는 디테일 샷",
                             }
                         ]
-                    }
+                    },
+                    "benchmark_script_tracks": _v1_script_tracks(
+                        narration=["취업준비만 1년 했는데 이걸 이제야 발견함."],
+                        subtitles=["취업준비만 1년 했는데 이걸 이제야 발견함."],
+                    ),
                 },
             }
         )
@@ -1598,7 +1874,11 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
                                 "visualSummary": "메모지를 든 손을 화면 중앙에 보여주는 디테일 샷",
                             }
                         ]
-                    }
+                    },
+                    "benchmark_script_tracks": _v1_script_tracks(
+                        narration=["취업준비만 1년 했는데 이걸 이제야 발견함."],
+                        subtitles=["취업준비만 1년 했는데 이걸 이제야 발견함."],
+                    ),
                 },
             }
         )

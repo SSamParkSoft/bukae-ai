@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import math
 from copy import deepcopy
 from typing import Any
 
@@ -58,6 +59,10 @@ _WEAK_SPEECH_PATTERNS = (
 )
 _CONTEXT_SENTENCE_ENDINGS = (".", "?", "!", "。", "！", "？", "…", "다.", "요.", "니다.", "습니다.")
 _CONTEXT_SPOKEN_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?。！？…])\s+|\n+")
+
+
+class BenchmarkTranscriptNormalizationError(ValueError):
+    """Raised when a transcript segment cannot be safely canonicalized."""
 
 
 def normalize_benchmark_transcript_payload(raw_payload: dict[str, Any] | None) -> dict[str, Any]:
@@ -268,6 +273,11 @@ def merge_speech_transcript_with_screen_text(
             float(segment.get("end_time_sec") or 0.0),
         ),
     )
+    coverage_report = _merge_transcript_coverage_reports(
+        screen_text_transcript.get("coverage_report"),
+        speech_transcript.get("coverage_report"),
+        speech_confirmation_transcript.get("coverage_report"),
+    )
     payload = normalize_benchmark_transcript_payload(
         {
             "version": "benchmark_transcript.v2",
@@ -279,9 +289,52 @@ def merge_speech_transcript_with_screen_text(
             "segments": merged_segments,
             "speech_confirmation_segments": speech_confirmation_segments,
             **({"pipeline_route": pipeline_route} if _string(pipeline_route) else {}),
+            **({"coverage_report": coverage_report} if coverage_report else {}),
         }
     )
     return payload
+
+
+def _merge_transcript_coverage_reports(*reports: Any) -> dict[str, Any]:
+    normalized_reports = [dict(report) for report in reports if isinstance(report, dict) and report]
+    if not normalized_reports:
+        return {}
+    merged: dict[str, Any] = {}
+    for key in (
+        "chunk_count",
+        "successful_chunk_count",
+        "failed_chunk_count",
+        "raw_segment_count",
+        "merged_segment_count",
+        "deduped_segment_count",
+        "boundary_merge_count",
+        "replayed_non_owned_segment_count",
+        "low_confidence_count",
+    ):
+        values = [report.get(key) for report in normalized_reports if report.get(key) is not None]
+        if values:
+            merged[key] = max(int(value or 0) for value in values)
+    duration_values = [report.get("duration_sec") for report in normalized_reports if report.get("duration_sec") is not None]
+    if duration_values:
+        merged["duration_sec"] = max(float(value or 0.0) for value in duration_values)
+    uncovered_ranges: list[dict[str, Any]] = []
+    seen_ranges: set[tuple[Any, Any, str]] = set()
+    for report in normalized_reports:
+        for item in list(report.get("uncovered_ranges") or []):
+            if not isinstance(item, dict):
+                continue
+            key = (
+                item.get("start_time_sec"),
+                item.get("end_time_sec"),
+                _string(item.get("reason")),
+            )
+            if key in seen_ranges:
+                continue
+            seen_ranges.add(key)
+            uncovered_ranges.append(dict(item))
+    if uncovered_ranges:
+        merged["uncovered_ranges"] = uncovered_ranges
+    return merged
 
 
 def _filter_speech_segments_by_confirmation(
@@ -678,6 +731,9 @@ def _build_api_scene_transcript(
     )
     return {
         "scene_number": index,
+        "scene_id": _string(context_scene.get("scene_id") or context_scene.get("sceneId")),
+        "scene_title": _string(context_scene.get("scene_title") or context_scene.get("sceneTitle")),
+        "scene_point": _string(context_scene.get("scene_point") or context_scene.get("scenePoint")),
         "scene_role": _string(context_scene.get("scene_role")),
         "time_range": _format_time_range(start, end),
         "start_time_sec": round(start, 3),
@@ -1485,15 +1541,20 @@ def _is_weak_speech(value: Any) -> bool:
 
 
 def _normalize_segment(value: Any, fallback_index: int) -> dict[str, Any]:
-    source = dict(value or {}) if isinstance(value, dict) else {}
-    segment_type = _enum(source.get("type"), _SEGMENT_TYPES, "ON_SCREEN_TEXT")
+    if not isinstance(value, dict):
+        raise BenchmarkTranscriptNormalizationError("transcript segments must be objects")
+    source = dict(value)
+    raw_type = _string(source.get("type"))
+    segment_type = _enum(raw_type, _SEGMENT_TYPES, "")
+    if not raw_type or segment_type not in _SEGMENT_TYPES:
+        raise BenchmarkTranscriptNormalizationError("transcript segment type must be SPEECH or ON_SCREEN_TEXT")
     confidence = _enum(source.get("confidence"), _CONFIDENCE_VALUES, "PARTIAL")
     start = _number(source.get("start_time_sec"))
     end = _number(source.get("end_time_sec"))
-    if start is None:
-        start = 0.0
-    if end is None or end < start:
-        end = start
+    if start is None or end is None or not math.isfinite(start) or not math.isfinite(end):
+        raise BenchmarkTranscriptNormalizationError("transcript segment times must be finite numbers")
+    if end <= start:
+        raise BenchmarkTranscriptNormalizationError("transcript segment end_time_sec must be greater than start_time_sec")
     raw_text = _string(source.get("text"))
     text = _collapse_repeated_text(raw_text)
     text = _dedupe_repeated_sentence_units(text)
