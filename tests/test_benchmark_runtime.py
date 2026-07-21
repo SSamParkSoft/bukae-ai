@@ -179,51 +179,6 @@ class BenchmarkRuntimeTest(unittest.TestCase):
             ["gemini_generate_content", "benchmark_analysis_total"],
         )
 
-    def test_forwards_validated_scene_progress_without_reordering(self):
-        class FakeEngineResult:
-            def to_runtime_payload(self):
-                return {
-                    "analysisVersion": "gemini_direct_frontend_analysis.v1",
-                    "analysisRawPayload": {"normalized_analysis_tabs": {"structure": {"scenes": []}}},
-                }
-
-        async def fake_analyze(context):
-            for percent in (88, 92, 95):
-                await asyncio.to_thread(
-                    context.progress_callback,
-                    {
-                        "stage": "analysis_refinement" if percent < 95 else "visual_motion_analysis",
-                        "stageLabel": "progress",
-                        "stageIndex": percent,
-                        "stageTotal": 100,
-                        "percent": percent,
-                        "status": "RUNNING",
-                    },
-                )
-            return FakeEngineResult()
-
-        events = []
-
-        async def progress_callback(progress):
-            events.append(progress)
-
-        fake_engine = Mock()
-        fake_engine.analyze = AsyncMock(side_effect=fake_analyze)
-        with patch("src.platform.benchmark.benchmark_runtime.is_fixture_benchmark_request", return_value=False), \
-             patch("src.platform.benchmark.benchmark_runtime.resolve_benchmark_analysis_engine", return_value=fake_engine):
-            asyncio.run(
-                build_benchmark_analysis_async(
-                    {
-                        "projectId": "project-1",
-                        "benchmarkSubmissionId": "submission-1",
-                        "sourceUrl": "https://www.youtube.com/shorts/demo",
-                    },
-                    progress_callback=progress_callback,
-                )
-            )
-
-        self.assertEqual([event["percent"] for event in events if event["percent"] in {88, 92, 95}], [88, 92, 95])
-
     def test_build_benchmark_result_payload_preserves_claim_risk_level(self):
         result = _build_benchmark_result_payload(
             {

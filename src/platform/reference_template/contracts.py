@@ -77,10 +77,7 @@ def compact_reference_template_for_generation(payload: dict[str, Any]) -> dict[s
             "scenes": [
                 {
                     "sceneId": scene.get("sceneId"),
-                    "sourceSceneIds": list(scene.get("sourceSceneIds") or []),
                     "sceneNumber": scene.get("sceneNumber"),
-                    "sceneTitle": _clip(scene.get("sceneTitle"), 120),
-                    "scenePoint": _clip(scene.get("scenePoint"), 220),
                     "timeRange": scene.get("timeRange"),
                     "role": _clip(scene.get("role"), 80),
                     "subtitle": _clip(scene.get("subtitle"), 160),
@@ -138,10 +135,7 @@ def _normalize_display_scene(scene: Any, index: int) -> dict[str, Any]:
     scene_id = _string_value(_pick(scene, "sceneId", "scene_id"), f"scene_{index}")
     return {
         "sceneId": scene_id,
-        "sourceSceneIds": _unique_string_list(_pick(scene, "sourceSceneIds", "source_scene_ids")),
         "sceneNumber": _positive_int(_pick(scene, "sceneNumber", "scene_number"), index),
-        "sceneTitle": _clip(_pick(scene, "sceneTitle", "scene_title", "title"), 120),
-        "scenePoint": _clip(_pick(scene, "scenePoint", "scene_point", "point"), 220),
         "timeRange": _clip(_pick(scene, "timeRange", "time_range"), 40),
         "role": _clip(scene.get("role"), 80),
         "subtitle": _clip(_pick(scene, "subtitle", "onScreenText", "on_screen_text"), 320),
@@ -288,12 +282,8 @@ def _normalize_scene_adaptation_draft(scene: Any, index: int) -> dict[str, Any]:
     )[:8] or overlay_text
     return {
         "sceneNumber": _positive_int(_pick(scene, "sceneNumber", "scene_number"), index),
-        "sourceSceneIds": _unique_string_list(_pick(scene, "sourceSceneIds", "source_scene_ids")),
         "role": _clip(scene.get("role"), 80),
         "timeRange": _clip(_pick(scene, "timeRange", "time_range"), 40),
-        "sourceTimeRange": _clip(_pick(scene, "sourceTimeRange", "source_time_range"), 40),
-        "sceneTitle": _clip(_pick(scene, "sceneTitle", "scene_title", "title"), 120),
-        "scenePoint": _clip(_pick(scene, "scenePoint", "scene_point", "point"), 220),
         "sceneCore": _clip(_pick(scene, "sceneCore", "scene_core"), 360),
         "referenceScript": reference_script,
         "editableScript": editable_script,
@@ -318,12 +308,8 @@ def _normalize_adapted_scenes(value: Any) -> list[dict[str, Any]]:
         normalized.append(
             {
                 "sceneNumber": _positive_int(_pick(scene, "sceneNumber", "scene_number"), index),
-                "sourceSceneIds": _unique_string_list(_pick(scene, "sourceSceneIds", "source_scene_ids")),
                 "role": _clip(scene.get("role"), 80),
                 "timeRange": _clip(_pick(scene, "timeRange", "time_range"), 40),
-                "sourceTimeRange": _clip(_pick(scene, "sourceTimeRange", "source_time_range"), 40),
-                "sceneTitle": _clip(_pick(scene, "sceneTitle", "scene_title", "title"), 120),
-                "scenePoint": _clip(_pick(scene, "scenePoint", "scene_point", "point"), 220),
                 "sceneCore": _clip(_pick(scene, "sceneCore", "scene_core"), 360),
                 "referenceScript": _clip(_pick(scene, "referenceScript", "reference_script"), 1200),
                 "finalScript": _clip(_pick(scene, "finalScript", "final_script"), 1200),
@@ -473,14 +459,6 @@ def _string_list(value: Any) -> list[str]:
     if not isinstance(value, list):
         return []
     return [str(item).strip() for item in value if str(item or "").strip()]
-
-
-def _unique_string_list(value: Any) -> list[str]:
-    result: list[str] = []
-    for item in _string_list(value):
-        if item not in result:
-            result.append(item)
-    return result
 
 
 def _positive_int(value: Any, default: int) -> int:
