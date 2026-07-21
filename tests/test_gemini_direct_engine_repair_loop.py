@@ -436,6 +436,37 @@ class GeminiDirectEngineRepairLoopTest(unittest.TestCase):
 
         self.assertNotIn(92, [event["percent"] for event in progress_events])
 
+    def test_source_duration_overflow_candidate_never_emits_92(self):
+        initial_payload = _sample_payload()
+        initial_payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 60
+        initial_payload["normalized_analysis_tabs"]["structure"]["scenes"] = _timeline_scenes(
+            end_time_sec=63,
+            scene_count=3,
+        )
+        client = _FakeClient(initial_payload)
+        progress_events = []
+        context = BenchmarkAnalysisEngineContext(
+            project_id="project-1",
+            benchmark_submission_id="submission-1",
+            source_url="https://www.tiktok.com/@demo/video/1",
+            platform_type="TIKTOK",
+            progress_callback=progress_events.append,
+        )
+
+        with self.assertRaises(GeminiFrontendAnalysisNormalizationError):
+            GeminiDirectBenchmarkAnalysisEngine()._repair_analysis_payload_if_needed(
+                client=client,
+                model_name="gemini-test",
+                video_part=types.Part(text="video"),
+                config=None,
+                parsed_payload=initial_payload,
+                context=context,
+                source_duration_sec=60,
+                stage_timings=[],
+            )
+
+        self.assertNotIn(92, [event["percent"] for event in progress_events])
+
     def test_merges_only_repaired_scenes_when_repair_candidate_breaks_other_structure_fields(self):
         initial_payload = _sample_payload()
         initial_payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 40.301

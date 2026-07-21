@@ -314,6 +314,39 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
 
         self.assertEqual(len(normalized["normalized_analysis_tabs"]["structure"]["scenes"]), 8)
 
+    def test_rejects_scene_timeline_that_ends_beyond_source_duration_tolerance(self):
+        payload = _sample_payload()
+        payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 60
+        payload["normalized_analysis_tabs"]["structure"]["scenes"] = _timeline_scenes(
+            end_time_sec=62.1,
+            scene_count=8,
+        )
+
+        validation = validate_gemini_frontend_analysis_scene_contract(
+            payload,
+            source_url="https://www.tiktok.com/@demo/video/1",
+        )
+
+        self.assertFalse(validation.passed)
+        self.assertIn("coverage_end_after_source", [issue.kind for issue in validation.issues])
+
+    def test_rejects_non_finite_scene_time_bounds(self):
+        payload = _sample_payload()
+        payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 10
+        payload["normalized_analysis_tabs"]["structure"]["scenes"] = _timeline_scenes(
+            end_time_sec=10,
+            scene_count=2,
+        )
+        payload["normalized_analysis_tabs"]["structure"]["scenes"][0]["end_time_sec"] = float("nan")
+
+        validation = validate_gemini_frontend_analysis_scene_contract(
+            payload,
+            source_url="https://www.tiktok.com/@demo/video/1",
+        )
+
+        self.assertFalse(validation.passed)
+        self.assertIn("scene_time_non_finite", [issue.kind for issue in validation.issues])
+
     def test_allows_shorter_video_with_two_meaningful_role_scenes(self):
         payload = _sample_payload()
         payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 39
@@ -351,7 +384,7 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
 
     def test_allows_dense_long_role_scene_when_timeline_is_valid(self):
         payload = _sample_payload()
-        payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 19
+        payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 24
         packed_scene = _sample_payload()["normalized_analysis_tabs"]["structure"]["scenes"][0]
         packed_scene.update(
             {

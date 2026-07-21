@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import math
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
@@ -529,6 +530,20 @@ def _validate_normalized_scene_contract(
             )
         )
 
+    if duration_sec > 0 and last_end_time_sec - duration_sec > _SCENE_COVERAGE_TOLERANCE_SEC:
+        issues.append(
+            BenchmarkSceneValidationIssue(
+                kind="coverage_end_after_source",
+                message=(
+                    "normalized_analysis_tabs.structure.scenes must not end more than "
+                    f"{_SCENE_COVERAGE_TOLERANCE_SEC}s after source duration; "
+                    f"duration_sec={round(duration_sec, 3)} last_end_time_sec={round(last_end_time_sec, 3)}"
+                ),
+                end_time_sec=last_end_time_sec,
+                expected_time_sec=duration_sec,
+            )
+        )
+
     seen_scene_numbers: set[int] = set()
     for index, scene in enumerate(scenes):
         scene_number = int(_number(scene.get("scene_number")) or 0)
@@ -544,6 +559,15 @@ def _validate_normalized_scene_contract(
         start_time_sec = _number(scene.get("start_time_sec"))
         end_time_sec = _number(scene.get("end_time_sec"))
         duration_value = _number(scene.get("duration_sec"))
+        if not all(math.isfinite(value) for value in (start_time_sec, end_time_sec, duration_value)):
+            issues.append(
+                BenchmarkSceneValidationIssue(
+                    kind="scene_time_non_finite",
+                    message=f"scene time bounds and duration must be finite; scene_number={scene_number}",
+                    scene_number=scene_number or None,
+                )
+            )
+            continue
         if start_time_sec < 0 or end_time_sec <= start_time_sec:
             issues.append(
                 BenchmarkSceneValidationIssue(
@@ -624,11 +648,13 @@ def _validate_normalized_scene_contract(
 def _analysis_duration_sec(tabs: dict[str, Any], scenes: list[dict[str, Any]]) -> float:
     source_metadata = dict((tabs.get("source") or {}).get("metadata") or {})
     duration_sec = _number(source_metadata.get("duration_sec"))
+    if not math.isfinite(duration_sec):
+        duration_sec = 0.0
     if duration_sec <= 0 and scenes:
         duration_sec = max(_number(scene.get("end_time_sec")) for scene in scenes)
     if duration_sec <= 0 and scenes:
         duration_sec = sum(_number(scene.get("duration_sec")) for scene in scenes)
-    return duration_sec
+    return duration_sec if math.isfinite(duration_sec) else 0.0
 
 
 def _build_benchmark_scene_transcripts(scenes: list[dict[str, Any]]) -> dict[str, Any]:
