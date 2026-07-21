@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import re
 from copy import deepcopy
 from dataclasses import dataclass
@@ -35,7 +36,9 @@ _DENSE_SCENE_FRAGMENT_THRESHOLD = 6
 _DENSE_LONG_SCENE_MIN_DURATION_SEC = 20.0
 _DENSE_LONG_SCENE_FRAGMENT_THRESHOLD = 4
 _DENSE_SCENE_TEXT_CHAR_THRESHOLD = 220
-_SCENE_MAX_DURATION_SEC = 10.0
+_SCENE_TARGET_DURATION_SEC = 10.0
+_SCENE_RECOMMENDED_MIN_DURATION_SEC = 7.0
+_SCENE_RECOMMENDED_MAX_DURATION_SEC = 13.0
 
 
 @dataclass(frozen=True)
@@ -56,6 +59,7 @@ class BenchmarkSceneValidationResult:
     first_start_time_sec: float
     last_end_time_sec: float
     issues: tuple[BenchmarkSceneValidationIssue, ...]
+    quality_issues: tuple[BenchmarkSceneValidationIssue, ...] = ()
 
 
 _KOREAN_COLOR_HEX_ALIASES = {
@@ -493,13 +497,72 @@ def _validate_normalized_scene_contract(
     transcript_payload: dict[str, Any] | None = None,
 ) -> BenchmarkSceneValidationResult:
     duration_sec = _analysis_duration_sec(tabs, scenes)
-    first_start_time_sec = min((_number(scene.get("start_time_sec")) for scene in scenes), default=0.0)
-    last_end_time_sec = max((_number(scene.get("end_time_sec")) for scene in scenes), default=0.0)
+    source_metadata = dict((tabs.get("source") or {}).get("metadata") or {})
     issues: list[BenchmarkSceneValidationIssue] = []
+    quality_issues: list[BenchmarkSceneValidationIssue] = []
+
+    if not math.isfinite(duration_sec):
+        issues.append(
+            BenchmarkSceneValidationIssue(
+                kind="timeline_non_finite",
+                message="source duration_sec must be finite",
+                expected_time_sec=None,
+            )
+        )
+        duration_sec = 0.0
+    elif "duration_sec" in source_metadata and not math.isfinite(_number(source_metadata.get("duration_sec"))):
+        issues.append(
+            BenchmarkSceneValidationIssue(
+                kind="timeline_non_finite",
+                message="source duration_sec must be finite",
+                expected_time_sec=None,
+            )
+        )
+
+    finite_scenes: list[dict[str, Any]] = []
+    for scene in scenes:
+        start_time_sec = _number(scene.get("start_time_sec"))
+        end_time_sec = _number(scene.get("end_time_sec"))
+        scene_duration_sec = _number(scene.get("duration_sec"))
+        if not all(math.isfinite(value) for value in (start_time_sec, end_time_sec, scene_duration_sec)):
+            issues.append(
+                BenchmarkSceneValidationIssue(
+                    kind="timeline_non_finite",
+                    message="scene start/end/duration values must be finite",
+                    scene_number=int(_number(scene.get("scene_number")) or 0) or None,
+                    start_time_sec=start_time_sec if math.isfinite(start_time_sec) else None,
+                    end_time_sec=end_time_sec if math.isfinite(end_time_sec) else None,
+                )
+            )
+            continue
+        finite_scenes.append(scene)
+        if start_time_sec < -_SCENE_COVERAGE_TOLERANCE_SEC:
+            issues.append(
+                BenchmarkSceneValidationIssue(
+                    kind="coverage_start",
+                    message="scene start_time_sec is before the source start",
+                    scene_number=int(_number(scene.get("scene_number")) or 0) or None,
+                    start_time_sec=start_time_sec,
+                    expected_time_sec=0.0,
+                )
+            )
+        if duration_sec > 0 and end_time_sec > duration_sec + _SCENE_COVERAGE_TOLERANCE_SEC:
+            issues.append(
+                BenchmarkSceneValidationIssue(
+                    kind="coverage_end",
+                    message="scene end_time_sec exceeds source duration beyond tolerance",
+                    scene_number=int(_number(scene.get("scene_number")) or 0) or None,
+                    end_time_sec=end_time_sec,
+                    expected_time_sec=duration_sec,
+                )
+            )
+
+    first_start_time_sec = min((_number(scene.get("start_time_sec")) for scene in finite_scenes), default=0.0)
+    last_end_time_sec = max((_number(scene.get("end_time_sec")) for scene in finite_scenes), default=0.0)
 
     required_count = _minimum_scene_count_for_duration(duration_sec)
     if len(scenes) < required_count:
-        issues.append(
+        quality_issues.append(
             BenchmarkSceneValidationIssue(
                 kind="scene_count",
                 message=(
@@ -538,10 +601,30 @@ def _validate_normalized_scene_contract(
             )
         )
 
-    scenes_by_time = _scenes_by_time(scenes)
-    for previous_scene, current_scene in zip(scenes_by_time, scenes_by_time[1:], strict=False):
+    for previous_scene, current_scene in zip(finite_scenes, finite_scenes[1:], strict=False):
+        previous_start_time_sec = _number(previous_scene.get("start_time_sec"))
         previous_end_time_sec = _number(previous_scene.get("end_time_sec"))
         current_start_time_sec = _number(current_scene.get("start_time_sec"))
+        if current_start_time_sec < previous_start_time_sec:
+            issues.append(
+                BenchmarkSceneValidationIssue(
+                    kind="timeline_order",
+                    message="normalized_analysis_tabs.structure.scenes must be chronological",
+                    scene_number=int(_number(current_scene.get("scene_number")) or 0) or None,
+                    start_time_sec=current_start_time_sec,
+                    end_time_sec=previous_start_time_sec,
+                )
+            )
+        if current_start_time_sec < previous_end_time_sec:
+            issues.append(
+                BenchmarkSceneValidationIssue(
+                    kind="timeline_overlap",
+                    message="normalized_analysis_tabs.structure.scenes contains overlapping ranges",
+                    scene_number=int(_number(current_scene.get("scene_number")) or 0) or None,
+                    start_time_sec=current_start_time_sec,
+                    end_time_sec=previous_end_time_sec,
+                )
+            )
         if current_start_time_sec - previous_end_time_sec > _SCENE_COVERAGE_TOLERANCE_SEC:
             issues.append(
                 BenchmarkSceneValidationIssue(
@@ -561,10 +644,10 @@ def _validate_normalized_scene_contract(
     for scene in scenes:
         max_duration_issue = _max_duration_scene_issue(scene)
         if max_duration_issue is not None:
-            issues.append(max_duration_issue)
+            quality_issues.append(max_duration_issue)
         density_issue = _dense_scene_issue(scene, transcript_payload=transcript_payload)
         if density_issue is not None:
-            issues.append(density_issue)
+            quality_issues.append(density_issue)
 
     return BenchmarkSceneValidationResult(
         passed=not issues,
@@ -572,6 +655,7 @@ def _validate_normalized_scene_contract(
         first_start_time_sec=round(first_start_time_sec, 3),
         last_end_time_sec=round(last_end_time_sec, 3),
         issues=tuple(issues),
+        quality_issues=tuple(quality_issues),
     )
 
 
@@ -585,10 +669,20 @@ def _minimum_scene_count_for_duration(duration_sec: float) -> int:
 def _analysis_duration_sec(tabs: dict[str, Any], scenes: list[dict[str, Any]]) -> float:
     source_metadata = dict((tabs.get("source") or {}).get("metadata") or {})
     duration_sec = _number(source_metadata.get("duration_sec"))
+    if not math.isfinite(duration_sec) or duration_sec <= 0:
+        finite_ends = [
+            _number(scene.get("end_time_sec"))
+            for scene in scenes
+            if math.isfinite(_number(scene.get("end_time_sec")))
+        ]
+        if finite_ends:
+            duration_sec = max(finite_ends)
     if duration_sec <= 0 and scenes:
-        duration_sec = max(_number(scene.get("end_time_sec")) for scene in scenes)
-    if duration_sec <= 0 and scenes:
-        duration_sec = sum(_number(scene.get("duration_sec")) for scene in scenes)
+        duration_sec = sum(
+            _number(scene.get("duration_sec"))
+            for scene in scenes
+            if math.isfinite(_number(scene.get("duration_sec")))
+        )
     return duration_sec
 
 
@@ -598,20 +692,20 @@ def _scenes_by_time(scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _max_duration_scene_issue(scene: dict[str, Any]) -> BenchmarkSceneValidationIssue | None:
     duration_sec = _number(scene.get("duration_sec"))
-    if duration_sec <= _SCENE_MAX_DURATION_SEC:
+    if _SCENE_RECOMMENDED_MIN_DURATION_SEC <= duration_sec <= _SCENE_RECOMMENDED_MAX_DURATION_SEC:
         return None
     scene_number = int(_number(scene.get("scene_number")) or 0) or None
     return BenchmarkSceneValidationIssue(
         kind="scene_duration",
         message=(
-            "normalized_analysis_tabs.structure.scenes has a scene longer than the maximum allowed duration; "
+            "normalized_analysis_tabs.structure.scenes scene duration is outside the recommended range; "
             f"scene_number={scene_number} duration_sec={round(duration_sec, 3)} "
-            f"max_duration_sec={_SCENE_MAX_DURATION_SEC}"
+            f"recommended_range_sec={_SCENE_RECOMMENDED_MIN_DURATION_SEC:g}~{_SCENE_RECOMMENDED_MAX_DURATION_SEC:g}"
         ),
         scene_number=scene_number,
         start_time_sec=_number(scene.get("start_time_sec")),
         end_time_sec=_number(scene.get("end_time_sec")),
-        expected_time_sec=_SCENE_MAX_DURATION_SEC,
+        expected_time_sec=_SCENE_TARGET_DURATION_SEC,
     )
 
 

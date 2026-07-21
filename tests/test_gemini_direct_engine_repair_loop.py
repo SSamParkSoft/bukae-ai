@@ -17,7 +17,9 @@ from tests.test_gemini_frontend_analysis_normalizer import _sample_payload, _tim
 class GeminiDirectEngineRepairLoopTest(unittest.TestCase):
     def test_initial_prompt_assigns_full_timeline_scenes_by_observed_semantic_boundaries(self):
         self.assertIn("영상 0초부터 마지막 초까지 빠짐없이", GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT)
-        self.assertIn("duration_sec는 반드시 10초 이하", GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT)
+        self.assertIn("가능하면 각 scene은 10초 안팎", GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT)
+        self.assertIn("7~13초", GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT)
+        self.assertIn("길이와 scene 수만으로 실패 처리하지 않습니다", GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT)
         self.assertIn("실제 영상에서 관찰한 의미 경계", GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT)
         self.assertIn("서로 다른 자막, 행동, 구도", GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT)
 
@@ -60,6 +62,65 @@ class GeminiDirectEngineRepairLoopTest(unittest.TestCase):
         self.assertEqual(client.models.call_count, 1)
         self.assertIn("coverage_end", client.models.last_prompt)
         self.assertIn("현재 마지막으로 분석된 시점 이후", client.models.last_prompt)
+
+    def test_quality_only_duration_issue_repairs_once_then_accepts_valid_timeline(self):
+        initial_payload = _sample_payload()
+        initial_payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 25
+        initial_payload["normalized_analysis_tabs"]["structure"]["scenes"] = [
+            _scene(scene_number=1, start_time_sec=0, end_time_sec=15),
+            _scene(scene_number=2, start_time_sec=15, end_time_sec=25),
+        ]
+        client = _FakeClient(initial_payload)
+        context = BenchmarkAnalysisEngineContext(
+            project_id="project-1",
+            benchmark_submission_id="submission-1",
+            source_url="https://www.tiktok.com/@demo/video/1",
+            platform_type="TIKTOK",
+        )
+
+        result = GeminiDirectBenchmarkAnalysisEngine()._repair_analysis_payload_if_needed(
+            client=client,
+            model_name="gemini-test",
+            video_part=types.Part(text="video"),
+            config=None,
+            parsed_payload=initial_payload,
+            context=context,
+            source_duration_sec=25,
+            stage_timings=[],
+        )
+
+        self.assertEqual(result["normalized_analysis_tabs"]["structure"]["scenes"], initial_payload["normalized_analysis_tabs"]["structure"]["scenes"])
+        self.assertEqual(client.models.call_count, 1)
+
+    def test_fatal_gap_repair_attempts_once_then_raises(self):
+        initial_payload = _sample_payload()
+        initial_payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 20
+        initial_payload["normalized_analysis_tabs"]["structure"]["scenes"] = [
+            _scene(scene_number=1, start_time_sec=0, end_time_sec=7),
+            _scene(scene_number=2, start_time_sec=10, end_time_sec=20),
+        ]
+        client = _FakeClient(initial_payload)
+        context = BenchmarkAnalysisEngineContext(
+            project_id="project-1",
+            benchmark_submission_id="submission-1",
+            source_url="https://www.tiktok.com/@demo/video/1",
+            platform_type="TIKTOK",
+        )
+
+        with self.assertRaisesRegex(GeminiFrontendAnalysisNormalizationError, "repair failed validation"):
+            GeminiDirectBenchmarkAnalysisEngine()._repair_analysis_payload_if_needed(
+                client=client,
+                model_name="gemini-test",
+                video_part=types.Part(text="video"),
+                config=None,
+                parsed_payload=initial_payload,
+                context=context,
+                source_duration_sec=20,
+                stage_timings=[],
+            )
+
+        self.assertEqual(client.models.call_count, 1)
+        self.assertIn("timeline_gap", client.models.last_prompt)
 
     def test_returns_only_repaired_payload_after_dense_scene_validation_failure(self):
         initial_payload = _sample_payload()
@@ -258,22 +319,19 @@ class GeminiDirectEngineRepairLoopTest(unittest.TestCase):
             platform_type="TIKTOK",
         )
 
-        with self.assertRaisesRegex(
-            GeminiFrontendAnalysisNormalizationError,
-            "repair failed validation",
-        ):
-            GeminiDirectBenchmarkAnalysisEngine()._repair_analysis_payload_if_needed(
-                client=client,
-                model_name="gemini-test",
-                video_part=types.Part(text="video"),
-                config=None,
-                parsed_payload=initial_payload,
-                context=context,
-                source_duration_sec=45,
-                stage_timings=[],
-            )
+        result = GeminiDirectBenchmarkAnalysisEngine()._repair_analysis_payload_if_needed(
+            client=client,
+            model_name="gemini-test",
+            video_part=types.Part(text="video"),
+            config=None,
+            parsed_payload=initial_payload,
+            context=context,
+            source_duration_sec=45,
+            stage_timings=[],
+        )
 
-        self.assertEqual(client.models.call_count, 2)
+        self.assertEqual(result["normalized_analysis_tabs"]["structure"]["scenes"], initial_payload["normalized_analysis_tabs"]["structure"]["scenes"])
+        self.assertEqual(client.models.call_count, 1)
         self.assertIn("dense_scene", client.models.last_prompt)
         self.assertIn("scene_duration", client.models.last_prompt)
 
@@ -367,7 +425,7 @@ class GeminiDirectEngineRepairLoopTest(unittest.TestCase):
         )
         self.assertEqual(client.models.call_count, 1)
         self.assertIn("scene_count", client.models.last_prompt)
-        self.assertIn("30초 이상 영상은 최소 4개", client.models.last_prompt)
+        self.assertIn("길이와 scene 수만으로 최종 실패", client.models.last_prompt)
         self.assertEqual([event["percent"] for event in progress_events], [84, 88, 92])
         self.assertTrue(all("검증" not in event["stageLabel"] for event in progress_events))
 
@@ -435,22 +493,19 @@ class GeminiDirectEngineRepairLoopTest(unittest.TestCase):
             platform_type="TIKTOK",
         )
 
-        with self.assertRaisesRegex(
-            GeminiFrontendAnalysisNormalizationError,
-            "repair failed validation",
-        ):
-            GeminiDirectBenchmarkAnalysisEngine()._repair_analysis_payload_if_needed(
-                client=client,
-                model_name="gemini-test",
-                video_part=types.Part(text="video"),
-                config=None,
-                parsed_payload=initial_payload,
-                context=context,
-                source_duration_sec=116.766667,
-                stage_timings=[],
-            )
+        result = GeminiDirectBenchmarkAnalysisEngine()._repair_analysis_payload_if_needed(
+            client=client,
+            model_name="gemini-test",
+            video_part=types.Part(text="video"),
+            config=None,
+            parsed_payload=initial_payload,
+            context=context,
+            source_duration_sec=116.766667,
+            stage_timings=[],
+        )
 
-        self.assertEqual(client.models.call_count, 2)
+        self.assertEqual(result["normalized_analysis_tabs"]["structure"]["scenes"], repaired_payload["normalized_analysis_tabs"]["structure"]["scenes"])
+        self.assertEqual(client.models.call_count, 1)
         self.assertIn("coverage_end", client.models.last_prompt)
 
     def test_retries_then_fails_when_repaired_scene_duration_remains_invalid(self):
@@ -480,25 +535,22 @@ class GeminiDirectEngineRepairLoopTest(unittest.TestCase):
             platform_type="INSTAGRAM",
         )
 
-        with self.assertRaisesRegex(
-            GeminiFrontendAnalysisNormalizationError,
-            "repair failed validation",
-        ):
-            GeminiDirectBenchmarkAnalysisEngine()._repair_analysis_payload_if_needed(
-                client=client,
-                model_name="gemini-test",
-                video_part=types.Part(text="video"),
-                config=None,
-                parsed_payload=initial_payload,
-                context=context,
-                source_duration_sec=57.816281,
-                stage_timings=[],
-            )
+        result = GeminiDirectBenchmarkAnalysisEngine()._repair_analysis_payload_if_needed(
+            client=client,
+            model_name="gemini-test",
+            video_part=types.Part(text="video"),
+            config=None,
+            parsed_payload=initial_payload,
+            context=context,
+            source_duration_sec=57.816281,
+            stage_timings=[],
+        )
 
-        self.assertEqual(client.models.call_count, 2)
+        self.assertEqual(result["normalized_analysis_tabs"]["structure"]["scenes"], repaired_payload["normalized_analysis_tabs"]["structure"]["scenes"])
+        self.assertEqual(client.models.call_count, 1)
         self.assertIn("scene_duration", client.models.last_prompt)
 
-    def test_retries_repair_when_hard_timeline_validation_still_fails(self):
+    def test_single_repair_when_hard_timeline_validation_still_fails(self):
         initial_payload = _sample_payload()
         initial_payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 70
         initial_payload["normalized_analysis_tabs"]["structure"]["scenes"] = _timeline_scenes(
@@ -525,22 +577,19 @@ class GeminiDirectEngineRepairLoopTest(unittest.TestCase):
             platform_type="TIKTOK",
         )
 
-        result = GeminiDirectBenchmarkAnalysisEngine()._repair_analysis_payload_if_needed(
-            client=client,
-            model_name="gemini-test",
-            video_part=types.Part(text="video"),
-            config=None,
-            parsed_payload=initial_payload,
-            context=context,
-            source_duration_sec=70,
-            stage_timings=[],
-        )
+        with self.assertRaisesRegex(GeminiFrontendAnalysisNormalizationError, "repair failed validation"):
+            GeminiDirectBenchmarkAnalysisEngine()._repair_analysis_payload_if_needed(
+                client=client,
+                model_name="gemini-test",
+                video_part=types.Part(text="video"),
+                config=None,
+                parsed_payload=initial_payload,
+                context=context,
+                source_duration_sec=70,
+                stage_timings=[],
+            )
 
-        self.assertEqual(
-            result["normalized_analysis_tabs"]["structure"]["scenes"],
-            second_repair_payload["normalized_analysis_tabs"]["structure"]["scenes"],
-        )
-        self.assertEqual(client.models.call_count, 2)
+        self.assertEqual(client.models.call_count, 1)
         self.assertIn("coverage_end", client.models.last_prompt)
 
     def test_sanitizes_repeated_scene_text_before_building_repair_prompt(self):

@@ -21,8 +21,9 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
         self.assertEqual(scenes_schema["minItems"], 2)
         self.assertIn("scenes 배열은 반드시 최소 2개 이상", GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT)
         self.assertIn("영상 0초부터 마지막 초까지 빠짐없이 시간 순서대로 전체 타임라인", GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT)
-        self.assertIn("20초 이상 영상은 2개 안팎의 큰 구간으로 뭉치지 않습니다", GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT)
-        self.assertIn("30초 이상 영상은 최소 4개", GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT)
+        self.assertIn("가능하면 각 scene은 10초 안팎", GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT)
+        self.assertIn("7~13초", GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT)
+        self.assertIn("길이와 scene 수만으로 실패 처리하지 않습니다", GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT)
         self.assertNotIn("story scene은 2~6개 의미 단위로 압축합니다", GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT)
 
     def test_normalizes_gemini_payload_to_existing_frontend_contract_values(self):
@@ -301,10 +302,13 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
             source_url="https://www.tiktok.com/@demo/video/1",
         )
 
-        self.assertFalse(validation.passed)
-        self.assertIn("scene_count", [issue.kind for issue in validation.issues])
-        with self.assertRaisesRegex(GeminiFrontendAnalysisNormalizationError, "requires at least 4 items"):
-            normalize_gemini_frontend_analysis(payload, source_url="https://www.tiktok.com/@demo/video/1")
+        self.assertTrue(validation.passed)
+        self.assertIn("scene_count", [issue.kind for issue in validation.quality_issues])
+        normalized = normalize_gemini_frontend_analysis(
+            payload,
+            source_url="https://www.tiktok.com/@demo/video/1",
+        )
+        self.assertEqual(len(normalized["normalized_analysis_tabs"]["structure"]["scenes"]), 2)
 
     def test_rejects_scene_timeline_with_middle_gap_over_tolerance(self):
         payload = _sample_payload()
@@ -355,10 +359,13 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
             source_url="https://www.tiktok.com/@demo/video/1",
         )
 
-        self.assertFalse(validation.passed)
-        self.assertIn("dense_scene", [issue.kind for issue in validation.issues])
-        with self.assertRaisesRegex(GeminiFrontendAnalysisNormalizationError, "maximum allowed duration"):
-            normalize_gemini_frontend_analysis(payload, source_url="https://www.tiktok.com/@demo/video/1")
+        self.assertTrue(validation.passed)
+        self.assertIn("dense_scene", [issue.kind for issue in validation.quality_issues])
+        normalized = normalize_gemini_frontend_analysis(
+            payload,
+            source_url="https://www.tiktok.com/@demo/video/1",
+        )
+        self.assertEqual(len(normalized["normalized_analysis_tabs"]["structure"]["scenes"]), 2)
 
     def test_rejects_dense_scene_using_transcript_payload_overlap_when_scene_transcript_is_sparse(self):
         payload = _sample_payload()
@@ -392,7 +399,7 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
             transcript_payload=transcript_payload,
         )
 
-        dense_issues = [issue for issue in validation.issues if issue.kind == "dense_scene"]
+        dense_issues = [issue for issue in validation.quality_issues if issue.kind == "dense_scene"]
         self.assertEqual(len(dense_issues), 1)
         self.assertEqual(dense_issues[0].fragment_count, 5)
         self.assertIn("transcript_fragment_count=5", dense_issues[0].message)
@@ -433,9 +440,9 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
             transcript_payload=transcript_payload,
         )
 
-        self.assertNotIn("dense_scene", [issue.kind for issue in validation.issues])
+        self.assertNotIn("dense_scene", [issue.kind for issue in validation.quality_issues])
 
-    def test_rejects_scene_longer_than_ten_seconds(self):
+    def test_marks_scene_outside_recommended_duration_as_quality_issue(self):
         payload = _sample_payload()
         payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 31
         payload["normalized_analysis_tabs"]["structure"]["scenes"] = [
@@ -450,10 +457,83 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
             source_url="https://www.tiktok.com/@demo/video/1",
         )
 
+        self.assertTrue(validation.passed)
+        duration_issues = [issue for issue in validation.quality_issues if issue.kind == "scene_duration"]
+        self.assertEqual(len(duration_issues), 1)
+        self.assertEqual(duration_issues[0].expected_time_sec, 10.0)
+        normalized = normalize_gemini_frontend_analysis(
+            payload,
+            source_url="https://www.tiktok.com/@demo/video/1",
+        )
+        self.assertEqual(len(normalized["normalized_analysis_tabs"]["structure"]["scenes"]), 4)
+
+    def test_accepts_long_scene_when_timeline_is_valid_but_reports_quality_issue(self):
+        payload = _sample_payload()
+        payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 25
+        payload["normalized_analysis_tabs"]["structure"]["scenes"] = [
+            _scene_fixture(scene_number=1, start_time_sec=0, end_time_sec=15, duration_sec=15),
+            _scene_fixture(scene_number=2, start_time_sec=15, end_time_sec=25, duration_sec=10),
+        ]
+
+        validation = validate_gemini_frontend_analysis_scene_contract(
+            payload,
+            source_url="https://www.tiktok.com/@demo/video/1",
+        )
+
+        self.assertTrue(validation.passed)
+        self.assertEqual(validation.issues, ())
+        self.assertIn("scene_duration", [issue.kind for issue in validation.quality_issues])
+
+    def test_rejects_overlapping_scene_ranges_as_fatal(self):
+        payload = _sample_payload()
+        payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 20
+        payload["normalized_analysis_tabs"]["structure"]["scenes"] = [
+            _scene_fixture(scene_number=1, start_time_sec=0, end_time_sec=10, duration_sec=10),
+            _scene_fixture(scene_number=2, start_time_sec=9, end_time_sec=20, duration_sec=11),
+        ]
+
+        validation = validate_gemini_frontend_analysis_scene_contract(
+            payload,
+            source_url="https://www.tiktok.com/@demo/video/1",
+        )
+
         self.assertFalse(validation.passed)
-        self.assertIn("scene_duration", [issue.kind for issue in validation.issues])
-        with self.assertRaisesRegex(GeminiFrontendAnalysisNormalizationError, "longer than the maximum"):
-            normalize_gemini_frontend_analysis(payload, source_url="https://www.tiktok.com/@demo/video/1")
+        self.assertIn("timeline_overlap", [issue.kind for issue in validation.issues])
+
+    def test_rejects_non_finite_scene_ranges(self):
+        payload = _sample_payload()
+        payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 20
+        non_finite_scene = _scene_fixture(scene_number=2, start_time_sec=10, end_time_sec=20, duration_sec=10)
+        non_finite_scene["end_time_sec"] = float("nan")
+        non_finite_scene["duration_sec"] = float("nan")
+        payload["normalized_analysis_tabs"]["structure"]["scenes"] = [
+            _scene_fixture(scene_number=1, start_time_sec=0, end_time_sec=10, duration_sec=10),
+            non_finite_scene,
+        ]
+
+        validation = validate_gemini_frontend_analysis_scene_contract(
+            payload,
+            source_url="https://www.tiktok.com/@demo/video/1",
+        )
+
+        self.assertFalse(validation.passed)
+        self.assertIn("timeline_non_finite", [issue.kind for issue in validation.issues])
+
+    def test_rejects_scene_end_beyond_source_duration_tolerance(self):
+        payload = _sample_payload()
+        payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 20
+        payload["normalized_analysis_tabs"]["structure"]["scenes"] = [
+            _scene_fixture(scene_number=1, start_time_sec=0, end_time_sec=10, duration_sec=10),
+            _scene_fixture(scene_number=2, start_time_sec=10, end_time_sec=25, duration_sec=15),
+        ]
+
+        validation = validate_gemini_frontend_analysis_scene_contract(
+            payload,
+            source_url="https://www.tiktok.com/@demo/video/1",
+        )
+
+        self.assertFalse(validation.passed)
+        self.assertIn("coverage_end", [issue.kind for issue in validation.issues])
 
     def test_allows_overview_as_concise_summary_without_visible_evidence(self):
         payload = _sample_payload()

@@ -40,6 +40,8 @@ flowchart TD
 - `src/platform/benchmark/normalizers/gemini_frontend_analysis.py`
   - Gemini 응답을 기존 프론트 DTO shape으로 정규화한다.
   - 누락된 필수 분석 항목은 fallback으로 채우지 않고 실패시킨다.
+  - scene validation은 전체 timeline coverage, chronological order, internal gap, overlap, finite time range만 fatal로 둔다.
+  - scene duration은 10초 목표(권장 7~13초)와 scene count/dense 신호를 `quality_issues`로 별도 반환하며, 이 신호만으로 분석을 실패시키지 않는다.
   - 분석문이 일반론인지, 전문적인지, 근거가 충분한지는 문자열 규칙으로 판정하지 않는다. 이 품질 판단은 prompt와 LLM 출력 계약에서 다룬다.
 
 ## Payload 계약
@@ -179,6 +181,14 @@ Gemini가 영상과 URL metadata를 기반으로 썸네일/첫 프레임 성격�
 - `pacingMetrics`
 
 `pacingMetrics`는 direct engine이 기존 UI 호환을 위해 계산해 넣는다.
+
+### Scene timeline quality and repair
+
+분석 scene은 10초 안팎을 목표로 하지만 영상의 의미 경계와 전체 coverage를 우선한다. 서버는
+0초부터 source duration까지의 coverage, 순서, 내부 gap/overlap, 유한한 시간값을 fatal 검증으로
+확인하고, 권장 길이(7~13초)·scene 수·dense scene은 품질 신호로만 기록한다. fatal 또는 품질
+신호가 있으면 Gemini 보정을 최대 1회 요청하며, 보정 뒤 fatal 오류가 없으면 품질 신호가 남아도
+결과를 수용한다.
 
 `editingAnalysis`, `subtitleAnalysis`, `audioNarrationAnalysis`, `ctaAnalysis` 같은 hidden detail object는 더 이상 필수 분석 계약이 아니다. 해당 관찰은 `editingDirections`, `viralPointCards.summary`, `ctaStrategy`, `directorComment`처럼 이미 화면에 보이는 필드로 흡수한다.
 
