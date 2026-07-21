@@ -151,6 +151,7 @@ def build_gemini_direct_analysis_raw_payload(
     *,
     source_url: str,
     token_probe: dict[str, Any] | None = None,
+    benchmark_script_tracks: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     tabs = _required_dict(normalized_payload, "normalized_analysis_tabs")
     platform_type = _platform_from_url(source_url)
@@ -233,6 +234,8 @@ def build_gemini_direct_analysis_raw_payload(
         raw_payload["scene_script_resolution_debug"] = scene_script_resolution_debug
     if visual_motion_analysis:
         raw_payload["visual_motion_analysis"] = visual_motion_analysis
+    if isinstance(benchmark_script_tracks, dict):
+        raw_payload["benchmark_script_tracks"] = deepcopy(benchmark_script_tracks)
     return raw_payload
 
 

@@ -36,6 +36,7 @@ from src.platform.benchmark.prompts.gemini_transcript_extraction_prompt import (
 )
 from src.platform.benchmark.source_materializer import PreparedBenchmarkSource
 from src.platform.benchmark.transcript_chunk_inputs import TranscriptChunkInputBuilder
+from src.platform.benchmark.script_tracks import build_benchmark_script_tracks, BenchmarkScriptTrackValidationError
 from src.platform.benchmark.transcript_extraction import (
     _assign_segments_to_best_analysis_scene,
     apply_transcript_payload_to_normalized_analysis,
@@ -79,6 +80,27 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(events[0]["stage"], "transcript_subrange_retry")
         self.assertEqual(events[0]["percent"], 76)
         self.assertNotIn("metadata", events[0])
+
+    def test_merged_transcript_preserves_uncovered_ranges_for_script_track_failure(self):
+        merged = merge_speech_transcript_with_screen_text(
+            screen_text_payload={
+                "segments": [
+                    {"type": "ON_SCREEN_TEXT", "start_time_sec": 0, "end_time_sec": 1, "text": "자막", "is_overlay": False}
+                ],
+                "coverage_report": {
+                    "uncovered_ranges": [{"start_time_sec": 8, "end_time_sec": 10, "reason": "failed"}]
+                },
+            },
+            speech_payload={
+                "segments": [
+                    {"type": "SPEECH", "start_time_sec": 0, "end_time_sec": 1, "text": "발화"}
+                ],
+            },
+        )
+
+        self.assertEqual(len(merged["coverage_report"]["uncovered_ranges"]), 1)
+        with self.assertRaises(BenchmarkScriptTrackValidationError):
+            build_benchmark_script_tracks(merged)
 
     def test_transcript_segments_are_not_spread_by_scene_speech_capacity(self):
         scenes = [

@@ -33,6 +33,7 @@ from src.platform.benchmark.normalizers.gemini_frontend_analysis import (
     normalize_gemini_frontend_analysis,
     validate_gemini_frontend_analysis_scene_contract,
 )
+from src.platform.benchmark.script_tracks import build_benchmark_script_tracks
 from src.platform.benchmark.prompts.gemini_direct_analysis_prompt import (
     GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT,
     GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA,
@@ -98,6 +99,14 @@ class GeminiDirectBenchmarkAnalysisEngine:
             model_name=model_name,
         )
         transcript_payload = token_probe.get("benchmark_transcript")
+        benchmark_script_tracks = (
+            build_benchmark_script_tracks(
+                transcript_payload,
+                source_duration_sec=_optional_float(token_probe.get("source_duration_sec")),
+            )
+            if isinstance(transcript_payload, dict)
+            else None
+        )
         normalized_payload = normalize_gemini_frontend_analysis(
             raw_payload,
             source_url=context.source_url,
@@ -165,6 +174,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
             normalized_payload,
             source_url=context.source_url,
             token_probe=public_token_probe,
+            benchmark_script_tracks=benchmark_script_tracks,
         )
         log_benchmark_workflow(
             logger,

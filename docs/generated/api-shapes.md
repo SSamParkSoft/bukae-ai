@@ -12,6 +12,8 @@
   - `normalized_analysis_tabs.structure.scenes[].scene_transcript`는 장면별 실제 음성/자막/화면 문구를 담는다.
   - scene별 고정/반복 자막은 `overlay_text`로 분리하고, 본문 자막 `on_screen_text`와 섞지 않는다.
   - backend는 이를 `GET /api/v1/projects/{projectId}/benchmark-analysis/scene-transcripts`에서 typed camelCase DTO로 노출한다.
+  - `analysisRawPayload.benchmark_script_tracks`는 `benchmark_script_tracks.v1` raw snake_case 계약이다. `fixed_overlays`, `narration_segments`, `screen_text_events`는 canonical transcript unit을 exactly-once로 소유한다.
+  - scene-transcripts response는 `scriptTracksVersion`, `transcriptMode`, `fixedOverlays`, `narrationSegments`, `screenTextEvents`를 기존 `scenes`에 additive하게 노출한다. `scriptTracksVersion == null`이면 script data unavailable이다.
   - 기존 `/benchmark-analysis` response의 public `analysisRawPayload`에는 transcript 전체를 싣지 않는다.
 - fixed input payload
   - 카테고리, 카테고리 variant, 얼굴 노출 여부, 길이, 촬영 토글, 조건부 촬영 환경, 핵심 소재를 담는다.

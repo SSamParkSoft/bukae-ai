@@ -117,6 +117,27 @@ class GeminiFrontendAnalysisNormalizerTest(unittest.TestCase):
             "LLM 자막",
         )
 
+    def test_raw_payload_preserves_benchmark_script_tracks(self):
+        normalized = normalize_gemini_frontend_analysis(
+            _sample_payload(),
+            source_url="https://www.youtube.com/shorts/ayRk_P7BMnM",
+        )
+        tracks = {
+            "version": "benchmark_script_tracks.v1",
+            "transcript_mode": "mixed_narration_subtitle",
+            "fixed_overlays": [],
+            "narration_segments": [],
+            "screen_text_events": [],
+        }
+
+        raw = build_gemini_direct_analysis_raw_payload(
+            normalized,
+            source_url="https://www.youtube.com/shorts/ayRk_P7BMnM",
+            benchmark_script_tracks=tracks,
+        )
+
+        self.assertEqual(raw["benchmark_script_tracks"], tracks)
+
     def test_derives_average_cut_from_story_segment_scene_counts_when_available(self):
         payload = _sample_payload()
         payload["normalized_analysis_tabs"]["structure"]["storySegments"] = [
