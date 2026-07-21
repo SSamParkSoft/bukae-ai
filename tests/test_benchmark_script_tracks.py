@@ -8,6 +8,17 @@ from src.platform.benchmark.script_tracks import (
 
 
 class BenchmarkScriptTracksTest(unittest.TestCase):
+    def test_rejects_invalid_segments_before_script_track_canonicalization(self):
+        with self.assertRaises(BenchmarkScriptTrackValidationError):
+            build_benchmark_script_tracks(
+                {"segments": [{"type": "ON_SCREEN_TEXT", "start_time_sec": 0, "text": "시간 없음"}]}
+            )
+
+        with self.assertRaises(BenchmarkScriptTrackValidationError):
+            build_benchmark_script_tracks(
+                {"segments": [{"type": "ON_SCREEN_TEXT", "start_time_sec": 2, "end_time_sec": 1, "text": "역전"}]}
+            )
+
     def test_projects_speech_and_screen_text_with_exactly_once_source_ids(self):
         payload = {
             "pipeline_route": "mixed_narration_subtitle",

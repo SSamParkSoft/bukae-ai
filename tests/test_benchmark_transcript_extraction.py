@@ -38,6 +38,7 @@ from src.platform.benchmark.source_materializer import PreparedBenchmarkSource
 from src.platform.benchmark.transcript_chunk_inputs import TranscriptChunkInputBuilder
 from src.platform.benchmark.script_tracks import build_benchmark_script_tracks, BenchmarkScriptTrackValidationError
 from src.platform.benchmark.transcript_extraction import (
+    BenchmarkTranscriptNormalizationError,
     _assign_segments_to_best_analysis_scene,
     apply_transcript_payload_to_normalized_analysis,
     build_benchmark_transcript_context,
@@ -49,6 +50,19 @@ from src.utils.settings import settings
 
 
 class BenchmarkTranscriptExtractionTest(unittest.TestCase):
+    def test_rejects_transcript_segments_without_valid_type_or_time_bounds(self):
+        invalid_segments = [
+            {"start_time_sec": 0, "end_time_sec": 1, "text": "type 없음"},
+            {"type": "SPEECH", "end_time_sec": 1, "text": "start 없음"},
+            {"type": "SPEECH", "start_time_sec": 0, "text": "end 없음"},
+            {"type": "UNKNOWN", "start_time_sec": 0, "end_time_sec": 1, "text": "잘못된 type"},
+            {"type": "SPEECH", "start_time_sec": float("nan"), "end_time_sec": 1, "text": "NaN"},
+            {"type": "SPEECH", "start_time_sec": 1, "end_time_sec": 1, "text": "빈 구간"},
+        ]
+
+        for segment in invalid_segments:
+            with self.subTest(segment=segment), self.assertRaises(BenchmarkTranscriptNormalizationError):
+                normalize_benchmark_transcript_payload({"segments": [segment]})
     def _transcript_runner(self):
         return GeminiBenchmarkTranscriptExtractionRunner(
             create_client=lambda: None,

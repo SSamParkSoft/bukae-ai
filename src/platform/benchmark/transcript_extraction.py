@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import math
 from copy import deepcopy
 from typing import Any
 
@@ -58,6 +59,10 @@ _WEAK_SPEECH_PATTERNS = (
 )
 _CONTEXT_SENTENCE_ENDINGS = (".", "?", "!", "。", "！", "？", "…", "다.", "요.", "니다.", "습니다.")
 _CONTEXT_SPOKEN_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?。！？…])\s+|\n+")
+
+
+class BenchmarkTranscriptNormalizationError(ValueError):
+    """Raised when a transcript segment cannot be safely canonicalized."""
 
 
 def normalize_benchmark_transcript_payload(raw_payload: dict[str, Any] | None) -> dict[str, Any]:
@@ -1533,15 +1538,20 @@ def _is_weak_speech(value: Any) -> bool:
 
 
 def _normalize_segment(value: Any, fallback_index: int) -> dict[str, Any]:
-    source = dict(value or {}) if isinstance(value, dict) else {}
-    segment_type = _enum(source.get("type"), _SEGMENT_TYPES, "ON_SCREEN_TEXT")
+    if not isinstance(value, dict):
+        raise BenchmarkTranscriptNormalizationError("transcript segments must be objects")
+    source = dict(value)
+    raw_type = _string(source.get("type"))
+    segment_type = _enum(raw_type, _SEGMENT_TYPES, "")
+    if not raw_type or segment_type not in _SEGMENT_TYPES:
+        raise BenchmarkTranscriptNormalizationError("transcript segment type must be SPEECH or ON_SCREEN_TEXT")
     confidence = _enum(source.get("confidence"), _CONFIDENCE_VALUES, "PARTIAL")
     start = _number(source.get("start_time_sec"))
     end = _number(source.get("end_time_sec"))
-    if start is None:
-        start = 0.0
-    if end is None or end < start:
-        end = start
+    if start is None or end is None or not math.isfinite(start) or not math.isfinite(end):
+        raise BenchmarkTranscriptNormalizationError("transcript segment times must be finite numbers")
+    if end <= start:
+        raise BenchmarkTranscriptNormalizationError("transcript segment end_time_sec must be greater than start_time_sec")
     raw_text = _string(source.get("text"))
     text = _collapse_repeated_text(raw_text)
     text = _dedupe_repeated_sentence_units(text)

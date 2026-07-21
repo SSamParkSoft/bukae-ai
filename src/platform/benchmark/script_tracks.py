@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from typing import Any
 
-from src.platform.benchmark.transcript_extraction import normalize_benchmark_transcript_payload
+from src.platform.benchmark.transcript_extraction import (
+    BenchmarkTranscriptNormalizationError,
+    normalize_benchmark_transcript_payload,
+)
 
 
 SCRIPT_TRACKS_VERSION = "benchmark_script_tracks.v1"
@@ -30,7 +34,10 @@ def build_benchmark_script_tracks(
     *,
     source_duration_sec: float | None = None,
 ) -> dict[str, Any]:
-    transcript = normalize_benchmark_transcript_payload(transcript_payload)
+    try:
+        transcript = normalize_benchmark_transcript_payload(transcript_payload)
+    except BenchmarkTranscriptNormalizationError as exc:
+        raise BenchmarkScriptTrackValidationError(str(exc)) from exc
     if source_duration_sec is not None:
         transcript = {**transcript, "source_duration_sec": float(source_duration_sec)}
     coverage_report = dict(transcript.get("coverage_report") or {})
@@ -55,7 +62,10 @@ def validate_benchmark_script_tracks(
     tracks: dict[str, Any],
     transcript_payload: dict[str, Any] | None,
 ) -> ScriptTrackValidationResult:
-    transcript = normalize_benchmark_transcript_payload(transcript_payload)
+    try:
+        transcript = normalize_benchmark_transcript_payload(transcript_payload)
+    except BenchmarkTranscriptNormalizationError as exc:
+        raise BenchmarkScriptTrackValidationError(str(exc)) from exc
     coverage_report = dict(transcript.get("coverage_report") or {})
     units = build_canonical_script_units(transcript.get("segments") or [])
     expected = {unit["unit_id"]: unit for unit in units}
@@ -123,6 +133,27 @@ def validate_benchmark_script_tracks(
 def build_canonical_script_units(segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
     counters = {"SPEECH": 0, "ON_SCREEN_TEXT": 0}
     units: list[dict[str, Any]] = []
+    for segment in segments:
+        if not isinstance(segment, dict):
+            raise BenchmarkScriptTrackValidationError("canonical transcript segments must be objects")
+        segment_type = str(segment.get("type") or "").upper()
+        if segment_type not in counters:
+            raise BenchmarkScriptTrackValidationError(
+                "canonical transcript segment type must be SPEECH or ON_SCREEN_TEXT"
+            )
+        start = segment.get("start_time_sec")
+        end = segment.get("end_time_sec")
+        try:
+            start_value = float(start)
+            end_value = float(end)
+        except (TypeError, ValueError) as exc:
+            raise BenchmarkScriptTrackValidationError("canonical transcript times must be finite numbers") from exc
+        if not math.isfinite(start_value) or not math.isfinite(end_value):
+            raise BenchmarkScriptTrackValidationError("canonical transcript times must be finite numbers")
+        if end_value <= start_value:
+            raise BenchmarkScriptTrackValidationError(
+                "canonical transcript end_time_sec must be greater than start_time_sec"
+            )
     for segment in sorted(
         (segment for segment in segments if isinstance(segment, dict)),
         key=lambda item: (float(item.get("start_time_sec") or 0.0), float(item.get("end_time_sec") or 0.0), int(item.get("index") or 0)),
