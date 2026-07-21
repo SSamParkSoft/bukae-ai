@@ -279,8 +279,8 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertNotIn("raw_payload", prompt)
 
     def test_transcript_chunk_progress_leaves_room_for_analysis_refinement(self):
-        self.assertEqual(transcript_chunk_progress_percent(0, 3), 64)
-        self.assertEqual(transcript_chunk_progress_percent(3, 3), 76)
+        self.assertEqual(transcript_chunk_progress_percent(0, 3), 35)
+        self.assertEqual(transcript_chunk_progress_percent(3, 3), 45)
 
     def test_normalizer_preserves_subtitle_role_and_overlay_contract(self):
         payload = normalize_benchmark_transcript_payload(
@@ -1021,10 +1021,10 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(scene["display_script"], "첫째, 둘째, 셋째, 넷째, 다섯째, 여섯째, ㄷㅂ ㄷㅂ")
 
     def test_transcript_chunk_retry_progress_stays_inside_current_chunk_window(self):
-        self.assertEqual(transcript_chunk_retry_progress_percent(1, 2, subchunk_index=1, subchunk_count=3), 66)
-        self.assertEqual(transcript_chunk_retry_progress_percent(1, 2, subchunk_index=3, subchunk_count=3), 68)
-        self.assertEqual(transcript_chunk_retry_progress_percent(2, 2, subchunk_index=1, subchunk_count=3), 72)
-        self.assertEqual(transcript_chunk_retry_progress_percent(2, 2, subchunk_index=3, subchunk_count=3), 74)
+        self.assertEqual(transcript_chunk_retry_progress_percent(1, 2, subchunk_index=1, subchunk_count=3), 36)
+        self.assertEqual(transcript_chunk_retry_progress_percent(1, 2, subchunk_index=3, subchunk_count=3), 39)
+        self.assertEqual(transcript_chunk_retry_progress_percent(2, 2, subchunk_index=1, subchunk_count=3), 41)
+        self.assertEqual(transcript_chunk_retry_progress_percent(2, 2, subchunk_index=3, subchunk_count=3), 44)
 
     def test_transcript_prompt_prioritizes_primary_caption_zone_without_ignoring_other_text(self):
         prompt = build_gemini_benchmark_transcript_chunk_prompt(
@@ -2301,7 +2301,7 @@ class BenchmarkTranscriptExtractionTest(unittest.TestCase):
         self.assertEqual(result["traces"][0]["retry_depth"], 1)
         self.assertEqual([event["stage"] for event in runner.progress_events], ["transcript_subrange_retry"] * 2)
         self.assertEqual([event["metadata"]["subchunk_index"] for event in runner.progress_events], [1, 2])
-        self.assertEqual([event["percent"] for event in runner.progress_events], [72, 74])
+        self.assertEqual([event["percent"] for event in runner.progress_events], [42, 43])
 
     def test_max_token_chunk_failure_skips_full_chunk_retry_and_uses_subranges(self):
         class FakeRunner(GeminiBenchmarkTranscriptExtractionRunner):
