@@ -19,6 +19,7 @@ from src.platform.reference_template import (
 from src.platform.reference_template.contracts import MAX_GENERATION_CONTEXT_CHARS
 from src.platform.reference_template.runtime import _reference_template_candidate_schema
 from src.platform.reference_transfer import ReferenceTransferContractError
+from src.platform.benchmark.script_tracks import build_benchmark_script_tracks
 
 
 def _candidate(
@@ -37,6 +38,39 @@ def _candidate(
         "prompt": f"새 영상에서 바꿀 {label}을 입력해주세요.",
         "reason": reason,
     }
+
+
+def _v1_script_tracks(
+    *,
+    narration: list[str] | tuple[str, ...] = (),
+    subtitles: list[str] | tuple[str, ...] = (),
+    narration_ranges: list[tuple[float, float]] | tuple[tuple[float, float], ...] | None = None,
+    subtitle_ranges: list[tuple[float, float]] | tuple[tuple[float, float], ...] | None = None,
+) -> dict:
+    segments = []
+    cursor = 0.0
+    for segment_type, texts, ranges in (
+        ("SPEECH", narration, narration_ranges),
+        ("ON_SCREEN_TEXT", subtitles, subtitle_ranges),
+    ):
+        if ranges is not None and len(ranges) != len(texts):
+            raise AssertionError(f"{segment_type} fixture ranges must match text count")
+        for index, text in enumerate(texts):
+            if ranges is None:
+                start_time, end_time = cursor, cursor + 1.0
+            else:
+                start_time, end_time = ranges[index]
+            segments.append(
+                {
+                    "type": segment_type,
+                    "start_time_sec": start_time,
+                    "end_time_sec": end_time,
+                    "text": text,
+                    "is_overlay": False,
+                }
+            )
+            cursor = max(cursor, end_time)
+    return build_benchmark_script_tracks({"segments": segments})
 
 
 class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
@@ -93,7 +127,7 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
                                 "spokenTranscript": "legacy scene transcript",
                             }
                         ]
-                    }
+                    },
                 },
             }
         )
@@ -203,6 +237,10 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
                             }
                         ]
                     },
+                    "benchmark_script_tracks": _v1_script_tracks(
+                        narration=["난생 처음으로 히피펌을 하러 왔는데요. 무려 이별 당일 찍어놓은 영상이에요."],
+                        subtitles=["아침 루틴"],
+                    ),
                     "heavy_field": "x" * 5000,
                 },
             }
@@ -274,7 +312,11 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
                                 "visualSummary": "계산대 앞 대화",
                             }
                         ]
-                    }
+                    },
+                    "benchmark_script_tracks": _v1_script_tracks(
+                        narration=["5만 2천원 나오셨습니다."],
+                        subtitles=["여자친구 삐졌을 때 대처법"],
+                    ),
                 },
             }
         )
@@ -651,11 +693,16 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
                         "scenes": [
                             {
                                 "sceneNumber": 1,
+                                "timeRange": "0.0s - 2.0s",
                                 "spokenTranscript": "나레이션 훅으로 시작합니다.",
                                 "onScreenText": "화면 자막 훅",
                             }
                         ]
-                    }
+                    },
+                    "benchmark_script_tracks": _v1_script_tracks(
+                        narration=["나레이션 훅으로 시작합니다."],
+                        subtitles=["화면 자막 훅"],
+                    ),
                 },
             }
         )
@@ -680,11 +727,16 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
                         "scenes": [
                             {
                                 "sceneNumber": 1,
+                                "timeRange": "0.0s - 2.0s",
                                 "spokenTranscript": "나레이션 훅으로 시작합니다.",
                                 "onScreenText": "화면 자막 훅",
                             }
                         ]
-                    }
+                    },
+                    "benchmark_script_tracks": _v1_script_tracks(
+                        narration=["나레이션 훅으로 시작합니다."],
+                        subtitles=["화면 자막 훅"],
+                    ),
                 },
             }
         )
@@ -710,11 +762,16 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
                             "scenes": [
                                 {
                                     "sceneNumber": 1,
+                                    "timeRange": "0.0s - 2.0s",
                                     "spokenTranscript": "나레이션 훅으로 시작합니다.",
                                     "onScreenText": "화면 자막 훅",
                                 }
                             ]
-                        }
+                        },
+                        "benchmark_script_tracks": _v1_script_tracks(
+                            narration=["나레이션 훅으로 시작합니다."],
+                            subtitles=["화면 자막 훅"],
+                        ),
                     },
                 }
             )
@@ -752,7 +809,11 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
                                 "visualSummary": "메모지를 보여주는 장면",
                             }
                         ]
-                    }
+                    },
+                    "benchmark_script_tracks": _v1_script_tracks(
+                        narration=["취업 준비만 1년 했는데 이걸 이제야 발견함."],
+                        subtitles=["취업준비만 1년 했는데 이걸 이제야 발견함..."],
+                    ),
                 },
             }
         )
@@ -808,18 +869,29 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
                         "scenes": [
                             {
                                 "sceneNumber": 1,
+                                "timeRange": "0.0s - 2.0s",
                                 "spokenTranscript": "스윙스를 떠난 오카시 멤버들 이야기를 나눴습니다.",
                             },
                             {
                                 "sceneNumber": 2,
+                                "timeRange": "2.0s - 4.0s",
                                 "spokenTranscript": "스윙스 형이랑 길게 얘기를 나눴어요.",
                             },
                             {
                                 "sceneNumber": 3,
+                                "timeRange": "4.0s - 6.0s",
                                 "spokenTranscript": "마지막에 스윙스 형이 응원한다고 했습니다.",
                             },
                         ]
-                    }
+                    },
+                    "benchmark_script_tracks": _v1_script_tracks(
+                        narration=[
+                            "스윙스를 떠난 오카시 멤버들 이야기를 나눴습니다.",
+                            "스윙스 형이랑 길게 얘기를 나눴어요.",
+                            "마지막에 스윙스 형이 응원한다고 했습니다.",
+                        ],
+                        narration_ranges=[(0.0, 0.5), (2.0, 2.5), (4.0, 4.5)],
+                    ),
                 },
             }
         )
@@ -853,8 +925,9 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
                 ],
                 "analysisRawPayload": {
                     "benchmark_scene_transcripts": {
-                        "scenes": [{"sceneNumber": 1, "spokenTranscript": source_text}]
-                    }
+                        "scenes": [{"sceneNumber": 1, "timeRange": "0.0s - 10.0s", "spokenTranscript": source_text}]
+                    },
+                    "benchmark_script_tracks": _v1_script_tracks(narration=[source_text]),
                 }
             }
         )
@@ -886,8 +959,9 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
                 ],
                 "analysisRawPayload": {
                     "benchmark_scene_transcripts": {
-                        "scenes": [{"sceneNumber": 1, "spokenTranscript": source_text}]
-                    }
+                        "scenes": [{"sceneNumber": 1, "timeRange": "0.0s - 10.0s", "spokenTranscript": source_text}]
+                    },
+                    "benchmark_script_tracks": _v1_script_tracks(narration=[source_text]),
                 }
             }
         )
@@ -1092,7 +1166,16 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
                                 "visualSummary": "출연자의 표정 변화가 보이는 클로즈업",
                             },
                         ]
-                    }
+                    },
+                    "benchmark_script_tracks": _v1_script_tracks(
+                        narration=[
+                            "스윙스를 떠난 오카시 이야기를 나눕니다.",
+                            "오카시 멤버들이 바로 보여드릴게요.",
+                        ],
+                        subtitles=["스윙스 이슈", "오카시 멤버"],
+                        narration_ranges=[(0.0, 0.5), (3.5, 4.0)],
+                        subtitle_ranges=[(0.0, 0.5), (3.5, 4.0)],
+                    ),
                 },
             }
         )
@@ -1401,7 +1484,11 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
                                 "visualSummary": "작성할 문항을 보여주며 공고 분석 장면을 촬영합니다.",
                             }
                         ]
-                    }
+                    },
+                    "benchmark_script_tracks": _v1_script_tracks(
+                        narration=["취업준비만 1년 했는데 이걸 이제야 발견함."],
+                        subtitles=["취업준비만 1년 했는데 이걸 이제야 발견함."],
+                    ),
                 },
             }
         )
@@ -1725,7 +1812,11 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
                                 "visualSummary": "메모지를 든 손을 화면 중앙에 보여주는 디테일 샷",
                             }
                         ]
-                    }
+                    },
+                    "benchmark_script_tracks": _v1_script_tracks(
+                        narration=["취업준비만 1년 했는데 이걸 이제야 발견함."],
+                        subtitles=["취업준비만 1년 했는데 이걸 이제야 발견함."],
+                    ),
                 },
             }
         )
@@ -1783,7 +1874,11 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
                                 "visualSummary": "메모지를 든 손을 화면 중앙에 보여주는 디테일 샷",
                             }
                         ]
-                    }
+                    },
+                    "benchmark_script_tracks": _v1_script_tracks(
+                        narration=["취업준비만 1년 했는데 이걸 이제야 발견함."],
+                        subtitles=["취업준비만 1년 했는데 이걸 이제야 발견함."],
+                    ),
                 },
             }
         )
