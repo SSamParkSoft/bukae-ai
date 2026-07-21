@@ -51,6 +51,8 @@
   - `public_url`은 응답용 signed URL이며 DB에 장기 신뢰값으로 저장하지 않는다.
   - AI worker는 `analysisRawPayload.normalized_analysis_tabs.structure.scenes[].scene_transcript`를 함께 저장한다.
   - `scene_transcript`는 실제 관찰된 음성/자막/화면 문구만 담고, 분석 요약이나 추정 멘트를 대본처럼 채우지 않는다.
+  - `analysisRawPayload.normalized_analysis_tabs.structure.scenes[]`는 AI가 관찰한 역할 경계를 보존한다. 각 scene은 `scene_title`, 한국어 자유 텍스트 `scene_role`, `scene_point`, 유효한 절대 `start_time_sec`/`end_time_sec`를 가진다.
+  - scene에는 고정된 10초 상한, 영상 길이별 최소 scene 수, transcript density hard fail을 적용하지 않는다. 대신 영상 시작부터 끝까지의 coverage, 시간 순서, 공백, 범위·타입 정합성만 기계 검증한다.
   - scene별 고정/반복 자막은 `overlay_text`로 분리하고, 본문 자막 `on_screen_text`와 섞지 않는다.
   - Spring은 `GET /api/v1/projects/{projectId}/benchmark-analysis/scene-transcripts`에서 최신 완료 분석의 장면별 대본을 typed DTO로 노출한다.
   - 기존 `/benchmark-analysis` 응답은 무거운 transcript payload를 포함하지 않고 분석 화면용 primary surface만 유지한다.

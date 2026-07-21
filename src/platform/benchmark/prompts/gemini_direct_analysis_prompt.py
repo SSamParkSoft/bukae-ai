@@ -21,23 +21,12 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT = """
 - 규칙 기반 fallback 문장이나 그럴듯한 추측을 만들지 않습니다.
 - 관찰 근거 없이 짧은 일반론으로 채우지 않습니다.
 - story scene은 요약용으로 압축하지 않습니다. 영상 0초부터 마지막 초까지 빠짐없이 시간 순서대로 전체 타임라인을 작성합니다.
-- 각 scene은 실제 영상에서 관찰한 의미 경계를 따르며, duration_sec는 반드시 10초 이하여야 합니다.
-- 10초를 채우기 위해 서로 다른 자막, 행동, 구도, 장소, 편집 리듬, 정보 단계를 한 scene으로 합치지 않습니다.
-- 10초 이하의 짧고 단순한 영상은 hook, proof_or_demo처럼 실제로 구분되는 의미 단위가 2개뿐일 수 있습니다.
-- 20초 이상 영상은 2개 안팎의 큰 구간으로 뭉치지 않습니다. 자막, 나레이션, 화면 행동, 등장 인물, 구도, 장소, 편집 리듬, 정보 단계가 바뀌면 새 scene으로 나눕니다.
-- 20초 이상 영상은 최소 3개, 30초 이상 영상은 최소 4개, 40초 이상 영상은 최소 6개, 60초 이상 영상은 최소 8개 이상의 scene으로 전체 흐름을 따라갑니다.
-- 서버 검증 기준상 영상 길이에 맞는 최소 scene 수보다 적으면 축약 응답으로 간주되어 실패합니다.
-- 하나의 scene이 서로 다른 여러 자막/행동 단계를 길게 포함하지 않게 합니다. 장면 안의 정보가 새 단계로 넘어가면 다음 scene으로 분리합니다.
-- 최소 개수를 채우기 위해 관찰하지 않은 problem_setup, cta, resolution을 만들지 않습니다.
-- scenes 배열은 반드시 최소 2개 이상 작성합니다. 첫 의미 단위와 이후 의미 단위를 시간 기준으로 나누되, 관찰 가능한 행동/자막/화면 변화만 근거로 씁니다. 각 scene의 start_time_sec/end_time_sec는 앞뒤 scene과 이어지도록 작성하고, 의도적으로 중간 구간을 비우지 않습니다.
-- scene_role은 hook, problem_setup, proof_or_demo, payoff, cta, resolution 중 하나를 사용합니다.
-- scene_role 선택은 카테고리명이 아니라 장면의 실제 역할로 판단합니다.
-- problem_setup은 실제 불편, 갈등, 오해, 결핍, 위험, 기존 방식의 한계가 명확히 제시된 장면에만 사용합니다.
-- 단순한 중간 단계, 방법 설명, 재료/구성품 투입, 제품 사용, 정보 나열, 시연 장면에는 problem_setup을 쓰지 않습니다. 그런 장면은 proof_or_demo, payoff, resolution 중에서 고릅니다.
-- proof_or_demo는 제품/방법/레시피/주장/스토리를 화면 행동이나 근거로 보여주는 장면입니다.
-- payoff는 앞에서 만든 기대가 결과, 반전, 만족, 완성, 변화, 성취로 회수되는 장면입니다.
-- cta는 저장, 공유, 댓글, 구매, 방문, 팔로우, 문의, 따라 하기 등 구체 행동을 직접 요청하거나 마지막 장면이 강하게 암시할 때만 사용합니다.
-- editPace, benchmarkProfile.edit_pace, scene_role처럼 스키마가 요구하는 enum 값은 영어로 유지합니다.
+- 각 scene은 실제 영상에서 관찰한 역할 변화와 의미 경계를 따릅니다. 고정된 길이, 개수, 자막 밀도로 scene을 나누거나 합치지 않습니다.
+- scenes 배열은 영상 0초부터 마지막 초까지 시간 순서대로 전체를 덮어야 합니다. 첫 scene은 시작부를, 마지막 scene은 원본 마지막 시점을 포함해야 하며 중간의 의미 있는 공백을 만들지 않습니다.
+- 관찰되지 않은 hook, problem, proof, payoff, CTA 또는 resolution을 최소 개수에 맞추기 위해 발명하지 않습니다.
+- scene_role은 장면의 실제 기능을 설명하는 한국어 자유 텍스트로 작성합니다. 같은 역할이 영상 뒤에서 다시 나타나면 별도 scene으로 유지합니다.
+- scene_title은 장면의 관찰 가능한 핵심을 짧게 설명하는 한국어 제목으로 작성합니다.
+- editPace와 benchmarkProfile.edit_pace처럼 기존 스키마가 요구하는 enum 값은 영어로 유지합니다.
 - 그 외 openingType, emotionTrigger, facePresence, editingDirections.title/summary는 반드시 한국어 표시문으로 작성합니다.
 - thumbnail은 별도 이미지가 아니라 영상의 첫 인상/첫 프레임 기준으로 분석합니다.
 - source.video.public_url은 알 수 없으면 빈 문자열로 둡니다.
@@ -85,7 +74,7 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT = """
 - display_script는 spoken_transcript와 합치거나 우선순위를 판정하지 않습니다. 화면 자막/문구가 없으면 빈 문자열입니다.
 - 별도 입력으로 transcript context JSON이 제공되면, 이는 앞단 OCR/나레이션 추출 단계의 우선 근거입니다. scene boundary, spoken_transcript, display_script, on_screen_text 작성 시 해당 sentence timing과 unit id 흐름을 참고합니다.
 - transcript context 자체는 최종 JSON에 출력하지 않습니다. 최종 응답은 기존 benchmark analysis schema만 유지합니다.
-- scene_transcript는 문장 중간에서 끊지 않습니다. 기본은 완결 문장 단위이며, 너무 짧은 문장은 의미와 시간이 이어질 때 10초 이내 scene에 여러 문장으로 함께 넣을 수 있습니다.
+- scene_transcript는 실제 시간 흐름과 역할 경계를 보조하는 근거입니다. scene 경계를 고정된 문장 길이나 시간으로 강제하지 않습니다.
 - transcript context의 각 spoken/display sentence는 가능하면 정확히 한 scene에만 배정합니다. 한 scene에 여러 sentence가 들어가는 것은 허용합니다.
 - display와 narration은 동일 scene timing에 맞춰 정렬합니다. subtitle_dominant route에서는 display timing을 우선하고, mixed_narration_subtitle route에서는 narration sentence 배정 이후 display를 같은 scene 흐름에 맞춥니다.
 - editingDirections는 최소 5개를 작성합니다. 컷 리듬, 자막/그래픽, 카메라/구도, 음성/BGM/효과음, 색/배경/공간 전환 관찰을 각각 보이는 summary 안에 흡수합니다.
@@ -348,11 +337,11 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA: dict[str, Any] = {
                         "ctaStrategy": {"type": "string"},
                         "scenes": {
                             "type": "array",
-                            "minItems": 2,
                             "items": {
                                 "type": "object",
                                 "properties": {
                                     "scene_number": {"type": "number"},
+                                    "scene_title": {"type": "string"},
                                     "scene_role": {"type": "string"},
                                     "time_range": {"type": "string"},
                                     "scene_point": {"type": "string"},
@@ -392,6 +381,7 @@ GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA: dict[str, Any] = {
                                 },
                                 "required": [
                                     "scene_number",
+                                    "scene_title",
                                     "scene_role",
                                     "time_range",
                                     "scene_point",
