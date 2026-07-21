@@ -41,6 +41,7 @@ from src.platform.benchmark.scene_script_resolution import (
     resolve_scene_display_scripts_from_transcript_evidence,
 )
 from src.platform.benchmark.scene_transcript_sanitizer import sanitize_scene_transcript_repetition
+from src.platform.benchmark.scene_timeline_builder import finalize_benchmark_scene_timeline
 from src.platform.benchmark.source_materializer import (
     PreparedBenchmarkSource,
     cleanup_prepared_benchmark_source,
@@ -148,6 +149,12 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 ),
             )
         normalized_payload = sanitize_scene_transcript_repetition(normalized_payload)
+        finalizer_duration_sec = _optional_float(token_probe.get("source_duration_sec"))
+        if finalizer_duration_sec is not None and finalizer_duration_sec > 0:
+            normalized_payload = finalize_benchmark_scene_timeline(
+                payload=normalized_payload,
+                source_duration_sec=finalizer_duration_sec,
+            )
         self._emit_progress(
             context,
             stage="analysis_normalization",
@@ -852,8 +859,12 @@ class GeminiDirectBenchmarkAnalysisEngine:
             stage_index=12,
             percent=84,
         )
+        repaired_payload = finalize_benchmark_scene_timeline(
+            payload=parsed_payload,
+            source_duration_sec=float(source_duration_sec or 0.0),
+        )
         validation = validate_gemini_frontend_analysis_scene_contract(
-            parsed_payload,
+            repaired_payload,
             source_url=context.source_url,
             source_duration_sec=source_duration_sec,
             transcript_payload=transcript_payload,
@@ -865,11 +876,10 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 step="analysis_scene_validation_passed",
                 project_id=context.project_id,
                 benchmark_submission_id=context.benchmark_submission_id,
-                scene_count=len(_analysis_scenes(parsed_payload)),
+                scene_count=len(_analysis_scenes(repaired_payload)),
             )
-            return parsed_payload
+            return repaired_payload
 
-        repaired_payload = parsed_payload
         for attempt in range(1, _BENCHMARK_ANALYSIS_REPAIR_MAX_ATTEMPTS + 1):
             repair_started_at = time.perf_counter()
             repair_prompt = _build_benchmark_analysis_repair_prompt(
@@ -906,6 +916,10 @@ class GeminiDirectBenchmarkAnalysisEngine:
             candidate_payload = _merge_repaired_scenes(
                 original_payload=repaired_payload,
                 candidate_payload=candidate_payload,
+            )
+            candidate_payload = finalize_benchmark_scene_timeline(
+                payload=candidate_payload,
+                source_duration_sec=float(source_duration_sec or 0.0),
             )
             candidate_payload = sanitize_scene_transcript_repetition(candidate_payload)
             self._emit_progress(

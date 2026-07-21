@@ -49,6 +49,7 @@ with workflow.unsafe.imports_passed_through():
     )
     from src.platform.workflows.models import ProjectWorkflowRuntimeState, QueuedWorkflowEvent
     from src.platform.workflows.failure_classification import classify_project_failure
+    from src.platform.workflows.failure_persistence_ack import validate_failure_persistence_ack
     from src.platform.workflows.persistence_payloads import (
         build_benchmark_analysis_persistence_payload,
         build_generation_result_persistence_payload,
@@ -461,10 +462,16 @@ class ProjectWorkflow:
             )
             failure_persisted = False
             try:
-                await self._execute_persistence_activity(
+                benchmark_submission_id = (
+                    queued_event.payload.get("benchmarkSubmissionId")
+                    if queued_event.signal_name == SIGNAL_SUBMIT_BENCHMARK
+                    else None
+                )
+                persistence_response = await self._execute_persistence_activity(
                     ACTIVITY_RECORD_PROJECT_FAILURE,
                     build_project_failure_persistence_payload(
                         project_id=self._state.project_id,
+                        benchmark_submission_id=benchmark_submission_id,
                         signal_name=queued_event.signal_name,
                         operation_name=failed_operation_name,
                         failure=failure,
@@ -474,6 +481,11 @@ class ProjectWorkflow:
                         generation_request_id=queued_event.payload.get("generationRequestId"),
                         reference_template_preparation_id=queued_event.payload.get("preparationId"),
                     ),
+                )
+                validate_failure_persistence_ack(
+                    response=persistence_response,
+                    project_id=self._state.project_id,
+                    benchmark_submission_id=benchmark_submission_id,
                 )
                 failure_persisted = True
             except Exception:

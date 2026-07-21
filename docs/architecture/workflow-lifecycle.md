@@ -21,6 +21,7 @@
   - faster-whisper speech probe를 먼저 실행해 자막 중심 영상과 나레이션+자막 영상을 분기한다.
   - 자막 OCR LLM은 muted video에서 화면 텍스트만 추출하고, 나레이션 LLM은 source video와 FW 발화 신호로 실제 발화만 추출한다.
   - 최종 scene transcript는 자막 timeline과 나레이션 timeline을 scene에 배정해 만든다. 자막으로 spoken을 수정하거나 나레이션으로 on-screen text를 생성하지 않는다.
+  - scene timeline은 OCR/narration 근거와 Gemini 의미 경계를 받은 뒤 AI finalizer가 연속 구간으로 닫는다. 전체 coverage/order/gap/overlap/finite만 fatal이고 10초 목표, 권장 7~13초, scene count, dense는 품질 신호다.
 3. 초기 제약조건 반영
   - 카테고리, 길이, 촬영 제약, 플랫폼을 저장한다.
 4. pt.1 fast 질문 생성
@@ -53,3 +54,5 @@
 - 사용자는 backend projection/API를 통해 상태를 본다.
 - 질문 종료 기준은 시간이나 턴 수가 아니라 슬롯 충분도다.
 - signal failure는 persistence payload와 frontend failure surface까지 연결돼야 한다.
+- benchmark signal failure는 정확한 `benchmarkSubmissionId`를 failure payload root와 nested payload에 보존한다.
+  Backend acknowledgement가 terminal `FAILED`와 credit settlement를 확인하기 전에는 workflow가 `failure_persisted`로 간주하지 않는다.

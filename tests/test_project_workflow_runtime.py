@@ -229,6 +229,13 @@ class ProjectWorkflowRuntimeTest(unittest.TestCase):
 
     def test_apply_event_records_failure_context_for_signal_pipeline(self):
         self.workflow._state.current_step = "INTAKE_FORM"
+        self.workflow._execute_persistence_activity = AsyncMock(
+            return_value={
+                "status": "APPLIED",
+                "projectId": "project-1",
+                "projectStatus": "FAILED",
+            }
+        )
         queued_event = project_workflow.QueuedWorkflowEvent(
             project_workflow.SIGNAL_SUBMIT_INTAKE,
             {
@@ -269,7 +276,11 @@ class ProjectWorkflowRuntimeTest(unittest.TestCase):
 
         async def persistence_side_effect(activity_name, payload):
             if activity_name == project_workflow.ACTIVITY_RECORD_PROJECT_FAILURE:
-                return {"ok": True}
+                return {
+                    "status": "APPLIED",
+                    "projectId": "project-1",
+                    "projectStatus": "FAILED",
+                }
             raise AssertionError(f"unexpected persistence activity: {activity_name}")
 
         self.workflow._execute_persistence_activity = AsyncMock(side_effect=persistence_side_effect)
@@ -285,6 +296,83 @@ class ProjectWorkflowRuntimeTest(unittest.TestCase):
         self.assertEqual(failure_payload["attemptId"], attempt_id)
         self.assertEqual(failure_payload["payload"]["attemptId"], attempt_id)
         self.assertEqual(self.workflow._state.last_failure_category, "llm_timeout")
+
+    def test_retryable_benchmark_failure_requires_committed_ack_before_workflow_continues(self):
+        self.workflow._state.current_step = "BENCHMARK_ANALYSIS"
+        submission_id = "submission-1"
+        queued_event = project_workflow.QueuedWorkflowEvent(
+            project_workflow.SIGNAL_SUBMIT_BENCHMARK,
+            {
+                "projectId": "project-1",
+                "benchmarkSubmissionId": submission_id,
+                "sourceUrl": "https://example.test/video",
+                "normalizedSourceUrl": "https://example.test/video",
+                "platformType": "YOUTUBE",
+            },
+        )
+
+        async def persistence_side_effect(activity_name, payload):
+            if activity_name == project_workflow.ACTIVITY_FETCH_BENCHMARK_CONTEXT:
+                return {"projectId": "project-1"}
+            if activity_name == project_workflow.ACTIVITY_RECORD_PROJECT_FAILURE:
+                self.assertEqual(payload["benchmarkSubmissionId"], submission_id)
+                self.assertEqual(payload["payload"]["benchmarkSubmissionId"], submission_id)
+                return {
+                    "status": "APPLIED",
+                    "projectId": "project-1",
+                    "benchmarkSubmissionId": submission_id,
+                    "projectStatus": "FAILED",
+                    "submissionStatus": "FAILED",
+                    "creditStatus": "RELEASED",
+                    "releasedAmount": 400,
+                }
+            raise AssertionError(f"unexpected persistence activity: {activity_name}")
+
+        self.workflow._execute_persistence_activity = AsyncMock(side_effect=persistence_side_effect)
+        self.workflow._execute_ai_activity = AsyncMock(
+            side_effect=RuntimeError("Gemini model timed out while analyzing benchmark")
+        )
+
+        asyncio.run(self.workflow._apply_event(queued_event))
+
+        failure_payload = self.workflow._execute_persistence_activity.await_args.args[1]
+        self.assertEqual(failure_payload["benchmarkSubmissionId"], submission_id)
+        self.assertEqual(self.workflow._state.last_failure_category, "llm_timeout")
+
+    def test_benchmark_failure_does_not_continue_on_unverified_ack(self):
+        self.workflow._state.current_step = "BENCHMARK_ANALYSIS"
+        queued_event = project_workflow.QueuedWorkflowEvent(
+            project_workflow.SIGNAL_SUBMIT_BENCHMARK,
+            {
+                "projectId": "project-1",
+                "benchmarkSubmissionId": "submission-1",
+                "sourceUrl": "https://example.test/video",
+                "normalizedSourceUrl": "https://example.test/video",
+                "platformType": "YOUTUBE",
+            },
+        )
+
+        async def persistence_side_effect(activity_name, payload):
+            if activity_name == project_workflow.ACTIVITY_FETCH_BENCHMARK_CONTEXT:
+                return {"projectId": "project-1"}
+            if activity_name == project_workflow.ACTIVITY_RECORD_PROJECT_FAILURE:
+                return {
+                    "status": "APPLIED",
+                    "projectId": "project-1",
+                    "benchmarkSubmissionId": "submission-1",
+                    "projectStatus": "ANALYZING",
+                    "submissionStatus": "ANALYZING",
+                    "creditStatus": "RESERVED",
+                }
+            raise AssertionError(f"unexpected persistence activity: {activity_name}")
+
+        self.workflow._execute_persistence_activity = AsyncMock(side_effect=persistence_side_effect)
+        self.workflow._execute_ai_activity = AsyncMock(
+            side_effect=RuntimeError("Gemini model timed out while analyzing benchmark")
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "timed out while analyzing benchmark"):
+            asyncio.run(self.workflow._apply_event(queued_event))
 
     def test_submit_intake_persists_planning_result_with_workflow_attempt_id(self):
         self.workflow._state.current_step = "INTAKE_FORM"

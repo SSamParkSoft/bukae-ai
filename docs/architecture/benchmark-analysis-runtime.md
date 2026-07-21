@@ -252,6 +252,21 @@ Gemini direct 분석은 프론트에 보이는 필드 안에서 충분히 구체
 정규화 단계의 hard fail은 DTO 구조, 필수 필드, 타입, scene 수, pacing 수치 정합성처럼 기계적으로 확인 가능한 계약 위반에만 사용한다.
 `coreAnalysis`, `directorComment`, `trendContext`, `ctaStrategy` 같은 분석문 품질은 코드의 문구 목록이나 글자 수 기준으로 실패시키지 않는다.
 
+## 씬 타임라인 확정 순서
+
+benchmark scene의 권위 순서는 다음과 같다.
+
+`OCR/narration extraction -> Gemini scene semantics -> Python timeline finalization -> fatal structural validation -> transcript resolution -> persistence`
+
+`finalize_benchmark_scene_timeline`은 기존 scene API와 의미 필드를 보존하면서 첫 scene을 0초에 맞추고,
+각 후속 scene의 관찰된 시작 시각을 경계로 사용하며 마지막 scene을 원본 duration에서 닫는다.
+따라서 gap을 결정론적으로 연속 구간으로 닫되 scene 의미나 transcript ownership을 재할당하지 않는다.
+유한한 값, 시간 순서, 전체 coverage, gap, overlap만 fatal이다. 10초 목표(권장 7~13초), scene count,
+dense scene은 `quality_issues`로 남기며 이 사유만으로 결과를 실패시키지 않는다.
+
+repair 응답도 동일 finalizer를 거친 뒤 검증한다. 기존 transcript extraction과
+`resolve_scene_display_scripts_from_transcript_evidence`가 scene별 대본 소유권과 coverage를 계속 확정한다.
+
 ## 실패 처리
 
 품질 산출물은 fallback 성공 처리하지 않는다.

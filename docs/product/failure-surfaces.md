@@ -25,6 +25,9 @@
 - 로그, persistence payload, frontend banner가 같은 source/category를 사용해야 한다.
 - PT1 질문 생성은 intake 제출 직후 실행되더라도 실패 source를 `planning`으로 기록한다.
 - retryable LLM failure는 workflow를 즉시 fail-close하지 않고 다음 retry signal을 받을 수 있어야 한다.
+- benchmark failure는 queued signal의 정확한 `benchmarkSubmissionId`를 root와 nested persistence payload에
+  포함해야 한다. Backend acknowledgement가 `FAILED` projection과 credit settlement를 확인하기 전에는
+  failure persistence 성공으로 표시하지 않는다. 잘못된 ack는 재시도 가능한 persistence 경로로 남긴다.
 
 ## Retry 계약
 

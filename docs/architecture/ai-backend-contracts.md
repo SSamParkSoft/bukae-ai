@@ -44,6 +44,16 @@
 - AI worker는 PT1/planning result와 failure persistence payload에 `attemptId`를 전달한다.
 - Spring은 `attemptId`가 현재 planning active attempt와 다르면 stale callback으로 무시한다.
 - generation result/failure는 `generationRequestId`로 active request를 fencing한다.
+- benchmark failure callback은 queued `submitBenchmark` signal의 정확한 `benchmarkSubmissionId`를 root와 nested
+  `payload`에 모두 포함한다. AI는 이를 추정하거나 최신 submission으로 대체하지 않는다.
+- `recordProjectFailure` 응답은 `status`, `projectId`, `benchmarkSubmissionId`, `projectStatus`,
+  `submissionStatus`, `creditStatus`, `releasedAmount`를 반환할 수 있다. benchmark에서 `status=APPLIED`는
+  `projectStatus=FAILED`, `submissionStatus=FAILED`, `creditStatus∈{RELEASED,ABSENT,ALREADY_SETTLED}`일 때만
+  committed failure로 인정한다.
+- AI workflow는 Backend acknowledgement를 검증한 뒤에만 `failure_persisted`를 true로 기록한다.
+  project ID/benchmark submission ID 불일치, 분석 중 상태, 미확인 credit 상태, 알 수 없는 status는 성공으로
+  처리하지 않는다. benchmark가 아닌 planning/generation APPLIED 응답은 projectStatus=FAILED를 확인하되
+  benchmark submission/credit 필드가 없어도 된다.
 - benchmark analysis contract version은 `temporal.benchmark.v3`다.
   - AI worker는 Supabase Storage가 설정된 경우 benchmark 원본 영상을 프로젝트 prefix에 업로드하고 storage key를 payload에 남긴다.
   - source video의 장기 식별자는 `analysisRawPayload.normalized_analysis_tabs.source.video.storage_key`, `analysisRawPayload.source_asset.storage_key`, `analysisRawPayload.benchmark_assets.source_video.storage_key`다.

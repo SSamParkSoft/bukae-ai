@@ -22,6 +22,7 @@
 
 - `submitBenchmark`
   - URL 입력과 멀티모달 benchmark 분석 시작
+  - `benchmarkSubmissionId`는 failure persistence correlation의 canonical ID이며 root/nested failure payload에 그대로 전달된다.
   - Supabase Storage가 설정된 경우 AI worker는 원본 영상 asset storage key를 benchmark analysis payload에 포함한다.
   - backend는 조회 시 해당 storage key를 fresh signed URL로 변환해 `normalized_analysis_tabs.source.video.public_url`에 노출한다.
   - 분석 완료 후 workflow는 `INTAKE_FORM` 단계로 이동
@@ -60,3 +61,11 @@
   - `referenceTemplate` 최상위 key는 `displayFramework`, `slots`, `sourceMappings`, `generationContext`이며 `generationContext`는 compact context만 담고 `analysisRawPayload` 원문을 포함하지 않는다.
 
 상세 payload 의미는 `docs/architecture/temporal-workflow-spec.md`와 backend gateway 구현을 함께 본다.
+
+## Benchmark failure persistence acknowledgement
+
+`recordProjectFailure` benchmark callback은 `projectId`, `source=benchmark`, `benchmarkSubmissionId`를 요구한다.
+AI는 Backend 응답의 `projectId`와 ID를 대조하고, `status=APPLIED`일 때
+`projectStatus=FAILED`, `submissionStatus=FAILED`, `creditStatus=RELEASED|ABSENT|ALREADY_SETTLED`를 확인한
+뒤에만 failure를 persisted로 기록한다. 허용되는 idempotent 상태는 `NOOP_DUPLICATE`, `NOOP_TERMINAL`,
+`APPLIED_PREPARATION`이다.

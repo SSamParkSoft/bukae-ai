@@ -1,5 +1,9 @@
 import unittest
 
+from src.platform.workflows.failure_persistence_ack import (
+    FailurePersistenceAckError,
+    validate_failure_persistence_ack,
+)
 from src.platform.workflows.persistence_payloads import (
     build_benchmark_analysis_persistence_payload,
     build_generation_result_persistence_payload,
@@ -10,6 +14,133 @@ from src.platform.workflows.persistence_payloads import (
 
 
 class ProjectPersistencePayloadsTest(unittest.TestCase):
+    def test_build_benchmark_failure_payload_carries_exact_submission_id_at_both_levels(self):
+        payload = build_project_failure_persistence_payload(
+            project_id="project-1",
+            benchmark_submission_id="submission-1",
+            signal_name="submitBenchmark",
+            operation_name="handle_benchmark_submission",
+            current_step="BENCHMARK_ANALYSIS",
+            failure={
+                "failureCategory": "llm_structured_output_failed",
+                "summary": "AI 응답 구조를 검증하지 못했습니다.",
+                "retryable": True,
+                "occurredAt": "2026-07-22T03:57:22+09:00",
+            },
+        )
+
+        self.assertEqual(payload["benchmarkSubmissionId"], "submission-1")
+        self.assertEqual(payload["payload"]["benchmarkSubmissionId"], "submission-1")
+
+    def test_build_benchmark_failure_payload_requires_submission_id(self):
+        with self.assertRaisesRegex(ValueError, "benchmarkSubmissionId"):
+            build_project_failure_persistence_payload(
+                project_id="project-1",
+                signal_name="submitBenchmark",
+                operation_name="handle_benchmark_submission",
+                current_step="BENCHMARK_ANALYSIS",
+                failure={"failureCategory": "llm_structured_output_failed"},
+            )
+
+    def test_validate_failure_persistence_ack_accepts_committed_terminal_ack(self):
+        ack = validate_failure_persistence_ack(
+            response={
+                "status": "APPLIED",
+                "projectId": "project-1",
+                "benchmarkSubmissionId": "submission-1",
+                "projectStatus": "FAILED",
+                "submissionStatus": "FAILED",
+                "creditStatus": "RELEASED",
+                "releasedAmount": 400,
+            },
+            project_id="project-1",
+            benchmark_submission_id="submission-1",
+        )
+
+        self.assertEqual(ack["status"], "APPLIED")
+
+    def test_validate_failure_persistence_ack_rejects_missing_or_mismatched_commit(self):
+        cases = [
+            {},
+            {"status": "APPLIED", "projectId": "other"},
+            {
+                "status": "APPLIED",
+                "projectId": "project-1",
+                "benchmarkSubmissionId": "other",
+            },
+            {
+                "status": "APPLIED",
+                "projectId": "project-1",
+                "benchmarkSubmissionId": "submission-1",
+                "projectStatus": "FAILED",
+                "creditStatus": "RELEASED",
+            },
+            {
+                "status": "APPLIED",
+                "projectId": "project-1",
+                "benchmarkSubmissionId": "submission-1",
+                "projectStatus": "FAILED",
+                "submissionStatus": "FAILED",
+                "creditStatus": "RESERVED",
+            },
+            {
+                "status": "APPLIED",
+                "projectId": "project-1",
+                "benchmarkSubmissionId": "submission-1",
+                "projectStatus": "ANALYZING",
+                "submissionStatus": "ANALYZING",
+                "creditStatus": "RESERVED",
+            },
+            {
+                "status": "APPLIED",
+                "projectId": "project-1",
+                "benchmarkSubmissionId": "submission-1",
+                "projectStatus": "FAILED",
+                "submissionStatus": "FAILED",
+                "creditStatus": "UNKNOWN",
+            },
+            {
+                "status": "UNKNOWN",
+                "projectId": "project-1",
+                "benchmarkSubmissionId": "submission-1",
+            },
+        ]
+
+        for response in cases:
+            with self.subTest(response=response), self.assertRaises(FailurePersistenceAckError):
+                validate_failure_persistence_ack(
+                    response=response,
+                    project_id="project-1",
+                    benchmark_submission_id="submission-1",
+                )
+
+    def test_validate_failure_persistence_ack_accepts_idempotent_terminal_statuses(self):
+        for status in ("NOOP_DUPLICATE", "NOOP_TERMINAL", "APPLIED_PREPARATION"):
+            with self.subTest(status=status):
+                ack = validate_failure_persistence_ack(
+                    response={
+                        "status": status,
+                        "projectId": "project-1",
+                        "benchmarkSubmissionId": "submission-1",
+                    },
+                    project_id="project-1",
+                    benchmark_submission_id="submission-1",
+                )
+                self.assertEqual(ack["status"], status)
+
+    def test_validate_failure_persistence_ack_allows_non_benchmark_applied_without_submission_or_credit(self):
+        ack = validate_failure_persistence_ack(
+            response={
+                "status": "APPLIED",
+                "projectId": "project-1",
+                "projectStatus": "FAILED",
+            },
+            project_id="project-1",
+            benchmark_submission_id=None,
+        )
+
+        self.assertEqual(ack["status"], "APPLIED")
+
     def test_build_benchmark_analysis_persistence_payload_carries_evaluation_trace(self):
         payload = build_benchmark_analysis_persistence_payload(
             "project-1",
@@ -115,6 +246,7 @@ class ProjectPersistencePayloadsTest(unittest.TestCase):
     def test_build_project_failure_payload_guides_long_benchmark_video(self):
         payload = build_project_failure_persistence_payload(
             project_id="project-1",
+            benchmark_submission_id="submission-1",
             signal_name="submitBenchmark",
             operation_name="handle_benchmark_submission",
             current_step="BENCHMARK_ANALYSIS",
@@ -134,6 +266,7 @@ class ProjectPersistencePayloadsTest(unittest.TestCase):
     def test_build_project_failure_payload_guides_instagram_auth_refresh(self):
         payload = build_project_failure_persistence_payload(
             project_id="project-1",
+            benchmark_submission_id="submission-1",
             signal_name="submitBenchmark",
             operation_name="handle_benchmark_submission",
             current_step="BENCHMARK_ANALYSIS",
@@ -154,6 +287,7 @@ class ProjectPersistencePayloadsTest(unittest.TestCase):
     def test_build_project_failure_payload_guides_apify_billing(self):
         payload = build_project_failure_persistence_payload(
             project_id="project-1",
+            benchmark_submission_id="submission-1",
             signal_name="submitBenchmark",
             operation_name="handle_benchmark_submission",
             current_step="BENCHMARK_ANALYSIS",

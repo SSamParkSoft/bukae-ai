@@ -62,11 +62,16 @@ def build_project_failure_persistence_payload(
     operation_name: str,
     failure: dict[str, Any],
     current_step: str,
+    benchmark_submission_id: str | None = None,
     planning_session_id: str | None = None,
     attempt_id: str | None = None,
     generation_request_id: str | None = None,
     reference_template_preparation_id: str | None = None,
 ) -> dict[str, Any]:
+    source = _source_from_signal(signal_name, operation_name, current_step)
+    normalized_benchmark_submission_id = str(benchmark_submission_id or "").strip()
+    if source == "benchmark" and not normalized_benchmark_submission_id:
+        raise ValueError("benchmarkSubmissionId is required for benchmark failure persistence")
     payload = {
         "projectId": project_id,
         "payload": {
@@ -77,12 +82,15 @@ def build_project_failure_persistence_payload(
             "failureSummary": _string_value(failure.get("summary"), "프로젝트 처리 중 오류가 발생했습니다."),
             "retryable": bool(failure.get("retryable", False)),
             "suggestedAction": _suggested_action(failure),
-            "source": _source_from_signal(signal_name, operation_name, current_step),
+            "source": source,
             "occurredAt": _string_value(failure.get("occurredAt"), ""),
             "errorCode": _string_value(failure.get("failureCategory"), "UNKNOWN_FAILURE"),
             "errorMessage": _string_value(failure.get("summary"), "프로젝트 처리 중 오류가 발생했습니다."),
         },
     }
+    if normalized_benchmark_submission_id:
+        payload["benchmarkSubmissionId"] = normalized_benchmark_submission_id
+        payload["payload"]["benchmarkSubmissionId"] = normalized_benchmark_submission_id
     if planning_session_id:
         payload["planningSessionId"] = planning_session_id
         payload["payload"]["planningSessionId"] = planning_session_id
