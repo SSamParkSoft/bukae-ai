@@ -60,6 +60,22 @@ def build_reference_timeline(analysis_raw_payload: dict[str, Any]) -> list[dict[
         timeline.append(
             {
                 "scene_number": scene_number,
+                "scene_id": _string_value(
+                    raw_scene.get("scene_id") or raw_scene.get("sceneId"),
+                    f"reference_scene_{scene_number}",
+                ),
+                "scene_title": _string_value(
+                    raw_scene.get("scene_title")
+                    or raw_scene.get("sceneTitle")
+                    or raw_scene.get("title"),
+                    "",
+                ),
+                "scene_point": _string_value(
+                    raw_scene.get("scene_point")
+                    or raw_scene.get("scenePoint")
+                    or raw_scene.get("point"),
+                    "",
+                ),
                 "role": _string_value(
                     raw_scene.get("role") or raw_scene.get("scene_role") or raw_scene.get("sceneRole"),
                     "",
@@ -105,6 +121,7 @@ def build_reference_timeline(analysis_raw_payload: dict[str, Any]) -> list[dict[
                 ),
             }
         )
+        _attach_script_track_text(timeline[-1], analysis_raw_payload)
     return timeline
 
 
@@ -161,7 +178,10 @@ def compact_reference_transfer_context(reference_transfer: dict[str, Any]) -> di
         "has_meaningful_silent_gaps": bool(gap_beats),
         "reference_timeline": [
             {
+                "scene_id": scene.get("scene_id"),
                 "scene_number": scene.get("scene_number"),
+                "scene_title": _clip(scene.get("scene_title"), 120),
+                "scene_point": _clip(scene.get("scene_point"), 220),
                 "role": scene.get("role"),
                 "time_range": scene.get("time_range"),
                 "duration_sec": scene.get("duration_sec"),
@@ -171,10 +191,61 @@ def compact_reference_transfer_context(reference_transfer: dict[str, Any]) -> di
                 "visual_summary": _clip(scene.get("visual_summary"), 260),
                 "scene_function": _clip(scene.get("scene_function"), 180),
             }
-            for scene in timeline[:16]
+            for scene in timeline
         ],
-        "silent_gap_beats": gap_beats[:8],
+        "silent_gap_beats": gap_beats,
     }
+
+
+def _attach_script_track_text(scene: dict[str, Any], analysis_raw_payload: dict[str, Any]) -> None:
+    """Project independent benchmark script tracks onto source scene time ranges."""
+    tracks = dict(analysis_raw_payload.get("benchmark_script_tracks") or {})
+    if not tracks:
+        return
+    start = float(scene.get("start_sec") or 0.0)
+    end = float(scene.get("end_sec") or 0.0)
+    if end <= start:
+        return
+
+    def overlapping(track_name: str) -> list[str]:
+        texts: list[str] = []
+        for item in list(tracks.get(track_name) or []):
+            if not isinstance(item, dict):
+                continue
+            item_start = _positive_float(
+                _first_non_empty_value(item.get("start_time_sec"), item.get("startSec")),
+                default=None,
+            )
+            item_end = _positive_float(
+                _first_non_empty_value(item.get("end_time_sec"), item.get("endSec")),
+                default=None,
+            )
+            if item_start is None:
+                item_start = _positive_float(
+                    _first_non_empty_value(item.get("first_seen_sec"), item.get("firstSeenSec")),
+                    default=None,
+                )
+            if item_end is None and item_start is not None:
+                item_end = item_start + 0.01
+            if item_start is None or item_end is None or item_end <= start or item_start >= end:
+                continue
+            text = _string_value(item.get("text"), "")
+            if text and text not in texts:
+                texts.append(text)
+        return texts
+
+    narration = overlapping("narration_segments")
+    subtitles = overlapping("screen_text_events")
+    overlays = overlapping("fixed_overlays")
+    if narration:
+        scene["track_spoken_transcript"] = " ".join(narration)
+    if subtitles:
+        scene["track_on_screen_text"] = " ".join(subtitles)
+    if overlays:
+        scene["track_overlay_text"] = overlays
+        scene["overlay_text"] = _unique_strings(
+            list(scene.get("overlay_text") or []) + overlays
+        )
 
 
 def _scene_bounds(scene: dict[str, Any]) -> tuple[float, float]:
@@ -221,6 +292,15 @@ def _string_list(value: Any) -> list[str]:
     if not isinstance(value, list):
         return []
     return [str(item).strip() for item in value if str(item or "").strip()]
+
+
+def _unique_strings(values: list[Any]) -> list[str]:
+    result: list[str] = []
+    for value in values:
+        text = str(value or "").strip()
+        if text and text not in result:
+            result.append(text)
+    return result
 
 
 def _parse_time_range(value: str) -> tuple[float, float] | None:

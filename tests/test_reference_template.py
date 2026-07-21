@@ -186,6 +186,84 @@ class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("sceneOutline", result["generationContext"])
         self.assertNotIn("analysisRawPayload", result["generationContext"])
 
+    def test_scene_adaptation_supports_source_scene_split_and_merge(self):
+        result = build_reference_template_preparation(
+            {
+                "referenceTemplateCandidateResponse": {
+                    "sceneAdaptationDrafts": [
+                        {
+                            "sceneNumber": 1,
+                            "sourceSceneIds": ["source_scene_1"],
+                            "timeRange": "00:00 - 00:02",
+                            "referenceScript": "첫 장면 앞부분",
+                            "sceneCore": "첫 장면을 둘로 나눔",
+                        },
+                        {
+                            "sceneNumber": 2,
+                            "sourceSceneIds": ["source_scene_1"],
+                            "timeRange": "00:02 - 00:04",
+                            "referenceScript": "첫 장면 뒷부분",
+                            "sceneCore": "첫 장면을 둘로 나눔",
+                        },
+                        {
+                            "sceneNumber": 3,
+                            "sourceSceneIds": ["source_scene_2", "source_scene_3"],
+                            "timeRange": "00:04 - 00:09",
+                            "referenceScript": "두 장면을 하나로 합침",
+                            "sceneCore": "두 장면의 공통 흐름",
+                        },
+                    ],
+                    "transitionAnalysis": {"scenes": []},
+                },
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [
+                            {
+                                "sceneNumber": 1,
+                                "sceneId": "source_scene_1",
+                                "sceneTitle": "첫 장면",
+                                "scenePoint": "첫 장면의 핵심",
+                                "timeRange": "00:00 - 00:04",
+                                "role": "도입",
+                                "spokenTranscript": "원본 첫 장면",
+                            },
+                            {
+                                "sceneNumber": 2,
+                                "sceneId": "source_scene_2",
+                                "timeRange": "00:04 - 00:07",
+                                "role": "전개",
+                                "spokenTranscript": "원본 두 번째 장면",
+                            },
+                            {
+                                "sceneNumber": 3,
+                                "sceneId": "source_scene_3",
+                                "timeRange": "00:07 - 00:09",
+                                "role": "마무리",
+                                "spokenTranscript": "원본 세 번째 장면",
+                            },
+                        ]
+                    }
+                },
+            }
+        )
+
+        drafts = result["sceneAdaptationDrafts"]
+        self.assertEqual(len(drafts), 3)
+        self.assertEqual([draft["sourceSceneIds"] for draft in drafts], [
+            ["source_scene_1"],
+            ["source_scene_1"],
+            ["source_scene_2", "source_scene_3"],
+        ])
+        self.assertEqual([scene["sourceSceneIds"] for scene in result["displayFramework"]["scenes"]], [
+            ["source_scene_1"],
+            ["source_scene_1"],
+            ["source_scene_2", "source_scene_3"],
+        ])
+        self.assertEqual(drafts[0]["timeRange"], "00:00 - 00:02")
+        self.assertEqual(drafts[2]["sourceTimeRange"], "4.00s - 9.00s")
+        self.assertEqual(result["displayFramework"]["scenes"][0]["sceneTitle"], "첫 장면")
+        self.assertEqual(result["displayFramework"]["scenes"][0]["scenePoint"], "첫 장면의 핵심")
+
     def test_step3_preserves_all_canonical_scenes_and_ignores_llm_timing(self):
         canonical_scenes = [
             {

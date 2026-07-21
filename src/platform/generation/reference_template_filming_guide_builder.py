@@ -61,6 +61,9 @@ def _build_reference_template_filming_guide(
     generated_scenes = []
     for index, scene in enumerate(scenes, start=1):
         scene_number = _positive_int(scene.get("sceneNumber"), index)
+        source_scene_ids = _text_list(scene.get("sourceSceneIds") or scene.get("source_scene_ids"))
+        if not source_scene_ids:
+            source_scene_ids = [_string_value(scene.get("sceneId"), f"reference_scene_{scene_number}")]
         start_sec, end_sec = _parse_time_range(scene.get("timeRange"), fallback_start=sum(
             float(item.get("duration_sec") or 0.0) for item in generated_scenes
         ))
@@ -108,6 +111,7 @@ def _build_reference_template_filming_guide(
         generated_scenes.append(
             {
                 "scene_number": scene_number,
+                "source_scene_ids": source_scene_ids,
                 "beat_id": _string_value(scene.get("sceneId"), f"reference_scene_{scene_number}"),
                 "scene_role": role or "reference_scene",
                 "role_purpose": f"레퍼런스 Scene {scene_number}의 자막과 화면 흐름을 유지합니다.",
@@ -189,6 +193,9 @@ def _build_adapted_scene_filming_guide(
     for index, scene in enumerate(adapted_scenes, start=1):
         scene_number = index
         source_scene_number = _positive_int(scene.get("sceneNumber") or scene.get("scene_number"), index)
+        source_scene_ids = _text_list(scene.get("sourceSceneIds") or scene.get("source_scene_ids"))
+        if not source_scene_ids:
+            source_scene_ids = [f"reference_scene_{source_scene_number}"]
         start_sec, end_sec = _parse_time_range(
             scene.get("timeRange") or scene.get("time_range"),
             fallback_start=cursor,
@@ -253,6 +260,7 @@ def _build_adapted_scene_filming_guide(
             {
                 "scene_number": scene_number,
                 "source_scene_number": source_scene_number,
+                "source_scene_ids": source_scene_ids,
                 "beat_id": f"adapted_scene_{scene_number}",
                 "scene_role": role or "reference_scene",
                 "role_purpose": scene_core or _string_value(note.get("sceneRole") or note.get("scene_role"), "레퍼런스 scene 역할 유지"),

@@ -170,6 +170,7 @@ def materialize_scene_reference_captures(
     generation_request_id: str,
     scene: dict[str, Any],
     scene_number: int,
+    source_scene_ids: list[str] | tuple[str, ...] | None = None,
     config: Any = settings,
     extractor: CaptureExtractor = extract_reference_capture,
     uploader: CaptureUploader | None = None,
@@ -178,6 +179,14 @@ def materialize_scene_reference_captures(
         return []
 
     start_sec, end_sec = resolve_scene_time_window(scene)
+    canonical_source_scene_ids = _text_list(
+        source_scene_ids
+        or scene.get("source_scene_ids")
+        or scene.get("sourceSceneIds")
+    )
+    source_time_range = scene.get("source_time_range") or scene.get("sourceTimeRange")
+    if not source_time_range:
+        source_time_range = {"start_sec": start_sec, "end_sec": end_sec}
     timestamps = select_valid_reference_timestamps(scene, config=config)
     if not timestamps:
         return []
@@ -211,6 +220,8 @@ def materialize_scene_reference_captures(
             captures.append({
                 "image_path": storage_key,
                 "image_url": image_url,
+                "source_scene_ids": canonical_source_scene_ids,
+                "source_time_range": source_time_range,
                 "timestamp_sec": timestamp_sec,
                 "label": format_capture_label(timestamp_sec),
                 **({"reason": timestamp.reason} if timestamp.reason else {}),
@@ -263,6 +274,7 @@ def attach_reference_captures_to_generation_result(
             generation_request_id=generation_request_id,
             scene=scene,
             scene_number=scene_number,
+            source_scene_ids=_text_list(scene.get("source_scene_ids") or scene.get("sourceSceneIds")),
             config=config,
             extractor=extractor,
             uploader=uploader,
@@ -366,6 +378,17 @@ def _number(value: Any) -> float:
         return float(str(value).strip())
     except (TypeError, ValueError):
         return 0.0
+
+
+def _text_list(value: Any) -> list[str]:
+    if not isinstance(value, (list, tuple)):
+        return []
+    result: list[str] = []
+    for item in value:
+        text = str(item or "").strip()
+        if text and text not in result:
+            result.append(text)
+    return result
 
 
 def _parse_time_range(value: Any) -> tuple[float, float]:

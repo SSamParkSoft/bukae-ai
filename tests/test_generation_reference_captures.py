@@ -167,7 +167,12 @@ def test_materialize_scene_reference_captures_uploads_images():
         source="source.mp4",
         project_id="project-1",
         generation_request_id="generation-1",
-        scene={"start_time_sec": 3, "end_time_sec": 12},
+        scene={
+            "start_time_sec": 3,
+            "end_time_sec": 12,
+            "source_scene_ids": ["source_scene_2", "source_scene_3"],
+            "source_time_range": "3.0s - 12.0s",
+        },
         scene_number=2,
         config=config,
         extractor=extractor,
@@ -179,6 +184,8 @@ def test_materialize_scene_reference_captures_uploads_images():
     assert len(uploaded) == 3
     assert captures[0]["image_path"].endswith("scene-002-01.webp")
     assert captures[0]["image_url"].endswith("scene-002-01.webp")
+    assert captures[0]["source_scene_ids"] == ["source_scene_2", "source_scene_3"]
+    assert captures[0]["source_time_range"] == "3.0s - 12.0s"
 
 
 def test_materialize_scene_reference_captures_reads_generation_time_range():

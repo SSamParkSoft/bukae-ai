@@ -122,6 +122,10 @@
   - `selectedCreationMode: "reference_template"`
   - `referenceTemplatePreparationId: string | null`
   - `referenceTemplate`: 템플릿 준비 결과. 최상위 key는 `displayFramework`, `slots`, `sourceMappings`, `generationContext`다.
+  - canonical reference scene outline의 각 scene은 `sceneId`, `sceneNumber`, `timeRange`, `role`, `sceneTitle`, `scenePoint`와 `sourceSceneIds`를 보존한다. `sourceSceneIds`는 원본 scene ID의 권위 있는 매핑이며 파일명이나 장면 번호로 재구성하지 않는다.
+  - `sceneAdaptationDrafts`와 `adaptedScenes`는 원본 1개를 여러 생성 scene으로 split하거나 여러 원본을 하나의 생성 scene으로 merge할 수 있다. 각 생성 scene은 `sourceSceneIds: string[]`를 반드시 보존하고, `sourceTimeRange`는 해당 원본 전체 범위를 보존한다.
+  - reference template script는 scene transcript가 아니라 `benchmark_script_tracks.v1`의 narration/subtitle track을 우선 사용한다. track이 없으면 해당 script surface는 unavailable이며 추정 문장을 채우지 않는다.
+  - reference capture metadata는 `image_path`, `image_url`, `source_scene_ids`, `source_time_range`를 함께 반환한다. storage key는 생성 scene 번호로 만들 수 있지만 source identity는 `source_scene_ids`만 신뢰한다.
   - `referenceTemplateSlotValues`: 최종 생성 시 사용자가 입력한 slot 값 map이다.
   - AI worker는 `referenceTemplate.generationContext`에 `analysisRawPayload` 원문이 들어오면 contract failure로 처리한다.
   - AI worker는 compact reference template context를 generation strategy와 LLM prompt contract에 주입하되, 기존 `guideContent` / `scriptContent` 결과 shape은 유지한다.
