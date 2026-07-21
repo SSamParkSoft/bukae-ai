@@ -41,7 +41,10 @@ from src.platform.benchmark.scene_script_resolution import (
     resolve_scene_display_scripts_from_transcript_evidence,
 )
 from src.platform.benchmark.scene_transcript_sanitizer import sanitize_scene_transcript_repetition
-from src.platform.benchmark.scene_timeline_builder import finalize_benchmark_scene_timeline
+from src.platform.benchmark.scene_timeline_builder import (
+    BenchmarkSceneTimelineError,
+    finalize_benchmark_scene_timeline,
+)
 from src.platform.benchmark.source_materializer import (
     PreparedBenchmarkSource,
     cleanup_prepared_benchmark_source,
@@ -859,10 +862,18 @@ class GeminiDirectBenchmarkAnalysisEngine:
             stage_index=12,
             percent=84,
         )
-        repaired_payload = finalize_benchmark_scene_timeline(
-            payload=parsed_payload,
-            source_duration_sec=float(source_duration_sec or 0.0),
-        )
+        try:
+            repaired_payload = finalize_benchmark_scene_timeline(
+                payload=parsed_payload,
+                source_duration_sec=float(source_duration_sec or 0.0),
+            )
+        except BenchmarkSceneTimelineError as exc:
+            logger.warning(
+                "[GeminiDirectBenchmarkAnalysisEngine] 초기 scene timeline finalization 실패; repair loop 진입 "
+                f"project_id={context.project_id} benchmark_submission_id={context.benchmark_submission_id} detail={exc}"
+            )
+            repaired_payload = parsed_payload
+
         validation = validate_gemini_frontend_analysis_scene_contract(
             repaired_payload,
             source_url=context.source_url,

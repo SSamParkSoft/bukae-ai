@@ -127,6 +127,57 @@ class GeminiDirectEngineRepairLoopTest(unittest.TestCase):
         self.assertEqual([(scene["start_time_sec"], scene["end_time_sec"]) for scene in scenes], [(0.0, 10.0), (10.0, 20.0)])
         self.assertEqual(client.models.call_count, 1)
 
+    def test_invalid_initial_scene_starts_enter_existing_repair_loop(self):
+        repaired_payload = _sample_payload()
+        repaired_payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 30
+        repaired_payload["normalized_analysis_tabs"]["structure"]["scenes"] = _timeline_scenes(
+            end_time_sec=30,
+            scene_count=3,
+        )
+        malformed_scene_sets = (
+            [
+                _scene(scene_number=1, start_time_sec=0, end_time_sec=10),
+                _scene(scene_number=2, start_time_sec=10, end_time_sec=20),
+                _scene(scene_number=3, start_time_sec=10, end_time_sec=30),
+            ],
+            [
+                _scene(scene_number=1, start_time_sec=0, end_time_sec=10),
+                _scene(scene_number=2, start_time_sec=31, end_time_sec=35),
+            ],
+        )
+
+        for malformed_scenes in malformed_scene_sets:
+            with self.subTest(malformed_scenes=malformed_scenes):
+                initial_payload = _sample_payload()
+                initial_payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 30
+                initial_payload["normalized_analysis_tabs"]["structure"]["scenes"] = malformed_scenes
+                client = _FakeClient(repaired_payload)
+                context = BenchmarkAnalysisEngineContext(
+                    project_id="project-1",
+                    benchmark_submission_id="submission-1",
+                    source_url="https://www.tiktok.com/@demo/video/1",
+                    platform_type="TIKTOK",
+                )
+
+                result = GeminiDirectBenchmarkAnalysisEngine()._repair_analysis_payload_if_needed(
+                    client=client,
+                    model_name="gemini-test",
+                    video_part=types.Part(text="video"),
+                    config=None,
+                    parsed_payload=initial_payload,
+                    context=context,
+                    source_duration_sec=30,
+                    stage_timings=[],
+                )
+
+                self.assertEqual(
+                    result["normalized_analysis_tabs"]["structure"]["scenes"],
+                    finalize_benchmark_scene_timeline(payload=repaired_payload, source_duration_sec=30)[
+                        "normalized_analysis_tabs"
+                    ]["structure"]["scenes"],
+                )
+                self.assertEqual(client.models.call_count, 1)
+
     def test_returns_only_repaired_payload_after_dense_scene_validation_failure(self):
         initial_payload = _sample_payload()
         initial_payload["normalized_analysis_tabs"]["source"]["metadata"]["duration_sec"] = 24
