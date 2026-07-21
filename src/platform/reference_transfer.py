@@ -10,6 +10,11 @@ REFERENCE_USAGE_MODES = {
 }
 
 SILENT_GAP_THRESHOLD_SEC = 1.5
+BENCHMARK_SCRIPT_TRACKS_VERSION = "benchmark_script_tracks.v1"
+
+
+class ReferenceTransferContractError(ValueError):
+    """Raised when a reference transfer cannot honor the canonical script-track contract."""
 
 
 def normalize_reference_transfer_request(context: dict[str, Any]) -> dict[str, Any]:
@@ -201,7 +206,13 @@ def _attach_script_track_text(scene: dict[str, Any], analysis_raw_payload: dict[
     """Project independent benchmark script tracks onto source scene time ranges."""
     tracks = dict(analysis_raw_payload.get("benchmark_script_tracks") or {})
     if not tracks:
+        scene["script_tracks_available"] = False
         return
+    if tracks.get("version") != BENCHMARK_SCRIPT_TRACKS_VERSION:
+        raise ReferenceTransferContractError(
+            f"benchmark_script_tracks.version must be {BENCHMARK_SCRIPT_TRACKS_VERSION}"
+        )
+    scene["script_tracks_available"] = True
     start = float(scene.get("start_sec") or 0.0)
     end = float(scene.get("end_sec") or 0.0)
     if end <= start:
@@ -230,7 +241,7 @@ def _attach_script_track_text(scene: dict[str, Any], analysis_raw_payload: dict[
             if item_start is None or item_end is None or item_end <= start or item_start >= end:
                 continue
             text = _string_value(item.get("text"), "")
-            if text and text not in texts:
+            if text:
                 texts.append(text)
         return texts
 

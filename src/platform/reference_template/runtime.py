@@ -15,6 +15,7 @@ from src.platform.reference_template.contracts import (
     normalize_reference_template_payload,
 )
 from src.platform.reference_transfer import (
+    ReferenceTransferContractError,
     build_reference_timeline,
     compact_reference_transfer_context,
     normalize_reference_transfer_request,
@@ -815,10 +816,13 @@ def _normalize_llm_scene_adaptation_drafts(
         if len(source_scenes) > 1:
             timeline_scene = _merge_reference_source_scenes(source_scenes)
         reference_script = _clean_candidate_text(
-            raw.get("referenceScript")
-            or raw.get("reference_script")
-            or _script_source_text(timeline_scene, script_source_choice)
+            _script_source_text(timeline_scene, script_source_choice)
         )
+        raw_reference_script = _clean_candidate_text(raw.get("referenceScript") or raw.get("reference_script"))
+        if raw_reference_script and reference_script and not _scripts_equal(raw_reference_script, reference_script):
+            raise ReferenceTransferContractError(
+                "referenceScript must match the canonical benchmark script track"
+            )
         scene_core = _clean_candidate_text(
             raw.get("sceneCore")
             or raw.get("scene_core")
@@ -1279,13 +1283,12 @@ def _script_source_field_name(scene: dict[str, Any], script_source_choice: str) 
 
 def _script_source_text(scene: dict[str, Any], script_source_choice: str) -> str:
     if script_source_choice == "subtitle":
-        return _string_value(
-            scene.get("track_on_screen_text")
-            or scene.get("on_screen_text")
-            or scene.get("display_script"),
-            "",
-        )
-    return _string_value(scene.get("track_spoken_transcript") or scene.get("spoken_transcript"), "")
+        return _string_value(scene.get("track_on_screen_text"), "")
+    return _string_value(scene.get("track_spoken_transcript"), "")
+
+
+def _scripts_equal(left: str, right: str) -> bool:
+    return " ".join(str(left or "").split()) == " ".join(str(right or "").split())
 
 
 def _field_group(field_name: str) -> str:

@@ -18,6 +18,7 @@ from src.platform.reference_template import (
 )
 from src.platform.reference_template.contracts import MAX_GENERATION_CONTEXT_CHARS
 from src.platform.reference_template.runtime import _reference_template_candidate_schema
+from src.platform.reference_transfer import ReferenceTransferContractError
 
 
 def _candidate(
@@ -39,6 +40,68 @@ def _candidate(
 
 
 class ReferenceTemplateTest(unittest.IsolatedAsyncioTestCase):
+    def test_reference_script_is_derived_from_v1_tracks_not_llm_text(self):
+        with self.assertRaises(ReferenceTransferContractError):
+            build_reference_template_preparation(
+                {
+                    "referenceTemplateCandidateResponse": {
+                        "sceneAdaptationDrafts": [
+                            {
+                                "sceneNumber": 1,
+                                "sourceSceneIds": ["source_scene_1"],
+                                "referenceScript": "LLM이 임의로 바꾼 대사",
+                                "sceneCore": "도입",
+                            }
+                        ],
+                        "transitionAnalysis": {"scenes": []},
+                    },
+                    "analysisRawPayload": {
+                        "benchmark_scene_transcripts": {
+                            "scenes": [
+                                {
+                                    "sceneNumber": 1,
+                                    "sceneId": "source_scene_1",
+                                    "startSec": 0,
+                                    "endSec": 2,
+                                    "spokenTranscript": "legacy 대사",
+                                }
+                            ]
+                        },
+                        "benchmark_script_tracks": {
+                            "version": "benchmark_script_tracks.v1",
+                            "narration_segments": [
+                                {"start_time_sec": 0, "end_time_sec": 2, "text": "canonical 대사"}
+                            ],
+                            "screen_text_events": [],
+                            "fixed_overlays": [],
+                        },
+                    },
+                }
+            )
+
+    def test_reference_script_is_unavailable_without_v1_tracks(self):
+        result = build_reference_template_preparation(
+            {
+                "referenceTemplateCandidates": [_candidate(1, "LLM legacy candidate", "문구")],
+                "analysisRawPayload": {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [
+                            {
+                                "sceneNumber": 1,
+                                "startSec": 0,
+                                "endSec": 2,
+                                "spokenTranscript": "legacy scene transcript",
+                            }
+                        ]
+                    }
+                },
+            }
+        )
+
+        scene = result["displayFramework"]["scenes"][0]
+        self.assertEqual(scene["spokenTranscript"], "")
+        self.assertEqual(result["sourceMappings"], [])
+
     def test_reference_template_preparation_schema_is_scene_adaptation_only(self):
         schema = _reference_template_candidate_schema()
 

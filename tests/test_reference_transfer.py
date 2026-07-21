@@ -1,6 +1,7 @@
 import unittest
 
 from src.platform.reference_transfer import (
+    ReferenceTransferContractError,
     build_reference_timeline,
     build_silent_gap_beats,
     normalize_reference_transfer_request,
@@ -114,6 +115,39 @@ class ReferenceTransferTest(unittest.TestCase):
 
         self.assertEqual(timeline[0]["track_spoken_transcript"], "canonical narration")
         self.assertEqual(timeline[0]["track_on_screen_text"], "canonical subtitle")
+
+    def test_reference_timeline_preserves_ordered_repeated_track_entries(self):
+        timeline = build_reference_timeline(
+            {
+                "benchmark_scene_transcripts": {
+                    "scenes": [
+                        {"sceneNumber": 1, "sceneId": "source_scene_1", "startSec": 0, "endSec": 4}
+                    ]
+                },
+                "benchmark_script_tracks": {
+                    "version": "benchmark_script_tracks.v1",
+                    "narration_segments": [
+                        {"start_time_sec": 0, "end_time_sec": 1, "text": "다시"},
+                        {"start_time_sec": 1.5, "end_time_sec": 2.5, "text": "다시"},
+                    ],
+                    "screen_text_events": [],
+                    "fixed_overlays": [],
+                },
+            }
+        )
+
+        self.assertEqual(timeline[0]["track_spoken_transcript"], "다시 다시")
+
+    def test_reference_timeline_rejects_non_v1_script_tracks(self):
+        with self.assertRaises(ReferenceTransferContractError):
+            build_reference_timeline(
+                {
+                    "benchmark_scene_transcripts": {
+                        "scenes": [{"sceneNumber": 1, "startSec": 0, "endSec": 1}]
+                    },
+                    "benchmark_script_tracks": {"version": "legacy", "narration_segments": []},
+                }
+            )
 
     def test_build_silent_gap_beats_detects_meaningful_gaps(self):
         beats = build_silent_gap_beats(
