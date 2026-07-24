@@ -18,6 +18,7 @@
 
 - `operations/gpu-server-deployment.md`
 - `operations/gpu-reference-planning-smoke.md`
+- `operations/open-items.md`
 
 ## Harness
 
@@ -49,15 +50,6 @@
 - `quality/generation-eval-rubric.md`
 - `quality/review-checklists.md`
 
-## Plans
-
-- `plans/README.md`
-- `plans/active/README.md`
-- `plans/completed/README.md`
-- `plans/completed/2026-04-planning-llm-token-optimization.md`
-- `plans/completed/2026-04-21-ai-structure-convention-cleanup.md`
-- `plans/tech-debt.md`
-
 ## Generated
 
 - `generated/api-shapes.md`
@@ -67,10 +59,3 @@
 ## References
 
 - `references/harness-engineering.md`
-
-## Archive
-
-- `archive/platform-redesign-architecture.md`
-- `archive/functional-advancement-plan.md`
-- `archive/test-qaqc-fix-plan.md`
-- `archive/development-working-rules.md`

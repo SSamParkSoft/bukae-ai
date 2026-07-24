@@ -172,7 +172,6 @@ BUKAE `Project`는 레퍼런스 숏폼 benchmark를 분석해 바이럴 구조�
 3. [docs/architecture/temporal-workflow-spec.md](/Users/sehyeon/bukae/bukae-ai/docs/architecture/temporal-workflow-spec.md)
 4. [docs/architecture/project-database-schema.md](/Users/sehyeon/bukae/bukae-ai/docs/architecture/project-database-schema.md)
 5. [docs/architecture/planning-agent-schema.md](/Users/sehyeon/bukae/bukae-ai/docs/architecture/planning-agent-schema.md)
-6. [PLANNING_ENGINE_UPGRADE_LOG.md](/Users/sehyeon/bukae/bukae-ai/docs/archive/PLANNING_ENGINE_UPGRADE_LOG.md)
 
 ## 10. 지금 당장 기억할 것
 
