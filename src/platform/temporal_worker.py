@@ -21,11 +21,20 @@ from src.platform.activities.planning_activities import (
     handle_intake_submission,
     handle_planning_message,
 )
+from src.platform.activities.reference_intelligence_activities import (
+    REFERENCE_INTELLIGENCE_TASK_QUEUE,
+    analyze_common_reference,
+    analyze_individual_reference,
+    fetch_reference_metadata,
+    generate_reference_prompt,
+    delete_ai_owned_reference_work_file,
+)
 from src.platform.benchmark.benchmark_runtime import prewarm_analysis_runtime
 from src.platform.benchmark.source_auth_health import (
     emit_source_auth_health_logs,
     source_auth_health_loop,
 )
+from src.platform.contracts import REFERENCE_INTELLIGENCE_WORKER_NAME
 from src.platform.workflows.project_workflow import ProjectWorkflow
 from src.platform.workflows.failure_classification import classify_project_failure
 from src.utils.concurrency import positive_limit_or_none
@@ -40,6 +49,21 @@ from src.utils.metrics import (
 from src.utils.settings import settings
 
 logger = logging.getLogger("BukaeTemporalWorker")
+def build_reference_intelligence_worker(client: Client) -> Worker:
+    """Build the dedicated ReferenceIntelligenceAiWorker registration."""
+    return Worker(
+        client,
+        task_queue=REFERENCE_INTELLIGENCE_TASK_QUEUE,
+        workflows=[],
+        activities=[
+            fetch_reference_metadata,
+            analyze_individual_reference,
+            analyze_common_reference,
+            generate_reference_prompt,
+        ],
+        max_concurrent_activities=positive_limit_or_none(settings.temporal_max_concurrent_activities),
+        max_concurrent_activity_task_polls=positive_limit_or_none(settings.temporal_max_concurrent_activity_task_polls),
+    )
 
 
 def configure_temporal_worker_logging() -> None:
@@ -120,6 +144,7 @@ async def run_temporal_worker() -> None:
                 handle_brief_revision_request,
                 handle_generation_request,
                 handle_reference_template_preparation,
+                delete_ai_owned_reference_work_file,
             ],
             max_concurrent_activities=positive_limit_or_none(settings.temporal_max_concurrent_activities),
             max_concurrent_workflow_tasks=positive_limit_or_none(settings.temporal_max_concurrent_workflow_tasks),
@@ -140,8 +165,19 @@ async def run_temporal_worker() -> None:
             ],
             settings.temporal_project_persistence_task_queue,
         )
+        reference_worker = build_reference_intelligence_worker(client)
+        logger.info(
+            "ReferenceIntelligenceAiWorker 등록 완료: task_queue=%s activities=%s",
+            REFERENCE_INTELLIGENCE_TASK_QUEUE,
+            [
+                "fetchReferenceMetadata",
+                "analyzeIndividualReference",
+                "analyzeCommonReference",
+                "generateReferencePrompt",
+            ],
+        )
 
-        await worker.run()
+        await asyncio.gather(worker.run(), reference_worker.run())
     finally:
         set_temporal_client_up(False)
         set_worker_up(False)

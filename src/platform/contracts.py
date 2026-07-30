@@ -25,6 +25,22 @@ ACTIVITY_FETCH_REFERENCE_TEMPLATE_PREPARATION_CONTEXT = "fetchReferenceTemplateP
 ACTIVITY_PERSIST_REFERENCE_TEMPLATE_PREPARATION_RESULT = "persistReferenceTemplatePreparationResult"
 ACTIVITY_RECORD_PROJECT_FAILURE = "recordProjectFailure"
 
+# Reference intelligence v1 activity lock. These are intentionally separate
+# from the legacy ProjectWorkflow activity names above.
+REFERENCE_INTELLIGENCE_WORKER_NAME = "ReferenceIntelligenceAiWorker"
+REFERENCE_INTELLIGENCE_TASK_QUEUE = "reference-intelligence-analysis"
+REFERENCE_ACTIVITY_FETCH_METADATA = "fetchReferenceMetadata"
+REFERENCE_ACTIVITY_ANALYZE_INDIVIDUAL = "analyzeIndividualReference"
+REFERENCE_ACTIVITY_ANALYZE_COMMON = "analyzeCommonReference"
+REFERENCE_ACTIVITY_GENERATE_PROMPT = "generateReferencePrompt"
+REFERENCE_ACTIVITY_DELETE_WORK_FILE = "delete_ai_owned_reference_work_file.v1"
+REFERENCE_METADATA_PAYLOAD_VERSION = "reference-metadata.v1"
+REFERENCE_INDIVIDUAL_PAYLOAD_VERSION = "reference-individual-analysis.v1"
+REFERENCE_COMMON_PAYLOAD_VERSION = "reference-common-analysis.v1"
+REFERENCE_PROMPT_PAYLOAD_VERSION = "reference-prompt-generation.v1"
+REFERENCE_WORK_FILE_PAYLOAD_VERSION = "reference-work-file-delete.v1"
+REFERENCE_WORK_FILE_RECEIPT_VERSION = "reference_cleanup_receipt.v1"
+
 
 class WorkflowPayloadModel(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="ignore")

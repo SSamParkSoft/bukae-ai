@@ -9,6 +9,41 @@
 - `requestBriefRevision`
 - `requestGeneration`
 
+## Reference intelligence activity lock
+
+The current activity list below supersedes historical snake_case reference activity lists.
+
+- `fetchReferenceMetadata` — `reference-metadata.v1`
+- `analyzeIndividualReference` — `reference-individual-analysis.v1`
+- `analyzeCommonReference` — `reference-common-analysis.v1`
+- `generateReferencePrompt` — `reference-prompt-generation.v1`
+- `delete_ai_owned_reference_work_file.v1` — `reference-work-file-delete.v1`
+
+The first four activities run on `reference-intelligence-analysis` under `ReferenceIntelligenceAiWorker`. The delete activity runs on `project-lifecycle` and is registered in `src/platform/temporal_worker.py::run_temporal_worker`.
+
+Reference common cardinality is Beta exactly 2 and Pro exactly 2..5. Common analysis uses saved completed individual results only. Prompt request/response uses `phase=PHASE_1..PHASE_5`, `questionNumber`, `status`, and text-only `promptText`.
+
+### AI-owned cleanup DTO
+
+`record_cleanup_receipt.v1` receives exactly:
+
+```json
+{
+  "receiptVersion": "reference_cleanup_receipt.v1",
+  "sourceId": "UUID",
+  "workFileId": "UUID",
+  "cleanupStatus": "DELETED|FAILED_RETRYABLE|EXPIRED",
+  "idempotencyKey": "string",
+  "deadlineAt": "timestamp",
+  "recordedAt": "timestamp",
+  "attempt": "integer",
+  "deletedAt": "null|timestamp",
+  "error": "null|string"
+}
+```
+
+Successful results use `persistence_ack` after persistence acknowledgement. Failed/interrupted work uses `failure_expiry` without an acknowledgement, then `durable_expiry` after `FAILED_RETRYABLE`; Backend performs the bounded final deadline attempt and records `EXPIRED` when needed.
+
 ## `submitPlanningMessage` messageType
 
 - `slot_answer`

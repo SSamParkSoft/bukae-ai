@@ -130,7 +130,16 @@
   - `referenceTemplateSlotValues`: 최종 생성 시 사용자가 입력한 slot 값 map이다.
   - AI worker는 `referenceTemplate.generationContext`에 `analysisRawPayload` 원문이 들어오면 contract failure로 처리한다.
   - AI worker는 compact reference template context를 generation strategy와 LLM prompt contract에 주입하되, 기존 `guideContent` / `scriptContent` 결과 shape은 유지한다.
-  - `selectedCreationMode`가 `reference_template`이 아닌 경우 기존 generation 동작을 유지한다.
+- `selectedCreationMode`가 `reference_template`이 아닌 경우 기존 generation 동작을 유지한다.
+
+## Reference intelligence v1
+
+- Individual output is `reference-individual.v1` and preserves dynamic `summary3Lines`, `timeline`, `frameworkSteps`, `importantMoments`, `techniques`, `metricExplanations`, `style`, and `lenses`. It is derived from the saved structured benchmark result and remains compatible with `temporal.benchmark.v3` and `reference_template.v1`.
+- Common output is `reference-common.v1` with only `patterns`, `alternatives`, and `sourceSummaries`; `sourceSummaries.frameworkTree` preserves each source's dynamic framework expansion. Common analysis consumes completed saved individual results only and never downloads or re-analyzes media. Beta requires exactly 2 sources; Pro requires exactly 2 through 5.
+- Prompt request/response are text-only, use `phase=PHASE_1|PHASE_2|PHASE_3|PHASE_4|PHASE_5`, `questionNumber`, `status`, and `promptText`, and are each capped at 64 KiB canonical UTF-8.
+- Current AI activity lock: `fetchReferenceMetadata` (`reference-metadata.v1`), `analyzeIndividualReference` (`reference-individual-analysis.v1`), `analyzeCommonReference` (`reference-common-analysis.v1`), and `generateReferencePrompt` (`reference-prompt-generation.v1`) run on `reference-intelligence-analysis` under `ReferenceIntelligenceAiWorker`.
+- AI-owned work-file deletion is `delete_ai_owned_reference_work_file.v1` with input `reference-work-file-delete.v1` on `project-lifecycle`, registered by `src/platform/temporal_worker.py::run_temporal_worker`. Successful results use `persistence_ack` after persistence acknowledgement; failed/interrupted work uses `failure_expiry` without an acknowledgement, then `durable_expiry` after `FAILED_RETRYABLE` before or at the deadline.
+- The canonical cleanup DTO is `receiptVersion=reference_cleanup_receipt.v1`, `sourceId`, `workFileId`, `cleanupStatus=DELETED|FAILED_RETRYABLE|EXPIRED`, `idempotencyKey`, `deadlineAt`, `recordedAt`, `attempt`, `deletedAt`, and `error`. Backend records the DTO and never physically deletes the AI-owned path.
 
 ## 문서 수정 시 함께 갱신할 곳
 

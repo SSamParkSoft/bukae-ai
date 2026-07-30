@@ -48,13 +48,24 @@ class TemporalWorkerTest(unittest.TestCase):
             self.assertIsNone(self._run_async(temporal_worker.run_temporal_worker()))
 
         connect_mock.assert_awaited_once_with("127.0.0.1:7233", namespace="default")
-        worker_cls.assert_called_once()
-        _, worker_kwargs = worker_cls.call_args
+        self.assertEqual(worker_cls.call_count, 2)
+        _, worker_kwargs = worker_cls.call_args_list[0]
         self.assertEqual(worker_kwargs["max_concurrent_activities"], 8)
         self.assertEqual(worker_kwargs["max_concurrent_workflow_tasks"], 32)
         self.assertEqual(worker_kwargs["max_concurrent_activity_task_polls"], 4)
         self.assertEqual(worker_kwargs["max_concurrent_workflow_task_polls"], 4)
-        worker_instance.run.assert_awaited_once()
+        _, reference_worker_kwargs = worker_cls.call_args_list[1]
+        self.assertEqual(reference_worker_kwargs["task_queue"], "reference-intelligence-analysis")
+        self.assertEqual(
+            [activity.__name__ for activity in reference_worker_kwargs["activities"]],
+            [
+                "fetch_reference_metadata",
+                "analyze_individual_reference",
+                "analyze_common_reference",
+                "generate_reference_prompt",
+            ],
+        )
+        self.assertEqual(worker_instance.run.await_count, 2)
 
     @staticmethod
     def _run_async(coro):
