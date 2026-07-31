@@ -48,6 +48,14 @@
   - summary: `영상이 너무 깁니다. 1분 30초 이하 영상만 분석할 수 있습니다.`
   - suggestedAction: `1분 30초 이하의 레퍼런스 영상 URL로 다시 시도해 주세요.`
   - 기준: 레퍼런스 원본 길이가 90초를 초과하면 Gemini 분석 전에 실패 처리한다.
+
+## Reference V1 typed failures
+
+- Temporal `ApplicationError.type`는 `REFERENCE_ANALYSIS_FAILURE`다.
+- details schema는 `reference-analysis-error.v1`이며 `code`는 `METADATA_UNAVAILABLE`, `DURATION_EXCEEDED`, `SOURCE_UNAVAILABLE` 중 하나다. details에는 `referenceAnalysisId`, `sourceId`, `durationSec`, `maxDurationSec`, `retryable`이 함께 있어야 한다.
+- `METADATA_UNAVAILABLE`와 `DURATION_EXCEEDED`는 non-retryable이며 authorization 전 zero credit 경로다. Reference V1의 최대 영상 길이는 180초다.
+- 실제 provider/source 장애만 `SOURCE_UNAVAILABLE`로 분류하고 `retryable=true`, caller 최대 3회로 제한한다. Instagram Reels/TikTok의 정상적인 transient local materialization은 이 failure가 아니다.
+- malformed/unknown typed failure details의 `INTERNAL` 분류와 authorization 이후 exactly-once credit release/refund는 Backend가 담당한다.
   - YouTube/direct URL은 `yt-dlp` metadata로 길이를 확인하고, Instagram/TikTok 다운로드 파일은 `ffprobe`로 확인한다.
 
 ## 운영 알림 규칙

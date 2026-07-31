@@ -288,33 +288,41 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 source_mode=prepared_source.mode,
                 duration_sec=prepared_source.duration_sec,
             )
-            self._emit_progress(
-                context,
-                stage="source_video_asset_upload",
-                stage_label="분석용 영상 자산을 저장하고 있습니다.",
-                stage_index=3,
-                percent=20,
-            )
-            source_video_asset = create_benchmark_source_video_asset(
-                prepared_source=prepared_source,
-                project_id=context.project_id,
-                user_id=context.user_id,
-                benchmark_submission_id=context.benchmark_submission_id,
-            )
-            self._emit_progress(
-                context,
-                stage="thumbnail_materialization",
-                stage_label="레퍼런스 썸네일을 준비하고 있습니다.",
-                stage_index=4,
-                percent=25,
-            )
-            thumbnail_asset = create_benchmark_thumbnail_asset(
-                prepared_source=prepared_source,
-                project_id=context.project_id,
-                user_id=context.user_id,
-                benchmark_submission_id=context.benchmark_submission_id,
-                source_url=context.source_url,
-            )
+            if context.reference_mode == "REFERENCE_V1":
+                logger.info(
+                    "Reference V1 persistent source and thumbnail asset builders skipped: "
+                    "project_id=%s benchmark_submission_id=%s",
+                    context.project_id,
+                    context.benchmark_submission_id,
+                )
+            else:
+                self._emit_progress(
+                    context,
+                    stage="source_video_asset_upload",
+                    stage_label="분석용 영상 자산을 저장하고 있습니다.",
+                    stage_index=3,
+                    percent=20,
+                )
+                source_video_asset = create_benchmark_source_video_asset(
+                    prepared_source=prepared_source,
+                    project_id=context.project_id,
+                    user_id=context.user_id,
+                    benchmark_submission_id=context.benchmark_submission_id,
+                )
+                self._emit_progress(
+                    context,
+                    stage="thumbnail_materialization",
+                    stage_label="레퍼런스 썸네일을 준비하고 있습니다.",
+                    stage_index=4,
+                    percent=25,
+                )
+                thumbnail_asset = create_benchmark_thumbnail_asset(
+                    prepared_source=prepared_source,
+                    project_id=context.project_id,
+                    user_id=context.user_id,
+                    benchmark_submission_id=context.benchmark_submission_id,
+                    source_url=context.source_url,
+                )
             speech_payload: dict[str, Any] | None = None
             speech_trace: dict[str, Any] = {"enabled": False, "status": "disabled"}
             pipeline_route = "subtitle_dominant"

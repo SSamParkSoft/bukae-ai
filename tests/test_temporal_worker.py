@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
@@ -33,6 +34,15 @@ class TemporalWorkerTest(unittest.TestCase):
         worker_instance.run = AsyncMock()
         connect_mock.return_value = client
         worker_cls.return_value = worker_instance
+        lifecycle: list[str] = []
+
+        async def fake_reference_source_reaper_loop(*, logger):
+            lifecycle.append("started")
+            try:
+                await asyncio.Future()
+            except asyncio.CancelledError:
+                lifecycle.append("cancelled")
+                raise
 
         with patch.object(temporal_worker.settings, "temporal_enabled", True), \
              patch.object(temporal_worker.settings, "temporal_target_host", "127.0.0.1:7233"), \
@@ -42,7 +52,12 @@ class TemporalWorkerTest(unittest.TestCase):
              patch.object(temporal_worker.settings, "temporal_max_concurrent_workflow_tasks", 32), \
              patch.object(temporal_worker.settings, "temporal_max_concurrent_activity_task_polls", 4), \
              patch.object(temporal_worker.settings, "temporal_max_concurrent_workflow_task_polls", 4), \
-             patch.object(temporal_worker.settings, "bukae_worker_thread_pool_max_workers", 2):
+             patch.object(temporal_worker.settings, "bukae_worker_thread_pool_max_workers", 2), \
+             patch.object(
+                 temporal_worker,
+                 "reference_source_reaper_loop",
+                 new=fake_reference_source_reaper_loop,
+             ):
             temporal_worker.configure_temporal_worker_logging()
             temporal_worker.logger.handlers = []
             self.assertIsNone(self._run_async(temporal_worker.run_temporal_worker()))
@@ -66,6 +81,28 @@ class TemporalWorkerTest(unittest.TestCase):
             ],
         )
         self.assertEqual(worker_instance.run.await_count, 2)
+        self.assertEqual(lifecycle, ["started", "cancelled"])
+
+    @patch("src.platform.temporal_worker.reap_expired_reference_workdirs")
+    def test_reference_source_reaper_loop_retries_after_failure_and_sleeps_hourly(self, reaper_mock):
+        reaper_mock.side_effect = [
+            RuntimeError("sweep failed"),
+            {"scanned": 1, "eligible": 1, "deleted": 1, "skipped": 0, "errors": 0},
+        ]
+        sleep_calls: list[float] = []
+
+        async def fake_sleep(seconds):
+            sleep_calls.append(seconds)
+            if len(sleep_calls) == 2:
+                raise asyncio.CancelledError()
+
+        with patch.object(temporal_worker.asyncio, "sleep", new=AsyncMock(side_effect=fake_sleep)):
+            with self.assertRaises(asyncio.CancelledError):
+                asyncio.run(temporal_worker.reference_source_reaper_loop())
+
+        self.assertEqual(sleep_calls, [3600, 3600])
+        self.assertEqual(reaper_mock.call_count, 2)
+        reaper_mock.assert_called_with(now=None, max_age_seconds=86400)
 
     @staticmethod
     def _run_async(coro):

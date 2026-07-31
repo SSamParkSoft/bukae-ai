@@ -14,6 +14,7 @@ class BenchmarkAnalysisEngineContext:
     source_url: str
     user_id: str = ""
     platform_type: str = ""
+    reference_mode: str = ""
     progress_callback: BenchmarkEngineProgressCallback | None = None
 
 

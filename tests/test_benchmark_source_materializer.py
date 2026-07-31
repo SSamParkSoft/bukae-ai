@@ -821,6 +821,68 @@ class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
         self.assertEqual(token_probe["gemini_input_method"], "inline_data")
         self.assertEqual(raw_payload["analysisVersion"], "gemini_direct_frontend_analysis.v1")
 
+    def test_reference_v1_skips_persistent_asset_builders_and_keeps_transient_inline_input(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            cleanup_dir = Path(tmp_dir) / "benchmark_sources" / "reference-analysis" / "reference-analysis"
+            cleanup_dir.mkdir(parents=True, exist_ok=True)
+            local_path = cleanup_dir / "source.mp4"
+            local_path.write_bytes(b"video")
+
+            fake_client = Mock()
+            fake_client.models.count_tokens.return_value = SimpleNamespace(total_tokens=123)
+            fake_client.models.generate_content.return_value = SimpleNamespace(
+                text='{"analysisVersion":"gemini_direct_frontend_analysis.v1"}',
+                usage_metadata=SimpleNamespace(
+                    prompt_token_count=10,
+                    candidates_token_count=5,
+                    thoughts_token_count=None,
+                    total_token_count=15,
+                ),
+            )
+            prepared_source = PreparedBenchmarkSource(
+                mode="downloaded-video",
+                file_uri=str(local_path),
+                mime_type="video/mp4",
+                local_path=local_path,
+                cleanup_dir=cleanup_dir,
+            )
+            engine = GeminiDirectBenchmarkAnalysisEngine()
+
+            with patch.object(engine, "_create_client", return_value=fake_client), \
+                 patch("src.platform.benchmark.engines.gemini_direct_engine.settings.gemini_api_key", "test-key"), \
+                 patch(
+                     "src.platform.benchmark.engines.gemini_direct_engine.prepare_benchmark_source",
+                     return_value=prepared_source,
+                 ), \
+                 patch(
+                     "src.platform.benchmark.engines.gemini_direct_engine.create_benchmark_source_video_asset"
+                 ) as source_asset_builder, \
+                 patch(
+                     "src.platform.benchmark.engines.gemini_direct_engine.create_benchmark_thumbnail_asset"
+                 ) as thumbnail_asset_builder, \
+                 patch(
+                     "src.platform.benchmark.engines.gemini_direct_engine.settings.benchmark_transcript_extraction_enabled",
+                     False,
+                 ), \
+                 patch("src.platform.benchmark.engines.gemini_direct_engine.cleanup_prepared_benchmark_source") as cleanup:
+                _, token_probe = engine._analyze_sync(
+                    context=BenchmarkAnalysisEngineContext(
+                        project_id="reference-analysis",
+                        benchmark_submission_id="reference-analysis",
+                        source_url="https://www.instagram.com/reel/demo/",
+                        user_id="user-1",
+                        platform_type="INSTAGRAM",
+                        reference_mode="REFERENCE_V1",
+                    ),
+                    model_name="gemini-test",
+                )
+
+        source_asset_builder.assert_not_called()
+        thumbnail_asset_builder.assert_not_called()
+        cleanup.assert_called_once_with(prepared_source)
+        self.assertEqual(token_probe["gemini_input_method"], "inline_data")
+        fake_client.files.upload.assert_not_called()
+
     def test_source_video_asset_upload_runs_before_prepared_source_cleanup(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             cleanup_dir = Path(tmp_dir) / "benchmark_sources" / "project" / "submission"

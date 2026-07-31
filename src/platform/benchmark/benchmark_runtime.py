@@ -4,6 +4,7 @@ import asyncio
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from time import perf_counter
 from typing import Any, Awaitable, Callable
+from uuid import UUID
 
 from src.platform.benchmark.engine_resolver import resolve_benchmark_analysis_engine
 from src.platform.benchmark.engines.base import BenchmarkAnalysisEngineContext
@@ -43,6 +44,14 @@ async def build_benchmark_analysis_async(
     benchmark_submission_id = _string_value(context.get("benchmarkSubmissionId"), project_id)
     source_url = _string_value(context.get("normalizedSourceUrl"), _string_value(context.get("sourceUrl"), ""))
     platform_type = _string_value(context.get("platformType"), "")
+    reference_mode = _string_value(context.get("referenceMode"), "")
+    if reference_mode == "REFERENCE_V1":
+        try:
+            reference_analysis_id = str(UUID(_string_value(context.get("referenceAnalysisId"), "")))
+        except (ValueError, AttributeError) as exc:
+            raise ValueError("referenceAnalysisId is required for REFERENCE_V1 analysis") from exc
+        project_id = f"reference-{reference_analysis_id}"
+        benchmark_submission_id = project_id
     if not source_url:
         raise ValueError("benchmark source url is required")
 
@@ -99,6 +108,7 @@ async def build_benchmark_analysis_async(
             source_url=source_url,
             user_id=user_id,
             platform_type=platform_type,
+            reference_mode=reference_mode,
             progress_callback=_engine_progress,
         )
     )

@@ -117,20 +117,19 @@ def _prepare_benchmark_source_unlimited(
     if work_dir.exists():
         shutil.rmtree(work_dir, ignore_errors=True)
     work_dir.mkdir(parents=True, exist_ok=True)
-
-    _download_local_video_source(
-        source_url=normalized_url,
-        platform_type=platform_type,
-        output_dir=work_dir,
-        project_id=project_id,
-        benchmark_submission_id=benchmark_submission_id,
-    )
-
-    local_path = _find_downloaded_video(work_dir)
-    if local_path is None:
-        raise BenchmarkSourceDownloaderError("benchmark source downloader completed but no video file was produced")
-
     try:
+        _download_local_video_source(
+            source_url=normalized_url,
+            platform_type=platform_type,
+            output_dir=work_dir,
+            project_id=project_id,
+            benchmark_submission_id=benchmark_submission_id,
+        )
+
+        local_path = _find_downloaded_video(work_dir)
+        if local_path is None:
+            raise BenchmarkSourceDownloaderError("benchmark source downloader completed but no video file was produced")
+
         duration_sec = _probe_local_video_duration_sec(local_path)
         _validate_video_duration(duration_sec)
         return PreparedBenchmarkSource(
@@ -143,12 +142,23 @@ def _prepare_benchmark_source_unlimited(
         )
     except Exception:
         shutil.rmtree(work_dir, ignore_errors=True)
+        _remove_empty_reference_namespace_parent(work_dir)
         raise
 
 
 def cleanup_prepared_benchmark_source(source: PreparedBenchmarkSource) -> None:
     if source.cleanup_dir is not None:
         shutil.rmtree(source.cleanup_dir, ignore_errors=True)
+        _remove_empty_reference_namespace_parent(source.cleanup_dir)
+
+
+def _remove_empty_reference_namespace_parent(work_dir: Path) -> None:
+    if work_dir.name != work_dir.parent.name:
+        return
+    try:
+        work_dir.parent.rmdir()
+    except OSError:
+        return
 
 
 def requires_local_video_upload(*, source_url: str, platform_type: str) -> bool:

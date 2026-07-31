@@ -23,7 +23,9 @@ The first four activities run on `reference-intelligence-analysis` under `Refere
 
 Reference common cardinality is Beta exactly 2 and Pro exactly 2..5. Common analysis uses saved completed individual results only. Prompt request/response uses `phase=PHASE_1..PHASE_5`, `questionNumber`, `status`, and text-only `promptText`.
 
-### AI-owned cleanup DTO
+### HISTORICAL_SUPERSEDED: AI-owned cleanup DTO
+
+The legacy cleanup activity and receipt below remain only for compatibility with older project flows. They are not invoked by Reference V1, which has engine-finally cleanup plus the namespace-only reaper described below.
 
 `record_cleanup_receipt.v1` receives exactly:
 
@@ -43,6 +45,14 @@ Reference common cardinality is Beta exactly 2 and Pro exactly 2..5. Common anal
 ```
 
 Successful results use `persistence_ack` after persistence acknowledgement. Failed/interrupted work uses `failure_expiry` without an acknowledgement, then `durable_expiry` after `FAILED_RETRYABLE`; Backend performs the bounded final deadline attempt and records `EXPIRED` when needed.
+
+### Reference V1 runtime boundary
+
+- `fetchReferenceMetadata` requires internal `referenceAnalysisId` in `reference-metadata.v1`. Missing duration is resolved by a metadata-only direct probe; it does not create a local work directory.
+- `analyzeIndividualReference` receives `analysisContext.referenceMode=REFERENCE_V1` and runs in `reference-{referenceAnalysisId}/reference-{referenceAnalysisId}` runtime namespaces. YouTube Shorts, Instagram Reels, and TikTok videos up to 180 seconds may be transiently materialized locally or passed inline.
+- `REFERENCE_V1` skips only the complete persistent source-video and thumbnail asset-builder calls. No Supabase/public asset key, work-file path, or cleanup receipt is returned.
+- Typed activity failures use `ApplicationError.type=REFERENCE_ANALYSIS_FAILURE` and details schema `reference-analysis-error.v1`. `METADATA_UNAVAILABLE` and `DURATION_EXCEEDED` are non-retryable; genuine `SOURCE_UNAVAILABLE` is retryable and caller-bounded to three attempts. Backend maps malformed/unknown details to `INTERNAL` and owns credit settlement.
+- Normal success/failure/cancellation cleanup is engine-`finally` cleanup. Crash fallback is the hourly `reference_source_reaper_loop` over only `benchmark_sources` and `benchmark_thumbnails`, deleting a namespace only when its newest entry mtime is `< now-86400s`; it never deletes Supabase/public assets and logs aggregate counts without raw paths.
 
 ## `submitPlanningMessage` messageType
 

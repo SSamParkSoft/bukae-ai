@@ -4,8 +4,19 @@ import asyncio
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
-from src.platform.activities.reference_intelligence_activities import delete_ai_owned_reference_work_file
+from temporalio.exceptions import ApplicationError
+
+from src.platform.activities.reference_intelligence_activities import (
+    analyze_individual_reference,
+    delete_ai_owned_reference_work_file,
+    fetch_reference_metadata,
+)
+from src.platform.benchmark.source_materializer import (
+    BenchmarkSourceDurationExceededError,
+    BenchmarkSourceMaterializationError,
+)
 from src.platform.reference_intelligence.contracts import (
     COMMON_REFERENCE_RESULT_VERSION,
     INDIVIDUAL_REFERENCE_RESULT_VERSION,
@@ -171,6 +182,140 @@ class ReferenceIntelligenceContractTest(unittest.TestCase):
             retry_receipt = asyncio.run(delete_ai_owned_reference_work_file(payload | {"trigger": "durable_expiry"}))
             self.assertEqual(retry_receipt["cleanupStatus"], "DELETED")
             self.assertEqual(retry_receipt["sourceId"], SOURCE_1)
+
+
+def _metadata_payload(duration=None) -> dict:
+    return {
+        "schemaVersion": "reference-metadata.v1",
+        "referenceAnalysisId": ANALYSIS_1,
+        "sourceId": SOURCE_1,
+        "originalUrl": "https://www.youtube.com/shorts/abc123",
+        "platform": "YOUTUBE",
+        "platformVideoId": "abc123",
+        "durationSec": duration,
+    }
+
+
+def _live_reference_payload() -> dict:
+    return {
+        "schemaVersion": "reference-individual-analysis.v1",
+        "referenceAnalysisId": ANALYSIS_1,
+        "sourceId": SOURCE_1,
+        "source": _source(),
+        "analysisContext": {
+            "sourceUrl": _source()["originalUrl"],
+            "platformType": "YOUTUBE",
+            "referenceMode": "REFERENCE_V1",
+        },
+    }
+
+
+class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
+    async def test_fetch_reference_metadata_resolves_null_duration_without_work_file(self):
+        with patch(
+            "src.platform.activities.reference_intelligence_activities._probe_direct_video_metadata",
+            return_value={"duration": 12.5},
+        ) as probe:
+            result = await fetch_reference_metadata(_metadata_payload())
+
+        probe.assert_called_once_with("https://www.youtube.com/shorts/abc123")
+        self.assertEqual(result["schemaVersion"], "reference-metadata.v1")
+        self.assertEqual(result["durationSec"], 12.5)
+
+    async def test_fetch_reference_metadata_preserves_valid_duration(self):
+        with patch(
+            "src.platform.activities.reference_intelligence_activities._probe_direct_video_metadata"
+        ) as probe:
+            result = await fetch_reference_metadata(_metadata_payload(42))
+
+        probe.assert_not_called()
+        self.assertEqual(result["durationSec"], 42.0)
+
+    async def test_fetch_reference_metadata_rejects_duration_over_180(self):
+        with self.assertRaises(ApplicationError) as raised:
+            await fetch_reference_metadata(_metadata_payload(181))
+
+        error = raised.exception
+        self.assertEqual(error.type, "REFERENCE_ANALYSIS_FAILURE")
+        self.assertTrue(error.non_retryable)
+        self.assertEqual(
+            error.details[0],
+            {
+                "schemaVersion": "reference-analysis-error.v1",
+                "code": "DURATION_EXCEEDED",
+                "retryable": False,
+                "referenceAnalysisId": ANALYSIS_1,
+                "sourceId": SOURCE_1,
+                "durationSec": 181.0,
+                "maxDurationSec": 180.0,
+            },
+        )
+
+    async def test_fetch_reference_metadata_maps_probe_failure_to_metadata_unavailable(self):
+        with patch(
+            "src.platform.activities.reference_intelligence_activities._probe_direct_video_metadata",
+            side_effect=RuntimeError("provider unavailable"),
+        ):
+            with self.assertRaises(ApplicationError) as raised:
+                await fetch_reference_metadata(_metadata_payload())
+
+        error = raised.exception
+        self.assertEqual(error.type, "REFERENCE_ANALYSIS_FAILURE")
+        self.assertTrue(error.non_retryable)
+        self.assertEqual(error.details[0]["code"], "METADATA_UNAVAILABLE")
+        self.assertEqual(error.details[0]["referenceAnalysisId"], ANALYSIS_1)
+        self.assertEqual(error.details[0]["sourceId"], SOURCE_1)
+        self.assertIsNone(error.details[0]["durationSec"])
+        self.assertIsNone(error.details[0]["maxDurationSec"])
+
+    async def test_reference_analysis_namespace_is_reference_analysis_uuid(self):
+        captured: dict = {}
+
+        async def fake_runtime(context):
+            captured.update(context)
+            return _stored_result(SOURCE_1, ANALYSIS_1, "hook", "hard_cut")
+
+        with patch(
+            "src.platform.activities.reference_intelligence_activities.build_benchmark_analysis_async",
+            new=AsyncMock(side_effect=fake_runtime),
+        ):
+            result = await analyze_individual_reference(_live_reference_payload())
+
+        self.assertEqual(result["schemaVersion"], INDIVIDUAL_REFERENCE_RESULT_VERSION)
+        self.assertEqual(captured["referenceMode"], "REFERENCE_V1")
+        self.assertEqual(captured["projectId"], f"reference-{ANALYSIS_1}")
+        self.assertEqual(captured["benchmarkSubmissionId"], f"reference-{ANALYSIS_1}")
+
+    async def test_reference_source_materialization_failure_is_retryable_typed_failure(self):
+        with patch(
+            "src.platform.activities.reference_intelligence_activities.build_benchmark_analysis_async",
+            new=AsyncMock(side_effect=BenchmarkSourceMaterializationError("source unavailable")),
+        ):
+            with self.assertRaises(ApplicationError) as raised:
+                await analyze_individual_reference(_live_reference_payload())
+
+        error = raised.exception
+        self.assertEqual(error.type, "REFERENCE_ANALYSIS_FAILURE")
+        self.assertFalse(error.non_retryable)
+        self.assertEqual(error.details[0]["code"], "SOURCE_UNAVAILABLE")
+        self.assertTrue(error.details[0]["retryable"])
+        self.assertEqual(error.details[0]["referenceAnalysisId"], ANALYSIS_1)
+
+    async def test_reference_duration_failure_preserves_typed_duration_details(self):
+        failure = BenchmarkSourceDurationExceededError(duration_sec=181.0, max_duration_sec=180.0)
+        with patch(
+            "src.platform.activities.reference_intelligence_activities.build_benchmark_analysis_async",
+            new=AsyncMock(side_effect=failure),
+        ):
+            with self.assertRaises(ApplicationError) as raised:
+                await analyze_individual_reference(_live_reference_payload())
+
+        error = raised.exception
+        self.assertEqual(error.type, "REFERENCE_ANALYSIS_FAILURE")
+        self.assertTrue(error.non_retryable)
+        self.assertEqual(error.details[0]["code"], "DURATION_EXCEEDED")
+        self.assertEqual(error.details[0]["durationSec"], 181.0)
+        self.assertEqual(error.details[0]["maxDurationSec"], 180.0)
 
 
 if __name__ == "__main__":

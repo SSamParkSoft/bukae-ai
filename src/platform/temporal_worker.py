@@ -34,6 +34,10 @@ from src.platform.benchmark.source_auth_health import (
     emit_source_auth_health_logs,
     source_auth_health_loop,
 )
+from src.platform.reference_intelligence.reference_source_reaper import (
+    REFERENCE_WORKDIR_MAX_AGE_SECONDS,
+    reap_expired_reference_workdirs,
+)
 from src.platform.contracts import REFERENCE_INTELLIGENCE_WORKER_NAME
 from src.platform.workflows.project_workflow import ProjectWorkflow
 from src.platform.workflows.failure_classification import classify_project_failure
@@ -49,6 +53,38 @@ from src.utils.metrics import (
 from src.utils.settings import settings
 
 logger = logging.getLogger("BukaeTemporalWorker")
+
+
+async def reference_source_reaper_loop(
+    *,
+    logger: logging.Logger | logging.LoggerAdapter = logger,
+) -> None:
+    """Sweep expired Reference V1 temporary namespaces once per hour."""
+
+    while True:
+        try:
+            counts = reap_expired_reference_workdirs(
+                now=None,
+                max_age_seconds=REFERENCE_WORKDIR_MAX_AGE_SECONDS,
+            )
+            logger.info(
+                "Reference source reaper completed: scanned=%s eligible=%s deleted=%s skipped=%s errors=%s",
+                counts.get("scanned", 0),
+                counts.get("eligible", 0),
+                counts.get("deleted", 0),
+                counts.get("skipped", 0),
+                counts.get("errors", 0),
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # pragma: no cover - defensive worker observability guard.
+            logger.error(
+                "Reference source reaper sweep failed; continuing: error_type=%s",
+                type(exc).__name__,
+            )
+        await asyncio.sleep(3600)
+
+
 def build_reference_intelligence_worker(client: Client) -> Worker:
     """Build the dedicated ReferenceIntelligenceAiWorker registration."""
     return Worker(
@@ -98,6 +134,7 @@ async def run_temporal_worker() -> None:
     metrics_enabled = start_metrics_server_once()
     heartbeat_task: asyncio.Task[None] | None = None
     source_auth_health_task: asyncio.Task[None] | None = None
+    reference_source_reaper_task: asyncio.Task[None] | None = None
     if metrics_enabled:
         set_worker_up(True)
         set_temporal_client_up(False)
@@ -109,6 +146,7 @@ async def run_temporal_worker() -> None:
         logger.warning("Temporal worker startup source auth health check failed; continuing startup: %s", exc)
     if float(settings.source_auth_health_interval_seconds or 0.0) > 0:
         source_auth_health_task = asyncio.create_task(source_auth_health_loop(logger=logger))
+    reference_source_reaper_task = asyncio.create_task(reference_source_reaper_loop(logger=logger))
 
     try:
         client = await Client.connect(
@@ -185,6 +223,15 @@ async def run_temporal_worker() -> None:
             heartbeat_task.cancel()
         if source_auth_health_task is not None:
             source_auth_health_task.cancel()
+        if reference_source_reaper_task is not None:
+            reference_source_reaper_task.cancel()
+        background_tasks = [
+            task
+            for task in (heartbeat_task, source_auth_health_task, reference_source_reaper_task)
+            if task is not None
+        ]
+        if background_tasks:
+            await asyncio.gather(*background_tasks, return_exceptions=True)
         default_executor.shutdown(wait=False, cancel_futures=True)
 
 

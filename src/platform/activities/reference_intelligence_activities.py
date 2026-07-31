@@ -1,13 +1,21 @@
 from __future__ import annotations
 
+import math
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from temporalio import activity
+from temporalio.exceptions import ApplicationError
 
 from src.platform.benchmark.benchmark_runtime import build_benchmark_analysis_async
+from src.platform.benchmark.source_materializer import (
+    BenchmarkSourceDurationExceededError,
+    BenchmarkSourceMaterializationError,
+    _duration_from_metadata,
+    _probe_direct_video_metadata,
+)
 from src.platform.contracts import (
     REFERENCE_ACTIVITY_ANALYZE_COMMON,
     REFERENCE_ACTIVITY_ANALYZE_INDIVIDUAL,
@@ -32,12 +40,16 @@ from src.platform.reference_intelligence.contracts import (
     build_prompt_response,
     build_reference_metadata,
     generate_reference_prompt_text,
+    MAX_REFERENCE_DURATION_SEC,
     ReferenceIntelligenceContractError,
+    _require_uuid,
     validate_cleanup_receipt,
 )
 
 
 PROJECT_LIFECYCLE_TASK_QUEUE = "project-lifecycle"
+REFERENCE_ANALYSIS_FAILURE_TYPE = "REFERENCE_ANALYSIS_FAILURE"
+REFERENCE_ANALYSIS_ERROR_VERSION = "reference-analysis-error.v1"
 
 
 def _payload(value: Any) -> dict[str, Any]:
@@ -64,21 +76,139 @@ def _source_from_payload(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _reference_identifiers(payload: dict[str, Any]) -> tuple[str, str]:
+    reference_analysis_id = _require_uuid(
+        payload.get("referenceAnalysisId") or payload.get("analysisId"),
+        "referenceAnalysisId",
+    )
+    source_id = _require_uuid(payload.get("sourceId"), "sourceId")
+    return reference_analysis_id, source_id
+
+
+def _reference_failure(
+    *,
+    code: str,
+    retryable: bool,
+    reference_analysis_id: str,
+    source_id: str,
+    duration_sec: float | None,
+    max_duration_sec: float | None,
+    message: str,
+) -> None:
+    details = {
+        "schemaVersion": REFERENCE_ANALYSIS_ERROR_VERSION,
+        "code": code,
+        "retryable": retryable,
+        "referenceAnalysisId": reference_analysis_id,
+        "sourceId": source_id,
+        "durationSec": duration_sec,
+        "maxDurationSec": max_duration_sec,
+    }
+    raise ApplicationError(
+        message,
+        details,
+        type=REFERENCE_ANALYSIS_FAILURE_TYPE,
+        non_retryable=not retryable,
+    )
+
+
+def _duration_number(value: Any) -> float | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
 @activity.defn(name=REFERENCE_ACTIVITY_FETCH_METADATA)
 async def fetch_reference_metadata(payload: dict[str, Any]) -> dict[str, Any]:
     value = _payload(payload)
     _payload_version(value, REFERENCE_METADATA_PAYLOAD_VERSION)
+    reference_analysis_id, source_id = _reference_identifiers(value)
+    duration = value.get("durationSec")
+    if duration is None:
+        source = _source_from_payload(value)
+        source_url = str(source.get("originalUrl") or "").strip()
+        try:
+            duration = _duration_from_metadata(_probe_direct_video_metadata(source_url))
+        except Exception as exc:
+            _reference_failure(
+                code="METADATA_UNAVAILABLE",
+                retryable=False,
+                reference_analysis_id=reference_analysis_id,
+                source_id=source_id,
+                duration_sec=None,
+                max_duration_sec=None,
+                message=f"reference metadata duration probe failed: {type(exc).__name__}",
+            )
+        value["durationSec"] = duration
+
+    duration_number = _duration_number(duration)
+    if duration_number is not None and duration_number > MAX_REFERENCE_DURATION_SEC:
+        _reference_failure(
+            code="DURATION_EXCEEDED",
+            retryable=False,
+            reference_analysis_id=reference_analysis_id,
+            source_id=source_id,
+            duration_sec=duration_number,
+            max_duration_sec=MAX_REFERENCE_DURATION_SEC,
+            message="reference source duration exceeds the 180 second limit",
+        )
     return build_reference_metadata(value)
 
 
 @activity.defn(name=REFERENCE_ACTIVITY_ANALYZE_INDIVIDUAL)
 async def analyze_individual_reference(payload: dict[str, Any]) -> dict[str, Any]:
     value = _payload(payload)
-    _payload_version(value, INDIVIDUAL_REFERENCE_PAYLOAD_VERSION)
+    _payload_version(value, REFERENCE_INDIVIDUAL_PAYLOAD_VERSION)
+    reference_mode = ""
     stored_result = value.get("storedResult") or value.get("individualResult")
     if not isinstance(stored_result, dict):
         analysis_context = dict(value.get("analysisContext") or value)
-        stored_result = await build_benchmark_analysis_async(analysis_context)
+        reference_mode = str(
+            analysis_context.get("referenceMode") or value.get("referenceMode") or ""
+        ).strip()
+        if reference_mode == "REFERENCE_V1":
+            reference_analysis_id = _require_uuid(
+                value.get("referenceAnalysisId") or value.get("analysisId"),
+                "referenceAnalysisId",
+            )
+            namespace = f"reference-{reference_analysis_id}"
+            analysis_context["referenceAnalysisId"] = reference_analysis_id
+            analysis_context["referenceMode"] = reference_mode
+            analysis_context["projectId"] = namespace
+            analysis_context["benchmarkSubmissionId"] = namespace
+        try:
+            stored_result = await build_benchmark_analysis_async(analysis_context)
+        except BenchmarkSourceDurationExceededError as exc:
+            if reference_mode != "REFERENCE_V1":
+                raise
+            reference_analysis_id, source_id = _reference_identifiers(value)
+            _reference_failure(
+                code="DURATION_EXCEEDED",
+                retryable=False,
+                reference_analysis_id=reference_analysis_id,
+                source_id=source_id,
+                duration_sec=exc.duration_sec,
+                max_duration_sec=exc.max_duration_sec,
+                message="reference source duration exceeds the 180 second limit",
+            )
+        except BenchmarkSourceMaterializationError as exc:
+            if reference_mode != "REFERENCE_V1":
+                raise
+            reference_analysis_id, source_id = _reference_identifiers(value)
+            source_duration = _duration_number(_source_from_payload(value).get("durationSec"))
+            _reference_failure(
+                code="SOURCE_UNAVAILABLE",
+                retryable=True,
+                reference_analysis_id=reference_analysis_id,
+                source_id=source_id,
+                duration_sec=source_duration,
+                max_duration_sec=None,
+                message=f"reference source materialization failed: {type(exc).__name__}",
+            )
     return build_individual_reference_result(
         stored_result,
         reference_analysis_id=value.get("referenceAnalysisId") or value.get("analysisId"),
@@ -91,7 +221,7 @@ async def analyze_individual_reference(payload: dict[str, Any]) -> dict[str, Any
 @activity.defn(name=REFERENCE_ACTIVITY_ANALYZE_COMMON)
 async def analyze_common_reference(payload: dict[str, Any]) -> dict[str, Any]:
     value = _payload(payload)
-    _payload_version(value, COMMON_REFERENCE_PAYLOAD_VERSION)
+    _payload_version(value, REFERENCE_COMMON_PAYLOAD_VERSION)
     results = value.get("individualResults") or value.get("completedIndividualResults") or []
     if not isinstance(results, list):
         raise ReferenceIntelligenceContractError("individualResults must be an array")
@@ -218,4 +348,6 @@ __all__ = [
     "delete_ai_owned_reference_work_file",
     "REFERENCE_INTELLIGENCE_TASK_QUEUE",
     "PROJECT_LIFECYCLE_TASK_QUEUE",
+    "REFERENCE_ANALYSIS_FAILURE_TYPE",
+    "REFERENCE_ANALYSIS_ERROR_VERSION",
 ]
