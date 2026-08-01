@@ -57,6 +57,7 @@ from src.platform.benchmark.source_video_assets import (
 from src.platform.benchmark.thumbnail_assets import (
     attach_thumbnail_asset_to_analysis_raw_payload,
     create_benchmark_thumbnail_asset,
+    create_benchmark_thumbnail_asset_opportunistic,
 )
 from src.platform.benchmark.transcript_extraction import (
     apply_transcript_payload_to_normalized_analysis,
@@ -96,11 +97,17 @@ class GeminiDirectBenchmarkAnalysisEngine:
             source_url=context.source_url,
             platform_type=context.platform_type,
         )
-        raw_payload, token_probe = await asyncio.to_thread(
-            self._analyze_sync_with_limiter,
-            context=context,
-            model_name=model_name,
-        )
+        if context.reference_mode == "REFERENCE_V1":
+            raw_payload, token_probe = await self._analyze_reference_with_thumbnail(
+                context=context,
+                model_name=model_name,
+            )
+        else:
+            raw_payload, token_probe = await asyncio.to_thread(
+                self._analyze_sync_with_limiter,
+                context=context,
+                model_name=model_name,
+            )
         transcript_payload = token_probe.get("benchmark_transcript")
         normalized_payload = normalize_gemini_frontend_analysis(
             raw_payload,
@@ -192,10 +199,11 @@ class GeminiDirectBenchmarkAnalysisEngine:
             analysis_raw_payload,
             token_probe.get("source_video_asset"),
         )
-        analysis_raw_payload = attach_thumbnail_asset_to_analysis_raw_payload(
-            analysis_raw_payload,
-            token_probe.get("thumbnail_asset"),
-        )
+        if context.reference_mode != "REFERENCE_V1":
+            analysis_raw_payload = attach_thumbnail_asset_to_analysis_raw_payload(
+                analysis_raw_payload,
+                token_probe.get("thumbnail_asset"),
+            )
         elapsed_ms = int((time.perf_counter() - started_at) * 1000)
         logger.info(
             "[GeminiDirectBenchmarkAnalysisEngine] benchmark 분석 완료 "
@@ -227,31 +235,146 @@ class GeminiDirectBenchmarkAnalysisEngine:
             benchmark_dna=dict(normalized_payload.get("benchmarkDna") or {}),
             risk_report=dict(normalized_payload.get("riskReport") or {}),
             analysis_raw_payload=analysis_raw_payload,
+            reference_thumbnail_storage_key=(
+                getattr(token_probe.get("thumbnail_asset"), "storage_key", None)
+                if context.reference_mode == "REFERENCE_V1"
+                else None
+            ),
+            is_reference_result=context.reference_mode == "REFERENCE_V1",
         )
+
+    async def _analyze_reference_with_thumbnail(
+        self,
+        *,
+        context: BenchmarkAnalysisEngineContext,
+        model_name: str,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        source_task = asyncio.create_task(
+            asyncio.to_thread(
+                prepare_benchmark_source,
+                source_url=context.source_url,
+                platform_type=context.platform_type,
+                project_id=context.project_id,
+                benchmark_submission_id=context.benchmark_submission_id,
+            )
+        )
+        try:
+            prepared_source = await asyncio.shield(source_task)
+        except asyncio.CancelledError:
+            try:
+                prepared_source = await asyncio.shield(source_task)
+            except asyncio.CancelledError:
+                prepared_source = None
+            if prepared_source is not None:
+                await asyncio.to_thread(cleanup_prepared_benchmark_source, prepared_source)
+            raise
+        thumbnail_task = asyncio.create_task(
+            create_benchmark_thumbnail_asset_opportunistic(
+                prepared_source=prepared_source,
+                project_id=context.project_id,
+                user_id=context.user_id,
+                benchmark_submission_id=context.benchmark_submission_id,
+                source_url=context.source_url,
+            )
+        )
+        analysis_task = asyncio.create_task(
+            asyncio.to_thread(
+                self._analyze_sync_with_limiter,
+                context=context,
+                model_name=model_name,
+                prepared_source=prepared_source,
+                cleanup_source=False,
+            )
+        )
+        try:
+            raw_payload, token_probe = await asyncio.shield(analysis_task)
+            try:
+                thumbnail_asset = await thumbnail_task
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning(
+                    "Reference opportunistic thumbnail task failed; analysis continues: "
+                    "error_type=%s project_id=%s benchmark_submission_id=%s",
+                    type(exc).__name__,
+                    context.project_id,
+                    context.benchmark_submission_id,
+                )
+                thumbnail_asset = None
+            token_probe["thumbnail_asset"] = thumbnail_asset
+            return raw_payload, token_probe
+        except asyncio.CancelledError:
+            thumbnail_task.cancel()
+            try:
+                await thumbnail_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                pass
+            try:
+                await asyncio.shield(analysis_task)
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                pass
+            raise
+        finally:
+            if not thumbnail_task.done():
+                thumbnail_task.cancel()
+            try:
+                await thumbnail_task
+            except asyncio.CancelledError:
+                pass
+            except Exception as exc:
+                logger.warning(
+                    "Reference opportunistic thumbnail task join failed: error_type=%s "
+                    "project_id=%s benchmark_submission_id=%s",
+                    type(exc).__name__,
+                    context.project_id,
+                    context.benchmark_submission_id,
+                )
+            try:
+                await asyncio.to_thread(cleanup_prepared_benchmark_source, prepared_source)
+            except Exception as exc:
+                logger.warning(
+                    "Reference prepared source cleanup failed: error_type=%s "
+                    "project_id=%s benchmark_submission_id=%s",
+                    type(exc).__name__,
+                    context.project_id,
+                    context.benchmark_submission_id,
+                )
 
     def _analyze_sync_with_limiter(
         self,
         *,
         context: BenchmarkAnalysisEngineContext,
         model_name: str,
+        prepared_source: PreparedBenchmarkSource | None = None,
+        cleanup_source: bool = True,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         with thread_concurrency_limit(
             "gemini.benchmark",
             settings.gemini_benchmark_concurrency,
             logger=logger,
         ):
-            return self._analyze_sync(context=context, model_name=model_name)
+            return self._analyze_sync(
+                context=context,
+                model_name=model_name,
+                prepared_source=prepared_source,
+                cleanup_source=cleanup_source,
+            )
 
     def _analyze_sync(
         self,
         *,
         context: BenchmarkAnalysisEngineContext,
         model_name: str,
+        prepared_source: PreparedBenchmarkSource | None = None,
+        cleanup_source: bool = True,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         if not settings.gemini_api_key and not settings.vertex_ai_enabled:
             raise RuntimeError("Gemini API key is not configured")
         client = self._create_client()
-        prepared_source: PreparedBenchmarkSource | None = None
         thumbnail_asset = None
         source_video_asset = None
         stage_timings: list[dict[str, Any]] = []
@@ -273,12 +396,13 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 stage_index=2,
                 percent=12,
             )
-            prepared_source = prepare_benchmark_source(
-                source_url=context.source_url,
-                platform_type=context.platform_type,
-                project_id=context.project_id,
-                benchmark_submission_id=context.benchmark_submission_id,
-            )
+            if prepared_source is None:
+                prepared_source = prepare_benchmark_source(
+                    source_url=context.source_url,
+                    platform_type=context.platform_type,
+                    project_id=context.project_id,
+                    benchmark_submission_id=context.benchmark_submission_id,
+                )
             log_benchmark_workflow(
                 logger,
                 message="레퍼런스 원본 영상 준비 완료",
@@ -765,7 +889,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 )
             )
         finally:
-            if prepared_source is not None:
+            if cleanup_source and prepared_source is not None:
                 cleanup_prepared_benchmark_source(prepared_source)
             self._close_client(client)
         if parsed_payload is None:

@@ -34,9 +34,11 @@ class BenchmarkAnalysisEngineResult:
     benchmark_dna: dict[str, Any] = field(default_factory=dict)
     risk_report: dict[str, Any] = field(default_factory=dict)
     analysis_raw_payload: dict[str, Any] = field(default_factory=dict)
+    reference_thumbnail_storage_key: str | None = field(default=None, repr=False)
+    is_reference_result: bool = field(default=False, repr=False)
 
     def to_runtime_payload(self) -> dict[str, Any]:
-        return {
+        payload = {
             "analysisVersion": self.analysis_version,
             "videoTypeGuess": self.video_type_guess,
             "hookSummary": self.hook_summary,
@@ -52,6 +54,9 @@ class BenchmarkAnalysisEngineResult:
             "riskReport": dict(self.risk_report),
             "analysisRawPayload": dict(self.analysis_raw_payload),
         }
+        if self.is_reference_result:
+            payload["thumbnailStorageKey"] = self.reference_thumbnail_storage_key
+        return payload
 
 
 class BenchmarkAnalysisEngine(Protocol):

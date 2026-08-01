@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from src.platform.benchmark.apify_instagram_source import (
     BenchmarkSourceProviderAuthenticationError,
@@ -882,6 +882,78 @@ class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
         cleanup.assert_called_once_with(prepared_source)
         self.assertEqual(token_probe["gemini_input_method"], "inline_data")
         fake_client.files.upload.assert_not_called()
+
+    def test_reference_thumbnail_task_runs_with_analysis_and_joins_before_source_cleanup(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            local_path = Path(tmp_dir) / "source.mp4"
+            local_path.write_bytes(b"video")
+            prepared_source = PreparedBenchmarkSource(
+                mode="downloaded-video",
+                file_uri=str(local_path),
+                mime_type="video/mp4",
+                local_path=local_path,
+                cleanup_dir=Path(tmp_dir) / "benchmark_sources" / "reference" / "reference",
+            )
+            thumbnail_started = asyncio.Event()
+            thumbnail_release = asyncio.Event()
+            analysis_started = Mock()
+            analysis_finished = Mock()
+
+            async def fake_thumbnail(**kwargs):
+                thumbnail_started.set()
+                await thumbnail_release.wait()
+                return SimpleNamespace(storage_key="private/reference/thumbnail.jpg")
+
+            def fake_analysis(**kwargs):
+                analysis_started()
+                import time
+
+                time.sleep(0.03)
+                analysis_finished()
+                return {"analysisVersion": "test.v1"}, {"source_duration_sec": 10}
+
+            async def run():
+                engine = GeminiDirectBenchmarkAnalysisEngine()
+                with patch(
+                    "src.platform.benchmark.engines.gemini_direct_engine.prepare_benchmark_source",
+                    return_value=prepared_source,
+                ), patch(
+                    "src.platform.benchmark.engines.gemini_direct_engine.GeminiDirectBenchmarkAnalysisEngine._analyze_sync_with_limiter",
+                    side_effect=fake_analysis,
+                ), patch(
+                    "src.platform.benchmark.engines.gemini_direct_engine.create_benchmark_thumbnail_asset_opportunistic",
+                    new=AsyncMock(side_effect=fake_thumbnail),
+                ), patch(
+                    "src.platform.benchmark.engines.gemini_direct_engine.cleanup_prepared_benchmark_source",
+                ) as cleanup:
+                    task = asyncio.create_task(
+                        engine._analyze_reference_with_thumbnail(
+                            context=BenchmarkAnalysisEngineContext(
+                                project_id="reference-analysis",
+                                benchmark_submission_id="reference-analysis",
+                                source_url="https://www.instagram.com/reel/demo/",
+                                user_id="user-1",
+                                platform_type="INSTAGRAM",
+                                reference_mode="REFERENCE_V1",
+                            ),
+                            model_name="gemini-test",
+                        )
+                    )
+                    await asyncio.wait_for(thumbnail_started.wait(), timeout=1)
+                    await asyncio.sleep(0.05)
+                    analysis_started.assert_called_once()
+                    analysis_finished.assert_called_once()
+                    cleanup.assert_not_called()
+                    thumbnail_release.set()
+                    _, token_probe = await task
+
+                cleanup.assert_called_once_with(prepared_source)
+                self.assertEqual(
+                    token_probe["thumbnail_asset"].storage_key,
+                    "private/reference/thumbnail.jpg",
+                )
+
+            asyncio.run(run())
 
     def test_source_video_asset_upload_runs_before_prepared_source_cleanup(self):
         with tempfile.TemporaryDirectory() as tmp_dir:

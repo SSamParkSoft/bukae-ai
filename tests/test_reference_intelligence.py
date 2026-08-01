@@ -286,6 +286,42 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(captured["projectId"], f"reference-{ANALYSIS_1}")
         self.assertEqual(captured["benchmarkSubmissionId"], f"reference-{ANALYSIS_1}")
 
+    async def test_reference_thumbnail_storage_key_forwards_through_result_envelope(self):
+        async def fake_runtime(context):
+            result = _stored_result(SOURCE_1, ANALYSIS_1, "hook", "hard_cut")
+            result["thumbnailStorageKey"] = (
+                "users/user-1/projects/reference-analysis/benchmark/submissions/"
+                "reference-analysis/thumbnail.jpg"
+            )
+            return result
+
+        with patch(
+            "src.platform.activities.reference_intelligence_activities.build_benchmark_analysis_async",
+            new=AsyncMock(side_effect=fake_runtime),
+        ):
+            result = await analyze_individual_reference(_live_reference_payload())
+
+        self.assertEqual(
+            result["thumbnailStorageKey"],
+            "users/user-1/projects/reference-analysis/benchmark/submissions/"
+            "reference-analysis/thumbnail.jpg",
+        )
+
+    async def test_reference_thumbnail_storage_key_null_forwards_as_null(self):
+        async def fake_runtime(context):
+            result = _stored_result(SOURCE_1, ANALYSIS_1, "hook", "hard_cut")
+            result["thumbnailStorageKey"] = None
+            return result
+
+        with patch(
+            "src.platform.activities.reference_intelligence_activities.build_benchmark_analysis_async",
+            new=AsyncMock(side_effect=fake_runtime),
+        ):
+            result = await analyze_individual_reference(_live_reference_payload())
+
+        self.assertIn("thumbnailStorageKey", result)
+        self.assertIsNone(result["thumbnailStorageKey"])
+
     async def test_reference_source_materialization_failure_is_retryable_typed_failure(self):
         with patch(
             "src.platform.activities.reference_intelligence_activities.build_benchmark_analysis_async",

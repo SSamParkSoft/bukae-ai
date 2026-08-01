@@ -6,9 +6,42 @@ from src.platform.benchmark.benchmark_runtime import (
     _build_benchmark_result_payload,
     build_benchmark_analysis_async,
 )
+from src.platform.benchmark.engines.base import BenchmarkAnalysisEngineResult
 
 
 class BenchmarkRuntimeTest(unittest.TestCase):
+    def test_reference_engine_result_forwards_private_thumbnail_key_only_for_reference(self):
+        reference_result = BenchmarkAnalysisEngineResult(
+            analysis_version="test.v1",
+            video_type_guess="short",
+            hook_summary="hook",
+            edit_pace="fast",
+            subtitle_style_summary="subtitle",
+            narration_style_summary="narration",
+            persuasion_structure_summary="structure",
+            target_audience_guess="audience",
+            reference_thumbnail_storage_key="users/user/projects/reference/thumbnail.jpg",
+            is_reference_result=True,
+        )
+
+        reference_payload = reference_result.to_runtime_payload()
+        self.assertEqual(
+            reference_payload["thumbnailStorageKey"],
+            "users/user/projects/reference/thumbnail.jpg",
+        )
+
+        ordinary_payload = BenchmarkAnalysisEngineResult(
+            analysis_version="test.v1",
+            video_type_guess="short",
+            hook_summary="hook",
+            edit_pace="fast",
+            subtitle_style_summary="subtitle",
+            narration_style_summary="narration",
+            persuasion_structure_summary="structure",
+            target_audience_guess="audience",
+        ).to_runtime_payload()
+        self.assertNotIn("thumbnailStorageKey", ordinary_payload)
+
     def test_gemini_direct_engine_is_the_only_runtime_path(self):
         class FakeEngineResult:
             def to_runtime_payload(self):

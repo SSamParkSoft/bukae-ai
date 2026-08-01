@@ -60,6 +60,14 @@ def _optional_text(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
+def _private_thumbnail_storage_key(value: Any) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise ReferenceIntelligenceContractError("thumbnailStorageKey must be a string or null")
+    return value.strip()
+
+
 def _require_uuid(value: Any, field: str) -> str:
     text = _require_text(value, field)
     try:
@@ -454,6 +462,8 @@ def build_individual_reference_result(
         result["referenceAnalysisId"] = _require_uuid(reference_analysis_id, "referenceAnalysisId")
         result["sourceId"] = _require_uuid(source_id, "sourceId")
         result["source"] = _source_metadata(source)
+        if "thumbnailStorageKey" in result:
+            result["thumbnailStorageKey"] = _private_thumbnail_storage_key(result["thumbnailStorageKey"])
         return _assert_size(result, REFERENCE_RESULT_MAX_BYTES, "IndividualReferenceResult")
     raw, tabs = _raw_tabs(stored)
     normalized_source = _source_metadata(source)
@@ -470,6 +480,8 @@ def build_individual_reference_result(
         "lenses": _lenses(stored, raw),
         "generatedAt": generated_at or _now_iso(),
     }
+    if "thumbnailStorageKey" in stored:
+        result["thumbnailStorageKey"] = _private_thumbnail_storage_key(stored["thumbnailStorageKey"])
     return _assert_size(result, REFERENCE_RESULT_MAX_BYTES, "IndividualReferenceResult")
 
 
