@@ -1,3 +1,8 @@
+import json
+import os
+import stat
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -36,6 +41,18 @@ class AiDeploymentContractTest(unittest.TestCase):
         self.assertNotIn("docker system prune", self.deploy_script)
         self.assertNotIn("down -v", self.deploy_script)
 
+    def test_ssm_uses_exact_checkout_json_wait_and_sanitized_status(self):
+        self.assertIn("ref: " + "$" + "{{ github.sha }}", self.workflow)
+        self.assertIn("cat scripts/ai-worker-deploy.sh", self.workflow)
+        self.assertIn("parameters_json=\"$(jq -n --arg command \"$commands\" '{commands:[$command]}')\"", self.workflow)
+        self.assertIn("--parameters \"$parameters_json\"", self.workflow)
+        self.assertIn("command_id=\"$(aws ssm send-command", self.workflow)
+        self.assertIn("aws ssm wait command-executed", self.workflow)
+        self.assertIn("aws ssm get-command-invocation", self.workflow)
+        self.assertIn("StatusDetails:StatusDetails", self.workflow)
+        self.assertIn("remote_status\" = Success", self.workflow)
+        self.assertNotIn('--parameters "commands=', self.workflow)
+
     def test_idle_gate_and_bounded_rollback(self):
         self.assertIn("/etc/bukae-ai-worker/idle-approved-until", self.deploy_script)
         self.assertIn("stat -c '%u:%a'", self.deploy_script)
@@ -47,6 +64,11 @@ class AiDeploymentContractTest(unittest.TestCase):
         self.assertIn("RESTORED_PREVIOUS_IMAGE", self.deploy_script)
         self.assertNotIn("running_activities", self.deploy_script)
         self.assertNotIn("worker_running_activities", self.deploy_script)
+        self.assertIn("pulled_repo_digest", self.deploy_script)
+        self.assertIn("startup_log", self.deploy_script)
+        self.assertIn("Temporal worker 등록 완료:.*ProjectWorkflow", self.deploy_script)
+        self.assertIn("ReferenceIntelligenceAiWorker 등록 완료", self.deploy_script)
+        self.assertIn("FIRST_DEPLOY_NO_PREVIOUS_IMAGE", self.deploy_script)
 
     def test_runtime_limits_labels_and_protected_diagnostics(self):
         for expected in (
@@ -72,7 +94,181 @@ class AiDeploymentContractTest(unittest.TestCase):
         self.assertIn("absent or not exactly `true`", self.operations_doc)
         self.assertIn("Duplicate-free interruption is not claimed", self.operations_doc)
         self.assertIn("Loki/Grafana continuity is not claimed", self.operations_doc)
+        self.assertIn("FIRST_DEPLOY_NO_PREVIOUS_IMAGE", self.operations_doc)
+        self.assertIn("RepoDigest", self.operations_doc)
         self.assertIn("Never commit `.env`", self.operations_doc)
+
+FAKE_DOCKER = r"""#!/usr/bin/env python3
+import json
+import os
+import sys
+
+state_path = os.environ["FAKE_DOCKER_STATE"]
+with open(state_path, encoding="utf-8") as handle:
+    state = json.load(handle)
+args = sys.argv[1:]
+state.setdefault("commands", []).append(args)
+
+def save():
+    with open(state_path, "w", encoding="utf-8") as handle:
+        json.dump(state, handle)
+
+if args and args[0] == "ps":
+    if state["container_present"]:
+        print("fake-container-id")
+elif args and args[0] == "inspect":
+    fmt = args[args.index("--format") + 1]
+    if "RepoDigests" in fmt:
+        print(state["repository"] + "@" + state["digest"])
+    elif fmt == "{{.Image}}":
+        print(state["current_image"])
+    elif fmt == "{{.RestartCount}}":
+        print("0")
+    elif fmt == "{{.State.OOMKilled}}":
+        print("false")
+    elif ".Config.Env" in fmt:
+        print("SAFE_RUNTIME=1")
+    elif ".State.Running" in fmt:
+        print("true 0 false" if state["container_present"] else "false 0 false")
+elif args and args[0] == "pull":
+    pass
+elif len(args) >= 2 and args[0] == "image" and args[1] == "inspect":
+    fmt = args[args.index("--format") + 1]
+    if fmt == "{{.Architecture}}":
+        print("amd64")
+    elif "RepoDigests" in fmt:
+        print(state["repository"] + "@" + state["digest"])
+elif args and args[0] == "stop":
+    state["container_present"] = False
+    save()
+elif args and args[0] == "rm":
+    state["container_present"] = False
+    save()
+elif args and args[0] == "run":
+    image = args[-1]
+    state["container_present"] = True
+    state["current_image"] = image
+    state["ready"] = image != state["new_image"] or state["new_ready"]
+    save()
+    print("fake-new-container")
+elif args and args[0] == "logs":
+    if state.get("ready"):
+        print("Temporal client 연결 완료")
+        print("Temporal worker 등록 완료: task_queue=project-lifecycle workflows=['ProjectWorkflow']")
+        print("ReferenceIntelligenceAiWorker 등록 완료: task_queue=reference-intelligence-analysis")
+save()
+"""
+
+FAKE_CURL = r"""#!/usr/bin/env python3
+import json
+import os
+
+with open(os.environ["FAKE_DOCKER_STATE"], encoding="utf-8") as handle:
+    state = json.load(handle)
+if state.get("ready"):
+    print("bukae_worker_up 1")
+    print("bukae_temporal_client_up 1")
+else:
+    raise SystemExit(22)
+"""
+
+
+class AiDeploymentFakeToolTest(unittest.TestCase):
+    def _run_helper(self, *, existing, new_ready):
+        with tempfile.TemporaryDirectory(prefix="ai-deploy-fixture-") as temp_dir:
+            root = Path(temp_dir)
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            state_path = root / "state.json"
+            repository = "example/bukae-ai-worker"
+            state = {
+                "repository": repository,
+                "digest": "sha256:" + "a" * 64,
+                "new_image": repository + ":new-tag",
+                "new_ready": new_ready,
+                "ready": existing,
+                "container_present": existing,
+                "current_image": "sha256:old-image" if existing else "",
+                "other_container_image": "example/unrelated:keep",
+                "commands": [],
+            }
+            state_path.write_text(json.dumps(state), encoding="utf-8")
+
+            scripts = {
+                "docker": FAKE_DOCKER,
+                "curl": FAKE_CURL,
+                "stat": "#!/bin/sh\nprintf '0:600\\n'\n",
+                "date": "#!/bin/sh\nif [ \"$1\" = -u ] && [ \"$2\" = -d ]; then printf '4102444800\\n'; else printf '1\\n'; fi\n",
+                "flock": "#!/bin/sh\nexit 0\n",
+                "sleep": "#!/bin/sh\nexit 0\n",
+            }
+            for name, content in scripts.items():
+                path = fake_bin / name
+                path.write_text(content, encoding="utf-8")
+                path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+            runtime_env = root / "runtime.env"
+            runtime_env.write_text("SAFE_RUNTIME=1\n", encoding="utf-8")
+            runtime_env.chmod(0o600)
+            gate_path = root / "idle-approved-until"
+            gate_path.write_text("approved_until=2099-01-01T00:00:00Z\napproval_id=test-approval\n", encoding="utf-8")
+            gate_path.chmod(0o600)
+            rollback_dir = root / "rollback"
+            lock_path = root / "deploy.lock"
+
+            env = os.environ.copy()
+            env.update(
+                {
+                    "PATH": str(fake_bin) + os.pathsep + env["PATH"],
+                    "FAKE_DOCKER_STATE": str(state_path),
+                    "AI_IMAGE_REPOSITORY": repository,
+                    "AI_IMAGE_TAG": "new-tag",
+                    "AI_IMAGE_DIGEST": state["digest"],
+                    "DEPLOY_RUN_ID": "fixture-run",
+                    "AI_DEPLOY_LOCK_PATH": str(lock_path),
+                    "AI_DEPLOY_GATE_PATH": str(gate_path),
+                    "AI_DEPLOY_RUNTIME_ENV": str(runtime_env),
+                    "AI_DEPLOY_ROLLBACK_DIR": str(rollback_dir),
+                }
+            )
+            result = subprocess.run(
+                ["bash", str(DEPLOY_SCRIPT)],
+                cwd=REPO,
+                env=env,
+                text=True,
+                capture_output=True,
+            )
+            final_state = json.loads(state_path.read_text(encoding="utf-8"))
+            diagnostics = {
+                path.name: path.read_text(encoding="utf-8")
+                for path in rollback_dir.glob("*.json")
+            }
+            return result, final_state, diagnostics, gate_path
+
+    def test_first_deploy_failure_consumes_gate_and_cleans_new_container(self):
+        result, state, diagnostics, gate_path = self._run_helper(existing=False, new_ready=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(state["container_present"])
+        self.assertFalse(gate_path.exists())
+        self.assertIn("FIRST_DEPLOY_NO_PREVIOUS_IMAGE", diagnostics["failed-fixture-run.json"])
+        self.assertEqual(state["other_container_image"], "example/unrelated:keep")
+
+    def test_existing_deploy_failure_restores_previous_image_without_other_mutation(self):
+        result, state, diagnostics, gate_path = self._run_helper(existing=True, new_ready=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(state["container_present"])
+        self.assertEqual(state["current_image"], "sha256:old-image")
+        self.assertEqual(state["other_container_image"], "example/unrelated:keep")
+        self.assertIn("RESTORED_PREVIOUS_IMAGE", diagnostics["rollback-fixture-run.json"])
+        self.assertFalse(gate_path.exists())
+        self.assertGreaterEqual(sum(command[:1] == ["stop"] for command in state["commands"]), 2)
+        digest_index = next(
+            index
+            for index, command in enumerate(state["commands"])
+            if command[:2] == ["image", "inspect"] and "RepoDigests" in " ".join(command)
+        )
+        stop_index = next(index for index, command in enumerate(state["commands"]) if command[:1] == ["stop"])
+        self.assertLess(digest_index, stop_index)
 
 
 if __name__ == "__main__":

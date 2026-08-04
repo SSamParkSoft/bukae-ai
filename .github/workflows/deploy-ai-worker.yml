@@ -102,6 +102,11 @@ jobs:
       name: ai-production
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout exact deployment commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -123,4 +128,34 @@ jobs:
             printf 'export DEPLOY_RUN_ID=%q\n' "$GITHUB_RUN_ID"
             cat scripts/ai-worker-deploy.sh
           )"
-          aws ssm send-command --region "$AWS_REGION" --instance-ids "$EC2_INSTANCE_ID" --document-name AWS-RunShellScript --comment "bukae-ai-worker $IMAGE_TAG" --parameters "commands=$commands" --query 'Command.CommandId' --output text
+          parameters_json="$(jq -n --arg command "$commands" '{commands:[$command]}')"
+          command_id="$(aws ssm send-command \
+            --region "$AWS_REGION" \
+            --instance-ids "$EC2_INSTANCE_ID" \
+            --document-name AWS-RunShellScript \
+            --comment "bukae-ai-worker $IMAGE_TAG" \
+            --parameters "$parameters_json" \
+            --query 'Command.CommandId' \
+            --output text)"
+          test -n "$command_id" && test "$command_id" != None
+
+          wait_status=0
+          aws ssm wait command-executed \
+            --region "$AWS_REGION" \
+            --command-id "$command_id" \
+            --instance-id "$EC2_INSTANCE_ID" || wait_status=$?
+
+          set +e
+          invocation_json="$(aws ssm get-command-invocation \
+            --region "$AWS_REGION" \
+            --command-id "$command_id" \
+            --instance-id "$EC2_INSTANCE_ID" \
+            --query '{Status:Status,StatusDetails:StatusDetails,ResponseCode:ResponseCode,ExecutionStartDateTime:ExecutionStartDateTime,ExecutionElapsedTime:ExecutionElapsedTime}' \
+            --output json)"
+          invocation_status=$?
+          set -e
+          test "$invocation_status" -eq 0
+          printf 'sanitized SSM invocation: %s\n' "$invocation_json"
+          remote_status="$(jq -r '.Status // empty' <<< "$invocation_json")"
+          test "$wait_status" -eq 0
+          test "$remote_status" = Success

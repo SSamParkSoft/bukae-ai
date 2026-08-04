@@ -36,6 +36,14 @@ Only this container may be stopped, removed, or restored by the AI SSM script. A
 
 The SSM script acquires `/var/lock/bukae-deploy.lock`, then requires a single-use operator approval file at `/etc/bukae-ai-worker/idle-approved-until`. The file is root-owned, mode 600, and contains non-expired `approved_until` and nonblank `approval_id`.
 
+The deploy job checks out `${GITHUB_SHA}` before packaging the helper into the one multiline `AWS-RunShellScript` command. It captures the SSM `CommandId`, waits for `command-executed`, fetches only sanitized invocation fields, and fails unless the final status is `Success`.
+
+After `docker pull`, the helper requires the pulled image RepoDigest to equal `${AI_IMAGE_REPOSITORY}@${AI_IMAGE_DIGEST}` before stopping any existing worker. This prevents a tag from selecting an unverified image.
+
+For the first deployment, no existing `bukae-ai-worker` is a supported state. The helper starts the new image and, if readiness fails, removes it and writes a protected `FIRST_DEPLOY_NO_PREVIOUS_IMAGE` diagnostic; it does not invent a rollback image. For an existing worker, readiness failure restores the captured previous immutable image and environment under the same lock.
+
+Readiness retains the full startup log in a protected temporary file for the duration of the check (not a moving 30-second window) and requires Temporal connectivity, `ProjectWorkflow` registration, `ReferenceIntelligenceAiWorker` registration, and both worker metrics.
+
 The repository has no independent AI drain API or reliable drain metric. The prelaunch mechanism is operator-confirmed idle state followed by bounded `docker stop --time 60`; queued Temporal work remains in Temporal and interrupted activity behavior follows existing Temporal retry semantics. Duplicate-free interruption is not claimed.
 
 If startup/readiness fails, the script restores the previous immutable image under the same lock. It writes only sanitized root-protected diagnostics containing image/state/label/approval metadata; it does not persist runtime env values or raw log payloads.
