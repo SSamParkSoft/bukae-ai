@@ -248,6 +248,7 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
                 "sourceId": SOURCE_1,
                 "durationSec": 181.0,
                 "maxDurationSec": 180.0,
+                "applicationAttempt": 1,
             },
         )
 
@@ -322,7 +323,7 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("thumbnailStorageKey", result)
         self.assertIsNone(result["thumbnailStorageKey"])
 
-    async def test_reference_source_materialization_failure_is_retryable_typed_failure(self):
+    async def test_reference_source_materialization_exhaustion_is_terminal_typed_failure(self):
         with patch(
             "src.platform.activities.reference_intelligence_activities.build_benchmark_analysis_async",
             new=AsyncMock(side_effect=BenchmarkSourceMaterializationError("source unavailable")),
@@ -332,9 +333,9 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
 
         error = raised.exception
         self.assertEqual(error.type, "REFERENCE_ANALYSIS_FAILURE")
-        self.assertFalse(error.non_retryable)
+        self.assertTrue(error.non_retryable)
         self.assertEqual(error.details[0]["code"], "SOURCE_UNAVAILABLE")
-        self.assertTrue(error.details[0]["retryable"])
+        self.assertFalse(error.details[0]["retryable"])
         self.assertEqual(error.details[0]["referenceAnalysisId"], ANALYSIS_1)
 
     async def test_reference_duration_failure_preserves_typed_duration_details(self):

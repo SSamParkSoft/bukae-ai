@@ -174,7 +174,6 @@ def build_gemini_direct_analysis_raw_payload(
     scenes = list((tabs.get("structure") or {}).get("scenes") or [])
     scene_pacing_metrics = _derive_scene_pacing_metrics(tabs)
     benchmark_scene_transcripts = _normalized_benchmark_scene_transcripts(normalized_payload, scenes)
-    scene_script_resolution_debug = normalized_payload.get("scene_script_resolution_debug")
     visual_motion_analysis = (
         dict(normalized_payload.get("visual_motion_analysis") or {})
         if isinstance(normalized_payload.get("visual_motion_analysis"), dict)
@@ -244,8 +243,6 @@ def build_gemini_direct_analysis_raw_payload(
         },
         "token_probe": dict(token_probe or {}),
     }
-    if isinstance(scene_script_resolution_debug, dict):
-        raw_payload["scene_script_resolution_debug"] = scene_script_resolution_debug
     if visual_motion_analysis:
         raw_payload["visual_motion_analysis"] = visual_motion_analysis
     return raw_payload

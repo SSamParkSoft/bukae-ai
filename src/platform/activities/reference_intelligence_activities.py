@@ -35,6 +35,7 @@ from src.platform.reference_intelligence.contracts import (
     INDIVIDUAL_REFERENCE_RESULT_VERSION,
     PROMPT_REQUEST_VERSION,
     build_common_reference_result,
+    build_reference_analysis_result,
     build_individual_reference_result,
     build_prompt_request,
     build_prompt_response,
@@ -94,6 +95,7 @@ def _reference_failure(
     duration_sec: float | None,
     max_duration_sec: float | None,
     message: str,
+    application_attempt: int = 1,
 ) -> None:
     details = {
         "schemaVersion": REFERENCE_ANALYSIS_ERROR_VERSION,
@@ -103,6 +105,7 @@ def _reference_failure(
         "sourceId": source_id,
         "durationSec": duration_sec,
         "maxDurationSec": max_duration_sec,
+        "applicationAttempt": max(1, min(2, int(application_attempt or 1))),
     }
     raise ApplicationError(
         message,
@@ -202,17 +205,57 @@ async def analyze_individual_reference(payload: dict[str, Any]) -> dict[str, Any
             source_duration = _duration_number(_source_from_payload(value).get("durationSec"))
             _reference_failure(
                 code="SOURCE_UNAVAILABLE",
-                retryable=True,
+                retryable=False,
                 reference_analysis_id=reference_analysis_id,
                 source_id=source_id,
                 duration_sec=source_duration,
                 max_duration_sec=None,
                 message=f"reference source materialization failed: {type(exc).__name__}",
+                application_attempt=int(getattr(exc, "application_attempt", None) or value.get("applicationAttempt") or 1),
             )
+        except Exception as exc:
+            if reference_mode != "REFERENCE_V1":
+                raise
+            reference_analysis_id, source_id = _reference_identifiers(value)
+            _reference_failure(
+                code=str(getattr(exc, "code", "INTERNAL") or "INTERNAL"),
+                retryable=bool(getattr(exc, "retryable", False)),
+                reference_analysis_id=reference_analysis_id,
+                source_id=source_id,
+                duration_sec=_duration_number(_source_from_payload(value).get("durationSec")),
+                max_duration_sec=None,
+                message=f"reference analysis failed: {type(exc).__name__}",
+                application_attempt=int(
+                    getattr(exc, "application_attempt", None)
+                    or value.get("applicationAttempt")
+                    or 1
+                ),
+            )
+    reference_analysis_id, source_id = _reference_identifiers(value)
+    canonical_result = stored_result.get("referenceAnalysis") if isinstance(stored_result, dict) else None
+    if isinstance(canonical_result, dict):
+        result = build_reference_analysis_result(
+            canonical_result,
+            reference_analysis_id=reference_analysis_id,
+            source_id=source_id,
+        )
+        return {
+            "schemaVersion": "reference-analysis-activity-result.v2",
+            "referenceAnalysisId": reference_analysis_id,
+            "sourceId": source_id,
+            "workflowId": value.get("workflowId"),
+            "runId": value.get("runId"),
+            "applicationAttempt": int(stored_result.get("applicationAttempt") or value.get("applicationAttempt") or 1),
+            "result": result,
+            "privateThumbnail": {
+                "schemaVersion": "reference-analysis-thumbnail.v1",
+                "thumbnailStorageKey": stored_result.get("thumbnailStorageKey"),
+            },
+        }
     return build_individual_reference_result(
         stored_result,
-        reference_analysis_id=value.get("referenceAnalysisId") or value.get("analysisId"),
-        source_id=value.get("sourceId"),
+        reference_analysis_id=reference_analysis_id,
+        source_id=source_id,
         source=_source_from_payload(value),
         generated_at=value.get("generatedAt"),
     )

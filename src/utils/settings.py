@@ -3,7 +3,6 @@ settings.py
 
 Pydantic-settings 를 활용하여 .env 환경변수를 타입-세이프하게 로드합니다.
 """
-from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings
 
 class Settings(BaseSettings):
@@ -33,15 +32,15 @@ class Settings(BaseSettings):
     temporal_persistence_retry_max_attempts: int = 5
     temporal_activity_retry_initial_interval_seconds: int = 2
     temporal_persistence_retry_initial_interval_seconds: int = 1
-    temporal_max_concurrent_activities: int = 16
+    temporal_max_concurrent_activities: int = 10
     temporal_max_concurrent_workflow_tasks: int = 32
     temporal_max_concurrent_activity_task_polls: int = 4
     temporal_max_concurrent_workflow_task_polls: int = 4
-    bukae_worker_thread_pool_max_workers: int = 24
+    bukae_worker_thread_pool_max_workers: int = 10
     benchmark_activity_concurrency: int = 10
     generation_activity_concurrency: int = 2
     planning_activity_concurrency: int = 6
-    source_materialization_concurrency: int = 5
+    source_materialization_concurrency: int = 2
     gemini_benchmark_concurrency: int = 10
     gemini_fast_concurrency: int = 6
     gemini_quality_concurrency: int = 3
@@ -52,62 +51,11 @@ class Settings(BaseSettings):
     bukae_api_internal_token: str = ""
     benchmark_progress_db_sink_timeout_seconds: float = 2.0
     benchmark_analysis_engine: str = "gemini_direct"
-    benchmark_analysis_model_name: str = "gemini-3.1-flash-lite"
-    benchmark_analysis_max_output_tokens: int = 16000
+    benchmark_analysis_model_name: str = "gemini-3.5-flash-lite"
+    benchmark_analysis_max_output_tokens: int = 32768
     benchmark_analysis_thinking_level: str = "low"
-    benchmark_analysis_thinking_budget: int = 1024
     benchmark_analysis_generate_max_attempts: int = 2
     benchmark_analysis_generate_retry_delay_seconds: float = 30.0
-    benchmark_transcript_extraction_enabled: bool = True
-    benchmark_transcript_extraction_model_name: str = ""
-    benchmark_transcript_extraction_max_output_tokens: int = 12000
-    benchmark_transcript_extraction_timeout_seconds: float = 45.0
-    benchmark_transcript_extraction_chunked_enabled: bool = True
-    benchmark_transcript_extraction_chunk_seconds: float = 20.0
-    benchmark_transcript_extraction_chunk_overlap_seconds: float = 4.0
-    benchmark_transcript_extraction_chunk_retry_max_attempts: int = 2
-    benchmark_transcript_extraction_subrange_retry_seconds: float = 8.0
-    benchmark_transcript_extraction_clip_min_duration_seconds: float = 40.0
-    benchmark_transcript_extraction_clip_timeout_seconds: float = 30.0
-    benchmark_subtitle_ocr_video_fps: float = 2.0
-    benchmark_speech_transcription_provider: str = ""
-    benchmark_short_video_speech_transcription_max_seconds: float = 10.0
-    benchmark_faster_whisper_model_name: str = "large-v3"
-    benchmark_faster_whisper_device: str = "cuda"
-    benchmark_faster_whisper_compute_type: str = "float16"
-    benchmark_faster_whisper_beam_size: int = 5
-    benchmark_faster_whisper_batch_size: int = 8
-    benchmark_faster_whisper_vad_filter: bool = True
-    benchmark_speech_probe_max_duration_seconds: float = 180.0
-    benchmark_speech_probe_unit_threshold: int = Field(
-        default=7,
-        validation_alias=AliasChoices(
-            "MIN_SPEECH_UNIT_COUNT",
-            "BENCHMARK_SPEECH_PROBE_UNIT_THRESHOLD",
-            "BENCHMARK_SPEECH_PROBE_MIN_UNIT_COUNT",
-        ),
-    )
-    benchmark_speech_probe_min_units_per_10_sec: float = Field(
-        default=6.0,
-        validation_alias=AliasChoices(
-            "MIN_SPEECH_UNITS_PER_10_SEC",
-            "BENCHMARK_SPEECH_PROBE_MIN_UNITS_PER_10_SEC",
-        ),
-    )
-    benchmark_speech_probe_min_end_ratio: float = Field(
-        default=0.55,
-        validation_alias=AliasChoices(
-            "MIN_SPEECH_END_RATIO",
-            "BENCHMARK_SPEECH_PROBE_MIN_END_RATIO",
-        ),
-    )
-    benchmark_speech_probe_max_avg_sec_per_unit: float = Field(
-        default=1.5,
-        validation_alias=AliasChoices(
-            "MAX_AVG_SEC_PER_UNIT",
-            "BENCHMARK_SPEECH_PROBE_MAX_AVG_SEC_PER_UNIT",
-        ),
-    )
     benchmark_source_max_duration_seconds: float = 180.0
     benchmark_source_duration_limit_tolerance_seconds: float = 1.0
     benchmark_source_duration_probe_timeout_seconds: float = 30.0
@@ -171,7 +119,7 @@ class Settings(BaseSettings):
     generation_reference_capture_max_per_scene: int = 4
     generation_reference_capture_seconds_per_image: float = 2.5
     generation_reference_capture_timeout_seconds: int = 30.0
-    generation_reference_capture_ffmpeg_concurrency: int = 2
+    generation_reference_capture_ffmpeg_concurrency: int = 1
     generation_reference_capture_upload_concurrency: int = 4
 
     # Observability

@@ -16,7 +16,6 @@ from src.platform.benchmark.engines.gemini_direct_engine import (
     GeminiDirectBenchmarkAnalysisEngine,
     _benchmark_analysis_thinking_config,
 )
-from src.platform.benchmark.engines.gemini_transcript_extraction_runner import transcript_failure_status
 from src.platform.benchmark.source_materializer import (
     BENCHMARK_SOURCE_TOO_LONG_MESSAGE,
     BenchmarkSourceAuthenticationError,
@@ -728,21 +727,13 @@ class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
 
         self.assertIsNotNone(thinking_config)
         self.assertEqual(trace["thinking_level"], "low")
-        self.assertIsNone(trace["thinking_budget"])
         self.assertEqual(getattr(getattr(thinking_config, "thinking_level", None), "value", None), "LOW")
-        self.assertIsNone(getattr(thinking_config, "thinking_budget", None))
 
-    def test_non_gemini_3_benchmark_keeps_thinking_budget(self):
-        with patch(
-            "src.platform.benchmark.engines.gemini_direct_engine.settings.benchmark_analysis_thinking_budget",
-            1024,
-        ):
-            thinking_config, trace = _benchmark_analysis_thinking_config("gemini-2.5-flash")
+    def test_all_benchmark_models_use_thinking_level_without_obsolete_budget(self):
+        thinking_config, trace = _benchmark_analysis_thinking_config("gemini-2.5-flash")
 
         self.assertIsNotNone(thinking_config)
-        self.assertIsNone(trace["thinking_level"])
-        self.assertEqual(trace["thinking_budget"], 1024)
-        self.assertEqual(getattr(thinking_config, "thinking_budget", None), 1024)
+        self.assertEqual(trace["thinking_level"], "low")
 
     def test_instagram_source_uses_inline_input_without_gemini_file_api(self):
         with tempfile.NamedTemporaryFile(suffix=".mp4") as local_file:
@@ -789,14 +780,6 @@ class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
                      "src.platform.benchmark.engines.gemini_direct_engine.settings.benchmark_analysis_max_output_tokens",
                      16000,
                  ), \
-                 patch(
-                     "src.platform.benchmark.engines.gemini_direct_engine.settings.benchmark_analysis_thinking_budget",
-                     1024,
-                 ), \
-                 patch(
-                     "src.platform.benchmark.engines.gemini_direct_engine.settings.benchmark_transcript_extraction_enabled",
-                     False,
-                 ), \
                  patch("src.platform.benchmark.engines.gemini_direct_engine.cleanup_prepared_benchmark_source"):
                 raw_payload, token_probe = engine._analyze_sync(
                     context=BenchmarkAnalysisEngineContext(
@@ -813,11 +796,9 @@ class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
         thinking_config = getattr(generate_config, "thinking_config", None)
         self.assertEqual(getattr(generate_config, "max_output_tokens", None), 16000)
         self.assertIsNotNone(thinking_config)
-        self.assertEqual(getattr(thinking_config, "thinking_budget", None), 1024)
         self.assertEqual(token_probe["mode"], "downloaded-video")
         self.assertEqual(token_probe["input_token_count"], 123)
         self.assertEqual(token_probe["max_output_tokens"], 16000)
-        self.assertEqual(token_probe["thinking_budget"], 1024)
         self.assertEqual(token_probe["gemini_input_method"], "inline_data")
         self.assertEqual(raw_payload["analysisVersion"], "gemini_direct_frontend_analysis.v1")
 
@@ -860,10 +841,6 @@ class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
                  patch(
                      "src.platform.benchmark.engines.gemini_direct_engine.create_benchmark_thumbnail_asset"
                  ) as thumbnail_asset_builder, \
-                 patch(
-                     "src.platform.benchmark.engines.gemini_direct_engine.settings.benchmark_transcript_extraction_enabled",
-                     False,
-                 ), \
                  patch("src.platform.benchmark.engines.gemini_direct_engine.cleanup_prepared_benchmark_source") as cleanup:
                 _, token_probe = engine._analyze_sync(
                     context=BenchmarkAnalysisEngineContext(
@@ -1021,14 +998,6 @@ class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
                      16000,
                  ), \
                  patch(
-                     "src.platform.benchmark.engines.gemini_direct_engine.settings.benchmark_analysis_thinking_budget",
-                     1024,
-                 ), \
-                 patch(
-                     "src.platform.benchmark.engines.gemini_direct_engine.settings.benchmark_transcript_extraction_enabled",
-                     False,
-                 ), \
-                 patch(
                      "src.platform.benchmark.engines.gemini_direct_engine.cleanup_prepared_benchmark_source",
                      side_effect=fake_cleanup,
                  ):
@@ -1105,10 +1074,6 @@ class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
                  patch(
                      "src.platform.benchmark.engines.gemini_direct_engine.create_benchmark_thumbnail_asset",
                      return_value=None,
-                 ), \
-                 patch(
-                     "src.platform.benchmark.engines.gemini_direct_engine.settings.benchmark_transcript_extraction_enabled",
-                     False,
                  ), \
                  patch(
                      "src.platform.benchmark.engines.gemini_direct_engine.settings.gemini_inline_video_max_bytes",
@@ -1198,10 +1163,6 @@ class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
                      return_value=None,
                  ), \
                  patch(
-                     "src.platform.benchmark.engines.gemini_direct_engine.settings.benchmark_transcript_extraction_enabled",
-                     False,
-                 ), \
-                 patch(
                      "src.platform.benchmark.engines.gemini_direct_engine.settings.gemini_inline_video_max_bytes",
                      1024,
                  ), \
@@ -1228,190 +1189,6 @@ class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
         fake_client.files.upload.assert_not_called()
         self.assertEqual(fake_client.models.generate_content.call_count, 2)
         self.assertEqual(token_probe["gemini_input_method"], "inline_data")
-
-    def test_analyze_filters_internal_asset_handles_from_public_token_probe(self):
-        engine = GeminiDirectBenchmarkAnalysisEngine()
-        source_video_asset = BenchmarkSourceVideoAsset(
-            public_url="https://signed.example/source.webm",
-            storage_key="users/user-1/projects/project-1/benchmark/submissions/submission-1/video/source.webm",
-            bucket="bukae-project-artifacts",
-            content_type="video/webm",
-            status="ready",
-            muted_ocr_public_url="https://signed.example/muted_ocr.webm",
-            muted_ocr_storage_key="users/user-1/projects/project-1/benchmark/submissions/submission-1/video/muted_ocr.webm",
-            muted_ocr_content_type="video/webm",
-        )
-
-        with patch.object(
-            engine,
-            "_analyze_sync_with_limiter",
-            return_value=(
-                {"analysisVersion": "temporal.benchmark.v3"},
-                {
-                    "mode": "downloaded-video",
-                    "input_token_count": 123,
-                    "thumbnail_asset": object(),
-                    "source_video_asset": source_video_asset,
-                    "benchmark_transcript": {"segments": []},
-                    "transcript_extraction": {
-                        "status": "success",
-                        "subtitle_extraction": {
-                            "status": "success",
-                            "raw_payload": {
-                                "full_on_screen_text": ["원본 OCR"],
-                                "segments": [{"type": "ON_SCREEN_TEXT", "text": "원본 OCR"}],
-                            },
-                        },
-                    },
-                },
-            ),
-        ), patch(
-            "src.platform.benchmark.engines.gemini_direct_engine.normalize_gemini_frontend_analysis",
-            return_value={"analysisVersion": "temporal.benchmark.v3"},
-        ), patch(
-            "src.platform.benchmark.engines.gemini_direct_engine.build_gemini_direct_analysis_raw_payload",
-            return_value={},
-        ) as build_raw_payload, patch(
-            "src.platform.benchmark.engines.gemini_direct_engine.attach_source_video_asset_to_analysis_raw_payload",
-            side_effect=lambda payload, asset: payload,
-        ), patch(
-            "src.platform.benchmark.engines.gemini_direct_engine.attach_thumbnail_asset_to_analysis_raw_payload",
-            side_effect=lambda payload, asset: payload,
-        ):
-            result = asyncio.run(
-                engine.analyze(
-                    BenchmarkAnalysisEngineContext(
-                        project_id="project",
-                        benchmark_submission_id="submission",
-                        source_url="https://www.instagram.com/reel/demo/",
-                    )
-                )
-            )
-
-        self.assertEqual(
-            build_raw_payload.call_args.kwargs["token_probe"],
-            {
-                "mode": "downloaded-video",
-                "input_token_count": 123,
-                "transcript_extraction": {"status": "success", "subtitle_extraction": {"status": "success"}},
-            },
-        )
-        self.assertEqual(
-            result.analysis_raw_payload["benchmark_subtitle_ocr_raw_payload"],
-            {
-                "full_on_screen_text": ["원본 OCR"],
-                "segments": [{"type": "ON_SCREEN_TEXT", "text": "원본 OCR"}],
-            },
-        )
-        self.assertEqual(result.analysis_version, "temporal.benchmark.v3")
-
-    def test_analyze_preserves_chunked_subtitle_ocr_raw_payload_outside_public_token_probe(self):
-        engine = GeminiDirectBenchmarkAnalysisEngine()
-        source_video_asset = BenchmarkSourceVideoAsset(
-            public_url="https://signed.example/source.webm",
-            storage_key="users/user-1/projects/project-1/benchmark/submissions/submission-1/video/source.webm",
-            bucket="bukae-project-artifacts",
-            content_type="video/webm",
-            status="ready",
-            muted_ocr_public_url="https://signed.example/muted_ocr.webm",
-            muted_ocr_storage_key="users/user-1/projects/project-1/benchmark/submissions/submission-1/video/muted_ocr.webm",
-            muted_ocr_content_type="video/webm",
-        )
-
-        with patch.object(
-            engine,
-            "_analyze_sync_with_limiter",
-            return_value=(
-                {"analysisVersion": "temporal.benchmark.v3"},
-                {
-                    "mode": "downloaded-video",
-                    "input_token_count": 123,
-                    "thumbnail_asset": object(),
-                    "source_video_asset": source_video_asset,
-                    "benchmark_transcript": {"segments": []},
-                    "transcript_extraction": {
-                        "status": "success",
-                        "subtitle_extraction": {
-                            "status": "success",
-                            "chunked": True,
-                            "chunks": [
-                                {
-                                    "chunk_index": 1,
-                                    "start_time_sec": 0.0,
-                                    "end_time_sec": 20.0,
-                                    "raw_payload": {
-                                        "full_on_screen_text": ["<고정자막>"],
-                                        "segments": [
-                                            {
-                                                "index": 1,
-                                                "type": "ON_SCREEN_TEXT",
-                                                "text": "<고정자막>",
-                                            }
-                                        ],
-                                    },
-                                }
-                            ],
-                        },
-                    },
-                },
-            ),
-        ), patch(
-            "src.platform.benchmark.engines.gemini_direct_engine.normalize_gemini_frontend_analysis",
-            return_value={"analysisVersion": "temporal.benchmark.v3"},
-        ), patch(
-            "src.platform.benchmark.engines.gemini_direct_engine.build_gemini_direct_analysis_raw_payload",
-            return_value={},
-        ) as build_raw_payload, patch(
-            "src.platform.benchmark.engines.gemini_direct_engine.attach_source_video_asset_to_analysis_raw_payload",
-            side_effect=lambda payload, asset: payload,
-        ), patch(
-            "src.platform.benchmark.engines.gemini_direct_engine.attach_thumbnail_asset_to_analysis_raw_payload",
-            side_effect=lambda payload, asset: payload,
-        ):
-            result = asyncio.run(
-                engine.analyze(
-                    BenchmarkAnalysisEngineContext(
-                        project_id="project",
-                        benchmark_submission_id="submission",
-                        source_url="https://www.instagram.com/reel/demo/",
-                    )
-                )
-            )
-
-        self.assertEqual(
-            build_raw_payload.call_args.kwargs["token_probe"],
-            {
-                "mode": "downloaded-video",
-                "input_token_count": 123,
-                "transcript_extraction": {
-                    "status": "success",
-                    "subtitle_extraction": {
-                        "status": "success",
-                        "chunked": True,
-                        "chunks": [
-                            {
-                                "chunk_index": 1,
-                                "start_time_sec": 0.0,
-                                "end_time_sec": 20.0,
-                            }
-                        ],
-                    },
-                },
-            },
-        )
-        raw_payload = result.analysis_raw_payload["benchmark_subtitle_ocr_raw_payload"]
-        self.assertEqual(
-            raw_payload["segments"],
-            [
-                {
-                    "chunk_index": 1,
-                    "index": 1,
-                    "type": "ON_SCREEN_TEXT",
-                    "text": "<고정자막>",
-                }
-            ],
-        )
-        self.assertEqual(raw_payload["chunks"][0]["raw_payload"]["full_on_screen_text"], ["<고정자막>"])
 
     def test_parse_response_payload_prefers_sdk_parsed_dict(self):
         response = SimpleNamespace(
@@ -1445,15 +1222,6 @@ class GeminiDirectEngineSourceUploadTest(unittest.TestCase):
         self.assertIn("finish_reason=MAX_TOKENS", message)
         self.assertIn("response_chars=", message)
         self.assertIn("usage=", message)
-
-    def test_transcript_failure_status_detects_max_tokens(self):
-        status = transcript_failure_status(
-            GeminiDirectAnalysisResponseError(
-                "Gemini direct benchmark analysis was truncated before valid JSON: finish_reason=MAX_TOKENS"
-            )
-        )
-
-        self.assertEqual(status, "max_tokens")
 
 if __name__ == "__main__":
     unittest.main()

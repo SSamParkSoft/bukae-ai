@@ -294,10 +294,9 @@ Gemini Files API에 업로드하므로 업로드/처리/정리 단계가 실제 
 
 ```env
 BENCHMARK_ANALYSIS_ENGINE=gemini_direct
-BENCHMARK_ANALYSIS_MODEL_NAME=gemini-3.1-flash-lite
-BENCHMARK_ANALYSIS_MAX_OUTPUT_TOKENS=16000
+BENCHMARK_ANALYSIS_MODEL_NAME=gemini-3.5-flash-lite
+BENCHMARK_ANALYSIS_MAX_OUTPUT_TOKENS=32768
 BENCHMARK_ANALYSIS_THINKING_LEVEL=low
-BENCHMARK_ANALYSIS_THINKING_BUDGET=1024
 GEMINI_REQUEST_TIMEOUT_SECONDS=600
 BENCHMARK_LOCAL_DOWNLOAD_PROVIDERS=gallery-dl,yt-dlp
 INSTAGRAM_COOKIES_FILE=/home/bukae/bukae-ai/instagram_cookies.txt
@@ -309,8 +308,7 @@ TIKTOK_COOKIES_MAX_AGE_HOURS=0
 `BENCHMARK_ANALYSIS_ENGINE`은 현재 `gemini_direct`만 지원한다. 다른 값을 넣으면 worker가 명시적으로 실패한다.
 `BENCHMARK_ANALYSIS_THINKING_LEVEL`은 Gemini 3 계열의 thinking 수준을 제어한다. 허용값은
 `minimal`, `low`, `medium`, `high`이며 기본값은 비용과 안정성을 우선한 `low`다.
-`BENCHMARK_ANALYSIS_THINKING_BUDGET`은 Gemini 2.5 계열 fallback용 설정이다. 0 이하로 두면 thinking budget을
-명시하지 않는다.
+분석 호출은 `thinking_level`만 사용한다.
 `BENCHMARK_LOCAL_DOWNLOAD_PROVIDERS`는 Instagram/TikTok URL 기반 다운로드 provider 순서다.
 기본값은 `gallery-dl,yt-dlp`이며, 앞 provider가 실패하면 다음 provider를 시도한다.
 `INSTAGRAM_COOKIES_MAX_AGE_HOURS`, `TIKTOK_COOKIES_MAX_AGE_HOURS`는 0이면 mtime 기반 stale 검사를 끈다.

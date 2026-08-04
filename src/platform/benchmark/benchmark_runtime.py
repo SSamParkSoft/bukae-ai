@@ -107,6 +107,8 @@ async def build_benchmark_analysis_async(
             benchmark_submission_id=benchmark_submission_id,
             source_url=source_url,
             user_id=user_id,
+            reference_analysis_id=_string_value(context.get("referenceAnalysisId"), ""),
+            source_id=_string_value(context.get("sourceId"), ""),
             platform_type=platform_type,
             reference_mode=reference_mode,
             progress_callback=_engine_progress,

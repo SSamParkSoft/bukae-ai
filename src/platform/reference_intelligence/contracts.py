@@ -11,6 +11,7 @@ from uuid import UUID
 
 
 INDIVIDUAL_REFERENCE_RESULT_VERSION = "reference-individual.v1"
+REFERENCE_ANALYSIS_RESULT_VERSION = "reference_analysis.v1"
 COMMON_REFERENCE_RESULT_VERSION = "reference-common.v1"
 PROMPT_REQUEST_VERSION = "reference-prompt.request.v1"
 PROMPT_RESPONSE_VERSION = "reference-prompt.v1"
@@ -483,6 +484,120 @@ def build_individual_reference_result(
     if "thumbnailStorageKey" in stored:
         result["thumbnailStorageKey"] = _private_thumbnail_storage_key(stored["thumbnailStorageKey"])
     return _assert_size(result, REFERENCE_RESULT_MAX_BYTES, "IndividualReferenceResult")
+
+
+def build_reference_analysis_result(
+    stored_result: dict[str, Any],
+    *,
+    reference_analysis_id: str,
+    source_id: str,
+) -> dict[str, Any]:
+    """Validate the byte-compatible single-call reference result."""
+    value = _require_dict(stored_result, "reference analysis result")
+    if value.get("schemaVersion") != REFERENCE_ANALYSIS_RESULT_VERSION:
+        raise ReferenceIntelligenceContractError(
+            f"expected {REFERENCE_ANALYSIS_RESULT_VERSION}, got {value.get('schemaVersion')}"
+        )
+    summary = _require_dict(value.get("videoSummary"), "videoSummary")
+    lines = summary.get("threeLineSummary")
+    if not isinstance(lines, list) or len(lines) != 3 or any(not isinstance(item, str) or not item.strip() for item in lines):
+        raise ReferenceIntelligenceContractError("videoSummary.threeLineSummary must contain exactly 3 nonblank strings")
+    transcript = _canonical_transcript_segments(value.get("transcriptSegments"))
+    transcript_by_id = {item["id"]: item for item in transcript}
+    stages = value.get("frameworkStages")
+    if not isinstance(stages, list) or not stages:
+        raise ReferenceIntelligenceContractError("frameworkStages must be a non-empty array")
+    seen_stage_ids: set[str] = set()
+    normalized_stages: list[dict[str, Any]] = []
+    previous_start = -1.0
+    for index, raw_stage in enumerate(stages):
+        stage = _require_dict(raw_stage, f"frameworkStages[{index}]")
+        stage_id = _require_text(stage.get("id"), f"frameworkStages[{index}].id")
+        if stage_id in seen_stage_ids:
+            raise ReferenceIntelligenceContractError("framework stage ids must be unique")
+        seen_stage_ids.add(stage_id)
+        start = _finite_number(stage.get("startSec"), f"frameworkStages[{index}].startSec")
+        end = _finite_number(stage.get("endSec"), f"frameworkStages[{index}].endSec")
+        if start < previous_start or end < start:
+            raise ReferenceIntelligenceContractError("framework stages must be ordered and non-overlapping")
+        previous_start = start
+        segment_ids = _string_list(stage.get("transcriptSegmentIds"), f"frameworkStages[{index}].transcriptSegmentIds", allow_empty=False)
+        if any(segment_id not in transcript_by_id for segment_id in segment_ids):
+            raise ReferenceIntelligenceContractError("framework stage references an unknown transcript segment")
+        normalized_stages.append({
+            "id": stage_id,
+            "name": _require_text(stage.get("name"), f"frameworkStages[{index}].name"),
+            "startSec": start,
+            "endSec": end,
+            "role": _require_text(stage.get("role"), f"frameworkStages[{index}].role"),
+            "contentSummary": _require_text(stage.get("contentSummary"), f"frameworkStages[{index}].contentSummary"),
+            "transcriptSegmentIds": segment_ids,
+            "style": _canonical_style(stage.get("style"), f"frameworkStages[{index}].style"),
+        })
+    overall_style = _require_dict(value.get("overallStyle"), "overallStyle")
+    overall_keys = ("summary", "visualTone", "editingRhythm", "captionStrategy", "soundStrategy", "emotionalArc")
+    normalized_overall_style = {key: _require_text(overall_style.get(key), f"overallStyle.{key}") for key in overall_keys}
+    result = {
+        "schemaVersion": REFERENCE_ANALYSIS_RESULT_VERSION,
+        "referenceAnalysisId": _require_uuid(reference_analysis_id, "referenceAnalysisId"),
+        "sourceId": _require_uuid(source_id, "sourceId"),
+        "videoSummary": {
+            "content": _require_text(summary.get("content"), "videoSummary.content"),
+            "flow": _require_text(summary.get("flow"), "videoSummary.flow"),
+            "threeLineSummary": [item.strip() for item in lines],
+        },
+        "transcriptSegments": transcript,
+        "frameworkStages": normalized_stages,
+        "overallStyle": normalized_overall_style,
+        "exportPrompt": _require_text(value.get("exportPrompt"), "exportPrompt"),
+    }
+    return _assert_size(result, REFERENCE_RESULT_MAX_BYTES, "ReferenceAnalysisResult")
+
+
+def _canonical_transcript_segments(value: Any) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        raise ReferenceIntelligenceContractError("transcriptSegments must be an array")
+    result: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    previous_start = -1.0
+    for index, raw_segment in enumerate(value):
+        segment = _require_dict(raw_segment, f"transcriptSegments[{index}]")
+        segment_id = _require_text(segment.get("id"), f"transcriptSegments[{index}].id")
+        if segment_id in seen:
+            raise ReferenceIntelligenceContractError("transcript segment ids must be unique")
+        start = _finite_number(segment.get("startSec"), f"transcriptSegments[{index}].startSec")
+        end = _finite_number(segment.get("endSec"), f"transcriptSegments[{index}].endSec")
+        if start < previous_start or end < start:
+            raise ReferenceIntelligenceContractError("transcript segments must be ordered")
+        seen.add(segment_id)
+        previous_start = start
+        result.append({"id": segment_id, "startSec": start, "endSec": end, "text": _optional_text(segment.get("text"))})
+    return result
+
+
+def _canonical_style(value: Any, field: str) -> dict[str, list[dict[str, Any]]]:
+    style = _require_dict(value, field)
+    keys = ("camera", "composition", "editing", "caption", "bgm", "soundEffects", "emotion")
+    return {key: _canonical_observations(style.get(key), f"{field}.{key}") for key in keys}
+
+
+def _canonical_observations(value: Any, field: str) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        raise ReferenceIntelligenceContractError(f"{field} must be an array")
+    result = []
+    for index, raw_observation in enumerate(value):
+        observation = _require_dict(raw_observation, f"{field}[{index}]")
+        intensity = _require_text(observation.get("intensity"), f"{field}[{index}].intensity").lower()
+        if intensity not in {"low", "medium", "high"}:
+            raise ReferenceIntelligenceContractError(f"{field}[{index}].intensity is invalid")
+        result.append({
+            "startSec": _finite_number(observation.get("startSec"), f"{field}[{index}].startSec"),
+            "endSec": _finite_number(observation.get("endSec"), f"{field}[{index}].endSec"),
+            "description": _require_text(observation.get("description"), f"{field}[{index}].description"),
+            "role": _require_text(observation.get("role"), f"{field}[{index}].role"),
+            "intensity": intensity,
+        })
+    return result
 
 
 def _plan_count(plan: Any) -> int:

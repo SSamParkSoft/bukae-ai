@@ -112,21 +112,12 @@ start_worker() {
   fi
 
   cd "$ROOT_DIR"
-  local effective_cuda_visible_devices="${CUDA_VISIBLE_DEVICES:-}"
   log_info "starting Temporal worker"
   log_info "root_dir=$ROOT_DIR log_file=$LOG_FILE pid_file=$PID_FILE"
-  log_info "run_script=$RUN_SCRIPT conda_env=${CONDA_ENV_NAME:-bukae-ai} cuda_visible_devices=${effective_cuda_visible_devices:-unset}"
-  if [[ -n "$effective_cuda_visible_devices" ]]; then
-    CUDA_VISIBLE_DEVICES="$effective_cuda_visible_devices" \
-    CONDA_ENV_NAME="${CONDA_ENV_NAME:-bukae-ai}" \
-    PYTHONUNBUFFERED="${PYTHONUNBUFFERED:-1}" \
-    nohup /bin/bash "$RUN_SCRIPT" </dev/null >"$LOG_FILE" 2>&1 &
-  else
-    env -u CUDA_VISIBLE_DEVICES \
-    CONDA_ENV_NAME="${CONDA_ENV_NAME:-bukae-ai}" \
-    PYTHONUNBUFFERED="${PYTHONUNBUFFERED:-1}" \
-    nohup /bin/bash "$RUN_SCRIPT" </dev/null >"$LOG_FILE" 2>&1 &
-  fi
+  log_info "run_script=$RUN_SCRIPT conda_env=${CONDA_ENV_NAME:-bukae-ai} cpu_only=true"
+  CONDA_ENV_NAME="${CONDA_ENV_NAME:-bukae-ai}" \
+  PYTHONUNBUFFERED="${PYTHONUNBUFFERED:-1}" \
+  nohup /bin/bash "$RUN_SCRIPT" </dev/null >"$LOG_FILE" 2>&1 &
   echo $! >"$PID_FILE"
   sleep 1
   if pid_is_running "$(current_pid)"; then

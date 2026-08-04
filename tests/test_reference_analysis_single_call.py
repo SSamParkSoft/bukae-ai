@@ -1,0 +1,85 @@
+from __future__ import annotations
+
+import unittest
+import inspect
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from src.platform.benchmark.engines.base import BenchmarkAnalysisEngineContext
+from src.platform.benchmark.engines.gemini_direct_engine import GeminiDirectBenchmarkAnalysisEngine
+from src.platform.benchmark.prompts.reference_analysis_prompt import REFERENCE_ANALYSIS_RESPONSE_SCHEMA
+from src.platform.reference_intelligence.contracts import build_reference_analysis_result
+
+
+REFERENCE_ANALYSIS_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+SOURCE_ID = "11111111-1111-4111-8111-111111111111"
+
+
+def _payload() -> dict:
+    observation = {"startSec": 0.0, "endSec": 1.0, "description": "화면 전환", "role": "editing", "intensity": "medium"}
+    return {
+        "schemaVersion": "reference_analysis.v1",
+        "videoSummary": {"content": "요약", "flow": "전개", "threeLineSummary": ["하나", "둘", "셋"]},
+        "transcriptSegments": [{"id": "t1", "startSec": 0.0, "endSec": 1.0, "text": "통합 대사"}],
+        "frameworkStages": [{
+            "id": "stage-1", "name": "훅", "startSec": 0.0, "endSec": 1.0,
+            "role": "hook", "contentSummary": "첫 장면", "transcriptSegmentIds": ["t1"],
+            "style": {key: [observation] for key in ("camera", "composition", "editing", "caption", "bgm", "soundEffects", "emotion")},
+        }],
+        "overallStyle": {
+            "summary": "스타일", "visualTone": "톤", "editingRhythm": "리듬",
+            "captionStrategy": "자막", "soundStrategy": "소리", "emotionalArc": "감정",
+        },
+        "exportPrompt": "구조를 참고하되 원본을 복제하지 않는 새 영상",
+    }
+
+
+class ReferenceAnalysisContractTest(unittest.TestCase):
+    def test_reference_path_has_no_local_whisper_or_secondary_generation_call(self):
+        method_source = inspect.getsource(GeminiDirectBenchmarkAnalysisEngine._analyze_reference_single_call)
+        self.assertNotIn("count_tokens", method_source)
+        self.assertNotIn("transcript_runner", method_source)
+        self.assertNotIn("extract_subtitle", method_source)
+        self.assertNotIn("extract_narration", method_source)
+        self.assertNotIn("whisper", Path("requirements.txt").read_text().lower())
+
+    def test_canonical_result_preserves_stage_and_transcript_order(self):
+        result = build_reference_analysis_result(
+            _payload(), reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID
+        )
+        self.assertEqual(result["schemaVersion"], "reference_analysis.v1")
+        self.assertEqual(result["frameworkStages"][0]["transcriptSegmentIds"], ["t1"])
+        self.assertEqual(result["videoSummary"]["threeLineSummary"], ["하나", "둘", "셋"])
+
+    def test_engine_uses_one_call_per_application_attempt_and_sdk_retry_zero(self):
+        engine = GeminiDirectBenchmarkAnalysisEngine()
+        client = Mock()
+        client.models.generate_content.side_effect = [RuntimeError("429"), SimpleNamespace(parsed=_payload())]
+        context = BenchmarkAnalysisEngineContext(
+            project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
+            benchmark_submission_id=f"reference-{REFERENCE_ANALYSIS_ID}",
+            source_url="https://example.test/video",
+            reference_analysis_id=REFERENCE_ANALYSIS_ID,
+            source_id=SOURCE_ID,
+            reference_mode="REFERENCE_V1",
+        )
+        prepared = SimpleNamespace(local_path=Path("/tmp/reference.mp4"), file_uri="", mime_type="video/mp4")
+        with patch.object(engine, "_create_client", return_value=client), \
+             patch.object(engine, "_close_client"), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.time.sleep"):
+            result = engine._run_reference_single_call(
+                context=context, model_name="gemini-3.5-flash-lite", prepared_source=prepared
+            )
+        self.assertEqual(result[0]["schemaVersion"], "reference_analysis.v1")
+        self.assertEqual(result[1], 2)
+        self.assertEqual(client.models.generate_content.call_count, 2)
+        config = client.models.generate_content.call_args.kwargs["config"]
+        self.assertEqual(config.max_output_tokens, 32768)
+        self.assertEqual(REFERENCE_ANALYSIS_RESPONSE_SCHEMA["properties"]["schemaVersion"]["enum"], ["reference_analysis.v1"])
+
+
+if __name__ == "__main__":
+    unittest.main()

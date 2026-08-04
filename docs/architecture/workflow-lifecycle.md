@@ -14,13 +14,11 @@
 1. 프로젝트 생성
   - backend가 workflow를 시작한다.
 2. 레퍼런스 영상 분석
-  - 다운로드, OCR, STT, 비전 분석을 수행한다.
+  - 원본 영상을 Gemini 단일 멀티모달 호출로 분석한다. Reference V1은 별도 OCR/STT/나레이션 호출을 수행하지 않는다.
   - 분석 구조가 깨지면 구조적 복구 가능 여부를 판단하고, 의미 품질은 LLM 계약으로 다룬다.
   - benchmark의 canonical scene 경계와 개수는 AI가 영상을 보고 결정하며, 계약 검증 실패 시에도 AI repair로 복구한다. 서버가 의미를 보지 않고 scene 중간을 결정론적으로 나누는 fallback은 사용하지 않는다.
-  - benchmark 영상은 분석용 `source.webm`과 OCR용 `muted_ocr.webm`으로 분리해 저장한다.
-  - faster-whisper speech probe를 먼저 실행해 자막 중심 영상과 나레이션+자막 영상을 분기한다.
-  - 자막 OCR LLM은 muted video에서 화면 텍스트만 추출하고, 나레이션 LLM은 source video와 FW 발화 신호로 실제 발화만 추출한다.
-  - 최종 scene transcript는 자막 timeline과 나레이션 timeline을 scene에 배정해 만든다. 자막으로 spoken을 수정하거나 나레이션으로 on-screen text를 생성하지 않는다.
+  - Reference V1은 transient source materialization 후 unified chronological transcript와 semantic stages를 단일 result로 반환하며 source path는 persist/public 계약에 노출하지 않는다.
+  - 기존 Benchmark transcript pipeline은 레거시 호환 경계로만 유지되고 Reference V1 경로에서 호출되지 않는다.
   - scene timeline은 OCR/narration 근거와 Gemini 의미 경계를 받은 뒤 AI finalizer가 연속 구간으로 닫는다. 전체 coverage/order/gap/overlap/finite만 fatal이고 10초 목표, 권장 7~13초, scene count, dense는 품질 신호다.
 3. 초기 제약조건 반영
   - 카테고리, 길이, 촬영 제약, 플랫폼을 저장한다.

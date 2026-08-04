@@ -145,7 +145,7 @@ pip install -r requirements.txt
 mkdir -p logs temp
 ```
 
-### 3.2 CUDA / NVIDIA
+### 3.2 CPU worker
 
 최소 전제:
 
@@ -153,7 +153,7 @@ mkdir -p logs temp
 2. Temporal server 접속 가능
 3. Gemini API 또는 Vertex AI 접속 가능
 
-benchmark 분석 자체는 GPU를 요구하지 않는다. GPU/NVENC 점검은 같은 서버에서 `bukae-backend/worker` 렌더링 작업을 함께 돌릴 때 그 worker 기준으로 수행한다.
+benchmark 및 Reference 분석은 CPU worker에서 실행되며 GPU 전용 런타임은 요구하지 않는다.
 
 ### 3.3 시스템 바이너리
 
@@ -191,15 +191,14 @@ TEMPORAL_ACTIVITY_START_TO_CLOSE_SECONDS=600
 TEMPORAL_PERSISTENCE_ACTIVITY_START_TO_CLOSE_SECONDS=15
 
 GEMINI_API_KEY=your_key
-GEMINI_MODEL_NAME=gemini-3.1-flash-lite
-GEMINI_FAST_MODEL_NAME=gemini-3.1-flash-lite
-GEMINI_QUALITY_MODEL_NAME=gemini-2.5-flash
-GEMINI_REVIEW_MODEL_NAME=gemini-2.5-pro
+GEMINI_MODEL_NAME=gemini-3.5-flash-lite
+GEMINI_FAST_MODEL_NAME=gemini-3.5-flash-lite
+GEMINI_QUALITY_MODEL_NAME=gemini-3.5-flash-lite
+GEMINI_REVIEW_MODEL_NAME=gemini-3.5-flash-lite
 BENCHMARK_ANALYSIS_ENGINE=gemini_direct
-BENCHMARK_ANALYSIS_MODEL_NAME=gemini-3.1-flash-lite
-BENCHMARK_ANALYSIS_MAX_OUTPUT_TOKENS=16000
+BENCHMARK_ANALYSIS_MODEL_NAME=gemini-3.5-flash-lite
+BENCHMARK_ANALYSIS_MAX_OUTPUT_TOKENS=32768
 BENCHMARK_ANALYSIS_THINKING_LEVEL=low
-BENCHMARK_ANALYSIS_THINKING_BUDGET=1024
 
 LOG_LEVEL=INFO
 LOG_COLOR=always

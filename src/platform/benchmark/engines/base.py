@@ -13,6 +13,8 @@ class BenchmarkAnalysisEngineContext:
     benchmark_submission_id: str
     source_url: str
     user_id: str = ""
+    reference_analysis_id: str = ""
+    source_id: str = ""
     platform_type: str = ""
     reference_mode: str = ""
     progress_callback: BenchmarkEngineProgressCallback | None = None
@@ -35,6 +37,8 @@ class BenchmarkAnalysisEngineResult:
     risk_report: dict[str, Any] = field(default_factory=dict)
     analysis_raw_payload: dict[str, Any] = field(default_factory=dict)
     reference_thumbnail_storage_key: str | None = field(default=None, repr=False)
+    reference_analysis_result: dict[str, Any] | None = field(default=None, repr=False)
+    reference_application_attempt: int = field(default=1, repr=False)
     is_reference_result: bool = field(default=False, repr=False)
 
     def to_runtime_payload(self) -> dict[str, Any]:
@@ -56,6 +60,9 @@ class BenchmarkAnalysisEngineResult:
         }
         if self.is_reference_result:
             payload["thumbnailStorageKey"] = self.reference_thumbnail_storage_key
+            payload["applicationAttempt"] = max(1, min(2, int(self.reference_application_attempt or 1)))
+            if self.reference_analysis_result is not None:
+                payload["referenceAnalysis"] = dict(self.reference_analysis_result)
         return payload
 
 

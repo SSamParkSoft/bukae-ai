@@ -3,9 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
-from dataclasses import replace
 from json import JSONDecodeError
 from typing import Any
 
@@ -15,10 +13,6 @@ from google.genai import types
 from src.platform.benchmark.engines.base import (
     BenchmarkAnalysisEngineContext,
     BenchmarkAnalysisEngineResult,
-)
-from src.platform.benchmark.engines.gemini_transcript_extraction_runner import (
-    GeminiBenchmarkTranscriptExtractionRunner,
-    is_transcript_compact_retry_eligible,
 )
 from src.platform.benchmark.gemini_video_inputs import (
     GeminiVideoInputCandidate,
@@ -37,15 +31,19 @@ from src.platform.benchmark.prompts.gemini_direct_analysis_prompt import (
     GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT,
     GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA,
 )
-from src.platform.benchmark.scene_script_resolution import (
-    resolve_scene_display_scripts_from_transcript_evidence,
+from src.platform.benchmark.prompts.reference_analysis_prompt import (
+    REFERENCE_ANALYSIS_PROMPT,
+    REFERENCE_ANALYSIS_RESPONSE_SCHEMA,
 )
-from src.platform.benchmark.scene_transcript_sanitizer import sanitize_scene_transcript_repetition
+from src.platform.reference_intelligence.contracts import build_reference_analysis_result
 from src.platform.benchmark.scene_timeline_builder import (
     BenchmarkSceneTimelineError,
     finalize_benchmark_scene_timeline,
 )
+from src.platform.benchmark.scene_transcript_sanitizer import sanitize_scene_transcript_repetition
 from src.platform.benchmark.source_materializer import (
+    BenchmarkSourceMaterializationError,
+    BenchmarkSourceDurationExceededError,
     PreparedBenchmarkSource,
     cleanup_prepared_benchmark_source,
     prepare_benchmark_source,
@@ -59,11 +57,6 @@ from src.platform.benchmark.thumbnail_assets import (
     create_benchmark_thumbnail_asset,
     create_benchmark_thumbnail_asset_opportunistic,
 )
-from src.platform.benchmark.transcript_extraction import (
-    apply_transcript_payload_to_normalized_analysis,
-    build_benchmark_transcript_context,
-    merge_speech_transcript_with_screen_text,
-)
 from src.platform.benchmark.visual_motion_analysis import build_visual_motion_analysis
 from src.platform.benchmark.workflow_logging import log_benchmark_workflow
 from src.platform.observability.ai_events import emit_gemini_observability_event_sync
@@ -76,7 +69,44 @@ class GeminiDirectAnalysisResponseError(RuntimeError):
     """Raised when Gemini direct benchmark analysis returns unusable JSON."""
 
 
+class ReferenceAnalysisGenerationError(RuntimeError):
+    """Typed terminal error after the Reference application retry budget."""
+
+    def __init__(self, message: str, *, code: str, stage: str, application_attempt: int) -> None:
+        super().__init__(message)
+        self.code = code
+        self.stage = stage
+        self.application_attempt = application_attempt
+
+
 _BENCHMARK_ANALYSIS_REPAIR_MAX_ATTEMPTS = 1
+
+
+def _reference_generation_status_code(exc: BaseException) -> int:
+    try:
+        return int(getattr(exc, "status_code", 0) or getattr(exc, "code", 0) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _reference_generation_retryable(exc: BaseException) -> bool:
+    status_code = _reference_generation_status_code(exc)
+    if status_code in {400, 401, 403}:
+        return False
+    if status_code in {408, 425, 429, 500, 502, 503, 504}:
+        return True
+    if isinstance(exc, (TimeoutError, asyncio.TimeoutError, GeminiDirectAnalysisResponseError, ValueError)):
+        return True
+    text = str(exc or "").lower()
+    return any(
+        marker in text
+        for marker in ("429", "rate limit", "timeout", "timed out", "deadline exceeded", "temporarily unavailable")
+    )
+
+
+def _reference_generation_failure_code(exc: BaseException) -> str:
+    status_code = _reference_generation_status_code(exc)
+    return "PROVIDER_RATE_LIMITED" if status_code == 429 or "429" in str(exc or "") else "INTERNAL"
 
 
 class GeminiDirectBenchmarkAnalysisEngine:
@@ -98,7 +128,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
             platform_type=context.platform_type,
         )
         if context.reference_mode == "REFERENCE_V1":
-            raw_payload, token_probe = await self._analyze_reference_with_thumbnail(
+            return await self._analyze_reference_single_call(
                 context=context,
                 model_name=model_name,
             )
@@ -108,57 +138,11 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 context=context,
                 model_name=model_name,
             )
-        transcript_payload = token_probe.get("benchmark_transcript")
         normalized_payload = normalize_gemini_frontend_analysis(
             raw_payload,
             source_url=context.source_url,
             source_duration_sec=_optional_float(token_probe.get("source_duration_sec")),
         )
-        if isinstance(transcript_payload, dict):
-            log_benchmark_workflow(
-                logger,
-                message="자막/나레이션 추출 결과를 분석 payload에 반영 실행",
-                step="transcript_apply_start",
-                project_id=context.project_id,
-                benchmark_submission_id=context.benchmark_submission_id,
-                pipeline_route=transcript_payload.get("pipeline_route"),
-                segment_count=len(transcript_payload.get("segments") or []),
-            )
-            normalized_payload = apply_transcript_payload_to_normalized_analysis(
-                normalized_payload,
-                transcript_payload,
-            )
-            log_benchmark_workflow(
-                logger,
-                message="씬별 자막/나레이션 문장 배정 실행",
-                step="scene_script_resolution_start",
-                project_id=context.project_id,
-                benchmark_submission_id=context.benchmark_submission_id,
-                pipeline_route=transcript_payload.get("pipeline_route"),
-            )
-            normalized_payload = await asyncio.to_thread(
-                resolve_scene_display_scripts_from_transcript_evidence,
-                normalized_payload=normalized_payload,
-                transcript_payload=transcript_payload,
-                model_name=model_name,
-                create_client=self._create_client,
-                close_client=self._close_client,
-                project_id=context.project_id,
-                benchmark_submission_id=context.benchmark_submission_id,
-            )
-            log_benchmark_workflow(
-                logger,
-                message="씬별 자막/나레이션 문장 배정 완료",
-                step="scene_script_resolution_complete",
-                project_id=context.project_id,
-                benchmark_submission_id=context.benchmark_submission_id,
-                pipeline_route=transcript_payload.get("pipeline_route"),
-                scene_count=len(
-                    ((normalized_payload.get("normalizedAnalysisTabs") or {}).get("structure") or {}).get("scenes")
-                    or []
-                ),
-            )
-        normalized_payload = sanitize_scene_transcript_repetition(normalized_payload)
         finalizer_duration_sec = _optional_float(token_probe.get("source_duration_sec"))
         if finalizer_duration_sec is not None and finalizer_duration_sec > 0:
             normalized_payload = finalize_benchmark_scene_timeline(
@@ -172,11 +156,10 @@ class GeminiDirectBenchmarkAnalysisEngine:
             stage_index=15,
             percent=96,
         )
-        subtitle_ocr_raw_payload = _subtitle_ocr_raw_payload(token_probe.get("transcript_extraction"))
         public_token_probe = {
-            key: _strip_transcript_raw_payload(value) if key == "transcript_extraction" else value
+            key: value
             for key, value in token_probe.items()
-            if key not in {"thumbnail_asset", "source_video_asset", "benchmark_transcript"}
+            if key not in {"thumbnail_asset", "source_video_asset"}
         }
         analysis_raw_payload = build_gemini_direct_analysis_raw_payload(
             normalized_payload,
@@ -189,12 +172,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
             step="analysis_raw_payload_build",
             project_id=context.project_id,
             benchmark_submission_id=context.benchmark_submission_id,
-            has_transcript_payload=isinstance(transcript_payload, dict),
         )
-        if isinstance(transcript_payload, dict):
-            analysis_raw_payload["benchmark_transcript"] = transcript_payload
-        if isinstance(subtitle_ocr_raw_payload, dict):
-            analysis_raw_payload["benchmark_subtitle_ocr_raw_payload"] = subtitle_ocr_raw_payload
         analysis_raw_payload = attach_source_video_asset_to_analysis_raw_payload(
             analysis_raw_payload,
             token_probe.get("source_video_asset"),
@@ -242,6 +220,174 @@ class GeminiDirectBenchmarkAnalysisEngine:
             ),
             is_reference_result=context.reference_mode == "REFERENCE_V1",
         )
+
+    async def _analyze_reference_single_call(
+        self,
+        *,
+        context: BenchmarkAnalysisEngineContext,
+        model_name: str,
+    ) -> BenchmarkAnalysisEngineResult:
+        """Run the approved one-call Reference path and join its private thumbnail task."""
+        source_task = asyncio.create_task(
+            asyncio.to_thread(
+                self._prepare_reference_source_with_retry,
+                context=context,
+            )
+        )
+        try:
+            prepared_source = await asyncio.shield(source_task)
+        except asyncio.CancelledError:
+            try:
+                prepared_source = await asyncio.shield(source_task)
+            except asyncio.CancelledError:
+                prepared_source = None
+            if prepared_source is not None:
+                await asyncio.to_thread(cleanup_prepared_benchmark_source, prepared_source)
+            raise
+        thumbnail_task = asyncio.create_task(
+            create_benchmark_thumbnail_asset_opportunistic(
+                prepared_source=prepared_source,
+                project_id=context.project_id,
+                user_id=context.user_id,
+                benchmark_submission_id=context.benchmark_submission_id,
+                source_url=context.source_url,
+            )
+        )
+        analysis_task = asyncio.create_task(
+            asyncio.to_thread(
+                self._run_reference_single_call,
+                context=context,
+                model_name=model_name,
+                prepared_source=prepared_source,
+            )
+        )
+        try:
+            canonical, application_attempt = await asyncio.shield(analysis_task)
+            try:
+                thumbnail_asset = await thumbnail_task
+            except Exception as exc:
+                logger.warning("Reference thumbnail failed; continuing without private thumbnail: %s", type(exc).__name__)
+                thumbnail_asset = None
+            return BenchmarkAnalysisEngineResult(
+                analysis_version="reference_analysis.v1",
+                video_type_guess="",
+                hook_summary=canonical["videoSummary"]["content"],
+                edit_pace="",
+                subtitle_style_summary="",
+                narration_style_summary="",
+                persuasion_structure_summary=canonical["videoSummary"]["flow"],
+                target_audience_guess="",
+                analysis_raw_payload={},
+                reference_thumbnail_storage_key=getattr(thumbnail_asset, "storage_key", None),
+                reference_analysis_result=canonical,
+                reference_application_attempt=application_attempt,
+                is_reference_result=True,
+            )
+        except asyncio.CancelledError:
+            try:
+                await asyncio.shield(analysis_task)
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                pass
+            raise
+        finally:
+            if not thumbnail_task.done():
+                thumbnail_task.cancel()
+            try:
+                await thumbnail_task
+            except (asyncio.CancelledError, Exception):
+                pass
+            if not analysis_task.done():
+                try:
+                    await asyncio.shield(analysis_task)
+                except asyncio.CancelledError:
+                    pass
+                except Exception:
+                    pass
+            await asyncio.to_thread(cleanup_prepared_benchmark_source, prepared_source)
+
+    def _run_reference_single_call(
+        self,
+        *,
+        context: BenchmarkAnalysisEngineContext,
+        model_name: str,
+        prepared_source: PreparedBenchmarkSource,
+    ) -> tuple[dict[str, Any], int]:
+        candidates = GeminiVideoInputCandidateBuilder().build(
+            source_url=context.source_url,
+            platform_type=context.platform_type,
+            prepared_source=prepared_source,
+            source_video_asset=None,
+        )
+        if not candidates:
+            raise GeminiDirectAnalysisResponseError("reference source produced no Gemini input")
+        client = self._create_client()
+        try:
+            video_part = GeminiVideoPartFactory().build(video_input=candidates[0])
+            config = types.GenerateContentConfig(
+                max_output_tokens=int(settings.benchmark_analysis_max_output_tokens or 32768),
+                response_mime_type="application/json",
+                response_schema=REFERENCE_ANALYSIS_RESPONSE_SCHEMA,
+                media_resolution=types.MediaResolution.MEDIA_RESOLUTION_HIGH,
+                thinking_config=types.ThinkingConfig(thinking_level="low"),
+            )
+            contents = types.Content(parts=[video_part, types.Part(text=REFERENCE_ANALYSIS_PROMPT)])
+            last_error: Exception | None = None
+            for application_attempt in range(1, 3):
+                try:
+                    response = client.models.generate_content(model=model_name, contents=contents, config=config)
+                    payload = self._parse_response_payload(response)
+                    return (
+                        build_reference_analysis_result(
+                            payload,
+                            reference_analysis_id=context.reference_analysis_id,
+                            source_id=context.source_id,
+                        ),
+                        application_attempt,
+                    )
+                except Exception as exc:
+                    last_error = exc
+                    code = _reference_generation_failure_code(exc)
+                    retryable = _reference_generation_retryable(exc)
+                    if application_attempt == 2 or not retryable:
+                        raise ReferenceAnalysisGenerationError(
+                            f"reference Gemini generation failed: {type(exc).__name__}",
+                            code=code,
+                            stage="VALIDATION" if isinstance(exc, (GeminiDirectAnalysisResponseError, ValueError)) else "GEMINI",
+                            application_attempt=application_attempt,
+                        ) from exc
+                    time.sleep(float(settings.benchmark_analysis_generate_retry_delay_seconds or 30.0))
+            raise last_error or RuntimeError("reference application retry exhausted")
+        finally:
+            self._close_client(client)
+
+    @staticmethod
+    def _prepare_reference_source_with_retry(
+        *,
+        context: BenchmarkAnalysisEngineContext,
+    ) -> PreparedBenchmarkSource:
+        last_error: Exception | None = None
+        for application_attempt in range(1, 3):
+            try:
+                return prepare_benchmark_source(
+                    source_url=context.source_url,
+                    platform_type=context.platform_type,
+                    project_id=context.project_id,
+                    benchmark_submission_id=context.benchmark_submission_id,
+                )
+            except BenchmarkSourceDurationExceededError:
+                raise
+            except BenchmarkSourceMaterializationError as exc:
+                last_error = exc
+                try:
+                    setattr(exc, "application_attempt", application_attempt)
+                except Exception:
+                    pass
+                if application_attempt == 2:
+                    raise
+                time.sleep(float(settings.benchmark_analysis_generate_retry_delay_seconds or 30.0))
+        raise last_error or RuntimeError("reference source preparation retry exhausted")
 
     async def _analyze_reference_with_thumbnail(
         self,
@@ -447,56 +593,6 @@ class GeminiDirectBenchmarkAnalysisEngine:
                     benchmark_submission_id=context.benchmark_submission_id,
                     source_url=context.source_url,
                 )
-            speech_payload: dict[str, Any] | None = None
-            speech_trace: dict[str, Any] = {"enabled": False, "status": "disabled"}
-            pipeline_route = "subtitle_dominant"
-            if settings.benchmark_transcript_extraction_enabled:
-                transcript_runner = self._transcript_extraction_runner()
-                log_benchmark_workflow(
-                    logger,
-                    message="음성 신호 기반 영상 타입 판단 실행",
-                    step="speech_probe_start",
-                    project_id=context.project_id,
-                    benchmark_submission_id=context.benchmark_submission_id,
-                )
-                speech_payload, speech_trace = transcript_runner.probe_speech_with_faster_whisper(
-                    prepared_source=prepared_source,
-                    source_video_asset=source_video_asset,
-                    context=context,
-                )
-                pipeline_route = str(speech_trace.get("pipeline_route") or "subtitle_dominant")
-                log_benchmark_workflow(
-                    logger,
-                    message="나레이션 영상으로 판단" if pipeline_route == "mixed_narration_subtitle" else "자막 중심 영상으로 판단",
-                    step="pipeline_route_decision",
-                    project_id=context.project_id,
-                    benchmark_submission_id=context.benchmark_submission_id,
-                    pipeline_route=pipeline_route,
-                    route_decision=pipeline_route,
-                    speech_unit_count=speech_trace.get("speech_unit_count"),
-                    speech_unit_threshold=speech_trace.get("speech_unit_threshold"),
-                    speech_tail_reached=speech_trace.get("speech_tail_reached"),
-                    speech_tail_gap_sec=speech_trace.get("speech_tail_gap_sec"),
-                )
-                log_benchmark_workflow(
-                    logger,
-                    message=(
-                        "벤치마크 route 실행: 자막 OCR과 나레이션 추출 후 메인 분석"
-                        if pipeline_route == "mixed_narration_subtitle"
-                        else "벤치마크 route 실행: 자막 OCR 단독 추출 후 메인 분석"
-                    ),
-                    step="benchmark_pipeline_route_selected",
-                    project_id=context.project_id,
-                    benchmark_submission_id=context.benchmark_submission_id,
-                    pipeline_route=pipeline_route,
-                )
-                self._emit_progress(
-                    context,
-                    stage="pipeline_routing",
-                    stage_label="영상이 자막 중심인지, 나레이션+자막형인지 분류하고 있습니다.",
-                    stage_index=4,
-                    percent=28,
-                )
             stage_timings.append(
                 _stage_timing(
                     name="source_materialization",
@@ -527,204 +623,23 @@ class GeminiDirectBenchmarkAnalysisEngine:
             response = None
             token_result = None
             generation_started_at = time.perf_counter()
-            transcript_payload: dict[str, Any] | None = None
-            transcript_trace: dict[str, Any] = {
-                "enabled": bool(settings.benchmark_transcript_extraction_enabled),
-                "speech_probe": speech_trace,
-                "pipeline_route": pipeline_route,
-            }
             selected_input_method = ""
             selected_video_part: Any | None = None
             parsed_payload: dict[str, Any] | None = None
-            transcript_context: dict[str, Any] | None = None
 
             for input_index, video_input in enumerate(input_candidates):
                 is_last_input = input_index >= len(input_candidates) - 1
                 try:
                     video_part = GeminiVideoPartFactory().build(video_input=video_input)
-                    transcript_payload = None
-                    transcript_context = None
-                    transcript_trace = {
-                        "enabled": bool(settings.benchmark_transcript_extraction_enabled),
-                        "speech_probe": speech_trace,
-                        "pipeline_route": pipeline_route,
-                    }
-                    if settings.benchmark_transcript_extraction_enabled:
-                        transcript_runner = self._transcript_extraction_runner()
-                        subtitle_video_input = self._subtitle_ocr_video_input(
-                            source_video_asset=source_video_asset,
-                            fallback_video_input=video_input,
-                        )
-                        narration_payload: dict[str, Any] | None = None
-                        should_extract_narration = pipeline_route == "mixed_narration_subtitle"
-                        narration_trace: dict[str, Any] = {
-                            "enabled": bool(should_extract_narration),
-                            "status": "pending" if should_extract_narration else "skipped",
-                            "reason": "pipeline_route_is_subtitle_dominant"
-                            if pipeline_route != "mixed_narration_subtitle"
-                            else "pipeline_route_is_mixed_narration_subtitle",
-                            "pipeline_route": pipeline_route,
-                            "speech_unit_count": speech_trace.get("speech_unit_count"),
-                            "speech_unit_threshold": speech_trace.get("speech_unit_threshold"),
-                            "speech_units_per_10_sec": speech_trace.get("speech_units_per_10_sec"),
-                            "speech_units_per_10_sec_threshold": speech_trace.get(
-                                "speech_units_per_10_sec_threshold"
-                            ),
-                            "speech_end_ratio": speech_trace.get("speech_end_ratio"),
-                            "speech_end_ratio_threshold": speech_trace.get("speech_end_ratio_threshold"),
-                            "speech_avg_sec_per_unit": speech_trace.get("speech_avg_sec_per_unit"),
-                            "speech_avg_sec_per_unit_threshold": speech_trace.get(
-                                "speech_avg_sec_per_unit_threshold"
-                            ),
-                            "speech_route_reason": speech_trace.get("speech_route_reason"),
-                            "speech_tail_gap_sec": speech_trace.get("speech_tail_gap_sec"),
-                            "speech_tail_reached": speech_trace.get("speech_tail_reached"),
-                            "speech_tail_tolerance_sec": speech_trace.get("speech_tail_tolerance_sec"),
-                        }
-                        subtitle_video_part = GeminiVideoPartFactory().build(video_input=subtitle_video_input)
-                        if should_extract_narration:
-                            parallel_context = _without_progress_callback(context)
-                            log_benchmark_workflow(
-                                logger,
-                                message="자막 OCR과 나레이션 추출 병렬 실행",
-                                step="transcript_parallel_extraction_start",
-                                project_id=context.project_id,
-                                benchmark_submission_id=context.benchmark_submission_id,
-                                pipeline_route=pipeline_route,
-                            )
-                            self._emit_progress(
-                                context,
-                                stage="transcript_parallel_extraction",
-                                stage_label="화면 자막과 나레이션을 동시에 분리하고 있습니다.",
-                                stage_index=6,
-                                percent=35,
-                            )
-                            with ThreadPoolExecutor(max_workers=2, thread_name_prefix="benchmark-transcript") as executor:
-                                subtitle_future = executor.submit(
-                                    transcript_runner.extract_subtitle_ocr_with_timeout,
-                                    model_name=model_name,
-                                    video_part=subtitle_video_part,
-                                    context=parallel_context,
-                                    video_input=subtitle_video_input,
-                                    prepared_source=prepared_source,
-                                    duration_sec=prepared_source.duration_sec,
-                                    clip_dir_name="transcript_clips_subtitle",
-                                )
-                                narration_future = executor.submit(
-                                    transcript_runner.extract_narration_with_timeout,
-                                    model_name=model_name,
-                                    video_part=video_part,
-                                    context=parallel_context,
-                                    video_input=video_input,
-                                    speech_payload=speech_payload,
-                                    speech_trace=speech_trace,
-                                    prepared_source=prepared_source,
-                                    duration_sec=prepared_source.duration_sec,
-                                    clip_dir_name="transcript_clips_narration",
-                                )
-                                subtitle_payload, subtitle_trace = subtitle_future.result()
-                                narration_payload, narration_trace = narration_future.result()
-                            log_benchmark_workflow(
-                                logger,
-                                message="자막 OCR과 나레이션 추출 병렬 완료",
-                                step="transcript_parallel_extraction_complete",
-                                project_id=context.project_id,
-                                benchmark_submission_id=context.benchmark_submission_id,
-                                pipeline_route=pipeline_route,
-                                subtitle_status=subtitle_trace.get("status"),
-                                narration_status=narration_trace.get("status"),
-                                subtitle_segment_count=len((subtitle_payload or {}).get("segments") or []),
-                                narration_segment_count=len((narration_payload or {}).get("segments") or []),
-                            )
-                            self._emit_progress(
-                                context,
-                                stage="transcript_parallel_extracted",
-                                stage_label="화면 자막과 나레이션 분리를 완료했습니다.",
-                                stage_index=6,
-                                percent=45,
-                            )
-                        else:
-                            log_benchmark_workflow(
-                                logger,
-                                message="자막 중심 영상으로 자막 OCR 단독 추출 실행",
-                                step="subtitle_only_extraction_start",
-                                project_id=context.project_id,
-                                benchmark_submission_id=context.benchmark_submission_id,
-                                pipeline_route=pipeline_route,
-                                narration_skip_reason=narration_trace.get("reason"),
-                            )
-                            subtitle_payload, subtitle_trace = transcript_runner.extract_subtitle_ocr_with_timeout(
-                                model_name=model_name,
-                                video_part=subtitle_video_part,
-                                context=context,
-                                video_input=subtitle_video_input,
-                                prepared_source=prepared_source,
-                                duration_sec=prepared_source.duration_sec,
-                                clip_dir_name="transcript_clips_subtitle",
-                            )
-                            log_benchmark_workflow(
-                                logger,
-                                message="자막 OCR 단독 추출 완료",
-                                step="subtitle_only_extraction_complete",
-                                project_id=context.project_id,
-                                benchmark_submission_id=context.benchmark_submission_id,
-                                pipeline_route=pipeline_route,
-                                subtitle_status=subtitle_trace.get("status"),
-                                subtitle_segment_count=len((subtitle_payload or {}).get("segments") or []),
-                            )
-                        transcript_payload = merge_speech_transcript_with_screen_text(
-                            screen_text_payload=subtitle_payload,
-                            speech_payload=narration_payload,
-                            speech_confirmation_payload=speech_payload,
-                            use_speech_payload_segments=bool(narration_payload),
-                            pipeline_route=pipeline_route,
-                        )
-                        transcript_trace = {
-                            "enabled": True,
-                            "status": "success" if transcript_payload else "empty",
-                            "pipeline_route": pipeline_route,
-                            "speech_probe": speech_trace,
-                            "subtitle_extraction": subtitle_trace,
-                            "narration_extraction": narration_trace,
-                            "speech_source": "narration_llm" if narration_payload else "none",
-                        }
-                        log_benchmark_workflow(
-                            logger,
-                            message="자막/나레이션 추출 결과 병합 완료",
-                            step="transcript_merge_complete",
-                            project_id=context.project_id,
-                            benchmark_submission_id=context.benchmark_submission_id,
-                            pipeline_route=pipeline_route,
-                            transcript_status=transcript_trace.get("status"),
-                            speech_source=transcript_trace.get("speech_source"),
-                            segment_count=len((transcript_payload or {}).get("segments") or []),
-                        )
-                    if isinstance(transcript_payload, dict):
-                        transcript_context = build_benchmark_transcript_context(transcript_payload)
-                        context_summary = dict(transcript_context.get("summary") or {})
-                        log_benchmark_workflow(
-                            logger,
-                            message="transcript context 생성 실행",
-                            step="transcript_context_build",
-                            project_id=context.project_id,
-                            benchmark_submission_id=context.benchmark_submission_id,
-                            pipeline_route=transcript_context.get("pipeline_route"),
-                            segment_count=context_summary.get("segment_count"),
-                            spoken_sentence_count=context_summary.get("spoken_sentence_count"),
-                            display_sentence_count=context_summary.get("display_sentence_count"),
-                        )
                     contents = _build_benchmark_analysis_contents(
                         video_part=video_part,
-                        transcript_context=transcript_context,
                     )
                     log_benchmark_workflow(
                         logger,
-                        message="메인 벤치마크 분석 입력에 transcript context 적용",
+                        message="메인 벤치마크 분석 입력 구성",
                         step="gemini_analysis_context_apply",
                         project_id=context.project_id,
                         benchmark_submission_id=context.benchmark_submission_id,
-                        pipeline_route=(transcript_context or {}).get("pipeline_route"),
-                        has_transcript_context=isinstance(transcript_context, dict),
                         content_part_count=len(getattr(contents, "parts", []) or []),
                     )
                     self._emit_progress(
@@ -750,7 +665,6 @@ class GeminiDirectBenchmarkAnalysisEngine:
                             metadata={
                                 "input_token_count": int(getattr(token_result, "total_tokens", 0) or 0),
                                 "input_method": video_input.method,
-                                "has_transcript_context": isinstance(transcript_context, dict),
                             },
                         )
                     )
@@ -770,7 +684,6 @@ class GeminiDirectBenchmarkAnalysisEngine:
                         benchmark_submission_id=context.benchmark_submission_id,
                         model=model_name,
                         input_method=video_input.method,
-                        pipeline_route=pipeline_route,
                     )
                     response = self._generate_benchmark_response_with_retry(
                         client=client,
@@ -810,7 +723,6 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 f"project_id={context.project_id} benchmark_submission_id={context.benchmark_submission_id} "
                 f"model={model_name} response_chars={len(str(getattr(response, 'text', '') or ''))} "
                 f"finish_reason={_finish_reason(response)} usage={_json_log_payload(_usage_payload(response))} "
-                f"transcript_status={transcript_trace.get('status', 'disabled')} "
                 f"input_method={selected_input_method}"
             )
             log_benchmark_workflow(
@@ -821,7 +733,6 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 benchmark_submission_id=context.benchmark_submission_id,
                 model=model_name,
                 input_method=selected_input_method,
-                transcript_status=transcript_trace.get("status", "disabled"),
                 response_chars=len(str(getattr(response, "text", "") or "")),
                 finish_reason=_finish_reason(response),
             )
@@ -835,7 +746,6 @@ class GeminiDirectBenchmarkAnalysisEngine:
                         "finish_reason": _finish_reason(response),
                         "max_output_tokens": max_output_tokens,
                         "input_method": selected_input_method,
-                        "transcript_extraction": transcript_trace,
                         **thinking_trace,
                         **_usage_payload(response),
                     },
@@ -860,7 +770,6 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 context=context,
                 source_duration_sec=prepared_source.duration_sec,
                 stage_timings=stage_timings,
-                transcript_payload=transcript_payload,
             )
             visual_motion_started_at = time.perf_counter()
             self._emit_progress(
@@ -908,8 +817,6 @@ class GeminiDirectBenchmarkAnalysisEngine:
             "stage_timings": stage_timings,
             "thumbnail_asset": thumbnail_asset,
             "source_video_asset": source_video_asset,
-            "benchmark_transcript": transcript_payload,
-            "transcript_extraction": transcript_trace,
             **_usage_payload(response),
         }
 
@@ -981,7 +888,6 @@ class GeminiDirectBenchmarkAnalysisEngine:
         context: BenchmarkAnalysisEngineContext,
         source_duration_sec: float | None,
         stage_timings: list[dict[str, Any]],
-        transcript_payload: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         if not isinstance(parsed_payload.get("normalized_analysis_tabs"), dict):
             return parsed_payload
@@ -1010,7 +916,6 @@ class GeminiDirectBenchmarkAnalysisEngine:
             repaired_payload,
             source_url=context.source_url,
             source_duration_sec=source_duration_sec,
-            transcript_payload=transcript_payload,
         )
         if validation.passed and not validation.quality_issues:
             log_benchmark_workflow(
@@ -1029,7 +934,6 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 payload=repaired_payload,
                 validation=validation,
                 source_duration_sec=source_duration_sec,
-                transcript_payload=transcript_payload,
             )
             self._emit_progress(
                 context,
@@ -1076,7 +980,6 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 candidate_payload,
                 source_url=context.source_url,
                 source_duration_sec=source_duration_sec,
-                transcript_payload=transcript_payload,
             )
             stage_timings.append(
                 _stage_timing(
@@ -1106,40 +1009,6 @@ class GeminiDirectBenchmarkAnalysisEngine:
             "Gemini benchmark analysis repair failed validation: "
             f"{_validation_issue_summary(validation)}"
         )
-
-    def _transcript_extraction_runner(self) -> GeminiBenchmarkTranscriptExtractionRunner:
-        return GeminiBenchmarkTranscriptExtractionRunner(
-            create_client=self._create_client,
-            close_client=self._close_client,
-            parse_response_payload=self._parse_response_payload,
-            emit_progress=self._emit_progress,
-            analysis_response_error_type=GeminiDirectAnalysisResponseError,
-        )
-
-    def _subtitle_ocr_video_input(
-        self,
-        *,
-        source_video_asset: Any,
-        fallback_video_input: GeminiVideoInputCandidate,
-    ) -> GeminiVideoInputCandidate:
-        subtitle_ocr_fps = max(0.1, float(settings.benchmark_subtitle_ocr_video_fps or 2.0))
-        muted_local_path = getattr(source_video_asset, "muted_ocr_local_path", None)
-        if muted_local_path is not None:
-            return GeminiVideoInputCandidate(
-                method="inline_muted_ocr_data",
-                mime_type=str(getattr(source_video_asset, "muted_ocr_content_type", "") or "video/webm"),
-                local_path=muted_local_path,
-                fps=subtitle_ocr_fps,
-            )
-        muted_public_url = str(getattr(source_video_asset, "muted_ocr_public_url", "") or "").strip()
-        if muted_public_url:
-            return GeminiVideoInputCandidate(
-                method="supabase_muted_ocr_signed_url",
-                file_uri=muted_public_url,
-                mime_type=str(getattr(source_video_asset, "muted_ocr_content_type", "") or "video/webm"),
-                fps=subtitle_ocr_fps,
-            )
-        return fallback_video_input
 
     @staticmethod
     def _emit_progress(
@@ -1232,13 +1101,18 @@ class GeminiDirectBenchmarkAnalysisEngine:
         raise RuntimeError("Gemini countTokens retry loop exited unexpectedly")
 
     def _create_client(self):
+        http_options = types.HttpOptions(
+            timeout=600000,
+            retry_options=types.HttpRetryOptions(attempts=0),
+        )
         if settings.vertex_ai_enabled:
             return genai.Client(
                 vertexai=True,
                 project=settings.google_cloud_project,
                 location=settings.google_cloud_location,
+                http_options=http_options,
             )
-        return genai.Client(api_key=settings.gemini_api_key)
+        return genai.Client(api_key=settings.gemini_api_key, http_options=http_options)
 
     @staticmethod
     def _close_client(client) -> None:
@@ -1316,37 +1190,15 @@ def _finish_reason(response: Any | None) -> str:
     return str(getattr(finish_reason, "name", finish_reason) or "")
 
 
-def _without_progress_callback(context: BenchmarkAnalysisEngineContext) -> BenchmarkAnalysisEngineContext:
-    if context.progress_callback is None:
-        return context
-    return replace(context, progress_callback=None)
-
-
 def _build_benchmark_analysis_contents(
     *,
     video_part: Any,
-    transcript_context: dict[str, Any] | None = None,
 ) -> types.Content:
     parts = [
         video_part,
         types.Part(text=GEMINI_DIRECT_BENCHMARK_ANALYSIS_PROMPT),
     ]
-    if isinstance(transcript_context, dict) and transcript_context:
-        parts.append(types.Part(text=_benchmark_transcript_context_prompt(transcript_context)))
     return types.Content(parts=parts)
-
-
-def _benchmark_transcript_context_prompt(transcript_context: dict[str, Any]) -> str:
-    compact_context = _strip_transcript_raw_payload(transcript_context)
-    return (
-        "앞단 transcript context입니다.\n"
-        "이 JSON은 별도 OCR/나레이션 추출 단계에서 만든 근거이므로 scene boundary와 scene_transcript 작성 시 우선 참고하세요.\n"
-        "단, 최종 응답 schema는 기존 benchmark analysis JSON만 유지하고 이 context 객체 자체를 출력하지 마세요.\n"
-        "각 sentence는 정확히 한 scene에만 배정하되, 한 scene에는 여러 sentence가 들어갈 수 있습니다.\n"
-        "기본은 완결 문장 단위로 끊고, 너무 짧은 문장은 실제 흐름이 이어질 때 10초 안팎 scene 안에 함께 배정하세요.\n"
-        "display와 narration은 같은 scene timing에 맞춰 정렬하세요. subtitle_dominant route에서는 display timing을 우선 근거로 삼으세요.\n"
-        f"{json.dumps(compact_context, ensure_ascii=False, separators=(',', ':'))}"
-    )
 
 
 def _benchmark_analysis_max_output_tokens() -> int:
@@ -1358,7 +1210,6 @@ def _build_benchmark_analysis_repair_prompt(
     payload: dict[str, Any],
     validation: BenchmarkSceneValidationResult,
     source_duration_sec: float | None,
-    transcript_payload: dict[str, Any] | None = None,
 ) -> str:
     scenes = _analysis_scenes(payload)
     issue_lines = [
@@ -1367,16 +1218,6 @@ def _build_benchmark_analysis_repair_prompt(
         f"expected={issue.expected_time_sec}, fragments={issue.fragment_count}: {issue.message}"
         for issue in (*validation.issues, *validation.quality_issues)
     ]
-    transcript_context = (
-        build_benchmark_transcript_context(transcript_payload)
-        if isinstance(transcript_payload, dict) and transcript_payload
-        else None
-    )
-    transcript_context_json = (
-        json.dumps(_strip_transcript_raw_payload(transcript_context), ensure_ascii=False, separators=(",", ":"))
-        if isinstance(transcript_context, dict) and transcript_context
-        else "없음"
-    )
     return (
         "아래 JSON은 숏폼 벤치마크 영상 분석 결과입니다. 서버 검증에서 실패했습니다.\n"
         "같은 영상을 다시 보고, 기존 JSON 전체 구조를 유지한 채 normalized_analysis_tabs.structure.scenes를 보정한 전체 JSON만 반환하세요.\n"
@@ -1406,8 +1247,6 @@ def _build_benchmark_analysis_repair_prompt(
         "- 모든 scene의 시간 범위는 유한해야 하며, 앞뒤 순서·coverage·gap·overlap을 깨지 마세요.\n"
         "- 길이와 scene 수만으로 최종 실패 처리하지 않습니다. 전체 coverage/order/gap/overlap/finite 검증을 우선합니다.\n"
         "- 관찰하지 않은 장면, 자막, 나레이션을 만들지 마세요.\n\n"
-        "앞단 transcript evidence:\n"
-        f"{transcript_context_json}\n\n"
         "현재 scenes 요약:\n"
         f"{json.dumps(_compact_scenes_for_repair(scenes), ensure_ascii=False)}\n\n"
         "기존 전체 JSON:\n"
@@ -1496,137 +1335,9 @@ def _optional_float(value: Any) -> float | None:
         return None
 
 
-def _subtitle_ocr_raw_payload(transcript_trace: Any) -> dict[str, Any] | None:
-    if not isinstance(transcript_trace, dict):
-        return None
-    subtitle_trace = transcript_trace.get("subtitle_extraction")
-    if isinstance(subtitle_trace, dict) and isinstance(subtitle_trace.get("raw_payload"), dict):
-        return dict(subtitle_trace["raw_payload"])
-    if isinstance(subtitle_trace, dict):
-        chunked_payload = _chunked_transcript_raw_payload(subtitle_trace)
-        if chunked_payload is not None:
-            return chunked_payload
-    if transcript_trace.get("mode") == "benchmark_subtitle_ocr_extraction" and isinstance(
-        transcript_trace.get("raw_payload"),
-        dict,
-    ):
-        return dict(transcript_trace["raw_payload"])
-    chunked_payload = _chunked_transcript_raw_payload(transcript_trace)
-    if chunked_payload is not None:
-        return chunked_payload
-    return None
-
-
-def _chunked_transcript_raw_payload(transcript_trace: dict[str, Any]) -> dict[str, Any] | None:
-    chunks = transcript_trace.get("chunks")
-    if not isinstance(chunks, list):
-        return None
-    raw_chunks: list[dict[str, Any]] = []
-    raw_segments: list[dict[str, Any]] = []
-    for chunk in chunks:
-        if not isinstance(chunk, dict) or not isinstance(chunk.get("raw_payload"), dict):
-            continue
-        raw_payload = dict(chunk["raw_payload"])
-        raw_chunk = {
-            "chunk_index": chunk.get("chunk_index"),
-            "start_time_sec": chunk.get("start_time_sec"),
-            "end_time_sec": chunk.get("end_time_sec"),
-            "parent_chunk_index": chunk.get("parent_chunk_index"),
-            "subchunk_index": chunk.get("subchunk_index"),
-            "retry_depth": chunk.get("retry_depth"),
-            "retry_mode": chunk.get("retry_mode"),
-            "raw_payload": raw_payload,
-        }
-        raw_chunks.append({key: value for key, value in raw_chunk.items() if value is not None})
-        for segment in raw_payload.get("segments") or []:
-            if not isinstance(segment, dict):
-                continue
-            segment_context = {
-                "chunk_index": chunk.get("chunk_index"),
-                "subchunk_index": chunk.get("subchunk_index"),
-                "retry_mode": chunk.get("retry_mode"),
-            }
-            raw_segments.append(
-                {
-                    **{key: value for key, value in segment_context.items() if value is not None},
-                    **segment,
-                }
-            )
-    if not raw_chunks:
-        return None
-    return {
-        "chunked": True,
-        "chunk_count": len(raw_chunks),
-        "segments": raw_segments,
-        "chunks": raw_chunks,
-    }
-
-
-def _strip_transcript_raw_payload(value: Any) -> Any:
-    if not isinstance(value, dict):
-        return value
-    result = dict(value)
-    result.pop("raw_payload", None)
-    for key in ("subtitle_extraction", "narration_extraction"):
-        nested = result.get(key)
-        if isinstance(nested, dict):
-            cleaned = dict(nested)
-            cleaned.pop("raw_payload", None)
-            cleaned_chunks = _strip_trace_chunk_raw_payloads(cleaned.get("chunks"))
-            if cleaned_chunks is not None:
-                cleaned["chunks"] = cleaned_chunks
-            result[key] = cleaned
-    cleaned_chunks = _strip_trace_chunk_raw_payloads(result.get("chunks"))
-    if cleaned_chunks is not None:
-        result["chunks"] = cleaned_chunks
-    return result
-
-
-def _strip_trace_chunk_raw_payloads(chunks: Any) -> Any:
-    if not isinstance(chunks, list):
-        return chunks
-    cleaned_chunks = []
-    for chunk in chunks:
-        if not isinstance(chunk, dict):
-            cleaned_chunks.append(chunk)
-            continue
-        cleaned = dict(chunk)
-        cleaned.pop("raw_payload", None)
-        cleaned_chunks.append(cleaned)
-    return cleaned_chunks
-
-
-def _is_transcript_compact_retry_eligible(exc: BaseException) -> bool:
-    return is_transcript_compact_retry_eligible(
-        exc,
-        analysis_response_error_type=GeminiDirectAnalysisResponseError,
-    )
-
-
-def _benchmark_analysis_thinking_budget() -> int | None:
-    value = int(settings.benchmark_analysis_thinking_budget or 0)
-    if value <= 0:
-        return None
-    return value
-
-
 def _benchmark_analysis_thinking_config(model_name: str) -> tuple[types.ThinkingConfig | None, dict[str, Any]]:
-    if _is_gemini_3_model(model_name):
-        level = _benchmark_analysis_thinking_level()
-        if not level:
-            return None, {"thinking_level": None, "thinking_budget": None}
-        return types.ThinkingConfig(thinking_level=level), {
-            "thinking_level": level,
-            "thinking_budget": None,
-        }
-
-    thinking_budget = _benchmark_analysis_thinking_budget()
-    return (
-        types.ThinkingConfig(thinking_budget=thinking_budget)
-        if thinking_budget is not None
-        else None,
-        {"thinking_level": None, "thinking_budget": thinking_budget},
-    )
+    level = _benchmark_analysis_thinking_level() or "low"
+    return types.ThinkingConfig(thinking_level=level), {"thinking_level": level}
 
 
 def _benchmark_analysis_thinking_level() -> str | None:
