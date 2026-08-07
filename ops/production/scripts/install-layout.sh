@@ -3,7 +3,18 @@ set -euo pipefail
 umask 077
 [[ "$(id -u)" == 0 ]] || { printf 'INSTALL=BLOCKED:root_required\n' >&2; exit 1; }
 source_dir="$(cd "$(dirname "$0")/.." && pwd)"
-install -d -o root -g root -m 700 /etc/bukae-temporal /etc/bukae-temporal/config /etc/bukae-temporal/scripts /etc/bukae-temporal/secrets /var/lib/bukae-temporal/postgres
+state_root=/var/lib/bukae-temporal
+pgdata="$state_root/postgres"
+install -d -o root -g root -m 700 /etc/bukae-temporal /etc/bukae-temporal/config /etc/bukae-temporal/scripts /etc/bukae-temporal/secrets "$state_root"
+if [[ -e "$pgdata" && ! -d "$pgdata" ]]; then
+  printf 'INSTALL=BLOCKED:postgres_data_path_not_directory\n' >&2
+  exit 1
+fi
+# Never chmod/chown an existing PGDATA directory or anything below it. The
+# official Postgres entrypoint owns initialization and preserves its UID/GID.
+if [[ ! -e "$pgdata" ]]; then
+  install -d -m 700 "$pgdata"
+fi
 install -o root -g root -m 644 "$source_dir/compose.yaml" /etc/bukae-temporal/compose.yaml
 install -o root -g root -m 644 "$source_dir/temporal-static-config.yaml" /etc/bukae-temporal/config/production.yaml
 install -o root -g root -m 644 "$source_dir/dynamic.yaml" /etc/bukae-temporal/config/dynamic.yaml
