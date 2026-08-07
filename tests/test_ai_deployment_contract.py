@@ -44,6 +44,11 @@ class AiDeploymentContractTest(unittest.TestCase):
     def test_ssm_uses_exact_checkout_json_wait_and_sanitized_status(self):
         self.assertIn("ref: " + "$" + "{{ github.sha }}", self.workflow)
         self.assertIn("cat scripts/ai-worker-deploy.sh", self.workflow)
+        self.assertIn("payload_b64", self.workflow)
+        self.assertIn("base64 | tr -d '\\n'", self.workflow)
+        self.assertIn("mktemp /var/tmp/bukae-ai-worker-deploy.XXXXXX", self.workflow)
+        self.assertIn('/usr/bin/env bash "${script_path}"', self.workflow)
+        self.assertIn('rm -f "${script_path}"', self.workflow)
         self.assertIn("parameters_json=\"$(jq -n --arg command \"$commands\" '{commands:[$command]}')\"", self.workflow)
         self.assertIn("--parameters \"$parameters_json\"", self.workflow)
         self.assertIn("command_id=\"$(aws ssm send-command", self.workflow)
