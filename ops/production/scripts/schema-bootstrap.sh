@@ -2,29 +2,29 @@
 set -euo pipefail
 umask 077
 
-root=/etc/bukae-temporal
+root="${TEMPORAL_ROOT:-/etc/bukae-temporal}"
 compose=(docker compose --project-name bukae-temporal --file "$root/compose.yaml")
 admin_shell() {
   local db="$1"; shift
-  "${compose[@]}" run --rm --no-deps --entrypoint sh temporal-admin-tools -eu -s admin_shell "$db" "$@" <<'INNER'
+  "${compose[@]}" run --rm --no-deps --entrypoint sh temporal-admin-tools -eu -c '
 test -r /run/secrets/temporal_schema_admin_db_password
 test -s /run/secrets/temporal_schema_admin_db_password
-printf 'temporal-postgres:5432:%s:temporal_schema_admin:%s\n' "$1" "$(cat /run/secrets/temporal_schema_admin_db_password)" > /tmp/.pgpass
+printf "temporal-postgres:5432:%s:temporal_schema_admin:%s\\n" "$1" "$(cat /run/secrets/temporal_schema_admin_db_password)" > /tmp/.pgpass
 chmod 600 /tmp/.pgpass
-trap 'rm -f /tmp/.pgpass' EXIT
+trap "rm -f /tmp/.pgpass" EXIT
 export PGPASSFILE=/tmp/.pgpass
 shift
 "$@"
-INNER
+' admin_shell "$db" "$@"
 }
 
 db_query() {
   local db="$1"; local sql="$2"
-  "${compose[@]}" run --rm --no-deps --entrypoint sh temporal-postgres -eu -s db_query "$db" "$sql" <<'INNER'
+  "${compose[@]}" run --rm --no-deps --entrypoint sh temporal-postgres -eu -c '
 export PGPASSWORD="$(cat /run/secrets/postgres_superuser_password)"
-trap 'unset PGPASSWORD' EXIT
+trap "unset PGPASSWORD" EXIT
 psql -X -At -v ON_ERROR_STOP=1 -h temporal-postgres -U postgres -d "$1" -c "$2"
-INNER
+' db_query "$db" "$sql"
 }
 
 schema_state() {
@@ -34,14 +34,14 @@ schema_state() {
     printf 'ABSENT\n'
     return
   fi
-  version="$(db_query "$db" "SELECT version::text FROM public.schema_version ORDER BY version DESC LIMIT 1")"
+  version="$(db_query "$db" "SELECT curr_version::text FROM public.schema_version ORDER BY version_partition DESC, db_name LIMIT 1")"
   [[ -n "$version" ]] || { printf 'UNKNOWN\n'; return; }
   printf '%s\n' "$version"
 }
 
 schema_tool() {
   local db="$1"; shift
-  admin_shell "$db" temporal-sql-tool --plugin postgres12_pgx --ep temporal-postgres -p 5432 -u temporal_schema_admin --db "$db" "$@"
+  admin_shell "$db" temporal-sql-tool --plugin=postgres12_pgx --ep=temporal-postgres -p 5432 -u temporal_schema_admin --db="$db" "$@"
 }
 
 ensure_schema() {

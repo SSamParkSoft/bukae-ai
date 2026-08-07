@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 
-root=/etc/bukae-temporal
+root="${TEMPORAL_ROOT:-/etc/bukae-temporal}"
 compose=(docker compose --project-name bukae-temporal --file "$root/compose.yaml")
 for path in "$root/secrets/postgres_superuser_password" \
             "$root/secrets/temporal_schema_admin_db_password" \
