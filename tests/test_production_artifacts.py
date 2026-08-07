@@ -7,6 +7,7 @@ PRODUCTION = REPO / "ops" / "production"
 COMPOSE = PRODUCTION / "compose.yaml"
 STATIC_CONFIG = PRODUCTION / "temporal-static-config.yaml"
 ROLE_SQL = PRODUCTION / "role-grant-contract.sql"
+INSTALL_LAYOUT = PRODUCTION / "scripts" / "install-layout.sh"
 DEPLOY = REPO / "scripts" / "ai-worker-deploy.sh"
 WORKFLOW = REPO / ".github" / "workflows" / "deploy-ai-worker.yml"
 
@@ -17,6 +18,7 @@ class ProductionArtifactContractTest(unittest.TestCase):
         cls.compose = COMPOSE.read_text(encoding="utf-8")
         cls.static_config = STATIC_CONFIG.read_text(encoding="utf-8")
         cls.role_sql = ROLE_SQL.read_text(encoding="utf-8")
+        cls.install_layout = INSTALL_LAYOUT.read_text(encoding="utf-8")
         cls.deploy = DEPLOY.read_text(encoding="utf-8")
         cls.workflow = WORKFLOW.read_text(encoding="utf-8")
 
@@ -77,6 +79,19 @@ class ProductionArtifactContractTest(unittest.TestCase):
         self.assertNotIn("curl --fail", self.deploy)
         self.assertIn("FIRST_DEPLOY_NO_PREVIOUS_IMAGE", self.deploy)
         self.assertIn("RESTORED_PREVIOUS_IMAGE", self.deploy)
+
+    def test_install_layout_preserves_postgres_data_ownership_boundary(self):
+        layout = self.install_layout
+        self.assertIn('state_root=/var/lib/bukae-temporal', layout)
+        self.assertIn('pgdata="$state_root/postgres"', layout)
+        self.assertIn('install -d -o root -g root -m 700 /etc/bukae-temporal /etc/bukae-temporal/config /etc/bukae-temporal/scripts /etc/bukae-temporal/secrets "$state_root"', layout)
+        self.assertIn('if [[ ! -e "$pgdata" ]]; then', layout)
+        self.assertIn('install -d -m 700 "$pgdata"', layout)
+        self.assertNotIn('install -d -o root -g root -m 700 /var/lib/bukae-temporal/postgres', layout)
+        self.assertNotIn('chown -R', layout)
+        for line in layout.splitlines():
+            if 'pgdata' in line or '/var/lib/bukae-temporal/postgres' in line:
+                self.assertNotRegex(line, r'\b(chown|chmod)\b.*\bpgdata\b')
 
     def test_workflow_keeps_provenance_and_false_default_gate(self):
         self.assertIn("vars.AI_CD_ENABLED == 'true'", self.workflow)
