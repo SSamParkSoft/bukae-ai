@@ -76,7 +76,7 @@ class AiDeploymentContractTest(unittest.TestCase):
 
     def test_runtime_limits_labels_and_protected_diagnostics(self):
         for expected in (
-            "docker create --name",
+            "create --name",
             "docker network connect",
             "--network host",
             "--read-only",
@@ -94,6 +94,24 @@ class AiDeploymentContractTest(unittest.TestCase):
             "chmod 600",
         ):
             self.assertIn(expected, self.deploy_script)
+
+    def test_tiktok_cookie_mount_is_root_controlled_and_fail_closed(self):
+        self.assertIn('tiktok_cookie_host_path="${AI_TIKTOK_COOKIES_HOST_PATH:-/etc/bukae-ai-worker/secrets/tiktok_cookies.txt}"', self.deploy_script)
+        self.assertIn('tiktok_cookie_container_path="${AI_TIKTOK_COOKIES_CONTAINER_PATH:-/run/secrets/bukae/tiktok_cookies.txt}"', self.deploy_script)
+        self.assertIn('TIKTOK_COOKIES_FILE=${tiktok_cookie_container_path}', self.deploy_script)
+        self.assertIn("'0:10001:750'", self.deploy_script)
+        self.assertIn("'0:10001:640'", self.deploy_script)
+        self.assertIn('--mount "type=bind,src=${tiktok_cookie_host_path},dst=${tiktok_cookie_container_path},readonly"', self.deploy_script)
+        self.assertIn("prepare_tiktok_cookie_mount \"${runtime_env}\"", self.deploy_script)
+        self.assertIn("verify_tiktok_cookie_mount", self.deploy_script)
+        self.assertIn("verify_tiktok_cookie_readable", self.deploy_script)
+        self.assertNotIn("tiktok_cookies.txt", self.workflow)
+
+    def test_operations_document_keeps_tiktok_cookie_off_image_and_github(self):
+        self.assertIn("TIKTOK_COOKIES_FILE=/run/secrets/bukae/tiktok_cookies.txt", self.operations_doc)
+        self.assertIn("root:10001 0640", self.operations_doc)
+        self.assertIn("Session Manager", self.operations_doc)
+        self.assertIn("Never put the cookie in GitHub", self.operations_doc)
 
     def test_network_worker_overrides_host_temporal_target_after_env_file(self):
         self.assertNotIn(
@@ -152,6 +170,8 @@ elif args and args[0] == "inspect":
         elif fmt == "{{.RestartCount}}":
             print("0")
         elif fmt == "{{.State.OOMKilled}}":
+            print("false")
+        elif ".Mounts" in fmt:
             print("false")
         elif ".Config.Env" in fmt:
             print("SAFE_RUNTIME=1")
@@ -218,7 +238,7 @@ else:
 
 
 class AiDeploymentFakeToolTest(unittest.TestCase):
-    def _run_helper(self, *, existing, new_ready):
+    def _run_helper(self, *, existing, new_ready, tiktok_cookie=False):
         with tempfile.TemporaryDirectory(prefix="ai-deploy-fixture-") as temp_dir:
             root = Path(temp_dir)
             fake_bin = root / "bin"
@@ -242,7 +262,7 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
             scripts = {
                 "docker": FAKE_DOCKER,
                 "curl": FAKE_CURL,
-                "stat": "#!/bin/sh\ncase \"$3\" in */rollback) printf '0:0:700\\n' ;; *) printf '0:600\\n' ;; esac\n",
+                "stat": "#!/bin/sh\ncase \"$3\" in */rollback) printf '0:0:700\\n' ;; */secrets) printf '0:10001:750\\n' ;; */tiktok_cookies.txt) printf '0:10001:640\\n' ;; *) printf '0:600\\n' ;; esac\n",
                 "flock": "#!/bin/sh\nexit 0\n",
                 "sleep": "#!/bin/sh\nexit 0\n",
             }
@@ -252,12 +272,26 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
                 path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
             runtime_env = root / "runtime.env"
+            cookie_lines = ""
+            cookie_host = None
+            if tiktok_cookie:
+                cookie_host = root / "secrets" / "tiktok_cookies.txt"
+                cookie_host.parent.mkdir()
+                cookie_host.write_text("nonsecret-cookie-fixture\n", encoding="utf-8")
+                cookie_lines = "TIKTOK_COOKIES_FILE=/run/secrets/bukae/tiktok_cookies.txt\n"
+                if tiktok_cookie == "duplicate":
+                    cookie_lines += "TIKTOK_COOKIES_FILE=/run/secrets/bukae/tiktok_cookies.txt\n"
             runtime_env.write_text(
                 "SAFE_RUNTIME=1\n"
                 "TEMPORAL_ENABLED=true\n"
                 "TEMPORAL_TARGET_HOST=127.0.0.1:7233\n"
                 "TEMPORAL_NAMESPACE=default\n"
                 "TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASK_POLLS=2\n",
+                encoding="utf-8",
+            )
+            if cookie_lines:
+                runtime_env.write_text(
+                    runtime_env.read_text(encoding="utf-8") + cookie_lines,
                 encoding="utf-8",
             )
             runtime_env.chmod(0o600)
@@ -278,6 +312,8 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
                     "AI_DEPLOY_ROLLBACK_DIR": str(rollback_dir),
                 }
             )
+            if cookie_host is not None:
+                env["AI_TIKTOK_COOKIES_HOST_PATH"] = str(cookie_host)
             result = subprocess.run(
                 ["bash", str(DEPLOY_SCRIPT)],
                 cwd=REPO,
@@ -310,6 +346,22 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
             create.index("TEMPORAL_TARGET_HOST=temporal:7233"),
             create.index("--env-file"),
         )
+
+    def test_tiktok_cookie_mount_is_read_only_for_the_network_worker(self):
+        result, state, _ = self._run_helper(existing=False, new_ready=True, tiktok_cookie=True)
+        self.assertEqual(result.returncode, 0)
+        create = next(command for command in state["commands"] if command[:1] == ["create"])
+        self.assertIn("--mount", create)
+        mount = create[create.index("--mount") + 1]
+        self.assertTrue(mount.startswith("type=bind,src="))
+        self.assertTrue(mount.endswith("dst=/run/secrets/bukae/tiktok_cookies.txt,readonly"))
+
+    def test_duplicate_tiktok_cookie_runtime_key_fails_before_existing_worker_stop(self):
+        result, state, _ = self._run_helper(existing=True, new_ready=True, tiktok_cookie="duplicate")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(state["container_present"])
+        self.assertNotIn(["pull", "example/bukae-ai-worker:new-tag"], state["commands"])
+        self.assertFalse(any(command[:1] == ["stop"] for command in state["commands"]))
 
     def test_existing_deploy_failure_restores_previous_image_without_other_mutation(self):
         result, state, diagnostics = self._run_helper(existing=True, new_ready=False)

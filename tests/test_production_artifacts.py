@@ -148,7 +148,7 @@ class ProductionArtifactContractTest(unittest.TestCase):
         self.assertIn("operator cluster health --address temporal:7233", readiness)
         self.assertIn("operator namespace", namespace)
         self.assertIn("--retention", namespace)
-        self.assertIn("docker create", self.deploy)
+        self.assertIn("create --name", self.deploy)
         self.assertIn('docker network connect "${network}"', self.deploy)
         self.assertIn('temporal_target="${AI_TEMPORAL_TARGET_HOST:-temporal:7233}"', self.deploy)
         self.assertIn('--env "TEMPORAL_TARGET_HOST=${temporal_target}"', self.deploy)

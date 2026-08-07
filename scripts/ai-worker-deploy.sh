@@ -13,9 +13,45 @@ rollback_dir="${AI_DEPLOY_ROLLBACK_DIR:-/var/lib/bukae-ai-worker/rollback}"
 temporal_network="${AI_TEMPORAL_NETWORK:-bukae-temporal-net}"
 egress_network="${AI_EGRESS_NETWORK:-bukae-ai-egress}"
 temporal_target="${AI_TEMPORAL_TARGET_HOST:-temporal:7233}"
+tiktok_cookie_host_path="${AI_TIKTOK_COOKIES_HOST_PATH:-/etc/bukae-ai-worker/secrets/tiktok_cookies.txt}"
+tiktok_cookie_container_path="${AI_TIKTOK_COOKIES_CONTAINER_PATH:-/run/secrets/bukae/tiktok_cookies.txt}"
 container_name="bukae-ai-worker"
 image="${AI_IMAGE_REPOSITORY}:${AI_IMAGE_TAG}"
 resolved_image="${AI_IMAGE_REPOSITORY}@${AI_IMAGE_DIGEST}"
+
+tiktok_cookie_enabled=false
+
+prepare_tiktok_cookie_mount() {
+  local run_env_file="$1"
+  local configured_lines
+
+  tiktok_cookie_enabled=false
+  configured_lines="$(grep -c '^TIKTOK_COOKIES_FILE=' "${run_env_file}" || true)"
+  case "${configured_lines}" in
+    0) return 0 ;;
+    1) ;;
+    *) return 1 ;;
+  esac
+
+  grep -qx "TIKTOK_COOKIES_FILE=${tiktok_cookie_container_path}" "${run_env_file}"
+  test -d "$(dirname "${tiktok_cookie_host_path}")"
+  test "$(stat -c '%u:%g:%a' "$(dirname "${tiktok_cookie_host_path}")")" = '0:10001:750'
+  test -f "${tiktok_cookie_host_path}"
+  test -s "${tiktok_cookie_host_path}"
+  test "$(stat -c '%u:%g:%a' "${tiktok_cookie_host_path}")" = '0:10001:640'
+
+  tiktok_cookie_enabled=true
+}
+
+verify_tiktok_cookie_mount() {
+  [ "${tiktok_cookie_enabled}" = true ] || return 0
+  docker inspect --format "{{range .Mounts}}{{if eq .Destination \"${tiktok_cookie_container_path}\"}}{{.RW}}{{end}}{{end}}" "${container_name}" | grep -qx false
+}
+
+verify_tiktok_cookie_readable() {
+  [ "${tiktok_cookie_enabled}" = true ] || return 0
+  docker exec "${container_name}" test -r "${tiktok_cookie_container_path}"
+}
 
 mkdir -p "${rollback_dir}"
 chmod 700 "${rollback_dir}"
@@ -32,6 +68,7 @@ docker network inspect "${temporal_network}" >/dev/null
 docker network inspect "${egress_network}" >/dev/null
 docker inspect bukae-temporal >/dev/null
 test "$(docker inspect --format '{{.State.Running}}' bukae-temporal)" = true
+prepare_tiktok_cookie_mount "${runtime_env}"
 
 old_container_id="$(docker ps -aq -f "name=^${container_name}$")"
 has_previous=false
@@ -95,15 +132,29 @@ run_worker_networks() {
   local run_env_file="$3"
   shift 3
   local -a networks=("$@")
+  local -a create_args
   test "${#networks[@]}" -gt 0
-  docker create --name "${container_name}" --network "${networks[0]}" --init --read-only \
-    --tmpfs /tmp/bukae-ai:rw,nosuid,nodev,size=512m --stop-timeout 60 \
-    --restart on-failure:3 --pids-limit 256 --cpus 1.0 --memory 512m --memory-swap 768m \
-    --log-opt max-size=50m --log-opt max-file=5 --env-file "${run_env_file}" \
-    --env TEMPORAL_ENABLED=true --env "TEMPORAL_TARGET_HOST=${temporal_target}" \
-    --env TEMPORAL_NAMESPACE=default --env TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASK_POLLS=2 \
-    --label com.bukae.service=bukae-ai-worker --label com.bukae.owner=ai \
-    --label com.bukae.slot=active --label "com.bukae.version=${run_version}" "${run_image}" >/dev/null
+  prepare_tiktok_cookie_mount "${run_env_file}"
+  create_args=(
+    create --name "${container_name}" --network "${networks[0]}" --init --read-only
+    --tmpfs /tmp/bukae-ai:rw,nosuid,nodev,size=512m --stop-timeout 60
+    --restart on-failure:3 --pids-limit 256 --cpus 1.0 --memory 512m --memory-swap 768m
+    --log-opt max-size=50m --log-opt max-file=5 --env-file "${run_env_file}"
+    --env TEMPORAL_ENABLED=true --env "TEMPORAL_TARGET_HOST=${temporal_target}"
+    --env TEMPORAL_NAMESPACE=default --env TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASK_POLLS=2
+  )
+  if [ "${tiktok_cookie_enabled}" = true ]; then
+    create_args+=(--mount "type=bind,src=${tiktok_cookie_host_path},dst=${tiktok_cookie_container_path},readonly")
+  fi
+  create_args+=(
+    --label com.bukae.service=bukae-ai-worker --label com.bukae.owner=ai
+    --label com.bukae.slot=active --label "com.bukae.version=${run_version}" "${run_image}"
+  )
+  docker "${create_args[@]}" >/dev/null
+  if ! verify_tiktok_cookie_mount; then
+    docker rm -f "${container_name}" >/dev/null 2>&1 || true
+    return 1
+  fi
   for network in "${networks[@]:1}"; do
     if ! docker network connect "${network}" "${container_name}"; then
       docker rm -f "${container_name}" >/dev/null 2>&1 || true
@@ -120,12 +171,26 @@ run_worker_host() {
   local run_image="$1"
   local run_version="$2"
   local run_env_file="$3"
-  docker run --detach --name "${container_name}" --network host --init --read-only \
-    --tmpfs /tmp/bukae-ai:rw,nosuid,nodev,size=512m --stop-timeout 60 \
-    --restart on-failure:3 --pids-limit 256 --cpus 1.0 --memory 512m --memory-swap 768m \
-    --log-opt max-size=50m --log-opt max-file=5 --env-file "${run_env_file}" \
-    --label com.bukae.service=bukae-ai-worker --label com.bukae.owner=ai \
+  local -a run_args
+  prepare_tiktok_cookie_mount "${run_env_file}"
+  run_args=(
+    run --detach --name "${container_name}" --network host --init --read-only
+    --tmpfs /tmp/bukae-ai:rw,nosuid,nodev,size=512m --stop-timeout 60
+    --restart on-failure:3 --pids-limit 256 --cpus 1.0 --memory 512m --memory-swap 768m
+    --log-opt max-size=50m --log-opt max-file=5 --env-file "${run_env_file}"
+  )
+  if [ "${tiktok_cookie_enabled}" = true ]; then
+    run_args+=(--mount "type=bind,src=${tiktok_cookie_host_path},dst=${tiktok_cookie_container_path},readonly")
+  fi
+  run_args+=(
+    --label com.bukae.service=bukae-ai-worker --label com.bukae.owner=ai
     --label com.bukae.slot=active --label "com.bukae.version=${run_version}" "${run_image}"
+  )
+  docker "${run_args[@]}"
+  if ! verify_tiktok_cookie_mount; then
+    docker rm -f "${container_name}" >/dev/null 2>&1 || true
+    return 1
+  fi
 }
 
 restore_previous() {
@@ -155,6 +220,7 @@ ready=false
 for _ in $(seq 1 24); do
   docker logs "${container_name}" >"${startup_log}" 2>&1 || true
   if docker inspect --format '{{.State.Running}} {{.RestartCount}} {{.State.OOMKilled}}' "${container_name}" 2>/dev/null | grep -q '^true 0 false$' \
+    && verify_tiktok_cookie_readable \
     && docker exec "${container_name}" python -c 'import urllib.request; s=urllib.request.urlopen("http://127.0.0.1:9808/metrics", timeout=2).read().decode(); raise SystemExit(0 if "bukae_worker_up 1" in s and "bukae_temporal_client_up 1" in s else 1)' \
     && grep -q 'Temporal client 연결 완료' "${startup_log}" \
     && grep -q 'Temporal worker 등록 완료:.*ProjectWorkflow' "${startup_log}" \
