@@ -1,0 +1,19 @@
+[Unit]
+Description=Bukae durable Temporal and PostgreSQL stack
+Requires=docker.service
+After=docker.service
+ConditionPathExists=/etc/bukae-temporal/compose.yaml
+ConditionPathExists=/etc/bukae-temporal/config/production.yaml
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/etc/bukae-temporal
+ExecStart=/usr/bin/docker compose --project-name bukae-temporal --file /etc/bukae-temporal/compose.yaml up -d temporal-postgres temporal
+ExecStartPost=/usr/local/sbin/bukae-temporal-readiness
+ExecStop=/usr/bin/docker compose --project-name bukae-temporal --file /etc/bukae-temporal/compose.yaml stop --timeout 60 temporal temporal-postgres
+TimeoutStartSec=300
+TimeoutStopSec=120
+
+[Install]
+WantedBy=multi-user.target

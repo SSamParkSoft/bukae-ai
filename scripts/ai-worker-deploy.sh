@@ -11,16 +11,25 @@ lock_path="${AI_DEPLOY_LOCK_PATH:-/var/lock/bukae-deploy.lock}"
 gate_path="${AI_DEPLOY_GATE_PATH:-/etc/bukae-ai-worker/idle-approved-until}"
 runtime_env="${AI_DEPLOY_RUNTIME_ENV:-/etc/bukae-ai-worker/runtime.env}"
 rollback_dir="${AI_DEPLOY_ROLLBACK_DIR:-/var/lib/bukae-ai-worker/rollback}"
+temporal_network="${AI_TEMPORAL_NETWORK:-bukae-temporal-net}"
+egress_network="${AI_EGRESS_NETWORK:-bukae-ai-egress}"
+temporal_target="${AI_TEMPORAL_TARGET_HOST:-temporal:7233}"
 container_name="bukae-ai-worker"
 image="${AI_IMAGE_REPOSITORY}:${AI_IMAGE_TAG}"
+resolved_image="${AI_IMAGE_REPOSITORY}@${AI_IMAGE_DIGEST}"
 
 mkdir -p "${rollback_dir}"
 chmod 700 "${rollback_dir}"
+test "$(stat -c '%u:%g:%a' "${rollback_dir}")" = '0:0:700'
 exec 9>"${lock_path}"
 flock -w 900 9
 
 test -r "${runtime_env}"
 test "$(stat -c '%u:%a' "${runtime_env}")" = "0:600"
+grep -qx 'TEMPORAL_ENABLED=true' "${runtime_env}"
+grep -qx 'TEMPORAL_TARGET_HOST=temporal:7233' "${runtime_env}"
+grep -qx 'TEMPORAL_NAMESPACE=default' "${runtime_env}"
+grep -qx 'TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASK_POLLS=2' "${runtime_env}"
 test -s "${gate_path}"
 test "$(stat -c '%u:%a' "${gate_path}")" = "0:600"
 approved_until="$(awk -F= '$1 == "approved_until" {print $2}' "${gate_path}")"
@@ -28,21 +37,31 @@ approval_id="$(awk -F= '$1 == "approval_id" {print $2}' "${gate_path}")"
 test -n "${approved_until}"
 test -n "${approval_id}"
 test "$(date -u -d "${approved_until}" +%s)" -gt "$(date -u +%s)"
+docker network inspect "${temporal_network}" >/dev/null
+docker network inspect "${egress_network}" >/dev/null
+docker inspect bukae-temporal >/dev/null
+test "$(docker inspect --format '{{.State.Running}}' bukae-temporal)" = true
 
 old_container_id="$(docker ps -aq -f "name=^${container_name}$")"
 has_previous=false
 old_image_id=""
 old_restart=""
 old_oom=""
+old_network_mode=""
 old_env_file=""
+old_networks_file=""
 if [ -n "${old_container_id}" ]; then
   has_previous=true
   old_image_id="$(docker inspect --format '{{.Image}}' "${container_name}")"
   old_restart="$(docker inspect --format '{{.RestartCount}}' "${container_name}")"
   old_oom="$(docker inspect --format '{{.State.OOMKilled}}' "${container_name}")"
+  old_network_mode="$(docker inspect --format '{{.HostConfig.NetworkMode}}' "${container_name}")"
   old_env_file="$(mktemp "${rollback_dir}/previous-env.XXXXXX")"
+  old_networks_file="$(mktemp "${rollback_dir}/previous-networks.XXXXXX")"
   chmod 600 "${old_env_file}"
+  chmod 600 "${old_networks_file}"
   docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "${container_name}" >"${old_env_file}"
+  docker inspect --format '{{range $name, $cfg := .NetworkSettings.Networks}}{{println $name}}{{end}}' "${container_name}" >"${old_networks_file}"
 fi
 
 startup_log="$(mktemp "${rollback_dir}/startup-log.XXXXXX")"
@@ -50,25 +69,64 @@ chmod 600 "${startup_log}"
 consumed_gate="${rollback_dir}/idle-gate-${DEPLOY_RUN_ID}"
 
 cleanup_files() {
+  if [ "${cleanup_new_on_abort:-false}" = true ]; then
+    docker rm -f "${container_name}" >/dev/null 2>&1 || true
+  fi
   [ -z "${old_env_file}" ] || rm -f "${old_env_file}"
+  [ -z "${old_networks_file}" ] || rm -f "${old_networks_file}"
   [ -z "${startup_log}" ] || rm -f "${startup_log}"
 }
 trap cleanup_files EXIT
 
 docker pull "${image}"
 test "$(docker image inspect --format '{{.Architecture}}' "${image}")" = "amd64"
+canonical_repo() {
+  local repo="$1"
+  repo="${repo#docker.io/}"
+  repo="${repo#registry-1.docker.io/}"
+  repo="${repo#library/}"
+  printf '%s\n' "${repo}"
+}
+expected_repo="$(canonical_repo "${AI_IMAGE_REPOSITORY}")"
 pulled_repo_digest=""
 while IFS= read -r repo_digest; do
-  if [ "${repo_digest}" = "${AI_IMAGE_REPOSITORY}@${AI_IMAGE_DIGEST}" ]; then
+  candidate_repo="${repo_digest%@*}"
+  candidate_digest="${repo_digest##*@}"
+  if [ "$(canonical_repo "${candidate_repo}")" = "${expected_repo}" ] && [ "${candidate_digest}" = "${AI_IMAGE_DIGEST}" ]; then
     pulled_repo_digest="${repo_digest}"
     break
   fi
 done < <(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "${image}")
-test "${pulled_repo_digest}" = "${AI_IMAGE_REPOSITORY}@${AI_IMAGE_DIGEST}"
+test -n "${pulled_repo_digest}"
 
 mv "${gate_path}" "${consumed_gate}"
 
-run_worker() {
+run_worker_networks() {
+  local run_image="$1"
+  local run_version="$2"
+  local run_env_file="$3"
+  shift 3
+  local -a networks=("$@")
+  test "${#networks[@]}" -gt 0
+  docker create --name "${container_name}" --network "${networks[0]}" --init --read-only \
+    --tmpfs /tmp/bukae-ai:rw,nosuid,nodev,size=512m --stop-timeout 60 \
+    --restart on-failure:3 --pids-limit 256 --cpus 1.0 --memory 512m --memory-swap 768m \
+    --log-opt max-size=50m --log-opt max-file=5 --env-file "${run_env_file}" \
+    --label com.bukae.service=bukae-ai-worker --label com.bukae.owner=ai \
+    --label com.bukae.slot=active --label "com.bukae.version=${run_version}" "${run_image}" >/dev/null
+  for network in "${networks[@]:1}"; do
+    if ! docker network connect "${network}" "${container_name}"; then
+      docker rm -f "${container_name}" >/dev/null 2>&1 || true
+      return 1
+    fi
+  done
+  if ! docker start "${container_name}" >/dev/null; then
+    docker rm -f "${container_name}" >/dev/null 2>&1 || true
+    return 1
+  fi
+}
+
+run_worker_host() {
   local run_image="$1"
   local run_version="$2"
   local run_env_file="$3"
@@ -80,19 +138,34 @@ run_worker() {
     --label com.bukae.slot=active --label "com.bukae.version=${run_version}" "${run_image}"
 }
 
+restore_previous() {
+  docker stop --time 60 "${container_name}" >/dev/null 2>&1 || true
+  docker rm "${container_name}" >/dev/null 2>&1 || true
+  if [ "${old_network_mode}" = host ]; then
+    run_worker_host "${old_image_id}" "rollback-${DEPLOY_RUN_ID}" "${old_env_file}"
+  else
+    old_networks=()
+    while IFS= read -r network; do
+      [ -n "${network}" ] && old_networks+=("${network}")
+    done <"${old_networks_file}"
+    run_worker_networks "${old_image_id}" "rollback-${DEPLOY_RUN_ID}" "${old_env_file}" "${old_networks[@]}"
+  fi
+}
+
+cleanup_new_on_abort=false
+
 if [ "${has_previous}" = true ]; then
   docker stop --time 60 "${container_name}"
   docker rm "${container_name}"
 fi
-run_worker "${image}" "${AI_IMAGE_TAG}" "${runtime_env}"
+cleanup_new_on_abort=true
+run_worker_networks "${resolved_image}" "${AI_IMAGE_TAG}" "${runtime_env}" "${temporal_network}" "${egress_network}"
 
 ready=false
 for _ in $(seq 1 24); do
   docker logs "${container_name}" >"${startup_log}" 2>&1 || true
   if docker inspect --format '{{.State.Running}} {{.RestartCount}} {{.State.OOMKilled}}' "${container_name}" 2>/dev/null | grep -q '^true 0 false$' \
-    && curl --fail --silent --show-error --max-time 2 http://127.0.0.1:9808/metrics >/tmp/bukae-ai-metrics \
-    && grep -q '^bukae_worker_up 1' /tmp/bukae-ai-metrics \
-    && grep -q '^bukae_temporal_client_up 1' /tmp/bukae-ai-metrics \
+    && docker exec "${container_name}" python -c 'import urllib.request; s=urllib.request.urlopen("http://127.0.0.1:9808/metrics", timeout=2).read().decode(); raise SystemExit(0 if "bukae_worker_up 1" in s and "bukae_temporal_client_up 1" in s else 1)' \
     && grep -q 'Temporal client 연결 완료' "${startup_log}" \
     && grep -q 'Temporal worker 등록 완료:.*ProjectWorkflow' "${startup_log}" \
     && grep -q 'ReferenceIntelligenceAiWorker 등록 완료' "${startup_log}"; then
@@ -101,13 +174,13 @@ for _ in $(seq 1 24); do
   fi
   sleep 5
 done
-rm -f /tmp/bukae-ai-metrics
 
 write_diag() {
   local filename="$1"
   local result="$2"
-  printf '{"result":"%s","image":"%s","digest":"%s","approval_id":"%s","old_restart":"%s","old_oom":"%s"}\n' \
-    "${result}" "${image}" "${AI_IMAGE_DIGEST}" "${approval_id}" "${old_restart}" "${old_oom}" \
+  printf '{"result":"%s","image":"%s","digest":"%s","approval_id":"%s","temporal_target":"%s","temporal_network":"%s","egress_network":"%s","old_restart":"%s","old_oom":"%s","old_network_mode":"%s"}\n' \
+    "${result}" "${resolved_image}" "${AI_IMAGE_DIGEST}" "${approval_id}" "${temporal_target}" \
+    "${temporal_network}" "${egress_network}" "${old_restart}" "${old_oom}" "${old_network_mode}" \
     >"${rollback_dir}/${filename}-${DEPLOY_RUN_ID}.json"
   chmod 600 "${rollback_dir}/${filename}-${DEPLOY_RUN_ID}.json"
 }
@@ -121,12 +194,12 @@ if [ "${ready}" != true ]; then
   fi
 
   write_diag failed ROLLBACK_ATTEMPTED
-  docker stop --time 60 "${container_name}" || true
-  docker rm "${container_name}" || true
-  run_worker "${old_image_id}" "rollback-${DEPLOY_RUN_ID}" "${old_env_file}"
+  restore_previous
+  cleanup_new_on_abort=false
   write_diag rollback RESTORED_PREVIOUS_IMAGE
   exit 1
 fi
 
+cleanup_new_on_abort=false
 write_diag success APPLIED
 rm -f "${consumed_gate}"

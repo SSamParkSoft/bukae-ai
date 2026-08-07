@@ -72,6 +72,8 @@ class AiDeploymentContractTest(unittest.TestCase):
 
     def test_runtime_limits_labels_and_protected_diagnostics(self):
         for expected in (
+            "docker create --name",
+            "docker network connect",
             "--network host",
             "--read-only",
             "--tmpfs /tmp/bukae-ai",
@@ -116,20 +118,37 @@ def save():
 if args and args[0] == "ps":
     if state["container_present"]:
         print("fake-container-id")
+elif args and args[0] == "network":
+    if len(args) > 1 and args[1] == "connect":
+        network = args[2]
+        if network not in state.setdefault("container_networks", []):
+            state["container_networks"].append(network)
+        save()
 elif args and args[0] == "inspect":
-    fmt = args[args.index("--format") + 1]
-    if "RepoDigests" in fmt:
-        print(state["repository"] + "@" + state["digest"])
-    elif fmt == "{{.Image}}":
-        print(state["current_image"])
-    elif fmt == "{{.RestartCount}}":
-        print("0")
-    elif fmt == "{{.State.OOMKilled}}":
-        print("false")
-    elif ".Config.Env" in fmt:
-        print("SAFE_RUNTIME=1")
-    elif ".State.Running" in fmt:
-        print("true 0 false" if state["container_present"] else "false 0 false")
+    target = args[-1]
+    if "--format" not in args:
+        print("fake-inspect")
+    else:
+        fmt = args[args.index("--format") + 1]
+        if target == "bukae-temporal" and fmt == "{{.State.Running}}":
+            print("true")
+        elif "RepoDigests" in fmt:
+            print(state["repository"] + "@" + state["digest"])
+        elif fmt == "{{.Image}}":
+            print(state["current_image"])
+        elif fmt == "{{.RestartCount}}":
+            print("0")
+        elif fmt == "{{.State.OOMKilled}}":
+            print("false")
+        elif ".Config.Env" in fmt:
+            print("SAFE_RUNTIME=1")
+        elif ".HostConfig.NetworkMode" in fmt:
+            print("bukae-temporal-net")
+        elif ".NetworkSettings.Networks" in fmt:
+            print("bukae-temporal-net")
+            print("bukae-ai-egress")
+        elif ".State.Running" in fmt:
+            print("true 0 false" if state["container_present"] else "false 0 false")
 elif args and args[0] == "pull":
     pass
 elif len(args) >= 2 and args[0] == "image" and args[1] == "inspect":
@@ -144,6 +163,18 @@ elif args and args[0] == "stop":
 elif args and args[0] == "rm":
     state["container_present"] = False
     save()
+elif args and args[0] == "create":
+    image = args[-1]
+    state["current_image"] = image
+    state["container_networks"] = [args[args.index("--network") + 1]]
+    state["ready"] = image != state["new_image"] or state["new_ready"]
+    save()
+elif args and args[0] == "start":
+    state["container_present"] = True
+    save()
+elif args and args[0] == "exec":
+    if not state.get("ready"):
+        raise SystemExit(1)
 elif args and args[0] == "run":
     image = args[-1]
     state["container_present"] = True
@@ -184,12 +215,13 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
             state = {
                 "repository": repository,
                 "digest": "sha256:" + "a" * 64,
-                "new_image": repository + ":new-tag",
+                "new_image": repository + "@sha256:" + "a" * 64,
                 "new_ready": new_ready,
                 "ready": existing,
                 "container_present": existing,
                 "current_image": "sha256:old-image" if existing else "",
                 "other_container_image": "example/unrelated:keep",
+                "container_networks": ["bukae-temporal-net", "bukae-ai-egress"] if existing else [],
                 "commands": [],
             }
             state_path.write_text(json.dumps(state), encoding="utf-8")
@@ -197,7 +229,7 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
             scripts = {
                 "docker": FAKE_DOCKER,
                 "curl": FAKE_CURL,
-                "stat": "#!/bin/sh\nprintf '0:600\\n'\n",
+                "stat": "#!/bin/sh\ncase \"$3\" in */rollback) printf '0:0:700\\n' ;; *) printf '0:600\\n' ;; esac\n",
                 "date": "#!/bin/sh\nif [ \"$1\" = -u ] && [ \"$2\" = -d ]; then printf '4102444800\\n'; else printf '1\\n'; fi\n",
                 "flock": "#!/bin/sh\nexit 0\n",
                 "sleep": "#!/bin/sh\nexit 0\n",
@@ -208,7 +240,14 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
                 path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
             runtime_env = root / "runtime.env"
-            runtime_env.write_text("SAFE_RUNTIME=1\n", encoding="utf-8")
+            runtime_env.write_text(
+                "SAFE_RUNTIME=1\n"
+                "TEMPORAL_ENABLED=true\n"
+                "TEMPORAL_TARGET_HOST=temporal:7233\n"
+                "TEMPORAL_NAMESPACE=default\n"
+                "TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASK_POLLS=2\n",
+                encoding="utf-8",
+            )
             runtime_env.chmod(0o600)
             gate_path = root / "idle-approved-until"
             gate_path.write_text("approved_until=2099-01-01T00:00:00Z\napproval_id=test-approval\n", encoding="utf-8")
@@ -252,6 +291,7 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
         self.assertFalse(gate_path.exists())
         self.assertIn("FIRST_DEPLOY_NO_PREVIOUS_IMAGE", diagnostics["failed-fixture-run.json"])
         self.assertEqual(state["other_container_image"], "example/unrelated:keep")
+        self.assertEqual(state["container_networks"], ["bukae-temporal-net", "bukae-ai-egress"])
 
     def test_existing_deploy_failure_restores_previous_image_without_other_mutation(self):
         result, state, diagnostics, gate_path = self._run_helper(existing=True, new_ready=False)
@@ -259,6 +299,7 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
         self.assertTrue(state["container_present"])
         self.assertEqual(state["current_image"], "sha256:old-image")
         self.assertEqual(state["other_container_image"], "example/unrelated:keep")
+        self.assertEqual(state["container_networks"], ["bukae-temporal-net", "bukae-ai-egress"])
         self.assertIn("RESTORED_PREVIOUS_IMAGE", diagnostics["rollback-fixture-run.json"])
         self.assertFalse(gate_path.exists())
         self.assertGreaterEqual(sum(command[:1] == ["stop"] for command in state["commands"]), 2)
