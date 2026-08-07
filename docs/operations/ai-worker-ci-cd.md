@@ -41,6 +41,37 @@ without rewriting the root-owned runtime env. The worker runs the immutable imag
 
 Only this container may be stopped, removed, or restored by the AI SSM script. API, Backend workers, Temporal, Grafana, Prometheus, Loki, and all monitoring volumes are outside the AI deployment boundary.
 
+### TikTok cookie file (host-controlled, optional)
+
+`TIKTOK_COOKIES_FILE` is optional. When it is configured, its only supported
+production value is:
+
+```text
+TIKTOK_COOKIES_FILE=/run/secrets/bukae/tiktok_cookies.txt
+```
+
+The worker image runs as UID/GID `10001`, so a literal `root:root 0600` bind
+mount would be unreadable. The host secret is instead root-admin controlled:
+
+```text
+/etc/bukae-ai-worker/secrets                 root:10001 0750
+/etc/bukae-ai-worker/secrets/tiktok_cookies.txt root:10001 0640
+```
+
+The deploy helper checks that exact metadata and a nonempty file before it
+stops an existing worker. It bind-mounts the file read-only at the container
+path above, verifies the mount is read-only, and verifies readability as the
+container's configured user during readiness. Any missing, duplicate, wrong
+path, wrong metadata, or unreadable cookie gate fails closed before replacement.
+
+Provision the file only through an interactive Session Manager session after
+confirming the account's session-logging policy. Use a non-echo stdin write
+(`stty -echo`) for the cookie body, then restore echo and print metadata-only
+validation. Never put the cookie in GitHub, a GitHub Actions input, CloudShell,
+AWS Run Command parameters/output, an image layer, or a product S3 object.
+Clear the local clipboard immediately and remove only the decrypted temporary
+copy after the EC2 metadata check; retain the encrypted archive.
+
 ## Handover and rollback
 
 The SSM script acquires `/var/lock/bukae-deploy.lock` before it changes the
@@ -95,5 +126,6 @@ GitHub secrets/variables are names only; values must be configured through prote
 - Secrets: `DOCKER_USERNAME`, `DOCKERHUB_TOKEN`, `AWS_ROLE_ARN`
 - Variables: `AI_CD_ENABLED`, `AI_IMAGE_REPOSITORY`, `AWS_REGION`, `AI_EC2_INSTANCE_ID`
 - Host files: `/etc/bukae-ai-worker/runtime.env`
+- Host-controlled TikTok cookie: `/etc/bukae-ai-worker/secrets/tiktok_cookies.txt`
 
 Never commit `.env`, cookies, keys, logs, temp files, or runtime env values.
