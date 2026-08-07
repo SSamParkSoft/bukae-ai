@@ -26,7 +26,9 @@ private `bukae-temporal-net` network and the separate `bukae-ai-egress`
 network; its functional Temporal target is Docker DNS `temporal:7233`.
 The host-only `127.0.0.1:7233` publish belongs to the Temporal container for
 the existing Backend contract and is not an AI functional dependency. The
-worker runs the immutable image with:
+worker deploy helper overrides the root runtime env's Temporal values after
+loading it, so its container always receives `TEMPORAL_TARGET_HOST=temporal:7233`
+without rewriting the root-owned runtime env. The worker runs the immutable image with:
 
 - non-root worker process
 - read-only root filesystem

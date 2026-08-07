@@ -1,0 +1,10 @@
+# Recovery/activation overlay: reset any inherited port sequence and make the
+# single production listener explicit.  It is used together with compose.yaml
+# and must be followed by a Docker inspect port-binding assertion.
+services:
+  temporal:
+    ports: !override
+      - target: 7233
+        published: "7233"
+        host_ip: 127.0.0.1
+        protocol: tcp

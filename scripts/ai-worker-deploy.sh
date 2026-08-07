@@ -27,7 +27,6 @@ flock -w 900 9
 test -r "${runtime_env}"
 test "$(stat -c '%u:%a' "${runtime_env}")" = "0:600"
 grep -qx 'TEMPORAL_ENABLED=true' "${runtime_env}"
-grep -qx 'TEMPORAL_TARGET_HOST=temporal:7233' "${runtime_env}"
 grep -qx 'TEMPORAL_NAMESPACE=default' "${runtime_env}"
 grep -qx 'TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASK_POLLS=2' "${runtime_env}"
 test -s "${gate_path}"
@@ -112,6 +111,8 @@ run_worker_networks() {
     --tmpfs /tmp/bukae-ai:rw,nosuid,nodev,size=512m --stop-timeout 60 \
     --restart on-failure:3 --pids-limit 256 --cpus 1.0 --memory 512m --memory-swap 768m \
     --log-opt max-size=50m --log-opt max-file=5 --env-file "${run_env_file}" \
+    --env TEMPORAL_ENABLED=true --env "TEMPORAL_TARGET_HOST=${temporal_target}" \
+    --env TEMPORAL_NAMESPACE=default --env TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASK_POLLS=2 \
     --label com.bukae.service=bukae-ai-worker --label com.bukae.owner=ai \
     --label com.bukae.slot=active --label "com.bukae.version=${run_version}" "${run_image}" >/dev/null
   for network in "${networks[@]:1}"; do
