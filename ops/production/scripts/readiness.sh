@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-root=/etc/bukae-temporal
+root="${TEMPORAL_ROOT:-/etc/bukae-temporal}"
 compose=(docker compose --project-name bukae-temporal --file "$root/compose.yaml")
 
 binding="$(docker inspect --format '{{range $p, $bindings := .HostConfig.PortBindings}}{{range $b := $bindings}}{{printf "%s:%s->%s" $b.HostIp $b.HostPort $p}}{{end}}{{end}}' bukae-temporal 2>/dev/null || true)"
@@ -8,14 +8,15 @@ binding="$(docker inspect --format '{{range $p, $bindings := .HostConfig.PortBin
 [[ "$(docker inspect --format '{{.State.Status}}' bukae-temporal)" == running ]] || { printf 'TEMPORAL_READINESS=BLOCKED:temporal_state\n' >&2; exit 1; }
 [[ "$(docker inspect --format '{{.State.Status}}' bukae-temporal-postgres)" == running ]] || { printf 'TEMPORAL_READINESS=BLOCKED:postgres_state\n' >&2; exit 1; }
 
-"${compose[@]}" run --rm --no-deps --entrypoint sh temporal-admin-tools -eu -s admin_temporal cluster-health <<'INNER'
+"${compose[@]}" run --rm --no-deps --entrypoint sh temporal-admin-tools -eu -c '
 cli="$(command -v temporal || true)"
 test -n "$cli"
 export HOME=/tmp XDG_CONFIG_HOME=/tmp/temporal-config
 mkdir -p "$XDG_CONFIG_HOME"
 exec "$cli" operator cluster health --address temporal:7233 >/dev/null
-INNER
-TEMPORAL_NAMESPACE=default TEMPORAL_RETENTION=168h /usr/local/sbin/bukae-temporal-namespace-ready >/dev/null
+' admin_temporal
+namespace_ready="${TEMPORAL_NAMESPACE_READY_PATH:-/usr/local/sbin/bukae-temporal-namespace-ready}"
+TEMPORAL_NAMESPACE=default TEMPORAL_RETENTION=168h "$namespace_ready" >/dev/null
 
 if docker inspect bukae-ai-worker >/dev/null 2>&1; then
   [[ "$(docker inspect --format '{{.State.Status}} {{.RestartCount}} {{.State.OOMKilled}}' bukae-ai-worker)" == 'running 0 false' ]] || { printf 'TEMPORAL_READINESS=BLOCKED:ai_state\n' >&2; exit 1; }
