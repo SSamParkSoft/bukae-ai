@@ -123,12 +123,32 @@ jobs:
           IMAGE_DIGEST: ${{ needs.publish.outputs.digest }}
         run: |
           set -euo pipefail
-          commands="$(
+          helper_payload="$(
             printf 'export AI_IMAGE_REPOSITORY=%q\n' "$IMAGE_REPOSITORY"
             printf 'export AI_IMAGE_TAG=%q\n' "$IMAGE_TAG"
             printf 'export AI_IMAGE_DIGEST=%q\n' "$IMAGE_DIGEST"
             printf 'export DEPLOY_RUN_ID=%q\n' "$GITHUB_RUN_ID"
             cat scripts/ai-worker-deploy.sh
+          )"
+          payload_b64="$(printf '%s' "$helper_payload" | base64 | tr -d '\n')"
+          commands="$(
+            printf '%s\n' 'set -u'
+            printf "payload_b64='%s'\n" "$payload_b64"
+            cat <<'REMOTE_SCRIPT'
+          script_path="$(mktemp /var/tmp/bukae-ai-worker-deploy.XXXXXX)"
+          cleanup() {
+            rm -f "${script_path}"
+          }
+          if ! printf '%s' "${payload_b64}" | base64 -d >"${script_path}"; then
+            cleanup
+            exit 1
+          fi
+          chmod 700 "${script_path}"
+          /usr/bin/env bash "${script_path}"
+          status=$?
+          cleanup
+          exit "${status}"
+          REMOTE_SCRIPT
           )"
           parameters_json="$(jq -n --arg command "$commands" '{commands:[$command]}')"
           command_id="$(aws ssm send-command \
