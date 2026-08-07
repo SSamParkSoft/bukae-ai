@@ -1,0 +1,127 @@
+name: bukae-temporal
+
+services:
+  temporal-postgres:
+    image: docker.io/library/postgres:16.14@sha256:670391653713782e51974845b217c56fed4dd8729142299c43c919a8d3e15e00
+    container_name: bukae-temporal-postgres
+    restart: unless-stopped
+    networks: [temporal-private]
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_superuser_password
+      POSTGRES_DB: postgres
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    secrets:
+      - postgres_superuser_password
+      - temporal_schema_admin_db_password
+      - temporal_runtime_db_password
+    volumes:
+      - /var/lib/bukae-temporal/postgres:/var/lib/postgresql/data
+      - /etc/bukae-temporal/role-grant-contract.sql:/run/role-grant-contract.sql:ro
+    command: ["postgres", "-c", "max_connections=50", "-c", "listen_addresses=*", "-c", "password_encryption=scram-sha-256"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 18
+    mem_limit: 512m
+    memswap_limit: 768m
+    cpus: "0.50"
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options: {max-size: 50m, max-file: "5"}
+
+  temporal:
+    image: docker.io/temporalio/server:1.31.2@sha256:6b02e5176631c8d28f010735a3a73c69423a9adbcfad7e5dfe23836c904b7e26
+    container_name: bukae-temporal
+    restart: unless-stopped
+    depends_on:
+      temporal-postgres: {condition: service_healthy}
+    networks: [temporal-private]
+    environment:
+      DB: postgres12_pgx
+      DB_PORT: "5432"
+      POSTGRES_SEEDS: temporal-postgres
+      DBNAME: temporal
+      VISIBILITY_DBNAME: temporal_visibility
+      DB_USER: temporal_runtime
+      ENABLE_ES: "false"
+      SKIP_SCHEMA_SETUP: "true"
+      NUM_HISTORY_SHARDS: "1"
+      SERVICES: frontend,history,matching,worker
+      TEMPORAL_SERVER_CONFIG_FILE_PATH: /etc/temporal/config/production.yaml
+      DYNAMIC_CONFIG_FILE_PATH: /etc/temporal/config/dynamicconfig/dynamic.yaml
+    secrets: [temporal_runtime_db_password]
+    volumes:
+      - /etc/bukae-temporal/config/production.yaml:/etc/temporal/config/production.yaml:ro
+      - /etc/bukae-temporal/config/dynamic.yaml:/etc/temporal/config/dynamicconfig/dynamic.yaml:ro
+    ports: ["127.0.0.1:7233:7233"]
+    mem_limit: 512m
+    memswap_limit: 768m
+    cpus: "0.50"
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options: {max-size: 50m, max-file: "5"}
+
+  temporal-admin-tools:
+    image: docker.io/temporalio/admin-tools:1.31.2@sha256:7e5820112475b3490f011b28d86ca9fd8348f1640b8dd04c62adb906e6b28cb2
+    container_name: bukae-temporal-admin-tools
+    profiles: [admin]
+    networks: [temporal-private]
+    user: "0:0"
+    secrets:
+      - postgres_superuser_password
+      - temporal_schema_admin_db_password
+      - temporal_runtime_db_password
+    volumes:
+      - /etc/bukae-temporal/role-grant-contract.sql:/run/role-grant-contract.sql:ro
+      - /etc/bukae-temporal/scripts/schema-bootstrap.sh:/run/schema-bootstrap.sh:ro
+    mem_limit: 256m
+    memswap_limit: 384m
+    cpus: "0.25"
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options: {max-size: 20m, max-file: "3"}
+
+  # The SSM deploy helper owns this container's lifecycle. This service keeps
+  # the production network/resource contract available to compose validation.
+  ai-worker:
+    image: ${AI_IMAGE_REFERENCE:?AI_IMAGE_REFERENCE must be an immutable repo@digest}
+    container_name: bukae-ai-worker
+    profiles: [worker-contract]
+    restart: on-failure:3
+    networks: [temporal-private, ai-egress]
+    env_file: [/etc/bukae-ai-worker/runtime.env]
+    environment:
+      TEMPORAL_ENABLED: "true"
+      TEMPORAL_TARGET_HOST: temporal:7233
+      TEMPORAL_NAMESPACE: default
+      TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASK_POLLS: "2"
+    read_only: true
+    tmpfs: [/tmp/bukae-ai:rw,nosuid,nodev,size=512m]
+    stop_grace_period: 60s
+    mem_limit: 512m
+    memswap_limit: 768m
+    cpus: "1.00"
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options: {max-size: 50m, max-file: "5"}
+
+networks:
+  temporal-private:
+    name: bukae-temporal-net
+    internal: true
+  ai-egress:
+    name: bukae-ai-egress
+
+secrets:
+  postgres_superuser_password:
+    file: /etc/bukae-temporal/secrets/postgres_superuser_password
+  temporal_schema_admin_db_password:
+    file: /etc/bukae-temporal/secrets/temporal_schema_admin_db_password
+  temporal_runtime_db_password:
+    file: /etc/bukae-temporal/secrets/temporal_runtime_db_password

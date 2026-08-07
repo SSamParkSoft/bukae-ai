@@ -54,6 +54,8 @@ jobs:
           fi
       - name: AI deployment contract test
         run: python -m unittest tests.test_ai_deployment_contract
+      - name: Production artifact contract test
+        run: python -m unittest tests.test_production_artifacts
       - name: Build linux/amd64 image without publishing
         uses: docker/setup-buildx-action@v3
       - name: Build image

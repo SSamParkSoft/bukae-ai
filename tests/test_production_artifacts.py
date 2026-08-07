@@ -1,0 +1,85 @@
+import unittest
+from pathlib import Path
+
+
+REPO = Path(__file__).resolve().parents[1]
+PRODUCTION = REPO / "ops" / "production"
+COMPOSE = PRODUCTION / "compose.yaml"
+STATIC_CONFIG = PRODUCTION / "temporal-static-config.yaml"
+ROLE_SQL = PRODUCTION / "role-grant-contract.sql"
+DEPLOY = REPO / "scripts" / "ai-worker-deploy.sh"
+WORKFLOW = REPO / ".github" / "workflows" / "deploy-ai-worker.yml"
+
+
+class ProductionArtifactContractTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.compose = COMPOSE.read_text(encoding="utf-8")
+        cls.static_config = STATIC_CONFIG.read_text(encoding="utf-8")
+        cls.role_sql = ROLE_SQL.read_text(encoding="utf-8")
+        cls.deploy = DEPLOY.read_text(encoding="utf-8")
+        cls.workflow = WORKFLOW.read_text(encoding="utf-8")
+
+    def test_pinned_private_stack_and_network_boundary(self):
+        for digest in (
+            "postgres:16.14@sha256:670391653713782e51974845b217c56fed4dd8729142299c43c919a8d3e15e00",
+            "server:1.31.2@sha256:6b02e5176631c8d28f010735a3a73c69423a9adbcfad7e5dfe23836c904b7e26",
+            "admin-tools:1.31.2@sha256:7e5820112475b3490f011b28d86ca9fd8348f1640b8dd04c62adb906e6b28cb2",
+        ):
+            self.assertIn(digest, self.compose)
+        self.assertIn("AI_IMAGE_REFERENCE:?AI_IMAGE_REFERENCE must be an immutable repo@digest", self.compose)
+        self.assertIn("name: bukae-temporal-net", self.compose)
+        self.assertIn("name: bukae-ai-egress", self.compose)
+        self.assertIn('TEMPORAL_TARGET_HOST: temporal:7233', self.compose)
+        self.assertIn('127.0.0.1:7233:7233', self.compose)
+        self.assertNotIn('5432:5432', self.compose)
+        self.assertNotIn('7243:7243', self.compose)
+        self.assertNotIn("start-dev", self.compose)
+        self.assertNotIn("elasticsearch", self.compose.lower())
+
+    def test_temporal_static_services_and_secret_config(self):
+        for service, port in (("frontend", "7233"), ("history", "7234"), ("matching", "7235"), ("worker", "7239")):
+            self.assertIn(f"  {service}:", self.static_config)
+            self.assertIn(f"grpcPort: {port}", self.static_config)
+        self.assertIn("bindOnIP: 0.0.0.0", self.static_config)
+        self.assertIn("broadcastAddress: 127.0.0.1", self.static_config)
+        self.assertIn("numHistoryShards: 1", self.static_config)
+        self.assertIn("passwordCommand:", self.static_config)
+        self.assertIn("/run/secrets/temporal_runtime_db_password", self.static_config)
+        self.assertNotIn("TEMPORAL_RUNTIME_DB_PASSWORD=", self.compose)
+
+    def test_schema_and_role_artifacts_are_staged(self):
+        self.assertIn("to_regclass('public.schema_version')", (PRODUCTION / "scripts" / "schema-bootstrap.sh").read_text())
+        self.assertIn("setup-schema -v 0.0", (PRODUCTION / "scripts" / "schema-bootstrap.sh").read_text())
+        self.assertIn("update-schema -d", (PRODUCTION / "scripts" / "schema-bootstrap.sh").read_text())
+        self.assertNotIn("validate-schema", (PRODUCTION / "scripts" / "schema-bootstrap.sh").read_text())
+        self.assertNotIn("CREATE ROLE", self.role_sql)
+        self.assertNotIn("CREATE DATABASE", self.role_sql)
+        self.assertIn("GRANT USAGE ON SCHEMA public", self.role_sql)
+        self.assertIn("temporal_runtime owns objects", self.role_sql)
+
+    def test_readiness_and_deploy_use_network_path(self):
+        readiness = (PRODUCTION / "scripts" / "readiness.sh").read_text(encoding="utf-8")
+        namespace = (PRODUCTION / "scripts" / "namespace-ready.sh").read_text(encoding="utf-8")
+        self.assertIn("operator cluster health --address temporal:7233", readiness)
+        self.assertIn("operator namespace", namespace)
+        self.assertIn("--retention", namespace)
+        self.assertIn("docker create", self.deploy)
+        self.assertIn('docker network connect "${network}"', self.deploy)
+        self.assertIn("TEMPORAL_TARGET_HOST=temporal:7233", self.deploy)
+        self.assertIn("docker exec", self.deploy)
+        self.assertNotIn("curl --fail", self.deploy)
+        self.assertIn("FIRST_DEPLOY_NO_PREVIOUS_IMAGE", self.deploy)
+        self.assertIn("RESTORED_PREVIOUS_IMAGE", self.deploy)
+
+    def test_workflow_keeps_provenance_and_false_default_gate(self):
+        self.assertIn("vars.AI_CD_ENABLED == 'true'", self.workflow)
+        self.assertIn("ref: ${{ github.sha }}", self.workflow)
+        self.assertIn("needs.publish.outputs.digest", self.workflow)
+        self.assertIn("AWS-RunShellScript", self.workflow)
+        self.assertIn("StatusDetails:StatusDetails", self.workflow)
+        self.assertNotIn("AI_CD_ENABLED: true", self.workflow)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -21,7 +21,12 @@ After a failed rehearsal or rollback, set `AI_CD_ENABLED` back to false before a
 
 ## Runtime boundary
 
-The container is `bukae-ai-worker`, uses `--network host`, and runs the immutable image with:
+The container is `bukae-ai-worker`. In the production stack it joins the
+private `bukae-temporal-net` network and the separate `bukae-ai-egress`
+network; its functional Temporal target is Docker DNS `temporal:7233`.
+The host-only `127.0.0.1:7233` publish belongs to the Temporal container for
+the existing Backend contract and is not an AI functional dependency. The
+worker runs the immutable image with:
 
 - non-root worker process
 - read-only root filesystem
@@ -42,13 +47,37 @@ After `docker pull`, the helper requires the pulled image RepoDigest to equal `$
 
 For the first deployment, no existing `bukae-ai-worker` is a supported state. The helper starts the new image and, if readiness fails, removes it and writes a protected `FIRST_DEPLOY_NO_PREVIOUS_IMAGE` diagnostic; it does not invent a rollback image. For an existing worker, readiness failure restores the captured previous immutable image and environment under the same lock.
 
-Readiness retains the full startup log in a protected temporary file for the duration of the check (not a moving 30-second window) and requires Temporal connectivity, `ProjectWorkflow` registration, `ReferenceIntelligenceAiWorker` registration, and both worker metrics.
+Readiness retains the full startup log in a protected temporary file for the duration of the check (not a moving 30-second window) and requires the
+Docker-network Temporal path, `ProjectWorkflow` registration,
+`ReferenceIntelligenceAiWorker` registration, and both worker metrics. The
+production Temporal/PostgreSQL readiness wrapper separately verifies the
+loopback host binding, Postgres health, the default namespace's fixed 168-hour
+retention, and cluster RPC through the private network.
 
 The repository has no independent AI drain API or reliable drain metric. The prelaunch mechanism is operator-confirmed idle state followed by bounded `docker stop --time 60`; queued Temporal work remains in Temporal and interrupted activity behavior follows existing Temporal retry semantics. Duplicate-free interruption is not claimed.
 
 If startup/readiness fails, the script restores the previous immutable image under the same lock. It writes only sanitized root-protected diagnostics containing image/state/label/approval metadata; it does not persist runtime env values or raw log payloads.
 
 Loki/Grafana continuity is not claimed until existing Alloy collection of AI logs is separately proven. Monitoring is not restarted or reconfigured by this path.
+
+## Production Temporal/PostgreSQL bundle
+
+The tracked bundle under `ops/production/` is a deployment artifact, not an
+activation authorization. It pins Temporal 1.31.2, PostgreSQL 16.14, and the
+admin-tools image by immutable digest, keeps PostgreSQL on EBS-backed storage
+and the private Docker network, and publishes only Temporal frontend
+`127.0.0.1:7233`. It has no Elasticsearch, public database/UI port, or
+start-dev/SQLite authority. The AI service definition is contract-only; the
+SSM helper owns the worker lifecycle and requires an immutable `repo@digest`
+reference.
+
+Role/schema bootstrap, namespace creation, representative capacity, recurring
+backup/restore, continuous monitoring/alerts, shared Backend/AI/Temporal lock
+proof, and protected GitHub settings remain operator gates. A disposable
+smoke or a successful CI build does not waive those gates. A first production
+installation must prove the exact schema versions, role grants, namespace
+retention, restart recovery, and Docker-network readiness before Backend or AI
+activation.
 
 ## Protected names
 
