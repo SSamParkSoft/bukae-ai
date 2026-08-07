@@ -53,12 +53,11 @@ class AiDeploymentContractTest(unittest.TestCase):
         self.assertIn("remote_status\" = Success", self.workflow)
         self.assertNotIn('--parameters "commands=', self.workflow)
 
-    def test_idle_gate_and_bounded_rollback(self):
-        self.assertIn("/etc/bukae-ai-worker/idle-approved-until", self.deploy_script)
-        self.assertIn("stat -c '%u:%a'", self.deploy_script)
-        self.assertIn("approved_until", self.deploy_script)
-        self.assertIn("approval_id", self.deploy_script)
-        self.assertIn("mv \"${gate_path}\"", self.deploy_script)
+    def test_automatic_deploy_keeps_bounded_rollback_without_idle_gate(self):
+        self.assertNotIn("idle-approved-until", self.deploy_script)
+        self.assertNotIn("AI_DEPLOY_GATE_PATH", self.deploy_script)
+        self.assertNotIn("approved_until", self.deploy_script)
+        self.assertNotIn("approval_id", self.deploy_script)
         self.assertIn("docker stop --time 60", self.deploy_script)
         self.assertIn("old_image_id", self.deploy_script)
         self.assertIn("RESTORED_PREVIOUS_IMAGE", self.deploy_script)
@@ -239,7 +238,6 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
                 "docker": FAKE_DOCKER,
                 "curl": FAKE_CURL,
                 "stat": "#!/bin/sh\ncase \"$3\" in */rollback) printf '0:0:700\\n' ;; *) printf '0:600\\n' ;; esac\n",
-                "date": "#!/bin/sh\nif [ \"$1\" = -u ] && [ \"$2\" = -d ]; then printf '4102444800\\n'; else printf '1\\n'; fi\n",
                 "flock": "#!/bin/sh\nexit 0\n",
                 "sleep": "#!/bin/sh\nexit 0\n",
             }
@@ -258,9 +256,6 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
                 encoding="utf-8",
             )
             runtime_env.chmod(0o600)
-            gate_path = root / "idle-approved-until"
-            gate_path.write_text("approved_until=2099-01-01T00:00:00Z\napproval_id=test-approval\n", encoding="utf-8")
-            gate_path.chmod(0o600)
             rollback_dir = root / "rollback"
             lock_path = root / "deploy.lock"
 
@@ -274,7 +269,6 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
                     "AI_IMAGE_DIGEST": state["digest"],
                     "DEPLOY_RUN_ID": "fixture-run",
                     "AI_DEPLOY_LOCK_PATH": str(lock_path),
-                    "AI_DEPLOY_GATE_PATH": str(gate_path),
                     "AI_DEPLOY_RUNTIME_ENV": str(runtime_env),
                     "AI_DEPLOY_ROLLBACK_DIR": str(rollback_dir),
                 }
@@ -291,19 +285,18 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
                 path.name: path.read_text(encoding="utf-8")
                 for path in rollback_dir.glob("*.json")
             }
-            return result, final_state, diagnostics, gate_path
+            return result, final_state, diagnostics
 
-    def test_first_deploy_failure_consumes_gate_and_cleans_new_container(self):
-        result, state, diagnostics, gate_path = self._run_helper(existing=False, new_ready=False)
+    def test_first_deploy_failure_needs_no_idle_gate_and_cleans_new_container(self):
+        result, state, diagnostics = self._run_helper(existing=False, new_ready=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(state["container_present"])
-        self.assertFalse(gate_path.exists())
         self.assertIn("FIRST_DEPLOY_NO_PREVIOUS_IMAGE", diagnostics["failed-fixture-run.json"])
         self.assertEqual(state["other_container_image"], "example/unrelated:keep")
         self.assertEqual(state["container_networks"], ["bukae-temporal-net", "bukae-ai-egress"])
 
     def test_networked_create_overrides_host_runtime_target(self):
-        result, state, _, _ = self._run_helper(existing=False, new_ready=True)
+        result, state, _ = self._run_helper(existing=False, new_ready=True)
         self.assertEqual(result.returncode, 0)
         create = next(command for command in state["commands"] if command[:1] == ["create"])
         self.assertIn("--env-file", create)
@@ -314,14 +307,13 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
         )
 
     def test_existing_deploy_failure_restores_previous_image_without_other_mutation(self):
-        result, state, diagnostics, gate_path = self._run_helper(existing=True, new_ready=False)
+        result, state, diagnostics = self._run_helper(existing=True, new_ready=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertTrue(state["container_present"])
         self.assertEqual(state["current_image"], "sha256:old-image")
         self.assertEqual(state["other_container_image"], "example/unrelated:keep")
         self.assertEqual(state["container_networks"], ["bukae-temporal-net", "bukae-ai-egress"])
         self.assertIn("RESTORED_PREVIOUS_IMAGE", diagnostics["rollback-fixture-run.json"])
-        self.assertFalse(gate_path.exists())
         self.assertGreaterEqual(sum(command[:1] == ["stop"] for command in state["commands"]), 2)
         digest_index = next(
             index

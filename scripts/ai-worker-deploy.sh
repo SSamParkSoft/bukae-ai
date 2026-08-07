@@ -8,7 +8,6 @@ umask 077
 : "${DEPLOY_RUN_ID:?DEPLOY_RUN_ID is required}"
 
 lock_path="${AI_DEPLOY_LOCK_PATH:-/var/lock/bukae-deploy.lock}"
-gate_path="${AI_DEPLOY_GATE_PATH:-/etc/bukae-ai-worker/idle-approved-until}"
 runtime_env="${AI_DEPLOY_RUNTIME_ENV:-/etc/bukae-ai-worker/runtime.env}"
 rollback_dir="${AI_DEPLOY_ROLLBACK_DIR:-/var/lib/bukae-ai-worker/rollback}"
 temporal_network="${AI_TEMPORAL_NETWORK:-bukae-temporal-net}"
@@ -29,13 +28,6 @@ test "$(stat -c '%u:%a' "${runtime_env}")" = "0:600"
 grep -qx 'TEMPORAL_ENABLED=true' "${runtime_env}"
 grep -qx 'TEMPORAL_NAMESPACE=default' "${runtime_env}"
 grep -qx 'TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASK_POLLS=2' "${runtime_env}"
-test -s "${gate_path}"
-test "$(stat -c '%u:%a' "${gate_path}")" = "0:600"
-approved_until="$(awk -F= '$1 == "approved_until" {print $2}' "${gate_path}")"
-approval_id="$(awk -F= '$1 == "approval_id" {print $2}' "${gate_path}")"
-test -n "${approved_until}"
-test -n "${approval_id}"
-test "$(date -u -d "${approved_until}" +%s)" -gt "$(date -u +%s)"
 docker network inspect "${temporal_network}" >/dev/null
 docker network inspect "${egress_network}" >/dev/null
 docker inspect bukae-temporal >/dev/null
@@ -65,7 +57,6 @@ fi
 
 startup_log="$(mktemp "${rollback_dir}/startup-log.XXXXXX")"
 chmod 600 "${startup_log}"
-consumed_gate="${rollback_dir}/idle-gate-${DEPLOY_RUN_ID}"
 
 cleanup_files() {
   if [ "${cleanup_new_on_abort:-false}" = true ]; then
@@ -97,8 +88,6 @@ while IFS= read -r repo_digest; do
   fi
 done < <(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "${image}")
 test -n "${pulled_repo_digest}"
-
-mv "${gate_path}" "${consumed_gate}"
 
 run_worker_networks() {
   local run_image="$1"
@@ -179,8 +168,8 @@ done
 write_diag() {
   local filename="$1"
   local result="$2"
-  printf '{"result":"%s","image":"%s","digest":"%s","approval_id":"%s","temporal_target":"%s","temporal_network":"%s","egress_network":"%s","old_restart":"%s","old_oom":"%s","old_network_mode":"%s"}\n' \
-    "${result}" "${resolved_image}" "${AI_IMAGE_DIGEST}" "${approval_id}" "${temporal_target}" \
+  printf '{"result":"%s","image":"%s","digest":"%s","temporal_target":"%s","temporal_network":"%s","egress_network":"%s","old_restart":"%s","old_oom":"%s","old_network_mode":"%s"}\n' \
+    "${result}" "${resolved_image}" "${AI_IMAGE_DIGEST}" "${temporal_target}" \
     "${temporal_network}" "${egress_network}" "${old_restart}" "${old_oom}" "${old_network_mode}" \
     >"${rollback_dir}/${filename}-${DEPLOY_RUN_ID}.json"
   chmod 600 "${rollback_dir}/${filename}-${DEPLOY_RUN_ID}.json"
@@ -203,4 +192,3 @@ fi
 
 cleanup_new_on_abort=false
 write_diag success APPLIED
-rm -f "${consumed_gate}"
