@@ -1,0 +1,9 @@
+# Phase-1 cutover overlay: keep the old 7233 tunnel authoritative while the
+# local Temporal container is proven through a separate localhost port.
+services:
+  temporal:
+    ports: !override
+      - target: 7233
+        published: "17233"
+        host_ip: 127.0.0.1
+        protocol: tcp

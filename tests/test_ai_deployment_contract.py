@@ -91,6 +91,15 @@ class AiDeploymentContractTest(unittest.TestCase):
         ):
             self.assertIn(expected, self.deploy_script)
 
+    def test_network_worker_overrides_host_temporal_target_after_env_file(self):
+        self.assertNotIn(
+            "grep -qx 'TEMPORAL_TARGET_HOST=temporal:7233' \"${runtime_env}\"",
+            self.deploy_script,
+        )
+        env_file_index = self.deploy_script.index('--env-file "${run_env_file}"')
+        override_index = self.deploy_script.index('--env "TEMPORAL_TARGET_HOST=${temporal_target}"')
+        self.assertGreater(override_index, env_file_index)
+
     def test_documentation_preserves_false_default_and_monitoring_boundary(self):
         self.assertIn("AI_CD_ENABLED", self.operations_doc)
         self.assertIn("absent or not exactly `true`", self.operations_doc)
@@ -243,7 +252,7 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
             runtime_env.write_text(
                 "SAFE_RUNTIME=1\n"
                 "TEMPORAL_ENABLED=true\n"
-                "TEMPORAL_TARGET_HOST=temporal:7233\n"
+                "TEMPORAL_TARGET_HOST=127.0.0.1:7233\n"
                 "TEMPORAL_NAMESPACE=default\n"
                 "TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASK_POLLS=2\n",
                 encoding="utf-8",
@@ -292,6 +301,17 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
         self.assertIn("FIRST_DEPLOY_NO_PREVIOUS_IMAGE", diagnostics["failed-fixture-run.json"])
         self.assertEqual(state["other_container_image"], "example/unrelated:keep")
         self.assertEqual(state["container_networks"], ["bukae-temporal-net", "bukae-ai-egress"])
+
+    def test_networked_create_overrides_host_runtime_target(self):
+        result, state, _, _ = self._run_helper(existing=False, new_ready=True)
+        self.assertEqual(result.returncode, 0)
+        create = next(command for command in state["commands"] if command[:1] == ["create"])
+        self.assertIn("--env-file", create)
+        self.assertIn("TEMPORAL_TARGET_HOST=temporal:7233", create)
+        self.assertGreater(
+            create.index("TEMPORAL_TARGET_HOST=temporal:7233"),
+            create.index("--env-file"),
+        )
 
     def test_existing_deploy_failure_restores_previous_image_without_other_mutation(self):
         result, state, diagnostics, gate_path = self._run_helper(existing=True, new_ready=False)

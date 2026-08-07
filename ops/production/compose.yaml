@@ -56,7 +56,14 @@ services:
     volumes:
       - /etc/bukae-temporal/config/production.yaml:/etc/temporal/config/production.yaml:ro
       - /etc/bukae-temporal/config/dynamic.yaml:/etc/temporal/config/dynamicconfig/dynamic.yaml:ro
-    ports: ["127.0.0.1:7233:7233"]
+    # Keep the only host-published Temporal endpoint local.  The deploy
+    # runner also verifies Docker's resulting HostConfig.PortBindings; this
+    # declaration alone is intentionally not treated as runtime evidence.
+    ports:
+      - target: 7233
+        published: "7233"
+        host_ip: 127.0.0.1
+        protocol: tcp
     mem_limit: 512m
     memswap_limit: 768m
     cpus: "0.50"

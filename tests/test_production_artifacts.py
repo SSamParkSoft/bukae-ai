@@ -1,3 +1,7 @@
+import os
+import re
+import shutil
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -5,6 +9,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 PRODUCTION = REPO / "ops" / "production"
 COMPOSE = PRODUCTION / "compose.yaml"
+LOCALHOST_PORT_OVERLAY = PRODUCTION / "compose.localhost-7233.yaml"
+ALTERNATE_PORT_OVERLAY = PRODUCTION / "compose.localhost-17233.yaml"
 STATIC_CONFIG = PRODUCTION / "temporal-static-config.yaml"
 ROLE_SQL = PRODUCTION / "role-grant-contract.sql"
 INSTALL_LAYOUT = PRODUCTION / "scripts" / "install-layout.sh"
@@ -16,6 +22,8 @@ class ProductionArtifactContractTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.compose = COMPOSE.read_text(encoding="utf-8")
+        cls.localhost_port_overlay = LOCALHOST_PORT_OVERLAY.read_text(encoding="utf-8")
+        cls.alternate_port_overlay = ALTERNATE_PORT_OVERLAY.read_text(encoding="utf-8")
         cls.static_config = STATIC_CONFIG.read_text(encoding="utf-8")
         cls.role_sql = ROLE_SQL.read_text(encoding="utf-8")
         cls.install_layout = INSTALL_LAYOUT.read_text(encoding="utf-8")
@@ -33,11 +41,79 @@ class ProductionArtifactContractTest(unittest.TestCase):
         self.assertIn("name: bukae-temporal-net", self.compose)
         self.assertIn("name: bukae-ai-egress", self.compose)
         self.assertIn('TEMPORAL_TARGET_HOST: temporal:7233', self.compose)
-        self.assertIn('127.0.0.1:7233:7233', self.compose)
+        self.assertIn('host_ip: 127.0.0.1', self.compose)
+        self.assertIn('published: "7233"', self.compose)
+        self.assertIn('target: 7233', self.compose)
+        self.assertIn('protocol: tcp', self.compose)
+        self.assertIn('ports: !override', self.localhost_port_overlay)
+        self.assertIn('host_ip: 127.0.0.1', self.localhost_port_overlay)
+        self.assertIn('published: "7233"', self.localhost_port_overlay)
+        self.assertIn('target: 7233', self.localhost_port_overlay)
         self.assertNotIn('5432:5432', self.compose)
         self.assertNotIn('7243:7243', self.compose)
         self.assertNotIn("start-dev", self.compose)
         self.assertNotIn("elasticsearch", self.compose.lower())
+
+    @unittest.skipUnless(shutil.which("docker"), "Docker Compose CLI is unavailable")
+    def test_localhost_port_overlay_renders_exact_runtime_contract(self):
+        """Exercise the real Compose renderer, not only the YAML source text."""
+        environment = os.environ | {
+            "AI_IMAGE_REFERENCE": (
+                "ssamso/bukae-ai-worker@sha256:"
+                "c1a5638dfa246327b41a4f533a448323e7d1eafbab80221c64f39ca844cd6d92"
+            )
+        }
+        rendered = subprocess.run(
+            [
+                "docker", "compose", "--project-name", "bukae-temporal-contract",
+                "--file", str(COMPOSE), "--file", str(LOCALHOST_PORT_OVERLAY), "config",
+            ],
+            cwd=REPO,
+            env=environment,
+            text=True,
+            capture_output=True,
+            check=True,
+        ).stdout
+        match = re.search(
+            r"^  temporal:\n(?P<section>.*?)(?=^  [A-Za-z0-9_.-]+:\n|\Z)",
+            rendered,
+            flags=re.MULTILINE | re.DOTALL,
+        )
+        self.assertIsNotNone(match)
+        temporal = match.group("section")
+        self.assertIn("host_ip: 127.0.0.1", temporal)
+        self.assertIn('published: "7233"', temporal)
+        self.assertIn("target: 7233", temporal)
+
+    @unittest.skipUnless(shutil.which("docker"), "Docker Compose CLI is unavailable")
+    def test_alternate_port_overlay_renders_exact_runtime_contract(self):
+        environment = os.environ | {
+            "AI_IMAGE_REFERENCE": (
+                "ssamso/bukae-ai-worker@sha256:"
+                "c1a5638dfa246327b41a4f533a448323e7d1eafbab80221c64f39ca844cd6d92"
+            )
+        }
+        rendered = subprocess.run(
+            [
+                "docker", "compose", "--project-name", "bukae-temporal-contract",
+                "--file", str(COMPOSE), "--file", str(ALTERNATE_PORT_OVERLAY), "config",
+            ],
+            cwd=REPO,
+            env=environment,
+            text=True,
+            capture_output=True,
+            check=True,
+        ).stdout
+        match = re.search(
+            r"^  temporal:\n(?P<section>.*?)(?=^  [A-Za-z0-9_.-]+:\n|\Z)",
+            rendered,
+            flags=re.MULTILINE | re.DOTALL,
+        )
+        self.assertIsNotNone(match)
+        temporal = match.group("section")
+        self.assertIn("host_ip: 127.0.0.1", temporal)
+        self.assertIn('published: "17233"', temporal)
+        self.assertIn("target: 7233", temporal)
 
     def test_temporal_static_services_and_secret_config(self):
         for service, port in (("frontend", "7233"), ("history", "7234"), ("matching", "7235"), ("worker", "7239")):
@@ -74,7 +150,8 @@ class ProductionArtifactContractTest(unittest.TestCase):
         self.assertIn("--retention", namespace)
         self.assertIn("docker create", self.deploy)
         self.assertIn('docker network connect "${network}"', self.deploy)
-        self.assertIn("TEMPORAL_TARGET_HOST=temporal:7233", self.deploy)
+        self.assertIn('temporal_target="${AI_TEMPORAL_TARGET_HOST:-temporal:7233}"', self.deploy)
+        self.assertIn('--env "TEMPORAL_TARGET_HOST=${temporal_target}"', self.deploy)
         self.assertIn("docker exec", self.deploy)
         self.assertNotIn("curl --fail", self.deploy)
         self.assertIn("FIRST_DEPLOY_NO_PREVIOUS_IMAGE", self.deploy)
