@@ -14,10 +14,12 @@ Before setting it to `true`, the operator must complete:
 2. AWS OIDC/SSM setup and protected region/instance variables.
 3. EC2 Docker, SSM agent, `curl`, and `flock` verification.
 4. Shared host-lock proof with the Backend deployment path.
-5. Root-owned mode-600 runtime env and idle-gate files.
+5. Root-owned mode-600 runtime env file.
 6. Empty-Temporal/non-production startup, readiness, bounded SIGTERM, rollback, and t3.small capacity rehearsal.
 
-After a failed rehearsal or rollback, set `AI_CD_ENABLED` back to false before another deployment.
+Setting `AI_CD_ENABLED=true` does not itself invoke SSM. Each subsequent
+genuine push to `main` follows the automatic path. After a failed deployment
+or rollback, set `AI_CD_ENABLED` back to false before another deployment.
 
 ## Runtime boundary
 
@@ -41,7 +43,9 @@ Only this container may be stopped, removed, or restored by the AI SSM script. A
 
 ## Handover and rollback
 
-The SSM script acquires `/var/lock/bukae-deploy.lock`, then requires a single-use operator approval file at `/etc/bukae-ai-worker/idle-approved-until`. The file is root-owned, mode 600, and contains non-expired `approved_until` and nonblank `approval_id`.
+The SSM script acquires `/var/lock/bukae-deploy.lock` before it changes the
+worker. It does not require a per-deployment host approval file; the protected
+repository variable `AI_CD_ENABLED` is the automatic-deployment control.
 
 The deploy job checks out `${GITHUB_SHA}` before packaging the helper into the one multiline `AWS-RunShellScript` command. It captures the SSM `CommandId`, waits for `command-executed`, fetches only sanitized invocation fields, and fails unless the final status is `Success`.
 
@@ -56,9 +60,12 @@ production Temporal/PostgreSQL readiness wrapper separately verifies the
 loopback host binding, Postgres health, the default namespace's fixed 168-hour
 retention, and cluster RPC through the private network.
 
-The repository has no independent AI drain API or reliable drain metric. The prelaunch mechanism is operator-confirmed idle state followed by bounded `docker stop --time 60`; queued Temporal work remains in Temporal and interrupted activity behavior follows existing Temporal retry semantics. Duplicate-free interruption is not claimed.
+The repository has no independent AI drain API or reliable drain metric. Each
+automatic replacement uses bounded `docker stop --time 60`; queued Temporal
+work remains in Temporal and interrupted activity behavior follows existing
+Temporal retry semantics. Duplicate-free interruption is not claimed.
 
-If startup/readiness fails, the script restores the previous immutable image under the same lock. It writes only sanitized root-protected diagnostics containing image/state/label/approval metadata; it does not persist runtime env values or raw log payloads.
+If startup/readiness fails, the script restores the previous immutable image under the same lock. It writes only sanitized root-protected diagnostics containing image, state, label, and Temporal-network metadata; it does not persist runtime env values or raw log payloads.
 
 Loki/Grafana continuity is not claimed until existing Alloy collection of AI logs is separately proven. Monitoring is not restarted or reconfigured by this path.
 
@@ -87,6 +94,6 @@ GitHub secrets/variables are names only; values must be configured through prote
 
 - Secrets: `DOCKER_USERNAME`, `DOCKERHUB_TOKEN`, `AWS_ROLE_ARN`
 - Variables: `AI_CD_ENABLED`, `AI_IMAGE_REPOSITORY`, `AWS_REGION`, `AI_EC2_INSTANCE_ID`
-- Host files: `/etc/bukae-ai-worker/runtime.env`, `/etc/bukae-ai-worker/idle-approved-until`
+- Host files: `/etc/bukae-ai-worker/runtime.env`
 
 Never commit `.env`, cookies, keys, logs, temp files, or runtime env values.
