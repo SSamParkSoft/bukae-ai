@@ -138,7 +138,7 @@ run_worker_networks() {
   create_args=(
     create --name "${container_name}" --network "${networks[0]}" --init --read-only
     --tmpfs /tmp/bukae-ai:rw,nosuid,nodev,size=512m --stop-timeout 60
-    --restart on-failure:3 --pids-limit 256 --cpus 1.0 --memory 512m --memory-swap 768m
+    --restart unless-stopped --pids-limit 256 --cpus 1.0 --memory 512m --memory-swap 768m
     --log-opt max-size=50m --log-opt max-file=5 --env-file "${run_env_file}"
     --env TEMPORAL_ENABLED=true --env "TEMPORAL_TARGET_HOST=${temporal_target}"
     --env TEMPORAL_NAMESPACE=default --env TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASK_POLLS=2
@@ -176,7 +176,7 @@ run_worker_host() {
   run_args=(
     run --detach --name "${container_name}" --network host --init --read-only
     --tmpfs /tmp/bukae-ai:rw,nosuid,nodev,size=512m --stop-timeout 60
-    --restart on-failure:3 --pids-limit 256 --cpus 1.0 --memory 512m --memory-swap 768m
+    --restart unless-stopped --pids-limit 256 --cpus 1.0 --memory 512m --memory-swap 768m
     --log-opt max-size=50m --log-opt max-file=5 --env-file "${run_env_file}"
   )
   if [ "${tiktok_cookie_enabled}" = true ]; then

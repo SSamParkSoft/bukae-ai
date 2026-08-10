@@ -47,7 +47,8 @@ class AiDeploymentContractTest(unittest.TestCase):
         self.assertIn("payload_b64", self.workflow)
         self.assertIn("base64 | tr -d '\\n'", self.workflow)
         self.assertIn("mktemp /var/tmp/bukae-ai-worker-deploy.XXXXXX", self.workflow)
-        self.assertIn('/usr/bin/env bash "${script_path}"', self.workflow)
+        self.assertIn('/usr/bin/env bash "${reconcile_script_path}"', self.workflow)
+        self.assertIn('export AI_WORKER_DEPLOY_SCRIPT="${script_path}"', self.workflow)
         self.assertIn('rm -f "${script_path}"', self.workflow)
         self.assertIn("parameters_json=\"$(jq -n --arg command \"$commands\" '{commands:[$command]}')\"", self.workflow)
         self.assertIn("--parameters \"$parameters_json\"", self.workflow)
@@ -81,7 +82,7 @@ class AiDeploymentContractTest(unittest.TestCase):
             "--network host",
             "--read-only",
             "--tmpfs /tmp/bukae-ai",
-            "--restart on-failure:3",
+            "--restart unless-stopped",
             "--pids-limit 256",
             "--cpus 1.0",
             "--memory 512m",

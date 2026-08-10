@@ -99,7 +99,7 @@ services:
     image: ${AI_IMAGE_REFERENCE:?AI_IMAGE_REFERENCE must be an immutable repo@digest}
     container_name: bukae-ai-worker
     profiles: [worker-contract]
-    restart: on-failure:3
+    restart: unless-stopped
     networks: [temporal-private, ai-egress]
     env_file: [/etc/bukae-ai-worker/runtime.env]
     environment:

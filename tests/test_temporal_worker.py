@@ -57,10 +57,12 @@ class TemporalWorkerTest(unittest.TestCase):
                  temporal_worker,
                  "reference_source_reaper_loop",
                  new=fake_reference_source_reaper_loop,
-             ):
+             ), \
+             patch.object(temporal_worker.asyncio, "sleep", new=AsyncMock(side_effect=asyncio.CancelledError())):
             temporal_worker.configure_temporal_worker_logging()
             temporal_worker.logger.handlers = []
-            self.assertIsNone(self._run_async(temporal_worker.run_temporal_worker()))
+            with self.assertRaises(asyncio.CancelledError):
+                self._run_async(temporal_worker.run_temporal_worker())
 
         connect_mock.assert_awaited_once_with("127.0.0.1:7233", namespace="default")
         self.assertEqual(worker_cls.call_count, 2)
@@ -82,6 +84,51 @@ class TemporalWorkerTest(unittest.TestCase):
         )
         self.assertEqual(worker_instance.run.await_count, 2)
         self.assertEqual(lifecycle, ["started", "cancelled"])
+
+    def test_supervisor_uses_capped_backoff_without_exception_text(self):
+        connect_mock = AsyncMock(side_effect=RuntimeError("secret-temporal-target"))
+        sleep_mock = AsyncMock(
+            side_effect=[None, None, None, None, asyncio.CancelledError()]
+        )
+        logger_mock = Mock()
+
+        with patch.object(temporal_worker, "logger", logger_mock), \
+             patch.object(temporal_worker.asyncio, "sleep", new=sleep_mock):
+            with self.assertRaises(asyncio.CancelledError):
+                self._run_async(temporal_worker._run_temporal_worker_supervisor(connect_mock))
+
+        self.assertEqual(
+            [call.args[0] for call in sleep_mock.await_args_list],
+            [5, 10, 20, 40, 60],
+        )
+        rendered_logs = repr(logger_mock.mock_calls)
+        self.assertNotIn("secret-temporal-target", rendered_logs)
+
+    def test_supervisor_resets_backoff_after_thirty_seconds_stable(self):
+        connect_mock = AsyncMock(side_effect=[object(), object()])
+        run_mock = AsyncMock(side_effect=[RuntimeError("worker-secret"), RuntimeError("worker-secret-2")])
+        sleep_mock = AsyncMock(side_effect=[None, asyncio.CancelledError()])
+        loop_mock = Mock()
+        loop_mock.time.side_effect = [0, 31, 0, 31]
+
+        with patch.object(temporal_worker, "_run_registered_workers", new=run_mock), \
+             patch.object(temporal_worker, "prewarm_analysis_runtime", return_value={}), \
+             patch.object(temporal_worker.asyncio, "get_running_loop", return_value=loop_mock), \
+             patch.object(temporal_worker.asyncio, "sleep", new=sleep_mock):
+            with self.assertRaises(asyncio.CancelledError):
+                self._run_async(temporal_worker._run_temporal_worker_supervisor(connect_mock))
+
+        self.assertEqual([call.args[0] for call in sleep_mock.await_args_list], [5, 5])
+
+    def test_supervisor_propagates_cancellation_and_resets_client_metric(self):
+        connect_mock = AsyncMock(side_effect=asyncio.CancelledError())
+        client_metric = Mock()
+        with patch.object(temporal_worker, "set_temporal_client_up", client_metric):
+            with self.assertRaises(asyncio.CancelledError):
+                self._run_async(temporal_worker._run_temporal_worker_supervisor(connect_mock))
+
+        connect_mock.assert_awaited_once()
+        client_metric.assert_called_with(False)
 
     @patch("src.platform.temporal_worker.reap_expired_reference_workdirs")
     def test_reference_source_reaper_loop_retries_after_failure_and_sleeps_hourly(self, reaper_mock):

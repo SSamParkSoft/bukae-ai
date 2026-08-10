@@ -39,6 +39,13 @@ without rewriting the root-owned runtime env. The worker runs the immutable imag
 - bounded Docker json-file logs
 - stable Docker service/owner/slot/version labels
 
+The worker container uses the `unless-stopped` reboot policy in Compose and in
+the deploy/rollback helper. Inside the process, Temporal connection and worker
+loss are retried with 5/10/20/40/60-second backoff capped at 60 seconds. A
+30-second stable run resets the backoff. Cancellation is terminal for the
+supervisor and clears the connection metric; reconnect logs contain only the
+exception type and retry state, never endpoint or exception text.
+
 Only this container may be stopped, removed, or restored by the AI SSM script. API, Backend workers, Temporal, Grafana, Prometheus, Loki, and all monitoring volumes are outside the AI deployment boundary.
 
 ### TikTok cookie file (host-controlled, optional)
@@ -78,18 +85,26 @@ The SSM script acquires `/var/lock/bukae-deploy.lock` before it changes the
 worker. It does not require a per-deployment host approval file; the protected
 repository variable `AI_CD_ENABLED` is the automatic-deployment control.
 
-The deploy job checks out `${GITHUB_SHA}` before packaging the helper into the one multiline `AWS-RunShellScript` command. It captures the SSM `CommandId`, waits for `command-executed`, fetches only sanitized invocation fields, and fails unless the final status is `Success`.
+The deploy job checks out `${GITHUB_SHA}` before packaging the reconciliation
+wrapper and local AI helper into one multiline `AWS-RunShellScript` command.
+The wrapper starts the Temporal systemd unit without blocking, polls its active
+state together with Temporal-only readiness for 24 attempts at 5-second
+intervals, and only then invokes the local AI helper. The outer workflow alone
+captures the SSM `CommandId`, waits for `command-executed`, fetches only
+sanitized invocation fields, and fails unless the final status is `Success`.
 
 After `docker pull`, the helper requires the pulled image RepoDigest to equal `${AI_IMAGE_REPOSITORY}@${AI_IMAGE_DIGEST}` before stopping any existing worker. This prevents a tag from selecting an unverified image.
 
 For the first deployment, no existing `bukae-ai-worker` is a supported state. The helper starts the new image and, if readiness fails, removes it and writes a protected `FIRST_DEPLOY_NO_PREVIOUS_IMAGE` diagnostic; it does not invent a rollback image. For an existing worker, readiness failure restores the captured previous immutable image and environment under the same lock.
 
-Readiness retains the full startup log in a protected temporary file for the duration of the check (not a moving 30-second window) and requires the
+AI readiness retains the full startup log in a protected temporary file for the duration of the check (not a moving 30-second window) and requires the
 Docker-network Temporal path, `ProjectWorkflow` registration,
 `ReferenceIntelligenceAiWorker` registration, and both worker metrics. The
-production Temporal/PostgreSQL readiness wrapper separately verifies the
-loopback host binding, Postgres health, the default namespace's fixed 168-hour
-retention, and cluster RPC through the private network.
+production `bukae-temporal-only-readiness` wrapper independently verifies only
+the loopback host binding, Temporal/Postgres running state, the default
+namespace's fixed 168-hour retention, and cluster RPC through the private
+network. An unhealthy or absent AI worker therefore cannot make Temporal-only
+readiness fail.
 
 The repository has no independent AI drain API or reliable drain metric. Each
 automatic replacement uses bounded `docker stop --time 60`; queued Temporal
