@@ -11,6 +11,7 @@ TEMPORAL_READINESS = REPO / "ops" / "production" / "scripts" / "temporal-only-re
 RECONCILE = REPO / "ops" / "production" / "scripts" / "reconcile-temporal-ai.sh"
 SERVICE = REPO / "ops" / "production" / "systemd" / "bukae-temporal-stack.service"
 INSTALL_LAYOUT = REPO / "ops" / "production" / "scripts" / "install-layout.sh"
+ROLE_BOOTSTRAP = REPO / "ops" / "production" / "scripts" / "role-bootstrap.sh"
 WORKFLOW = REPO / ".github" / "workflows" / "deploy-ai-worker.yml"
 COMPOSE = REPO / "ops" / "production" / "compose.yaml"
 
@@ -190,11 +191,21 @@ printf 'ai-deploy\\n' >> "$EVENTS_LOG"
     def test_production_wiring_and_outer_ssm_boundary(self):
         service = SERVICE.read_text(encoding="utf-8")
         install_layout = INSTALL_LAYOUT.read_text(encoding="utf-8")
+        role_bootstrap = ROLE_BOOTSTRAP.read_text(encoding="utf-8")
         workflow = WORKFLOW.read_text(encoding="utf-8")
         reconcile = RECONCILE.read_text(encoding="utf-8")
         compose = COMPOSE.read_text(encoding="utf-8")
 
+        self.assertIn("Environment=AI_IMAGE_REFERENCE=diagnostic/disabled@sha256:0000000000000000000000000000000000000000000000000000000000000000", service)
+        self.assertIn("ExecStart=/usr/bin/docker compose --project-name bukae-temporal --file /etc/bukae-temporal/compose.yaml up -d --no-deps temporal", service)
+        self.assertNotIn("temporal-postgres temporal", service)
+        self.assertNotIn("ai-worker", service)
         self.assertIn("ExecStartPost=/usr/bin/env bash -c 'for attempt in $(seq 1 60); do /usr/local/sbin/bukae-temporal-only-readiness && exit 0; sleep 5; done; exit 1'", service)
+        self.assertIn('user: "1000:1000"', compose)
+        self.assertIn("secret_gid=1000", role_bootstrap)
+        self.assertIn("stat -c '%u:%g:%a'", role_bootstrap)
+        self.assertIn('== "0:${secret_gid}:640"', role_bootstrap)
+        self.assertNotIn("0:600", role_bootstrap)
         self.assertIn("temporal-only-readiness.sh", install_layout)
         self.assertIn("systemctl start --no-block", reconcile)
         self.assertIn("systemctl is-active", reconcile)
@@ -236,8 +247,10 @@ printf 'ai-deploy\\n' >> "$EVENTS_LOG"
         self.assertIn("/usr/local/sbin/bukae-reconcile-temporal-ai", workflow)
         self.assertIn("/usr/local/sbin/bukae-ai-worker-deploy", workflow)
         self.assertIn("systemctl daemon-reload", workflow)
-        self.assertIn("aws ssm wait command-executed", workflow)
         self.assertIn("aws ssm get-command-invocation", workflow)
+        self.assertIn("for attempt in $(seq 1 72); do", workflow)
+        self.assertIn("sleep 5", workflow)
+        self.assertNotIn("aws ssm wait command-executed", workflow)
 
 
 if __name__ == "__main__":

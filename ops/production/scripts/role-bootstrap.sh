@@ -4,10 +4,11 @@ umask 077
 
 root="${TEMPORAL_ROOT:-/etc/bukae-temporal}"
 compose=(docker compose --project-name bukae-temporal --file "$root/compose.yaml")
+secret_gid=1000
 for path in "$root/secrets/postgres_superuser_password" \
             "$root/secrets/temporal_schema_admin_db_password" \
             "$root/secrets/temporal_runtime_db_password"; do
-  [[ -r "$path" && -s "$path" && "$(stat -c '%u:%a' "$path")" == 0:600 ]] \
+  [[ -r "$path" && -s "$path" && "$(stat -c '%u:%g:%a' "$path")" == "0:${secret_gid}:640" ]] \
     || { printf 'ROLE_BOOTSTRAP=BLOCKED:secret_file\n' >&2; exit 1; }
 done
 

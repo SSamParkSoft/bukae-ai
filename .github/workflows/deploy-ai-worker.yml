@@ -179,6 +179,18 @@ jobs:
           printf '%s  %s\n' "${temporal_service_sha256}" "${artifact_dir}/bukae-temporal-stack.service" | sha256sum -c -
           printf '%s  %s\n' "${compose_sha256}" "${artifact_dir}/compose.yaml" | sha256sum -c -
 
+          secret_paths=(
+            /etc/bukae-temporal/secrets/postgres_superuser_password
+            /etc/bukae-temporal/secrets/temporal_schema_admin_db_password
+            /etc/bukae-temporal/secrets/temporal_runtime_db_password
+          )
+          for secret_path in "${secret_paths[@]}"; do
+            test -f "${secret_path}"
+            chown 0:1000 "${secret_path}"
+            chmod 640 "${secret_path}"
+            test "$(stat -c '%u:%g:%a' "${secret_path}")" = '0:1000:640'
+          done
+
           atomic_install() {
             local source="$1"
             local destination="$2"
@@ -252,23 +264,32 @@ jobs:
             --output text)"
           test -n "$command_id" && test "$command_id" != None
 
-          wait_status=0
-          aws ssm wait command-executed \
-            --region "$AWS_REGION" \
-            --command-id "$command_id" \
-            --instance-id "$EC2_INSTANCE_ID" || wait_status=$?
-
-          set +e
-          invocation_json="$(aws ssm get-command-invocation \
-            --region "$AWS_REGION" \
-            --command-id "$command_id" \
-            --instance-id "$EC2_INSTANCE_ID" \
-            --query '{Status:Status,StatusDetails:StatusDetails,ResponseCode:ResponseCode,ExecutionStartDateTime:ExecutionStartDateTime,ExecutionElapsedTime:ExecutionElapsedTime}' \
-            --output json)"
-          invocation_status=$?
-          set -e
-          test "$invocation_status" -eq 0
+          wait_status=1
+          remote_status=""
+          invocation_json='{}'
+          for attempt in $(seq 1 72); do
+            set +e
+            invocation_json="$(aws ssm get-command-invocation \
+              --region "$AWS_REGION" \
+              --command-id "$command_id" \
+              --instance-id "$EC2_INSTANCE_ID" \
+              --query '{Status:Status,StatusDetails:StatusDetails,ResponseCode:ResponseCode,ExecutionStartDateTime:ExecutionStartDateTime,ExecutionElapsedTime:ExecutionElapsedTime}' \
+              --output json 2>/dev/null)"
+            invocation_status=$?
+            set -e
+            if [[ "$invocation_status" -eq 0 && -n "$invocation_json" ]]; then
+              remote_status="$(jq -r '.Status // empty' <<< "$invocation_json" 2>/dev/null || true)"
+              case "$remote_status" in
+                Success|Failed|Cancelled|TimedOut|Cancelling|Undeliverable|Terminated)
+                  wait_status=0
+                  break
+                  ;;
+              esac
+            fi
+            if [[ "$attempt" -lt 72 ]]; then
+              sleep 5
+            fi
+          done
           printf 'sanitized SSM invocation: %s\n' "$invocation_json"
-          remote_status="$(jq -r '.Status // empty' <<< "$invocation_json")"
           test "$wait_status" -eq 0
           test "$remote_status" = Success
