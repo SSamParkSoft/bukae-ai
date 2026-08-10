@@ -73,7 +73,10 @@ if args and args[0] == 'inspect':
             )
 
             self.assertIn("TEMPORAL_ONLY_READINESS=PASS", result.stdout)
-            self.assertNotIn("bukae-ai-worker", docker_log.read_text(encoding="utf-8"))
+            docker_commands = docker_log.read_text(encoding="utf-8")
+            self.assertIn('printf "%s:%s->%s"', docker_commands)
+            self.assertNotIn('printf \\\"%s:%s->%s\\\"', docker_commands)
+            self.assertNotIn("bukae-ai-worker", docker_commands)
 
     def test_reconcile_polls_temporal_before_local_ai_deploy_without_backend_or_ssm(self):
         with tempfile.TemporaryDirectory() as tmp:

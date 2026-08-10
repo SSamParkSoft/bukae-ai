@@ -4,7 +4,7 @@ set -euo pipefail
 root="${TEMPORAL_ROOT:-/etc/bukae-temporal}"
 compose=(docker compose --project-name bukae-temporal --file "$root/compose.yaml")
 
-binding="$(docker inspect --format '{{range $p, $bindings := .HostConfig.PortBindings}}{{range $b := $bindings}}{{printf \"%s:%s->%s\" $b.HostIp $b.HostPort $p}}{{end}}{{end}}' bukae-temporal 2>/dev/null || true)"
+binding="$(docker inspect --format '{{range $p, $bindings := .HostConfig.PortBindings}}{{range $b := $bindings}}{{printf "%s:%s->%s" $b.HostIp $b.HostPort $p}}{{end}}{{end}}' bukae-temporal 2>/dev/null || true)"
 [[ "$binding" == '127.0.0.1:7233->7233/tcp' ]] || {
   printf 'TEMPORAL_ONLY_READINESS=BLOCKED:binding\n' >&2
   exit 1
