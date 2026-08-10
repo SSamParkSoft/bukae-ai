@@ -4,7 +4,10 @@ set -euo pipefail
 temporal_stack_service="${TEMPORAL_STACK_SERVICE:-bukae-temporal-stack.service}"
 temporal_readiness="${TEMPORAL_ONLY_READINESS_PATH:-/usr/local/sbin/bukae-temporal-only-readiness}"
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-default_ai_worker_deploy="$(cd -- "${script_dir}/../../.." && pwd)/scripts/ai-worker-deploy.sh"
+default_ai_worker_deploy="/usr/local/sbin/bukae-ai-worker-deploy"
+if [[ ! -x "$default_ai_worker_deploy" ]]; then
+  default_ai_worker_deploy="$(cd -- "${script_dir}/../../.." && pwd)/scripts/ai-worker-deploy.sh"
+fi
 ai_worker_deploy="${AI_WORKER_DEPLOY_SCRIPT:-${default_ai_worker_deploy}}"
 poll_attempts="${TEMPORAL_RECONCILE_POLL_ATTEMPTS:-24}"
 poll_interval_seconds="${TEMPORAL_RECONCILE_POLL_INTERVAL_SECONDS:-5}"
@@ -12,7 +15,7 @@ poll_interval_seconds="${TEMPORAL_RECONCILE_POLL_INTERVAL_SECONDS:-5}"
 [[ "$poll_attempts" =~ ^[1-9][0-9]*$ ]]
 [[ "$poll_interval_seconds" =~ ^[1-9][0-9]*$ ]]
 test -x "$temporal_readiness"
-test -r "$ai_worker_deploy"
+test -x "$ai_worker_deploy"
 
 if ! systemctl start --no-block "$temporal_stack_service"; then
   printf 'TEMPORAL_AI_RECONCILE=BLOCKED:temporal_start\n' >&2
