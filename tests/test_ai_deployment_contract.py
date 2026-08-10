@@ -48,11 +48,18 @@ class AiDeploymentContractTest(unittest.TestCase):
             "ops/production/scripts/reconcile-temporal-ai.sh",
             "ops/production/scripts/temporal-only-readiness.sh",
             "ops/production/systemd/bukae-temporal-stack.service",
+            "ops/production/compose.yaml",
         ):
             self.assertIn(f"base64 < {source} | tr -d '\\n'", self.workflow)
         self.assertNotIn('payload="$(cat ', self.workflow)
         self.assertIn("mktemp -d /var/tmp/bukae-ai-artifacts.XXXXXX", self.workflow)
         self.assertIn("sha256sum -c -", self.workflow)
+        self.assertIn("compose_sha256", self.workflow)
+        self.assertIn("atomic_install \"${artifact_dir}/compose.yaml\" /etc/bukae-temporal/compose.yaml 600", self.workflow)
+        self.assertIn('export AI_IMAGE_REFERENCE="${AI_IMAGE_REPOSITORY}@${AI_IMAGE_DIGEST}"', self.workflow)
+        self.assertIn("config --format json", self.workflow)
+        self.assertIn('($ports[0].host_ip == "127.0.0.1")', self.workflow)
+        self.assertIn("/usr/bin/docker compose --project-name bukae-temporal --file /etc/bukae-temporal/compose.yaml up -d --no-deps temporal", self.workflow)
         self.assertIn("set -euo pipefail\n          artifact_dir=", self.workflow)
         checksum_index = self.workflow.index("sha256sum -c -")
         self.assertLess(checksum_index, self.workflow.index("atomic_install"))
