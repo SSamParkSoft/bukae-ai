@@ -92,7 +92,15 @@ exit 1
             readiness = _make_executable(
                 root / "temporal-only-readiness",
                 """#!/usr/bin/env bash
-printf 'readiness\\n' >> "$EVENTS_LOG"
+count_file="${EVENTS_LOG}.count"
+count="$(cat "$count_file" 2>/dev/null || printf '0')"
+count=$((count + 1))
+printf '%s' "$count" > "$count_file"
+printf 'readiness-%s\\n' "$count" >> "$EVENTS_LOG"
+if (( count < 3 )); then
+  printf 'TEMPORAL_ONLY_READINESS=BLOCKED:startup\\n' >&2
+  exit 1
+fi
 printf 'TEMPORAL_ONLY_READINESS=PASS\\n'
 """,
             )
@@ -107,7 +115,7 @@ printf 'ai-deploy\\n' >> "$EVENTS_LOG"
                 "EVENTS_LOG": str(events),
                 "TEMPORAL_ONLY_READINESS_PATH": str(readiness),
                 "AI_WORKER_DEPLOY_SCRIPT": str(ai_deploy),
-                "TEMPORAL_RECONCILE_POLL_ATTEMPTS": "1",
+                "TEMPORAL_RECONCILE_POLL_ATTEMPTS": "5",
                 "TEMPORAL_RECONCILE_POLL_INTERVAL_SECONDS": "1",
             }
             result = subprocess.run(
@@ -120,11 +128,64 @@ printf 'ai-deploy\\n' >> "$EVENTS_LOG"
 
             event_text = events.read_text(encoding="utf-8")
             self.assertIn("systemctl start --no-block bukae-temporal-stack.service", event_text)
-            self.assertLess(event_text.index("readiness"), event_text.index("ai-deploy"))
+            self.assertIn("readiness-1", event_text)
+            self.assertIn("readiness-2", event_text)
+            self.assertLess(event_text.index("readiness-3"), event_text.index("ai-deploy"))
             self.assertNotIn("backend", event_text.lower())
             self.assertNotIn("aws", RECONCILE.read_text(encoding="utf-8").lower())
             self.assertNotIn("ssm", RECONCILE.read_text(encoding="utf-8").lower())
             self.assertIn("TEMPORAL_AI_RECONCILE=PASS", result.stdout)
+
+    def test_reconcile_fails_closed_without_ai_deploy_after_persistent_temporal_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            events = root / "events.log"
+            _make_executable(
+                bin_dir / "systemctl",
+                """#!/usr/bin/env bash
+printf 'systemctl %s\\n' "$*" >> "$EVENTS_LOG"
+if [[ "$1" == start ]]; then exit 0; fi
+if [[ "$1" == is-active ]]; then printf 'active\\n'; exit 0; fi
+exit 1
+""",
+            )
+            readiness = _make_executable(
+                root / "temporal-only-readiness",
+                """#!/usr/bin/env bash
+printf 'readiness\\n' >> "$EVENTS_LOG"
+printf 'TEMPORAL_ONLY_READINESS=BLOCKED:cluster_health\\n' >&2
+exit 1
+""",
+            )
+            ai_deploy = _make_executable(
+                root / "ai-worker-deploy",
+                """#!/usr/bin/env bash
+printf 'ai-deploy\\n' >> "$EVENTS_LOG"
+""",
+            )
+            environment = os.environ | {
+                "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
+                "EVENTS_LOG": str(events),
+                "TEMPORAL_ONLY_READINESS_PATH": str(readiness),
+                "AI_WORKER_DEPLOY_SCRIPT": str(ai_deploy),
+                "TEMPORAL_RECONCILE_POLL_ATTEMPTS": "2",
+                "TEMPORAL_RECONCILE_POLL_INTERVAL_SECONDS": "1",
+            }
+            result = subprocess.run(
+                ["bash", str(RECONCILE)],
+                env=environment,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("TEMPORAL_AI_RECONCILE=BLOCKED:temporal_not_ready", result.stderr)
+            event_text = events.read_text(encoding="utf-8")
+            self.assertEqual(event_text.splitlines().count("readiness"), 2)
+            self.assertNotIn("ai-deploy", event_text)
 
     def test_production_wiring_and_outer_ssm_boundary(self):
         service = SERVICE.read_text(encoding="utf-8")
@@ -133,11 +194,11 @@ printf 'ai-deploy\\n' >> "$EVENTS_LOG"
         reconcile = RECONCILE.read_text(encoding="utf-8")
         compose = COMPOSE.read_text(encoding="utf-8")
 
-        self.assertIn("ExecStartPost=/usr/local/sbin/bukae-temporal-only-readiness", service)
+        self.assertIn("ExecStartPost=/usr/bin/env bash -c 'for attempt in $(seq 1 60); do /usr/local/sbin/bukae-temporal-only-readiness && exit 0; sleep 5; done; exit 1'", service)
         self.assertIn("temporal-only-readiness.sh", install_layout)
         self.assertIn("systemctl start --no-block", reconcile)
         self.assertIn("systemctl is-active", reconcile)
-        self.assertIn("TEMPORAL_RECONCILE_POLL_ATTEMPTS:-24", reconcile)
+        self.assertIn("TEMPORAL_RECONCILE_POLL_ATTEMPTS:-60", reconcile)
         self.assertIn("TEMPORAL_RECONCILE_POLL_INTERVAL_SECONDS:-5", reconcile)
         self.assertIn("scripts/ai-worker-deploy.sh", reconcile)
         self.assertIn("/usr/local/sbin/bukae-ai-worker-deploy", reconcile)

@@ -9,7 +9,7 @@ if [[ ! -x "$default_ai_worker_deploy" ]]; then
   default_ai_worker_deploy="$(cd -- "${script_dir}/../../.." && pwd)/scripts/ai-worker-deploy.sh"
 fi
 ai_worker_deploy="${AI_WORKER_DEPLOY_SCRIPT:-${default_ai_worker_deploy}}"
-poll_attempts="${TEMPORAL_RECONCILE_POLL_ATTEMPTS:-24}"
+poll_attempts="${TEMPORAL_RECONCILE_POLL_ATTEMPTS:-60}"
 poll_interval_seconds="${TEMPORAL_RECONCILE_POLL_INTERVAL_SECONDS:-5}"
 
 [[ "$poll_attempts" =~ ^[1-9][0-9]*$ ]]
