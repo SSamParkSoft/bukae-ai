@@ -198,16 +198,35 @@ jobs:
 
           export AI_IMAGE_REFERENCE="${AI_IMAGE_REPOSITORY}@${AI_IMAGE_DIGEST}"
           rendered_compose="$(
-            /usr/bin/docker compose --project-name bukae-temporal --file /etc/bukae-temporal/compose.yaml config --format json
+            /usr/bin/docker compose --project-name bukae-temporal --file /etc/bukae-temporal/compose.yaml config
           )"
-          /usr/bin/jq -e '
-            [ .services[]?.ports[]? ] as $ports
-            | ($ports | length) == 1
-            and ($ports[0].target == 7233)
-            and (($ports[0].published | tostring) == "7233")
-            and ($ports[0].host_ip == "127.0.0.1")
-            and ($ports[0].protocol == "tcp")
-          ' <<<"${rendered_compose}" >/dev/null
+          port_section_count="$(
+            printf '%s\n' "${rendered_compose}" |
+              awk '/^[[:space:]]+ports:[[:space:]]*$/ { count++ } END { print count + 0 }'
+          )"
+          port_entry_count="$(
+            printf '%s\n' "${rendered_compose}" |
+              awk '/^      - mode:[[:space:]]+/ { count++ } END { print count + 0 }'
+          )"
+          port_fields="$(
+            printf '%s\n' "${rendered_compose}" |
+              awk '
+                /^    ports:[[:space:]]*$/ { in_ports=1; next }
+                in_ports && /^    [[:alnum:]_-]+:[[:space:]]*/ { in_ports=0; next }
+                in_ports && /^      - mode:[[:space:]]+/ { mode=$3; next }
+                in_ports && /^        host_ip:[[:space:]]+/ { host_ip=$2; next }
+                in_ports && /^        target:[[:space:]]+/ { target=$2; next }
+                in_ports && /^        published:[[:space:]]+/ { published=$2; next }
+                in_ports && /^        protocol:[[:space:]]+/ { protocol=$2; next }
+                END { print mode "|" host_ip "|" target "|" published "|" protocol }
+              '
+          )"
+          [[ "$port_section_count" == 1 ]] &&
+            [[ "$port_entry_count" == 1 ]] &&
+            [[ "$port_fields" == 'ingress|127.0.0.1|7233|"7233"|tcp' ]] || {
+              printf 'TEMPORAL_COMPOSE=BLOCKED:unexpected_port_contract\n' >&2
+              exit 1
+            }
           /usr/bin/docker compose --project-name bukae-temporal --file /etc/bukae-temporal/compose.yaml up -d --no-deps temporal
 
           test -x /usr/local/sbin/bukae-temporal-only-readiness
