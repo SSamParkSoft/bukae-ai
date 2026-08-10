@@ -50,6 +50,11 @@ class AiDeploymentContractTest(unittest.TestCase):
         self.assertIn("base64 | tr -d '\\n'", self.workflow)
         self.assertIn("mktemp -d /var/tmp/bukae-ai-artifacts.XXXXXX", self.workflow)
         self.assertIn("sha256sum -c -", self.workflow)
+        self.assertIn("exec /usr/bin/env bash -s <<'REMOTE_BASH'", self.workflow)
+        self.assertLess(
+            self.workflow.index("exec /usr/bin/env bash -s <<'REMOTE_BASH'"),
+            self.workflow.index("artifact_dir=\"$(mktemp -d /var/tmp/bukae-ai-artifacts.XXXXXX)\""),
+        )
         self.assertIn("/usr/bin/env bash /usr/local/sbin/bukae-reconcile-temporal-ai", self.workflow)
         self.assertIn('export AI_WORKER_DEPLOY_SCRIPT=/usr/local/sbin/bukae-ai-worker-deploy', self.workflow)
         self.assertIn('rm -rf "${artifact_dir}"', self.workflow)
