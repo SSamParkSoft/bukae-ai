@@ -130,21 +130,33 @@ jobs:
             printf 'export DEPLOY_RUN_ID=%q\n' "$GITHUB_RUN_ID"
             cat scripts/ai-worker-deploy.sh
           )"
+          reconcile_payload="$(
+            cat ops/production/scripts/reconcile-temporal-ai.sh
+          )"
           payload_b64="$(printf '%s' "$helper_payload" | base64 | tr -d '\n')"
+          reconcile_payload_b64="$(printf '%s' "$reconcile_payload" | base64 | tr -d '\n')"
           commands="$(
             printf '%s\n' 'set -u'
             printf "payload_b64='%s'\n" "$payload_b64"
+            printf "reconcile_payload_b64='%s'\n" "$reconcile_payload_b64"
             cat <<'REMOTE_SCRIPT'
           script_path="$(mktemp /var/tmp/bukae-ai-worker-deploy.XXXXXX)"
+          reconcile_script_path="$(mktemp /var/tmp/bukae-reconcile-temporal-ai.XXXXXX)"
           cleanup() {
-            rm -f "${script_path}"
+            rm -f "${script_path}" "${reconcile_script_path}"
           }
           if ! printf '%s' "${payload_b64}" | base64 -d >"${script_path}"; then
             cleanup
             exit 1
           fi
+          if ! printf '%s' "${reconcile_payload_b64}" | base64 -d >"${reconcile_script_path}"; then
+            cleanup
+            exit 1
+          fi
           chmod 700 "${script_path}"
-          /usr/bin/env bash "${script_path}"
+          chmod 700 "${reconcile_script_path}"
+          export AI_WORKER_DEPLOY_SCRIPT="${script_path}"
+          /usr/bin/env bash "${reconcile_script_path}"
           status=$?
           cleanup
           exit "${status}"

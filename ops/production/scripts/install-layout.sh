@@ -23,5 +23,6 @@ install -o root -g root -m 700 "$source_dir/scripts/role-bootstrap.sh" /usr/loca
 install -o root -g root -m 700 "$source_dir/scripts/schema-bootstrap.sh" /etc/bukae-temporal/scripts/schema-bootstrap.sh
 install -o root -g root -m 700 "$source_dir/scripts/namespace-ready.sh" /usr/local/sbin/bukae-temporal-namespace-ready
 install -o root -g root -m 700 "$source_dir/scripts/readiness.sh" /usr/local/sbin/bukae-temporal-readiness
+install -o root -g root -m 700 "$source_dir/scripts/temporal-only-readiness.sh" /usr/local/sbin/bukae-temporal-only-readiness
 install -o root -g root -m 644 "$source_dir/systemd/bukae-temporal-stack.service" /etc/systemd/system/bukae-temporal-stack.service
 printf 'INSTALL=PASS START_NOT_PERFORMED\n'
