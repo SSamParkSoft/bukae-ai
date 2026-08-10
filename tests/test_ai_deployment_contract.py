@@ -43,13 +43,21 @@ class AiDeploymentContractTest(unittest.TestCase):
 
     def test_ssm_uses_exact_checkout_json_wait_and_sanitized_status(self):
         self.assertIn("ref: " + "$" + "{{ github.sha }}", self.workflow)
-        self.assertIn("cat scripts/ai-worker-deploy.sh", self.workflow)
-        self.assertIn("ai_worker_payload_b64", self.workflow)
-        self.assertIn("temporal_readiness_payload_b64", self.workflow)
-        self.assertIn("temporal_service_payload_b64", self.workflow)
-        self.assertIn("base64 | tr -d '\\n'", self.workflow)
+        for source in (
+            "scripts/ai-worker-deploy.sh",
+            "ops/production/scripts/reconcile-temporal-ai.sh",
+            "ops/production/scripts/temporal-only-readiness.sh",
+            "ops/production/systemd/bukae-temporal-stack.service",
+        ):
+            self.assertIn(f"base64 < {source} | tr -d '\\n'", self.workflow)
+        self.assertNotIn('payload="$(cat ', self.workflow)
         self.assertIn("mktemp -d /var/tmp/bukae-ai-artifacts.XXXXXX", self.workflow)
         self.assertIn("sha256sum -c -", self.workflow)
+        self.assertIn("set -euo pipefail\n          artifact_dir=", self.workflow)
+        checksum_index = self.workflow.index("sha256sum -c -")
+        self.assertLess(checksum_index, self.workflow.index("atomic_install"))
+        self.assertLess(checksum_index, self.workflow.index("systemctl daemon-reload"))
+        self.assertLess(checksum_index, self.workflow.index("/usr/bin/env bash /usr/local/sbin/bukae-reconcile-temporal-ai"))
         self.assertIn("exec /usr/bin/env bash -s <<'REMOTE_BASH'", self.workflow)
         self.assertLess(
             self.workflow.index("exec /usr/bin/env bash -s <<'REMOTE_BASH'"),
