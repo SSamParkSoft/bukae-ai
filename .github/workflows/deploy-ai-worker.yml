@@ -123,40 +123,83 @@ jobs:
           IMAGE_DIGEST: ${{ needs.publish.outputs.digest }}
         run: |
           set -euo pipefail
-          helper_payload="$(
+          ai_worker_payload="$(cat scripts/ai-worker-deploy.sh)"
+          reconcile_payload="$(
+            cat ops/production/scripts/reconcile-temporal-ai.sh
+          )"
+          temporal_readiness_payload="$(cat ops/production/scripts/temporal-only-readiness.sh)"
+          temporal_service_payload="$(cat ops/production/systemd/bukae-temporal-stack.service)"
+          ai_worker_sha256="$(sha256sum scripts/ai-worker-deploy.sh | awk '{print $1}')"
+          reconcile_sha256="$(sha256sum ops/production/scripts/reconcile-temporal-ai.sh | awk '{print $1}')"
+          temporal_readiness_sha256="$(sha256sum ops/production/scripts/temporal-only-readiness.sh | awk '{print $1}')"
+          temporal_service_sha256="$(sha256sum ops/production/systemd/bukae-temporal-stack.service | awk '{print $1}')"
+          ai_worker_payload_b64="$(printf '%s' "$ai_worker_payload" | base64 | tr -d '\n')"
+          reconcile_payload_b64="$(printf '%s' "$reconcile_payload" | base64 | tr -d '\n')"
+          temporal_readiness_payload_b64="$(printf '%s' "$temporal_readiness_payload" | base64 | tr -d '\n')"
+          temporal_service_payload_b64="$(printf '%s' "$temporal_service_payload" | base64 | tr -d '\n')"
+          commands="$(
+            printf '%s\n' 'set -u'
             printf 'export AI_IMAGE_REPOSITORY=%q\n' "$IMAGE_REPOSITORY"
             printf 'export AI_IMAGE_TAG=%q\n' "$IMAGE_TAG"
             printf 'export AI_IMAGE_DIGEST=%q\n' "$IMAGE_DIGEST"
             printf 'export DEPLOY_RUN_ID=%q\n' "$GITHUB_RUN_ID"
-            cat scripts/ai-worker-deploy.sh
-          )"
-          reconcile_payload="$(
-            cat ops/production/scripts/reconcile-temporal-ai.sh
-          )"
-          payload_b64="$(printf '%s' "$helper_payload" | base64 | tr -d '\n')"
-          reconcile_payload_b64="$(printf '%s' "$reconcile_payload" | base64 | tr -d '\n')"
-          commands="$(
-            printf '%s\n' 'set -u'
-            printf "payload_b64='%s'\n" "$payload_b64"
+            printf "ai_worker_sha256='%s'\n" "$ai_worker_sha256"
+            printf "reconcile_sha256='%s'\n" "$reconcile_sha256"
+            printf "temporal_readiness_sha256='%s'\n" "$temporal_readiness_sha256"
+            printf "temporal_service_sha256='%s'\n" "$temporal_service_sha256"
+            printf "ai_worker_payload_b64='%s'\n" "$ai_worker_payload_b64"
             printf "reconcile_payload_b64='%s'\n" "$reconcile_payload_b64"
+            printf "temporal_readiness_payload_b64='%s'\n" "$temporal_readiness_payload_b64"
+            printf "temporal_service_payload_b64='%s'\n" "$temporal_service_payload_b64"
             cat <<'REMOTE_SCRIPT'
-          script_path="$(mktemp /var/tmp/bukae-ai-worker-deploy.XXXXXX)"
-          reconcile_script_path="$(mktemp /var/tmp/bukae-reconcile-temporal-ai.XXXXXX)"
+          artifact_dir="$(mktemp -d /var/tmp/bukae-ai-artifacts.XXXXXX)"
+          install_tmp_paths=()
           cleanup() {
-            rm -f "${script_path}" "${reconcile_script_path}"
+            for path in "${install_tmp_paths[@]:-}"; do
+              rm -f "${path}"
+            done
+            rm -rf "${artifact_dir}"
           }
-          if ! printf '%s' "${payload_b64}" | base64 -d >"${script_path}"; then
-            cleanup
-            exit 1
-          fi
-          if ! printf '%s' "${reconcile_payload_b64}" | base64 -d >"${reconcile_script_path}"; then
-            cleanup
-            exit 1
-          fi
-          chmod 700 "${script_path}"
-          chmod 700 "${reconcile_script_path}"
-          export AI_WORKER_DEPLOY_SCRIPT="${script_path}"
-          /usr/bin/env bash "${reconcile_script_path}"
+          trap cleanup EXIT
+
+          decode_artifact() {
+            local payload="$1"
+            local destination="$2"
+            printf '%s' "${payload}" | base64 -d >"${artifact_dir}/${destination}"
+            chmod 600 "${artifact_dir}/${destination}"
+          }
+          decode_artifact "${ai_worker_payload_b64}" ai-worker-deploy.sh
+          decode_artifact "${reconcile_payload_b64}" reconcile-temporal-ai.sh
+          decode_artifact "${temporal_readiness_payload_b64}" temporal-only-readiness.sh
+          decode_artifact "${temporal_service_payload_b64}" bukae-temporal-stack.service
+
+          printf '%s  %s\n' "${ai_worker_sha256}" "${artifact_dir}/ai-worker-deploy.sh" | sha256sum -c -
+          printf '%s  %s\n' "${reconcile_sha256}" "${artifact_dir}/reconcile-temporal-ai.sh" | sha256sum -c -
+          printf '%s  %s\n' "${temporal_readiness_sha256}" "${artifact_dir}/temporal-only-readiness.sh" | sha256sum -c -
+          printf '%s  %s\n' "${temporal_service_sha256}" "${artifact_dir}/bukae-temporal-stack.service" | sha256sum -c -
+
+          atomic_install() {
+            local source="$1"
+            local destination="$2"
+            local mode="$3"
+            local temporary
+            temporary="$(mktemp "${destination}.install.XXXXXX")"
+            install_tmp_paths+=("${temporary}")
+            install -o root -g root -m "${mode}" "${source}" "${temporary}"
+            mv -f "${temporary}" "${destination}"
+          }
+          atomic_install "${artifact_dir}/temporal-only-readiness.sh" /usr/local/sbin/bukae-temporal-only-readiness 700
+          atomic_install "${artifact_dir}/reconcile-temporal-ai.sh" /usr/local/sbin/bukae-reconcile-temporal-ai 700
+          atomic_install "${artifact_dir}/ai-worker-deploy.sh" /usr/local/sbin/bukae-ai-worker-deploy 700
+          atomic_install "${artifact_dir}/bukae-temporal-stack.service" /etc/systemd/system/bukae-temporal-stack.service 644
+          systemctl daemon-reload
+
+          test -x /usr/local/sbin/bukae-temporal-only-readiness
+          test -x /usr/local/sbin/bukae-reconcile-temporal-ai
+          test -x /usr/local/sbin/bukae-ai-worker-deploy
+          export TEMPORAL_ONLY_READINESS_PATH=/usr/local/sbin/bukae-temporal-only-readiness
+          export AI_WORKER_DEPLOY_SCRIPT=/usr/local/sbin/bukae-ai-worker-deploy
+          /usr/bin/env bash /usr/local/sbin/bukae-reconcile-temporal-ai
           status=$?
           cleanup
           exit "${status}"
