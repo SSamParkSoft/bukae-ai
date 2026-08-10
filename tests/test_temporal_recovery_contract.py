@@ -12,6 +12,7 @@ RECONCILE = REPO / "ops" / "production" / "scripts" / "reconcile-temporal-ai.sh"
 SERVICE = REPO / "ops" / "production" / "systemd" / "bukae-temporal-stack.service"
 INSTALL_LAYOUT = REPO / "ops" / "production" / "scripts" / "install-layout.sh"
 WORKFLOW = REPO / ".github" / "workflows" / "deploy-ai-worker.yml"
+COMPOSE = REPO / "ops" / "production" / "compose.yaml"
 
 
 def _make_executable(path: Path, content: str) -> Path:
@@ -130,6 +131,7 @@ printf 'ai-deploy\\n' >> "$EVENTS_LOG"
         install_layout = INSTALL_LAYOUT.read_text(encoding="utf-8")
         workflow = WORKFLOW.read_text(encoding="utf-8")
         reconcile = RECONCILE.read_text(encoding="utf-8")
+        compose = COMPOSE.read_text(encoding="utf-8")
 
         self.assertIn("ExecStartPost=/usr/local/sbin/bukae-temporal-only-readiness", service)
         self.assertIn("temporal-only-readiness.sh", install_layout)
@@ -141,6 +143,10 @@ printf 'ai-deploy\\n' >> "$EVENTS_LOG"
         self.assertIn("/usr/local/sbin/bukae-ai-worker-deploy", reconcile)
         self.assertIn('test -x "$ai_worker_deploy"', reconcile)
         self.assertIn("test -x \"$temporal_readiness\"", reconcile)
+        self.assertIn("host_ip: 127.0.0.1", compose)
+        self.assertIn('published: "7233"', compose)
+        self.assertIn("target: 7233", compose)
+        self.assertIn("protocol: tcp", compose)
         self.assertIn("base64 < scripts/ai-worker-deploy.sh | tr -d '\\n'", workflow)
         self.assertIn("base64 < ops/production/scripts/reconcile-temporal-ai.sh | tr -d '\\n'", workflow)
         self.assertIn("base64 < ops/production/scripts/temporal-only-readiness.sh | tr -d '\\n'", workflow)
@@ -148,8 +154,14 @@ printf 'ai-deploy\\n' >> "$EVENTS_LOG"
         self.assertIn("sha256sum ops/production/scripts/temporal-only-readiness.sh", workflow)
         self.assertIn("sha256sum ops/production/scripts/reconcile-temporal-ai.sh", workflow)
         self.assertIn("sha256sum scripts/ai-worker-deploy.sh", workflow)
+        self.assertIn("sha256sum ops/production/compose.yaml", workflow)
         self.assertIn("sha256sum -c -", workflow)
         self.assertIn("atomic_install", workflow)
+        self.assertIn("atomic_install \"${artifact_dir}/compose.yaml\" /etc/bukae-temporal/compose.yaml 600", workflow)
+        self.assertIn('export AI_IMAGE_REFERENCE="${AI_IMAGE_REPOSITORY}@${AI_IMAGE_DIGEST}"', workflow)
+        self.assertIn("config --format json", workflow)
+        self.assertIn("($ports | length) == 1", workflow)
+        self.assertIn("/usr/bin/docker compose --project-name bukae-temporal --file /etc/bukae-temporal/compose.yaml up -d --no-deps temporal", workflow)
         self.assertIn("mv -f \"${temporary}\" \"${destination}\"", workflow)
         self.assertIn("install -o root -g root -m \"${mode}\"", workflow)
         self.assertIn("bukae-temporal-only-readiness 700", workflow)
