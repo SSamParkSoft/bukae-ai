@@ -138,7 +138,7 @@ jobs:
           temporal_readiness_payload_b64="$(printf '%s' "$temporal_readiness_payload" | base64 | tr -d '\n')"
           temporal_service_payload_b64="$(printf '%s' "$temporal_service_payload" | base64 | tr -d '\n')"
           commands="$(
-            printf '%s\n' 'set -u'
+            printf '%s\n' "exec /usr/bin/env bash -s <<'REMOTE_BASH'"
             printf 'export AI_IMAGE_REPOSITORY=%q\n' "$IMAGE_REPOSITORY"
             printf 'export AI_IMAGE_TAG=%q\n' "$IMAGE_TAG"
             printf 'export AI_IMAGE_DIGEST=%q\n' "$IMAGE_DIGEST"
@@ -152,6 +152,7 @@ jobs:
             printf "temporal_readiness_payload_b64='%s'\n" "$temporal_readiness_payload_b64"
             printf "temporal_service_payload_b64='%s'\n" "$temporal_service_payload_b64"
             cat <<'REMOTE_SCRIPT'
+          set -u
           artifact_dir="$(mktemp -d /var/tmp/bukae-ai-artifacts.XXXXXX)"
           install_tmp_paths=()
           cleanup() {
@@ -204,6 +205,7 @@ jobs:
           cleanup
           exit "${status}"
           REMOTE_SCRIPT
+            printf '%s\n' 'REMOTE_BASH'
           )"
           parameters_json="$(jq -n --arg command "$commands" '{commands:[$command]}')"
           command_id="$(aws ssm send-command \
