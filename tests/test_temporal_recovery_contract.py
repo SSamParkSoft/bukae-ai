@@ -166,6 +166,84 @@ printf 'ai-deploy\\n' >> "$EVENTS_LOG"
             self.assertNotIn("bukae-ai-worker", event_text)
             self.assertIn("TEMPORAL_AI_RECONCILE=PASS", result.stdout)
 
+    def test_reconcile_recreates_once_for_exact_binding_with_broken_host_forwarding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            events = root / "events.log"
+            _make_executable(
+                bin_dir / "timeout",
+                """#!/usr/bin/env bash
+printf 'timeout %s\\n' "$*" >> "$EVENTS_LOG"
+exit 1
+""",
+            )
+            _make_executable(
+                bin_dir / "systemctl",
+                """#!/usr/bin/env bash
+printf 'systemctl %s\\n' "$*" >> "$EVENTS_LOG"
+if [[ "$1" == start ]]; then exit 0; fi
+if [[ "$1" == is-active ]]; then printf 'active\\n'; exit 0; fi
+exit 1
+""",
+            )
+            _make_executable(
+                bin_dir / "docker",
+                """#!/usr/bin/env bash
+printf 'docker %s\\n' "$*" >> "$EVENTS_LOG"
+if [[ "$1" == inspect ]]; then
+  printf '127.0.0.1:7233->7233/tcp\\n'
+  exit 0
+fi
+if [[ "$1" == compose ]]; then exit 0; fi
+exit 1
+""",
+            )
+            readiness = _make_executable(
+                root / "temporal-only-readiness",
+                """#!/usr/bin/env bash
+printf 'readiness\\n' >> "$EVENTS_LOG"
+printf 'TEMPORAL_ONLY_READINESS=PASS\\n'
+""",
+            )
+            ai_deploy = _make_executable(
+                root / "ai-worker-deploy",
+                """#!/usr/bin/env bash
+printf 'ai-deploy\\n' >> "$EVENTS_LOG"
+""",
+            )
+            environment = os.environ | {
+                "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
+                "EVENTS_LOG": str(events),
+                "TEMPORAL_ONLY_READINESS_PATH": str(readiness),
+                "AI_WORKER_DEPLOY_SCRIPT": str(ai_deploy),
+                "DOCKER_BIN": str(bin_dir / "docker"),
+                "TEMPORAL_COMPOSE_FILE": str(root / "compose.yaml"),
+                "TEMPORAL_HOST_PROBE_TIMEOUT_SECONDS": "2",
+                "TEMPORAL_RECONCILE_POLL_ATTEMPTS": "1",
+                "TEMPORAL_RECONCILE_POLL_INTERVAL_SECONDS": "1",
+            }
+            result = subprocess.run(
+                ["bash", str(RECONCILE)],
+                env=environment,
+                text=True,
+                capture_output=True,
+                check=True,
+            )
+
+            event_lines = events.read_text(encoding="utf-8").splitlines()
+            event_text = "\n".join(event_lines)
+            self.assertIn("timeout 2 bash -c exec 3<>/dev/tcp/127.0.0.1/7233", event_text)
+            recreate = "docker compose --project-name bukae-temporal --file " + str(root / "compose.yaml") + " up -d --no-deps --force-recreate temporal"
+            self.assertEqual(event_lines.count(recreate), 1)
+            self.assertLess(event_lines.index(recreate), event_lines.index("systemctl start --no-block bukae-temporal-stack.service"))
+            self.assertLess(event_lines.index("readiness"), event_lines.index("ai-deploy"))
+            self.assertNotIn("temporal-postgres", event_text)
+            self.assertNotIn("backend", event_text.lower())
+            self.assertNotIn("bukae-ai-worker", event_text)
+            self.assertIn("TEMPORAL_AI_RECONCILE=PASS", result.stdout)
+
     def test_reconcile_fails_closed_without_ai_deploy_after_persistent_temporal_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -256,6 +334,8 @@ printf 'ai-deploy\\n' >> "$EVENTS_LOG"
         self.assertIn("--no-deps --force-recreate temporal", reconcile)
         self.assertIn("TEMPORAL_RECONCILE_POLL_ATTEMPTS:-60", reconcile)
         self.assertIn("TEMPORAL_RECONCILE_POLL_INTERVAL_SECONDS:-5", reconcile)
+        self.assertIn('host_probe_timeout_seconds="${TEMPORAL_HOST_PROBE_TIMEOUT_SECONDS:-2}"', reconcile)
+        self.assertIn('timeout "$host_probe_timeout_seconds" bash -c', reconcile)
         self.assertIn("scripts/ai-worker-deploy.sh", reconcile)
         self.assertIn("/usr/local/sbin/bukae-ai-worker-deploy", reconcile)
         self.assertIn('test -x "$ai_worker_deploy"', reconcile)
@@ -266,6 +346,8 @@ printf 'ai-deploy\\n' >> "$EVENTS_LOG"
         self.assertIn("protocol: tcp", compose)
         readiness = TEMPORAL_READINESS.read_text(encoding="utf-8")
         self.assertIn("/dev/tcp/127.0.0.1/7233", readiness)
+        self.assertIn('host_probe_timeout_seconds="${TEMPORAL_HOST_PROBE_TIMEOUT_SECONDS:-2}"', readiness)
+        self.assertIn('timeout "$host_probe_timeout_seconds" bash -c', readiness)
         self.assertIn("operator cluster health --address temporal:7233", readiness)
         self.assertIn("base64 < scripts/ai-worker-deploy.sh | tr -d '\\n'", workflow)
         self.assertIn("base64 < ops/production/scripts/reconcile-temporal-ai.sh | tr -d '\\n'", workflow)
