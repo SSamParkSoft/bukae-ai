@@ -10,6 +10,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 WORKFLOW = REPO / ".github" / "workflows" / "deploy-ai-worker.yml"
 DEPLOY_SCRIPT = REPO / "scripts" / "ai-worker-deploy.sh"
+DOCKERFILE = REPO / "Dockerfile"
 OPERATIONS_DOC = REPO / "docs" / "operations" / "ai-worker-ci-cd.md"
 
 
@@ -18,6 +19,7 @@ class AiDeploymentContractTest(unittest.TestCase):
     def setUpClass(cls):
         cls.workflow = WORKFLOW.read_text(encoding="utf-8")
         cls.deploy_script = DEPLOY_SCRIPT.read_text(encoding="utf-8")
+        cls.dockerfile = DOCKERFILE.read_text(encoding="utf-8")
         cls.operations_doc = OPERATIONS_DOC.read_text(encoding="utf-8")
 
     def test_main_push_ci_publish_and_protected_deploy_gate(self):
@@ -171,6 +173,15 @@ class AiDeploymentContractTest(unittest.TestCase):
             "chmod 600",
         ):
             self.assertIn(expected, self.deploy_script)
+
+    def test_work_root_is_non_root_owned_in_image_and_tmpfs(self):
+        tmpfs_contract = "--tmpfs /tmp/bukae-ai:rw,nosuid,nodev,uid=10001,gid=10001,mode=0750,size=512m"
+        self.assertEqual(self.deploy_script.count(tmpfs_contract), 2)
+        self.assertIn(
+            "install --directory --owner=10001 --group=10001 --mode=0750 /tmp/bukae-ai",
+            self.dockerfile,
+        )
+        self.assertLess(self.dockerfile.index("/tmp/bukae-ai"), self.dockerfile.index("USER bukae"))
 
     def test_tiktok_cookie_mount_is_root_controlled_and_fail_closed(self):
         self.assertIn('tiktok_cookie_host_path="${AI_TIKTOK_COOKIES_HOST_PATH:-/etc/bukae-ai-worker/secrets/tiktok_cookies.txt}"', self.deploy_script)

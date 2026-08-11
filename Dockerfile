@@ -21,8 +21,8 @@ COPY src ./src
 
 RUN groupadd --system --gid 10001 bukae \
     && useradd --system --uid 10001 --gid 10001 --create-home --home-dir /home/bukae bukae \
-    && mkdir --parents /tmp/bukae-ai \
-    && chown --recursive bukae:bukae /app /tmp/bukae-ai
+    && install --directory --owner=10001 --group=10001 --mode=0750 /tmp/bukae-ai \
+    && chown --recursive bukae:bukae /app
 
 USER bukae
 
