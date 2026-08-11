@@ -64,26 +64,41 @@ if ! systemctl start --no-block "$temporal_stack_service" >/dev/null 2>&1; then
 fi
 
 ready=false
-last_gate=container_state
+last_gate=""
+first_readiness_marker=""
 for _ in $(seq 1 "$poll_attempts"); do
   active="$(systemctl is-active "$temporal_stack_service" 2>/dev/null || true)"
   if [[ "$active" != active ]]; then
     last_gate=systemd_active
-  elif "$temporal_readiness"; then
-    ready=true
-    break
   else
-    last_gate=container_state
+    readiness_output=""
+    if readiness_output="$("$temporal_readiness" 2>&1)"; then
+      ready=true
+      break
+    fi
+    while IFS= read -r line; do
+      if [[ "$line" =~ ^REMOTE_PHASE=temporal_reconcile[[:space:]]REMOTE_GATE=(binding|host_listener|container_state|postgres_state|cluster_health|namespace)[[:space:]]REMOTE_RESULT=BLOCKED[[:space:]]REMOTE_REASON=(binding|connection_refused|container_state|postgres_state|cluster_health|namespace)$ ]]; then
+        if [[ -z "$first_readiness_marker" ]]; then
+          first_readiness_marker="$line"
+        fi
+        break
+      fi
+    done <<< "$readiness_output"
+    [[ -n "$first_readiness_marker" ]] || last_gate=container_state
   fi
   sleep "$poll_interval_seconds"
 done
 
 if [[ "$ready" != true ]]; then
-  case "$last_gate" in
-    systemd_active) reason=systemd_start ;;
-    *) reason=container_state ;;
-  esac
-  emit_remote_marker temporal_reconcile "$last_gate" BLOCKED "$reason" >&2
+  if [[ -n "$first_readiness_marker" ]]; then
+    printf '%s\n' "$first_readiness_marker" >&2
+  else
+    case "$last_gate" in
+      systemd_active) reason=systemd_start ;;
+      *) reason=container_state ;;
+    esac
+    emit_remote_marker temporal_reconcile "$last_gate" BLOCKED "$reason" >&2
+  fi
   printf 'TEMPORAL_AI_RECONCILE=BLOCKED:temporal_not_ready\n' >&2
   exit 1
 fi
