@@ -3,6 +3,8 @@ set -euo pipefail
 
 root="${TEMPORAL_ROOT:-/etc/bukae-temporal}"
 compose=(docker compose --project-name bukae-temporal --file "$root/compose.yaml")
+host_probe_timeout_seconds="${TEMPORAL_HOST_PROBE_TIMEOUT_SECONDS:-2}"
+[[ "$host_probe_timeout_seconds" =~ ^[1-9][0-9]*$ ]]
 
 binding="$(docker inspect --format '{{range $p, $bindings := .HostConfig.PortBindings}}{{range $b := $bindings}}{{printf "%s:%s->%s" $b.HostIp $b.HostPort $p}}{{end}}{{end}}' bukae-temporal 2>/dev/null || true)"
 [[ "$binding" == '127.0.0.1:7233->7233/tcp' ]] || {
@@ -10,7 +12,7 @@ binding="$(docker inspect --format '{{range $p, $bindings := .HostConfig.PortBin
   exit 1
 }
 
-if ! (exec 3<>/dev/tcp/127.0.0.1/7233) 2>/dev/null; then
+if ! timeout "$host_probe_timeout_seconds" bash -c 'exec 3<>/dev/tcp/127.0.0.1/7233' >/dev/null 2>&1; then
   printf 'TEMPORAL_ONLY_READINESS=BLOCKED:host_listener\n' >&2
   exit 1
 fi
