@@ -131,6 +131,8 @@ class AiDeploymentContractTest(unittest.TestCase):
         self.assertNotIn("{{join .RepoDigests", post_deploy_phase)
         self.assertIn("bukae_worker_up 1", post_deploy_phase)
         self.assertIn("bukae_temporal_client_up 1", post_deploy_phase)
+        self.assertNotIn("emit_remote_marker post_deploy_verify worker_logs", post_deploy_phase)
+        self.assertIn("emit_remote_marker ai_rollout worker_logs PASS none", ai_phase)
         self.assertNotIn("analysis", post_deploy_phase.lower())
 
     def test_automatic_deploy_keeps_bounded_rollback_without_idle_gate(self):
