@@ -66,9 +66,12 @@ jobs:
           file: ./Dockerfile
           platforms: linux/amd64
           push: false
+          load: true
           tags: ${{ env.IMAGE_REPOSITORY }}:${{ env.IMAGE_TAG }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: Smoke yt-dlp EJS runtime offline
+        run: scripts/check_ai_worker_image_runtime.sh "${{ env.IMAGE_REPOSITORY }}:${{ env.IMAGE_TAG }}"
 
   publish:
     name: Publish immutable AI image
