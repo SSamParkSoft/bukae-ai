@@ -12,6 +12,7 @@ WORKFLOW = REPO / ".github" / "workflows" / "deploy-ai-worker.yml"
 DEPLOY_SCRIPT = REPO / "scripts" / "ai-worker-deploy.sh"
 DOCKERFILE = REPO / "Dockerfile"
 REQUIREMENTS = REPO / "requirements.txt"
+IMAGE_RUNTIME_SMOKE = REPO / "scripts" / "check_ai_worker_image_runtime.sh"
 OPERATIONS_DOC = REPO / "docs" / "operations" / "ai-worker-ci-cd.md"
 
 
@@ -22,6 +23,7 @@ class AiDeploymentContractTest(unittest.TestCase):
         cls.deploy_script = DEPLOY_SCRIPT.read_text(encoding="utf-8")
         cls.dockerfile = DOCKERFILE.read_text(encoding="utf-8")
         cls.requirements = REQUIREMENTS.read_text(encoding="utf-8")
+        cls.image_runtime_smoke = IMAGE_RUNTIME_SMOKE.read_text(encoding="utf-8")
         cls.operations_doc = OPERATIONS_DOC.read_text(encoding="utf-8")
 
     def test_main_push_ci_publish_and_protected_deploy_gate(self):
@@ -206,6 +208,10 @@ class AiDeploymentContractTest(unittest.TestCase):
         self.assertNotIn("install.sh | sh", self.dockerfile)
         self.assertIn("load: true", self.workflow)
         self.assertIn("scripts/check_ai_worker_image_runtime.sh", self.workflow)
+        self.assertIn(
+            'test "$(yt-dlp --version)" = "2026.07.04"',
+            self.image_runtime_smoke,
+        )
 
     def test_tiktok_cookie_mount_is_root_controlled_and_fail_closed(self):
         self.assertIn('tiktok_cookie_host_path="${AI_TIKTOK_COOKIES_HOST_PATH:-/etc/bukae-ai-worker/secrets/tiktok_cookies.txt}"', self.deploy_script)
