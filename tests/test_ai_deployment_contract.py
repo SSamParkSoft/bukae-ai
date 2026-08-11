@@ -11,6 +11,7 @@ REPO = Path(__file__).resolve().parents[1]
 WORKFLOW = REPO / ".github" / "workflows" / "deploy-ai-worker.yml"
 DEPLOY_SCRIPT = REPO / "scripts" / "ai-worker-deploy.sh"
 DOCKERFILE = REPO / "Dockerfile"
+REQUIREMENTS = REPO / "requirements.txt"
 OPERATIONS_DOC = REPO / "docs" / "operations" / "ai-worker-ci-cd.md"
 
 
@@ -20,6 +21,7 @@ class AiDeploymentContractTest(unittest.TestCase):
         cls.workflow = WORKFLOW.read_text(encoding="utf-8")
         cls.deploy_script = DEPLOY_SCRIPT.read_text(encoding="utf-8")
         cls.dockerfile = DOCKERFILE.read_text(encoding="utf-8")
+        cls.requirements = REQUIREMENTS.read_text(encoding="utf-8")
         cls.operations_doc = OPERATIONS_DOC.read_text(encoding="utf-8")
 
     def test_main_push_ci_publish_and_protected_deploy_gate(self):
@@ -182,6 +184,23 @@ class AiDeploymentContractTest(unittest.TestCase):
             self.dockerfile,
         )
         self.assertLess(self.dockerfile.index("/tmp/bukae-ai"), self.dockerfile.index("USER bukae"))
+
+    def test_ytdlp_ejs_runtime_is_pinned_and_smoke_tested_offline(self):
+        self.assertIn("yt-dlp[default]==2026.7.4", self.requirements)
+        self.assertIn("FROM --platform=${TARGETPLATFORM} debian:bookworm-slim AS deno-runtime", self.dockerfile)
+        self.assertIn("ARG DENO_VERSION=2.4.0", self.dockerfile)
+        self.assertIn(
+            "ARG DENO_SHA256=87666ac59907bcfd63948c61169fcaf3a853962ddf575de2b564541f78dace69",
+            self.dockerfile,
+        )
+        self.assertIn("sha256sum --check", self.dockerfile)
+        self.assertIn("COPY --from=deno-runtime /opt/deno/deno /usr/local/bin/deno", self.dockerfile)
+        self.assertIn("TMPDIR=/tmp/bukae-ai", self.dockerfile)
+        self.assertIn("DENO_DIR=/tmp/bukae-ai/deno", self.dockerfile)
+        self.assertIn("XDG_CACHE_HOME=/tmp/bukae-ai/cache", self.dockerfile)
+        self.assertNotIn("install.sh | sh", self.dockerfile)
+        self.assertIn("load: true", self.workflow)
+        self.assertIn("scripts/check_ai_worker_image_runtime.sh", self.workflow)
 
     def test_tiktok_cookie_mount_is_root_controlled_and_fail_closed(self):
         self.assertIn('tiktok_cookie_host_path="${AI_TIKTOK_COOKIES_HOST_PATH:-/etc/bukae-ai-worker/secrets/tiktok_cookies.txt}"', self.deploy_script)
