@@ -10,6 +10,13 @@ binding="$(docker inspect --format '{{range $p, $bindings := .HostConfig.PortBin
   exit 1
 }
 
+if ! (exec 3<>/dev/tcp/127.0.0.1/7233) 2>/dev/null; then
+  printf 'TEMPORAL_ONLY_READINESS=BLOCKED:host_listener\n' >&2
+  exit 1
+fi
+exec 3>&-
+exec 3<&-
+
 temporal_state="$(docker inspect --format '{{.State.Status}}' bukae-temporal 2>/dev/null || true)"
 [[ "$temporal_state" == running ]] || {
   printf 'TEMPORAL_ONLY_READINESS=BLOCKED:temporal_state\n' >&2

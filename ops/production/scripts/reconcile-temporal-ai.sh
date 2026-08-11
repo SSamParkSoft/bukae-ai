@@ -3,6 +3,9 @@ set -euo pipefail
 
 temporal_stack_service="${TEMPORAL_STACK_SERVICE:-bukae-temporal-stack.service}"
 temporal_readiness="${TEMPORAL_ONLY_READINESS_PATH:-/usr/local/sbin/bukae-temporal-only-readiness}"
+docker_bin="${DOCKER_BIN:-/usr/bin/docker}"
+temporal_compose_file="${TEMPORAL_COMPOSE_FILE:-/etc/bukae-temporal/compose.yaml}"
+temporal_binding='127.0.0.1:7233->7233/tcp'
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 default_ai_worker_deploy="/usr/local/sbin/bukae-ai-worker-deploy"
 if [[ ! -x "$default_ai_worker_deploy" ]]; then
@@ -16,6 +19,14 @@ poll_interval_seconds="${TEMPORAL_RECONCILE_POLL_INTERVAL_SECONDS:-5}"
 [[ "$poll_interval_seconds" =~ ^[1-9][0-9]*$ ]]
 test -x "$temporal_readiness"
 test -x "$ai_worker_deploy"
+
+current_binding="$("$docker_bin" inspect --format '{{range $p, $bindings := .HostConfig.PortBindings}}{{range $b := $bindings}}{{printf "%s:%s->%s" $b.HostIp $b.HostPort $p}}{{end}}{{end}}' bukae-temporal 2>/dev/null || true)"
+if [[ "$current_binding" != "$temporal_binding" ]]; then
+  if ! "$docker_bin" compose --project-name bukae-temporal --file "$temporal_compose_file" up -d --no-deps --force-recreate temporal; then
+    printf 'TEMPORAL_AI_RECONCILE=BLOCKED:temporal_recreate\n' >&2
+    exit 1
+  fi
+fi
 
 if ! systemctl start --no-block "$temporal_stack_service"; then
   printf 'TEMPORAL_AI_RECONCILE=BLOCKED:temporal_start\n' >&2
