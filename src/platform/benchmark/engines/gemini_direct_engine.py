@@ -230,7 +230,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
         """Run the approved one-call Reference path and join its private thumbnail task."""
         source_task = asyncio.create_task(
             asyncio.to_thread(
-                self._prepare_reference_source_with_retry,
+                self._prepare_reference_source,
                 context=context,
             )
         )
@@ -363,10 +363,17 @@ class GeminiDirectBenchmarkAnalysisEngine:
             self._close_client(client)
 
     @staticmethod
-    def _prepare_reference_source_with_retry(
-        *,
-        context: BenchmarkAnalysisEngineContext,
-    ) -> PreparedBenchmarkSource:
+    def _prepare_reference_source(*, context: BenchmarkAnalysisEngineContext) -> PreparedBenchmarkSource:
+        if str(context.platform_type or "").strip().upper() == "YOUTUBE":
+            return PreparedBenchmarkSource(
+                mode="direct-url",
+                file_uri=str(context.source_url or "").strip(),
+                mime_type="video/*",
+            )
+        return GeminiDirectBenchmarkAnalysisEngine._prepare_reference_source_with_retry(context=context)
+
+    @staticmethod
+    def _prepare_reference_source_with_retry(*, context: BenchmarkAnalysisEngineContext) -> PreparedBenchmarkSource:
         last_error: Exception | None = None
         for application_attempt in range(1, 3):
             try:

@@ -4,7 +4,7 @@ import unittest
 import inspect
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from src.platform.benchmark.engines.base import BenchmarkAnalysisEngineContext
 from src.platform.benchmark.engines.gemini_direct_engine import GeminiDirectBenchmarkAnalysisEngine
@@ -79,6 +79,36 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         config = client.models.generate_content.call_args.kwargs["config"]
         self.assertEqual(config.max_output_tokens, 32768)
         self.assertEqual(REFERENCE_ANALYSIS_RESPONSE_SCHEMA["properties"]["schemaVersion"]["enum"], ["reference_analysis.v1"])
+
+    def test_reference_youtube_uses_direct_url_without_source_materialization(self):
+        engine = GeminiDirectBenchmarkAnalysisEngine()
+        context = BenchmarkAnalysisEngineContext(
+            project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
+            benchmark_submission_id=f"reference-{REFERENCE_ANALYSIS_ID}",
+            source_url="https://www.youtube.com/shorts/abc123",
+            reference_analysis_id=REFERENCE_ANALYSIS_ID,
+            source_id=SOURCE_ID,
+            platform_type="YOUTUBE",
+            reference_mode="REFERENCE_V1",
+        )
+
+        async def run():
+            with patch.object(engine, "_prepare_reference_source_with_retry") as prepare, \
+                 patch.object(engine, "_run_reference_single_call", return_value=(_payload(), 1)) as analyze, \
+                 patch(
+                     "src.platform.benchmark.engines.gemini_direct_engine.create_benchmark_thumbnail_asset_opportunistic",
+                     new=AsyncMock(return_value=None),
+                 ):
+                result = await engine._analyze_reference_single_call(context=context, model_name="gemini-test")
+            return result, prepare, analyze
+
+        result, prepare, analyze = __import__("asyncio").run(run())
+        prepare.assert_not_called()
+        prepared = analyze.call_args.kwargs["prepared_source"]
+        self.assertEqual(prepared.mode, "direct-url")
+        self.assertEqual(prepared.file_uri, context.source_url)
+        self.assertIsNone(prepared.local_path)
+        self.assertEqual(result.analysis_version, "reference_analysis.v1")
 
 
 if __name__ == "__main__":

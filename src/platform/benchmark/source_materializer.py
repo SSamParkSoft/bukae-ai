@@ -265,7 +265,7 @@ def _download_local_video_source(
 
     errors: list[BenchmarkSourceDownloaderError] = []
     cookie_attempts = _cookie_file_attempts_for_platform(platform_type=platform_type, source_url=source_url)
-    has_cookie_retry = "" in cookie_attempts and any(cookie_attempts)
+    has_public_fallback = "" in cookie_attempts and any(cookie_attempts)
     for cookies_file in cookie_attempts:
         if cookies_file:
             _validate_cookie_file_for_platform(
@@ -315,7 +315,7 @@ def _download_local_video_source(
             except subprocess.CalledProcessError as exc:
                 stderr = " ".join(str(exc.stderr or "").split())
                 error = _classify_provider_failure(provider=provider, stderr=stderr, returncode=exc.returncode)
-                if has_cookie_retry and not cookies_file and isinstance(error, BenchmarkSourceAuthenticationError):
+                if has_public_fallback and cookies_file and isinstance(error, BenchmarkSourceAuthenticationError):
                     continue
                 errors.append(error)
 
@@ -441,7 +441,7 @@ def _cookie_file_attempts_for_platform(*, platform_type: str, source_url: str) -
     platform = str(platform_type or "").strip().upper()
     host = urlparse(str(source_url or "").strip()).netloc.lower()
     if platform == "TIKTOK" or "tiktok.com" in host:
-        return ["", cookies_file] if cookies_file else [""]
+        return [cookies_file, ""] if cookies_file else [""]
     return [cookies_file]
 
 
