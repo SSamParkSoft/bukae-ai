@@ -85,13 +85,23 @@ The SSM script acquires `/var/lock/bukae-deploy.lock` before it changes the
 worker. It does not require a per-deployment host approval file; the protected
 repository variable `AI_CD_ENABLED` is the automatic-deployment control.
 
-The deploy job checks out `${GITHUB_SHA}` before packaging the reconciliation
-wrapper and local AI helper into one multiline `AWS-RunShellScript` command.
-The wrapper starts the Temporal systemd unit without blocking, polls its active
-state together with Temporal-only readiness for 24 attempts at 5-second
-intervals, and only then invokes the local AI helper. The outer workflow alone
-captures the SSM `CommandId`, waits for `command-executed`, fetches only
-sanitized invocation fields, and fails unless the final status is `Success`.
+The deploy job checks out `${GITHUB_SHA}` and runs three ordered SSM phases:
+`Stage artifacts and reconcile Temporal through SSM`, `Deploy immutable AI
+worker through SSM`, and `Verify AI worker availability through SSM`. The first
+phase installs the checked artifacts and may reconcile only Temporal; a failed
+Temporal phase prevents the AI phase from running. The second phase invokes the
+immutable AI helper, including its existing readiness and rollback behavior.
+The third phase is read-only and proves the deployed digest, worker metrics, and
+worker registration signal. It does not claim Backend dispatch, persistence,
+Temporal activity history, or analysis lifecycle.
+
+Each remote phase emits only the fixed-shape marker
+`REMOTE_PHASE=<phase> REMOTE_GATE=<gate> REMOTE_RESULT=<result>
+REMOTE_REASON=<reason>`. Phase, gate, result, and reason values are
+allowlisted. The runner fetches SSM `StandardOutputContent` and
+`StandardErrorContent`, prints only validated marker lines, suppresses all raw
+output and secrets, and reports sanitized status/response/elapsed fields. The
+first blocked marker is the authoritative failing gate.
 
 After `docker pull`, the helper requires the pulled image RepoDigest to equal `${AI_IMAGE_REPOSITORY}@${AI_IMAGE_DIGEST}` before stopping any existing worker. This prevents a tag from selecting an unverified image.
 

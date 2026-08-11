@@ -84,7 +84,7 @@ if args and args[0] == 'inspect':
             self.assertNotIn('printf \\\"%s:%s->%s\\\"', docker_commands)
             self.assertNotIn("bukae-ai-worker", docker_commands)
 
-    def test_reconcile_polls_temporal_before_local_ai_deploy_without_backend_or_ssm(self):
+    def test_reconcile_polls_temporal_without_local_ai_deploy_or_backend(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             bin_dir = root / "bin"
@@ -158,13 +158,14 @@ printf 'ai-deploy\\n' >> "$EVENTS_LOG"
             )
             self.assertIn("readiness-1", event_text)
             self.assertIn("readiness-2", event_text)
-            self.assertLess(event_text.index("readiness-3"), event_text.index("ai-deploy"))
+            self.assertNotIn("ai-deploy", event_text)
             self.assertNotIn("backend", event_text.lower())
             self.assertNotIn("aws", RECONCILE.read_text(encoding="utf-8").lower())
             self.assertNotIn("ssm", RECONCILE.read_text(encoding="utf-8").lower())
             self.assertNotIn("temporal-postgres", event_text)
             self.assertNotIn("bukae-ai-worker", event_text)
             self.assertIn("TEMPORAL_AI_RECONCILE=PASS", result.stdout)
+            self.assertIn("REMOTE_PHASE=temporal_reconcile", result.stdout)
 
     def test_reconcile_recreates_once_for_exact_binding_with_broken_host_forwarding(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -238,11 +239,27 @@ printf 'ai-deploy\\n' >> "$EVENTS_LOG"
             recreate = "docker compose --project-name bukae-temporal --file " + str(root / "compose.yaml") + " up -d --no-deps --force-recreate temporal"
             self.assertEqual(event_lines.count(recreate), 1)
             self.assertLess(event_lines.index(recreate), event_lines.index("systemctl start --no-block bukae-temporal-stack.service"))
-            self.assertLess(event_lines.index("readiness"), event_lines.index("ai-deploy"))
+            self.assertNotIn("ai-deploy", event_text)
             self.assertNotIn("temporal-postgres", event_text)
             self.assertNotIn("backend", event_text.lower())
             self.assertNotIn("bukae-ai-worker", event_text)
             self.assertIn("TEMPORAL_AI_RECONCILE=PASS", result.stdout)
+
+    def test_temporal_markers_are_allowlisted_and_readiness_failures_are_explicit(self):
+        readiness = TEMPORAL_READINESS.read_text(encoding="utf-8")
+        reconcile = RECONCILE.read_text(encoding="utf-8")
+        for source in (readiness, reconcile):
+            self.assertIn("REMOTE_PHASE", source)
+            self.assertIn("REMOTE_GATE", source)
+            self.assertIn("REMOTE_RESULT", source)
+            self.assertIn("REMOTE_REASON", source)
+            self.assertIn("artifact_stage|temporal_reconcile|ai_rollout|post_deploy_verify", source)
+            self.assertIn("PASS|BLOCKED|SKIPPED|ROLLED_BACK", source)
+        self.assertIn("cluster_health", readiness)
+        self.assertIn("namespace", readiness)
+        self.assertIn("connection_refused", readiness)
+        self.assertNotIn("AI_WORKER_DEPLOY_SCRIPT", reconcile)
+        self.assertNotIn("bukae-ai-worker-deploy", reconcile)
 
     def test_reconcile_fails_closed_without_ai_deploy_after_persistent_temporal_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -336,9 +353,6 @@ printf 'ai-deploy\\n' >> "$EVENTS_LOG"
         self.assertIn("TEMPORAL_RECONCILE_POLL_INTERVAL_SECONDS:-5", reconcile)
         self.assertIn('host_probe_timeout_seconds="${TEMPORAL_HOST_PROBE_TIMEOUT_SECONDS:-2}"', reconcile)
         self.assertIn('timeout "$host_probe_timeout_seconds" bash -c', reconcile)
-        self.assertIn("scripts/ai-worker-deploy.sh", reconcile)
-        self.assertIn("/usr/local/sbin/bukae-ai-worker-deploy", reconcile)
-        self.assertIn('test -x "$ai_worker_deploy"', reconcile)
         self.assertIn("test -x \"$temporal_readiness\"", reconcile)
         self.assertIn("host_ip: 127.0.0.1", compose)
         self.assertIn('published: "7233"', compose)
@@ -361,7 +375,7 @@ printf 'ai-deploy\\n' >> "$EVENTS_LOG"
         self.assertIn("atomic_install", workflow)
         self.assertIn("atomic_install \"${artifact_dir}/compose.yaml\" /etc/bukae-temporal/compose.yaml 600", workflow)
         self.assertIn('export AI_IMAGE_REFERENCE="${AI_IMAGE_REPOSITORY}@${AI_IMAGE_DIGEST}"', workflow)
-        self.assertIn("config\n", workflow)
+        self.assertIn("docker compose --project-name bukae-temporal --file /etc/bukae-temporal/compose.yaml config", workflow)
         self.assertIn("port_section_count", workflow)
         self.assertIn("port_entry_count", workflow)
         self.assertIn('ingress|127.0.0.1|7233|"7233"|tcp', workflow)
