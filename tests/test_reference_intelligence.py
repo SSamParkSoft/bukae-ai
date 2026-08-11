@@ -280,13 +280,28 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_fetch_reference_metadata_resolves_null_duration_without_work_file(self):
         with patch(
-            "src.platform.activities.reference_intelligence_activities._probe_direct_video_metadata",
-            return_value={"duration": 12.5},
-        ) as probe:
+            "src.platform.activities.reference_intelligence_activities.fetch_youtube_video_duration",
+            return_value=12.5,
+        ) as probe, patch(
+            "src.platform.activities.reference_intelligence_activities._probe_direct_video_metadata"
+        ) as ytdlp_probe:
             result = await fetch_reference_metadata(_metadata_payload())
 
-        probe.assert_called_once_with("https://www.youtube.com/shorts/abc123")
+        probe.assert_called_once_with(video_id="abc123")
+        ytdlp_probe.assert_not_called()
         self.assertEqual(result["schemaVersion"], "reference-metadata.v1")
+        self.assertEqual(result["durationSec"], 12.5)
+
+    async def test_fetch_reference_metadata_extracts_youtube_id_from_valid_short_url_when_missing(self):
+        payload = _metadata_payload()
+        payload["platformVideoId"] = ""
+        with patch(
+            "src.platform.activities.reference_intelligence_activities.fetch_youtube_video_duration",
+            return_value=12.5,
+        ) as probe:
+            result = await fetch_reference_metadata(payload)
+
+        probe.assert_called_once_with(video_id="abc123")
         self.assertEqual(result["durationSec"], 12.5)
 
     async def test_fetch_reference_metadata_preserves_valid_duration(self):
@@ -321,7 +336,7 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_fetch_reference_metadata_maps_probe_failure_to_metadata_unavailable(self):
         with patch(
-            "src.platform.activities.reference_intelligence_activities._probe_direct_video_metadata",
+            "src.platform.activities.reference_intelligence_activities.fetch_youtube_video_duration",
             side_effect=RuntimeError("provider unavailable"),
         ):
             with self.assertRaises(ApplicationError) as raised:
@@ -353,6 +368,36 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(captured["referenceMode"], "REFERENCE_V1")
         self.assertEqual(captured["projectId"], f"reference-{ANALYSIS_1}")
         self.assertEqual(captured["benchmarkSubmissionId"], f"reference-{ANALYSIS_1}")
+
+    async def test_all_reference_platforms_handoff_canonical_analysis_after_metadata(self):
+        for platform in ("YOUTUBE", "TIKTOK", "INSTAGRAM"):
+            payload = _live_reference_payload()
+            payload["source"] = _source() | {
+                "platform": platform,
+                "originalUrl": f"https://example.test/{platform.lower()}/video",
+            }
+            payload["analysisContext"] = payload["analysisContext"] | {"platformType": platform}
+            captured: dict = {}
+
+            async def fake_runtime(context):
+                captured.update(context)
+                return {"referenceAnalysis": {"opaque": platform}, "applicationAttempt": 1}
+
+            with self.subTest(platform=platform), \
+                 patch(
+                     "src.platform.activities.reference_intelligence_activities.build_benchmark_analysis_async",
+                     new=AsyncMock(side_effect=fake_runtime),
+                 ), patch(
+                     "src.platform.activities.reference_intelligence_activities.build_reference_analysis_result",
+                     return_value={"schemaVersion": "reference_analysis.v1"},
+                 ):
+                result = await analyze_individual_reference(payload)
+
+            self.assertEqual(result["schemaVersion"], "reference-analysis-activity-result.v2")
+            self.assertEqual(result["referenceAnalysisId"], ANALYSIS_1)
+            self.assertEqual(result["sourceId"], SOURCE_1)
+            self.assertEqual(captured["platformType"], platform)
+            self.assertEqual(captured["referenceMode"], "REFERENCE_V1")
 
     async def test_reference_thumbnail_storage_key_forwards_through_result_envelope(self):
         async def fake_runtime(context):

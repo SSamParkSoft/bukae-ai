@@ -5,6 +5,7 @@ import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
@@ -48,6 +49,10 @@ from src.platform.reference_intelligence.contracts import (
     _require_uuid,
     validate_cleanup_receipt,
 )
+from src.platform.reference_intelligence.youtube_data_api import (
+    YouTubeDataApiError,
+    fetch_youtube_video_duration,
+)
 
 
 PROJECT_LIFECYCLE_TASK_QUEUE = "project-lifecycle"
@@ -86,6 +91,23 @@ def _reference_identifiers(payload: dict[str, Any]) -> tuple[str, str]:
     )
     source_id = _require_uuid(payload.get("sourceId"), "sourceId")
     return reference_analysis_id, source_id
+
+
+def _youtube_video_id(source: dict[str, Any]) -> str:
+    explicit = str(source.get("platformVideoId") or "").strip()
+    if explicit:
+        return explicit
+    parsed = urlparse(str(source.get("originalUrl") or "").strip())
+    host = parsed.netloc.lower()
+    segments = [segment for segment in parsed.path.split("/") if segment]
+    if host == "youtu.be" or host.endswith(".youtu.be"):
+        return segments[0] if segments else ""
+    if host == "youtube.com" or host.endswith(".youtube.com"):
+        if segments and segments[0].lower() in {"shorts", "embed", "live", "v"} and len(segments) >= 2:
+            return segments[1]
+        if segments and segments[0].lower() == "watch":
+            return str(parse_qs(parsed.query).get("v", [""])[0]).strip()
+    return ""
 
 
 def _reference_failure(
@@ -170,6 +192,15 @@ async def fetch_reference_metadata(payload: dict[str, Any]) -> dict[str, Any]:
                     platform_type=platform,
                     reference_analysis_id=reference_analysis_id,
                 )
+            elif platform == "YOUTUBE":
+                video_id = _youtube_video_id(source)
+                duration = fetch_youtube_video_duration(video_id=video_id)
+                if not str(source.get("platformVideoId") or "").strip():
+                    nested_source = value.get("source")
+                    if isinstance(nested_source, dict):
+                        nested_source["platformVideoId"] = video_id
+                    else:
+                        value["platformVideoId"] = video_id
             else:
                 duration = _duration_from_metadata(_probe_direct_video_metadata(source_url))
         except BenchmarkSourceDurationExceededError as exc:
@@ -181,6 +212,16 @@ async def fetch_reference_metadata(payload: dict[str, Any]) -> dict[str, Any]:
                 duration_sec=exc.duration_sec,
                 max_duration_sec=exc.max_duration_sec,
                 message="reference source duration exceeds the 180 second limit",
+            )
+        except YouTubeDataApiError as exc:
+            _reference_failure(
+                code="METADATA_UNAVAILABLE",
+                retryable=exc.retryable,
+                reference_analysis_id=reference_analysis_id,
+                source_id=source_id,
+                duration_sec=None,
+                max_duration_sec=None,
+                message=f"reference metadata duration lookup failed: {exc.category}",
             )
         except Exception as exc:
             _reference_failure(
