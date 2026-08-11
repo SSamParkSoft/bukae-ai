@@ -292,6 +292,7 @@ exit 1
                 root / "temporal-only-readiness",
                 """#!/usr/bin/env bash
 printf 'readiness\\n' >> "$EVENTS_LOG"
+printf 'REMOTE_PHASE=temporal_reconcile REMOTE_GATE=cluster_health REMOTE_RESULT=BLOCKED REMOTE_REASON=cluster_health\\n' >&2
 printf 'TEMPORAL_ONLY_READINESS=BLOCKED:cluster_health\\n' >&2
 exit 1
 """,
@@ -322,6 +323,8 @@ printf 'ai-deploy\\n' >> "$EVENTS_LOG"
 
             self.assertEqual(result.returncode, 1)
             self.assertIn("TEMPORAL_AI_RECONCILE=BLOCKED:temporal_not_ready", result.stderr)
+            self.assertIn("REMOTE_GATE=cluster_health REMOTE_RESULT=BLOCKED REMOTE_REASON=cluster_health", result.stderr)
+            self.assertNotIn("REMOTE_GATE=container_state REMOTE_RESULT=BLOCKED", result.stderr)
             event_text = events.read_text(encoding="utf-8")
             self.assertEqual(event_text.splitlines().count("readiness"), 2)
             self.assertNotIn("ai-deploy", event_text)
@@ -340,6 +343,16 @@ printf 'ai-deploy\\n' >> "$EVENTS_LOG"
         self.assertNotIn("ai-worker", service)
         self.assertIn("ExecStartPost=/usr/bin/env bash -c 'for attempt in $(seq 1 60); do /usr/local/sbin/bukae-temporal-only-readiness && exit 0; sleep 5; done; exit 1'", service)
         self.assertIn('user: "1000:1000"', compose)
+        temporal_service = compose.split("  temporal:\n", 1)[1].split("  temporal-admin-tools:\n", 1)[0]
+        postgres_service = compose.split("  temporal-postgres:\n", 1)[1].split("  temporal:\n", 1)[0]
+        admin_service = compose.split("  temporal-admin-tools:\n", 1)[1].split("  ai-worker:\n", 1)[0]
+        worker_service = compose.split("  ai-worker:\n", 1)[1].split("\nnetworks:\n", 1)[0]
+        self.assertIn("networks: [temporal-private, temporal-host-publish]", temporal_service)
+        self.assertNotIn("temporal-host-publish", postgres_service)
+        self.assertNotIn("temporal-host-publish", admin_service)
+        self.assertNotIn("temporal-host-publish", worker_service)
+        self.assertIn("temporal-private:\n    name: bukae-temporal-net\n    internal: true", compose)
+        self.assertIn("temporal-host-publish:\n    name: bukae-temporal-host-publish", compose)
         self.assertIn("secret_gid=1000", role_bootstrap)
         self.assertIn("stat -c '%u:%g:%a'", role_bootstrap)
         self.assertIn('== "0:${secret_gid}:640"', role_bootstrap)

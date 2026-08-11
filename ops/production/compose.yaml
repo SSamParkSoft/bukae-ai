@@ -39,7 +39,7 @@ services:
     restart: unless-stopped
     depends_on:
       temporal-postgres: {condition: service_healthy}
-    networks: [temporal-private]
+    networks: [temporal-private, temporal-host-publish]
     environment:
       DB: postgres12_pgx
       DB_PORT: "5432"
@@ -123,6 +123,8 @@ networks:
   temporal-private:
     name: bukae-temporal-net
     internal: true
+  temporal-host-publish:
+    name: bukae-temporal-host-publish
   ai-egress:
     name: bukae-ai-egress
 
