@@ -7,7 +7,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 from src.platform.benchmark.engines.base import BenchmarkAnalysisEngineContext
-from src.platform.benchmark.engines.gemini_direct_engine import GeminiDirectBenchmarkAnalysisEngine
+from src.platform.benchmark.engines.gemini_direct_engine import (
+    GeminiDirectAnalysisResponseError,
+    GeminiDirectBenchmarkAnalysisEngine,
+    ReferenceAnalysisGenerationError,
+)
 from src.platform.benchmark.prompts.reference_analysis_prompt import REFERENCE_ANALYSIS_RESPONSE_SCHEMA
 from src.platform.reference_intelligence.contracts import build_reference_analysis_result
 
@@ -36,6 +40,33 @@ def _payload() -> dict:
 
 
 class ReferenceAnalysisContractTest(unittest.TestCase):
+    def _generation_failure_marker(self, *, generation_side_effect, result_side_effect=None):
+        engine = GeminiDirectBenchmarkAnalysisEngine()
+        client = Mock()
+        if isinstance(generation_side_effect, BaseException):
+            client.models.generate_content.side_effect = generation_side_effect
+        else:
+            client.models.generate_content.return_value = generation_side_effect
+        context = BenchmarkAnalysisEngineContext(
+            project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
+            benchmark_submission_id=f"reference-{REFERENCE_ANALYSIS_ID}",
+            source_url="https://example.test/video",
+            reference_analysis_id=REFERENCE_ANALYSIS_ID,
+            source_id=SOURCE_ID,
+            reference_mode="REFERENCE_V1",
+        )
+        prepared = SimpleNamespace(local_path=Path("/tmp/reference.mp4"), file_uri="", mime_type="video/mp4")
+        with patch.object(engine, "_create_client", return_value=client), \
+             patch.object(engine, "_close_client"), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.build_reference_analysis_result", side_effect=result_side_effect), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.log_benchmark_workflow") as log_marker, \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.time.sleep"), \
+             self.assertRaises(ReferenceAnalysisGenerationError):
+            engine._run_reference_single_call(context=context, model_name="gemini-test", prepared_source=prepared)
+        return log_marker.call_args.kwargs
+
     def test_reference_path_has_no_local_whisper_or_secondary_generation_call(self):
         method_source = inspect.getsource(GeminiDirectBenchmarkAnalysisEngine._analyze_reference_single_call)
         self.assertNotIn("count_tokens", method_source)
@@ -109,6 +140,40 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         self.assertEqual(prepared.file_uri, context.source_url)
         self.assertIsNone(prepared.local_path)
         self.assertEqual(result.analysis_version, "reference_analysis.v1")
+
+    def test_reference_generation_failure_logs_allowlisted_id_bound_marker(self):
+        marker = self._generation_failure_marker(generation_side_effect=RuntimeError("429"))
+        self.assertEqual(marker["step"], "reference_generation_failed")
+        self.assertEqual(marker["reference_analysis_id"], REFERENCE_ANALYSIS_ID)
+        self.assertEqual(marker["reference_failure_stage"], "GEMINI")
+        self.assertEqual(marker["reference_inner_reason"], "PROVIDER_RATE_LIMIT")
+        self.assertEqual(marker["reference_application_attempt"], 2)
+        self.assertNotIn("exception", marker)
+        self.assertNotIn("detail", marker)
+        self.assertNotIn("source_url", marker)
+
+    def test_reference_generation_failure_marks_response_validation(self):
+        marker = self._generation_failure_marker(
+            generation_side_effect=GeminiDirectAnalysisResponseError("invalid response"),
+        )
+        self.assertEqual(marker["reference_failure_stage"], "VALIDATION")
+        self.assertEqual(marker["reference_inner_reason"], "RESPONSE_VALIDATION")
+        self.assertEqual(marker["reference_application_attempt"], 2)
+
+    def test_reference_generation_failure_marks_result_validation(self):
+        marker = self._generation_failure_marker(
+            generation_side_effect=SimpleNamespace(parsed=_payload()),
+            result_side_effect=ValueError("invalid result"),
+        )
+        self.assertEqual(marker["reference_failure_stage"], "VALIDATION")
+        self.assertEqual(marker["reference_inner_reason"], "RESULT_VALIDATION")
+        self.assertEqual(marker["reference_application_attempt"], 2)
+
+    def test_reference_generation_failure_marks_unknown_generation_error(self):
+        marker = self._generation_failure_marker(generation_side_effect=RuntimeError("unexpected"))
+        self.assertEqual(marker["reference_failure_stage"], "GEMINI")
+        self.assertEqual(marker["reference_inner_reason"], "GENERATION_INTERNAL")
+        self.assertEqual(marker["reference_application_attempt"], 1)
 
 
 if __name__ == "__main__":

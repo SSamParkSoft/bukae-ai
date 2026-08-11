@@ -58,6 +58,7 @@ from src.platform.reference_intelligence.youtube_data_api import (
 PROJECT_LIFECYCLE_TASK_QUEUE = "project-lifecycle"
 REFERENCE_ANALYSIS_FAILURE_TYPE = "REFERENCE_ANALYSIS_FAILURE"
 REFERENCE_ANALYSIS_ERROR_VERSION = "reference-analysis-error.v1"
+_REFERENCE_ANALYSIS_PLATFORMS = frozenset({"YOUTUBE", "TIKTOK", "INSTAGRAM"})
 
 
 def _payload(value: Any) -> dict[str, Any]:
@@ -91,6 +92,33 @@ def _reference_identifiers(payload: dict[str, Any]) -> tuple[str, str]:
     )
     source_id = _require_uuid(payload.get("sourceId"), "sourceId")
     return reference_analysis_id, source_id
+
+
+def _canonical_reference_platform(*values: Any) -> str:
+    for value in values:
+        platform = str(value or "").strip().upper()
+        if platform in _REFERENCE_ANALYSIS_PLATFORMS:
+            return platform
+    return ""
+
+
+def _reference_runtime_context(payload: dict[str, Any]) -> dict[str, Any]:
+    context_value = payload.get("analysisContext")
+    context = dict(context_value) if isinstance(context_value, dict) else dict(payload)
+    source = _source_from_payload(payload)
+    platform = _canonical_reference_platform(
+        context.get("platformType"),
+        source.get("platform"),
+        payload.get("platform"),
+    )
+    if not platform:
+        raise ReferenceIntelligenceContractError("reference analysis requires a supported platformType")
+    source_url = str(source.get("originalUrl") or payload.get("sourceUrl") or "").strip()
+    if source_url:
+        context.setdefault("sourceUrl", source_url)
+        context.setdefault("normalizedSourceUrl", source_url)
+    context["platformType"] = platform
+    return context
 
 
 def _youtube_video_id(source: dict[str, Any]) -> str:
@@ -266,11 +294,13 @@ async def analyze_individual_reference(payload: dict[str, Any]) -> dict[str, Any
                 "referenceAnalysisId",
             )
             namespace = f"reference-{reference_analysis_id}"
-            analysis_context["referenceAnalysisId"] = reference_analysis_id
-            analysis_context["referenceMode"] = reference_mode
-            analysis_context["projectId"] = namespace
-            analysis_context["benchmarkSubmissionId"] = namespace
         try:
+            if reference_mode == "REFERENCE_V1":
+                analysis_context = _reference_runtime_context(value)
+                analysis_context["referenceAnalysisId"] = reference_analysis_id
+                analysis_context["referenceMode"] = reference_mode
+                analysis_context["projectId"] = namespace
+                analysis_context["benchmarkSubmissionId"] = namespace
             stored_result = await build_benchmark_analysis_async(analysis_context)
         except BenchmarkSourceDurationExceededError as exc:
             if reference_mode != "REFERENCE_V1":

@@ -399,6 +399,62 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(captured["platformType"], platform)
             self.assertEqual(captured["referenceMode"], "REFERENCE_V1")
 
+    async def test_youtube_source_fills_missing_analysis_context_platform_type(self):
+        payload = _live_reference_payload()
+        payload["analysisContext"].pop("platformType")
+        captured: dict = {}
+
+        async def fake_runtime(context):
+            captured.update(context)
+            return {"referenceAnalysis": {"opaque": "youtube"}, "applicationAttempt": 1}
+
+        with patch(
+            "src.platform.activities.reference_intelligence_activities.build_benchmark_analysis_async",
+            new=AsyncMock(side_effect=fake_runtime),
+        ), patch(
+            "src.platform.activities.reference_intelligence_activities.build_reference_analysis_result",
+            return_value={"schemaVersion": "reference_analysis.v1"},
+        ):
+            await analyze_individual_reference(payload)
+
+        self.assertEqual(captured["platformType"], "YOUTUBE")
+        self.assertEqual(captured["normalizedSourceUrl"], _source()["originalUrl"])
+
+    async def test_youtube_analysis_context_platform_type_is_canonicalized(self):
+        payload = _live_reference_payload()
+        payload["analysisContext"]["platformType"] = " youtube "
+        captured: dict = {}
+
+        async def fake_runtime(context):
+            captured.update(context)
+            return {"referenceAnalysis": {"opaque": "youtube"}, "applicationAttempt": 1}
+
+        with patch(
+            "src.platform.activities.reference_intelligence_activities.build_benchmark_analysis_async",
+            new=AsyncMock(side_effect=fake_runtime),
+        ), patch(
+            "src.platform.activities.reference_intelligence_activities.build_reference_analysis_result",
+            return_value={"schemaVersion": "reference_analysis.v1"},
+        ):
+            await analyze_individual_reference(payload)
+
+        self.assertEqual(captured["platformType"], "YOUTUBE")
+
+    async def test_unknown_reference_platform_does_not_invoke_runtime(self):
+        payload = _live_reference_payload()
+        payload["source"]["platform"] = "UNKNOWN"
+        payload["analysisContext"]["platformType"] = "UNKNOWN"
+
+        with patch(
+            "src.platform.activities.reference_intelligence_activities.build_benchmark_analysis_async",
+            new=AsyncMock(),
+        ) as runtime, self.assertRaises(ApplicationError) as raised:
+            await analyze_individual_reference(payload)
+
+        runtime.assert_not_awaited()
+        self.assertEqual(raised.exception.type, "REFERENCE_ANALYSIS_FAILURE")
+        self.assertEqual(raised.exception.details[0]["code"], "INTERNAL")
+
     async def test_reference_thumbnail_storage_key_forwards_through_result_envelope(self):
         async def fake_runtime(context):
             result = _stored_result(SOURCE_1, ANALYSIS_1, "hook", "hard_cut")
