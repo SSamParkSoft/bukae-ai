@@ -4,6 +4,7 @@ import asyncio
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from temporalio.exceptions import ApplicationError
@@ -196,6 +197,19 @@ def _metadata_payload(duration=None) -> dict:
     }
 
 
+def _platform_metadata_payload(platform: str, duration=None) -> dict:
+    host = "instagram.com" if platform == "INSTAGRAM" else "tiktok.com"
+    return {
+        "schemaVersion": "reference-metadata.v1",
+        "referenceAnalysisId": ANALYSIS_1,
+        "sourceId": SOURCE_1,
+        "originalUrl": f"https://www.{host}/shorts/demo",
+        "platform": platform,
+        "platformVideoId": "demo",
+        "durationSec": duration,
+    }
+
+
 def _live_reference_payload() -> dict:
     return {
         "schemaVersion": "reference-individual-analysis.v1",
@@ -211,6 +225,59 @@ def _live_reference_payload() -> dict:
 
 
 class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
+    async def test_missing_duration_uses_platform_materializer_for_instagram_and_tiktok(self):
+        for platform in ("INSTAGRAM", "TIKTOK"):
+            payload = _platform_metadata_payload(platform)
+            prepared = SimpleNamespace(duration_sec=28.0)
+            with self.subTest(platform=platform), \
+                patch(
+                    "src.platform.activities.reference_intelligence_activities._probe_direct_video_metadata"
+                ) as generic_probe, \
+                patch(
+                    "src.platform.activities.reference_intelligence_activities.prepare_benchmark_source",
+                    return_value=prepared,
+                ) as materialize, \
+                patch(
+                    "src.platform.activities.reference_intelligence_activities.cleanup_prepared_benchmark_source"
+                ) as cleanup:
+                result = await fetch_reference_metadata(payload)
+
+            generic_probe.assert_not_called()
+            materialize.assert_called_once_with(
+                source_url=payload["originalUrl"],
+                platform_type=platform,
+                project_id=f"reference-{ANALYSIS_1}",
+                benchmark_submission_id=f"reference-{ANALYSIS_1}",
+            )
+            cleanup.assert_called_once_with(prepared)
+            self.assertEqual(result["durationSec"], 28.0)
+
+    async def test_platform_materialized_duration_still_enforces_reference_limit(self):
+        for platform in ("INSTAGRAM", "TIKTOK"):
+            payload = _platform_metadata_payload(platform)
+            prepared = SimpleNamespace(duration_sec=181.0)
+            with self.subTest(platform=platform), \
+                patch(
+                    "src.platform.activities.reference_intelligence_activities._probe_direct_video_metadata"
+                ) as generic_probe, \
+                patch(
+                    "src.platform.activities.reference_intelligence_activities.prepare_benchmark_source",
+                    return_value=prepared,
+                ), \
+                patch(
+                    "src.platform.activities.reference_intelligence_activities.cleanup_prepared_benchmark_source"
+                ) as cleanup:
+                with self.assertRaises(ApplicationError) as raised:
+                    await fetch_reference_metadata(payload)
+
+            generic_probe.assert_not_called()
+            cleanup.assert_called_once_with(prepared)
+            error = raised.exception
+            self.assertEqual(error.type, "REFERENCE_ANALYSIS_FAILURE")
+            self.assertEqual(error.details[0]["code"], "DURATION_EXCEEDED")
+            self.assertEqual(error.details[0]["durationSec"], 181.0)
+            self.assertEqual(error.details[0]["maxDurationSec"], 180.0)
+
     async def test_fetch_reference_metadata_resolves_null_duration_without_work_file(self):
         with patch(
             "src.platform.activities.reference_intelligence_activities._probe_direct_video_metadata",
