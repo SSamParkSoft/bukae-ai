@@ -500,8 +500,8 @@ jobs:
             case "$reason" in none|decode|checksum|secret_metadata|install|compose_contract|binding|connection_refused|container_state|postgres_state|systemd_start|recreate|cluster_health|namespace|image_digest|worker_start|worker_metrics|worker_logs|restored_previous_image|no_previous_image|invalid_marker) ;; *) return 2 ;; esac
             printf 'REMOTE_PHASE=%s REMOTE_GATE=%s REMOTE_RESULT=%s REMOTE_REASON=%s\n' "$phase" "$gate" "$result" "$reason"
           }
-          repo_digests="$(docker inspect --format '{{join .RepoDigests "\n"}}' bukae-ai-worker 2>/dev/null || true)"
-          if [[ "$repo_digests" != *"$AI_IMAGE_REPOSITORY@$AI_IMAGE_DIGEST"* ]]; then
+          container_image="$(docker inspect --format '{{.Config.Image}}' bukae-ai-worker 2>/dev/null || true)"
+          if [[ "$container_image" != "${AI_IMAGE_REPOSITORY}@${AI_IMAGE_DIGEST}" ]]; then
             emit_remote_marker post_deploy_verify image_digest BLOCKED image_digest >&2
             exit 1
           fi
