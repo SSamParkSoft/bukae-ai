@@ -115,7 +115,7 @@ jobs:
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
-      - name: Deploy immutable AI image through SSM
+      - name: Stage artifacts and reconcile Temporal through SSM
         env:
           AWS_REGION: ${{ vars.AWS_REGION }}
           EC2_INSTANCE_ID: ${{ vars.AI_EC2_INSTANCE_ID }}
@@ -152,6 +152,26 @@ jobs:
             printf "compose_payload_b64='%s'\n" "$compose_payload_b64"
             cat <<'REMOTE_SCRIPT'
           set -euo pipefail
+          emit_remote_marker() {
+            local phase="${1}"
+            local gate="${2}"
+            local result="${3}"
+            local reason="${4}"
+            case "${phase}" in
+              artifact_stage|temporal_reconcile|ai_rollout|post_deploy_verify) ;;
+              *) return 2 ;;
+            esac
+            case "${gate}" in
+              artifact_decode|artifact_checksum|secret_metadata|artifact_install|compose_contract|binding|host_listener|container_state|postgres_state|systemd_active|temporal_recreate|cluster_health|namespace|image_digest|worker_container|worker_metrics|worker_logs|rollback|remote_output) ;;
+              *) return 2 ;;
+            esac
+            case "${result}" in PASS|BLOCKED|SKIPPED|ROLLED_BACK) ;; *) return 2 ;; esac
+            case "${reason}" in
+              none|decode|checksum|secret_metadata|install|compose_contract|binding|connection_refused|container_state|postgres_state|systemd_start|recreate|cluster_health|namespace|image_digest|worker_start|worker_metrics|worker_logs|restored_previous_image|no_previous_image|invalid_marker) ;;
+              *) return 2 ;;
+            esac
+            printf 'REMOTE_PHASE=%s REMOTE_GATE=%s REMOTE_RESULT=%s REMOTE_REASON=%s\n' "${phase}" "${gate}" "${result}" "${reason}"
+          }
           artifact_dir="$(mktemp -d /var/tmp/bukae-ai-artifacts.XXXXXX)"
           install_tmp_paths=()
           cleanup() {
@@ -165,7 +185,10 @@ jobs:
           decode_artifact() {
             local payload="$1"
             local destination="$2"
-            printf '%s' "${payload}" | base64 -d >"${artifact_dir}/${destination}"
+            if ! printf '%s' "${payload}" | base64 -d >"${artifact_dir}/${destination}" 2>/dev/null; then
+              emit_remote_marker artifact_stage artifact_decode BLOCKED decode >&2
+              exit 1
+            fi
             chmod 600 "${artifact_dir}/${destination}"
           }
           decode_artifact "${ai_worker_payload_b64}" ai-worker-deploy.sh
@@ -173,12 +196,22 @@ jobs:
           decode_artifact "${temporal_readiness_payload_b64}" temporal-only-readiness.sh
           decode_artifact "${temporal_service_payload_b64}" bukae-temporal-stack.service
           decode_artifact "${compose_payload_b64}" compose.yaml
+          emit_remote_marker artifact_stage artifact_decode PASS none
 
-          printf '%s  %s\n' "${ai_worker_sha256}" "${artifact_dir}/ai-worker-deploy.sh" | sha256sum -c -
-          printf '%s  %s\n' "${reconcile_sha256}" "${artifact_dir}/reconcile-temporal-ai.sh" | sha256sum -c -
-          printf '%s  %s\n' "${temporal_readiness_sha256}" "${artifact_dir}/temporal-only-readiness.sh" | sha256sum -c -
-          printf '%s  %s\n' "${temporal_service_sha256}" "${artifact_dir}/bukae-temporal-stack.service" | sha256sum -c -
-          printf '%s  %s\n' "${compose_sha256}" "${artifact_dir}/compose.yaml" | sha256sum -c -
+          verify_checksum() {
+            local expected="$1"
+            local path="$2"
+            if ! printf '%s  %s\n' "${expected}" "${path}" | sha256sum -c - >/dev/null 2>&1; then
+              emit_remote_marker artifact_stage artifact_checksum BLOCKED checksum >&2
+              exit 1
+            fi
+          }
+          verify_checksum "${ai_worker_sha256}" "${artifact_dir}/ai-worker-deploy.sh"
+          verify_checksum "${reconcile_sha256}" "${artifact_dir}/reconcile-temporal-ai.sh"
+          verify_checksum "${temporal_readiness_sha256}" "${artifact_dir}/temporal-only-readiness.sh"
+          verify_checksum "${temporal_service_sha256}" "${artifact_dir}/bukae-temporal-stack.service"
+          verify_checksum "${compose_sha256}" "${artifact_dir}/compose.yaml"
+          emit_remote_marker artifact_stage artifact_checksum PASS none
 
           secret_paths=(
             /etc/bukae-temporal/secrets/postgres_superuser_password
@@ -186,11 +219,17 @@ jobs:
             /etc/bukae-temporal/secrets/temporal_runtime_db_password
           )
           for secret_path in "${secret_paths[@]}"; do
-            test -f "${secret_path}"
-            chown 0:1000 "${secret_path}"
-            chmod 640 "${secret_path}"
-            test "$(stat -c '%u:%g:%a' "${secret_path}")" = '0:1000:640'
+            if ! {
+              test -f "${secret_path}"
+              chown 0:1000 "${secret_path}"
+              chmod 640 "${secret_path}"
+              test "$(stat -c '%u:%g:%a' "${secret_path}")" = '0:1000:640'
+            } 2>/dev/null; then
+              emit_remote_marker artifact_stage secret_metadata BLOCKED secret_metadata >&2
+              exit 1
+            fi
           done
+          emit_remote_marker artifact_stage secret_metadata PASS none
 
           atomic_install() {
             local source="$1"
@@ -202,17 +241,26 @@ jobs:
             install -o root -g root -m "${mode}" "${source}" "${temporary}"
             mv -f "${temporary}" "${destination}"
           }
-          atomic_install "${artifact_dir}/temporal-only-readiness.sh" /usr/local/sbin/bukae-temporal-only-readiness 700
-          atomic_install "${artifact_dir}/reconcile-temporal-ai.sh" /usr/local/sbin/bukae-reconcile-temporal-ai 700
-          atomic_install "${artifact_dir}/ai-worker-deploy.sh" /usr/local/sbin/bukae-ai-worker-deploy 700
-          atomic_install "${artifact_dir}/bukae-temporal-stack.service" /etc/systemd/system/bukae-temporal-stack.service 644
-          atomic_install "${artifact_dir}/compose.yaml" /etc/bukae-temporal/compose.yaml 600
-          systemctl daemon-reload
+          if ! {
+            atomic_install "${artifact_dir}/temporal-only-readiness.sh" /usr/local/sbin/bukae-temporal-only-readiness 700
+            atomic_install "${artifact_dir}/reconcile-temporal-ai.sh" /usr/local/sbin/bukae-reconcile-temporal-ai 700
+            atomic_install "${artifact_dir}/ai-worker-deploy.sh" /usr/local/sbin/bukae-ai-worker-deploy 700
+            atomic_install "${artifact_dir}/bukae-temporal-stack.service" /etc/systemd/system/bukae-temporal-stack.service 644
+            atomic_install "${artifact_dir}/compose.yaml" /etc/bukae-temporal/compose.yaml 600
+            systemctl daemon-reload
+          } 2>/dev/null; then
+            emit_remote_marker artifact_stage artifact_install BLOCKED install >&2
+            exit 1
+          fi
+          emit_remote_marker artifact_stage artifact_install PASS none
 
           export AI_IMAGE_REFERENCE="${AI_IMAGE_REPOSITORY}@${AI_IMAGE_DIGEST}"
-          rendered_compose="$(
-            /usr/bin/docker compose --project-name bukae-temporal --file /etc/bukae-temporal/compose.yaml config
-          )"
+          if ! rendered_compose="$(
+            /usr/bin/docker compose --project-name bukae-temporal --file /etc/bukae-temporal/compose.yaml config 2>/dev/null
+          )"; then
+            emit_remote_marker artifact_stage compose_contract BLOCKED compose_contract >&2
+            exit 1
+          fi
           port_section_count="$(
             printf '%s\n' "${rendered_compose}" |
               awk '/^[[:space:]]+ports:[[:space:]]*$/ { count++ } END { print count + 0 }'
@@ -237,20 +285,29 @@ jobs:
           [[ "$port_section_count" == 1 ]] &&
             [[ "$port_entry_count" == 1 ]] &&
             [[ "$port_fields" == 'ingress|127.0.0.1|7233|"7233"|tcp' ]] || {
-              printf 'TEMPORAL_COMPOSE=BLOCKED:unexpected_port_contract\n' >&2
+              emit_remote_marker artifact_stage compose_contract BLOCKED compose_contract >&2
               exit 1
             }
-          /usr/bin/docker compose --project-name bukae-temporal --file /etc/bukae-temporal/compose.yaml up -d --no-deps temporal
+          emit_remote_marker artifact_stage compose_contract PASS none
+          if ! /usr/bin/docker compose --project-name bukae-temporal --file /etc/bukae-temporal/compose.yaml up -d --no-deps temporal >/dev/null 2>&1; then
+            emit_remote_marker temporal_reconcile temporal_recreate BLOCKED recreate >&2
+            exit 1
+          fi
+          emit_remote_marker temporal_reconcile temporal_recreate PASS recreate
 
-          test -x /usr/local/sbin/bukae-temporal-only-readiness
-          test -x /usr/local/sbin/bukae-reconcile-temporal-ai
-          test -x /usr/local/sbin/bukae-ai-worker-deploy
+          if ! {
+            test -x /usr/local/sbin/bukae-temporal-only-readiness
+            test -x /usr/local/sbin/bukae-reconcile-temporal-ai
+            test -x /usr/local/sbin/bukae-ai-worker-deploy
+          } 2>/dev/null; then
+            emit_remote_marker artifact_stage artifact_install BLOCKED install >&2
+            exit 1
+          fi
           export TEMPORAL_ONLY_READINESS_PATH=/usr/local/sbin/bukae-temporal-only-readiness
-          export AI_WORKER_DEPLOY_SCRIPT=/usr/local/sbin/bukae-ai-worker-deploy
-          /usr/bin/env bash /usr/local/sbin/bukae-reconcile-temporal-ai
-          status=$?
-          cleanup
-          exit "${status}"
+          if ! /usr/bin/env bash /usr/local/sbin/bukae-reconcile-temporal-ai; then
+            exit 1
+          fi
+          printf 'TEMPORAL_AI_RECONCILE=PASS\n'
           REMOTE_SCRIPT
             printf '%s\n' 'REMOTE_BASH'
           )"
@@ -265,6 +322,27 @@ jobs:
             --output text)"
           test -n "$command_id" && test "$command_id" != None
 
+          marker_pattern='^REMOTE_PHASE=(artifact_stage|temporal_reconcile|ai_rollout|post_deploy_verify) REMOTE_GATE=(artifact_decode|artifact_checksum|secret_metadata|artifact_install|compose_contract|binding|host_listener|container_state|postgres_state|systemd_active|temporal_recreate|cluster_health|namespace|image_digest|worker_container|worker_metrics|worker_logs|rollback|remote_output) REMOTE_RESULT=(PASS|BLOCKED|SKIPPED|ROLLED_BACK) REMOTE_REASON=(none|decode|checksum|secret_metadata|install|compose_contract|binding|connection_refused|container_state|postgres_state|systemd_start|recreate|cluster_health|namespace|image_digest|worker_start|worker_metrics|worker_logs|restored_previous_image|no_previous_image|invalid_marker)$'
+          declare -A seen_markers=()
+          invalid_marker=0
+          report_markers() {
+            local content="$1"
+            local line
+            while IFS= read -r line; do
+              [[ -n "$line" ]] || continue
+              if [[ "$line" == REMOTE_* ]]; then
+                if [[ "$line" =~ $marker_pattern ]]; then
+                  if [[ -z "${seen_markers[$line]:-}" ]]; then
+                    printf '%s\n' "$line"
+                    seen_markers[$line]=1
+                  fi
+                else
+                  invalid_marker=1
+                fi
+              fi
+            done <<< "$content"
+          }
+
           wait_status=1
           remote_status=""
           invocation_json='{}'
@@ -274,12 +352,13 @@ jobs:
               --region "$AWS_REGION" \
               --command-id "$command_id" \
               --instance-id "$EC2_INSTANCE_ID" \
-              --query '{Status:Status,StatusDetails:StatusDetails,ResponseCode:ResponseCode,ExecutionStartDateTime:ExecutionStartDateTime,ExecutionElapsedTime:ExecutionElapsedTime}' \
+              --query '{Status:Status,StatusDetails:StatusDetails,ResponseCode:ResponseCode,ExecutionStartDateTime:ExecutionStartDateTime,ExecutionElapsedTime:ExecutionElapsedTime,StandardOutputContent:StandardOutputContent,StandardErrorContent:StandardErrorContent}' \
               --output json 2>/dev/null)"
             invocation_status=$?
             set -e
             if [[ "$invocation_status" -eq 0 && -n "$invocation_json" ]]; then
               remote_status="$(jq -r '.Status // empty' <<< "$invocation_json" 2>/dev/null || true)"
+              report_markers "$(jq -r '[.StandardOutputContent // "", .StandardErrorContent // ""] | join("\n")' <<< "$invocation_json" 2>/dev/null || true)"
               case "$remote_status" in
                 Success|Failed|Cancelled|TimedOut|Cancelling|Undeliverable|Terminated)
                   wait_status=0
@@ -291,6 +370,201 @@ jobs:
               sleep 5
             fi
           done
-          printf 'sanitized SSM invocation: %s\n' "$invocation_json"
+          if [[ "$invalid_marker" -eq 1 ]]; then
+            printf 'REMOTE_PHASE=temporal_reconcile REMOTE_GATE=remote_output REMOTE_RESULT=BLOCKED REMOTE_REASON=invalid_marker\n' >&2
+            exit 1
+          fi
+          sanitized_status="$(jq -r '.Status // "unknown"' <<< "$invocation_json" 2>/dev/null || printf 'unknown')"
+          sanitized_response="$(jq -r '.ResponseCode // "unknown"' <<< "$invocation_json" 2>/dev/null || printf 'unknown')"
+          sanitized_elapsed="$(jq -r '.ExecutionElapsedTime // "unknown"' <<< "$invocation_json" 2>/dev/null || printf 'unknown')"
+          printf 'sanitized SSM invocation: Status=%s ResponseCode=%s Elapsed=%s\n' "$sanitized_status" "$sanitized_response" "$sanitized_elapsed"
+          test "$wait_status" -eq 0
+          test "$remote_status" = Success
+
+
+      - name: Deploy immutable AI worker through SSM
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          EC2_INSTANCE_ID: ${{ vars.AI_EC2_INSTANCE_ID }}
+          IMAGE_REPOSITORY: ${{ env.IMAGE_REPOSITORY }}
+          IMAGE_TAG: ${{ env.IMAGE_TAG }}
+          IMAGE_DIGEST: ${{ needs.publish.outputs.digest }}
+        run: |
+          set -euo pipefail
+          commands="$(
+            printf '%s\n' "exec /usr/bin/env bash -s <<'REMOTE_BASH'"
+            printf 'export AI_IMAGE_REPOSITORY=%q\n' "$IMAGE_REPOSITORY"
+            printf 'export AI_IMAGE_TAG=%q\n' "$IMAGE_TAG"
+            printf 'export AI_IMAGE_DIGEST=%q\n' "$IMAGE_DIGEST"
+            printf 'export DEPLOY_RUN_ID=%q\n' "$GITHUB_RUN_ID"
+            cat <<'REMOTE_SCRIPT'
+          set -euo pipefail
+          emit_remote_marker() {
+            local phase="$1" gate="$2" result="$3" reason="$4"
+            case "$phase" in artifact_stage|temporal_reconcile|ai_rollout|post_deploy_verify) ;; *) return 2 ;; esac
+            case "$gate" in artifact_decode|artifact_checksum|secret_metadata|artifact_install|compose_contract|binding|host_listener|container_state|postgres_state|systemd_active|temporal_recreate|cluster_health|namespace|image_digest|worker_container|worker_metrics|worker_logs|rollback|remote_output) ;; *) return 2 ;; esac
+            case "$result" in PASS|BLOCKED|SKIPPED|ROLLED_BACK) ;; *) return 2 ;; esac
+            case "$reason" in none|decode|checksum|secret_metadata|install|compose_contract|binding|connection_refused|container_state|postgres_state|systemd_start|recreate|cluster_health|namespace|image_digest|worker_start|worker_metrics|worker_logs|restored_previous_image|no_previous_image|invalid_marker) ;; *) return 2 ;; esac
+            printf 'REMOTE_PHASE=%s REMOTE_GATE=%s REMOTE_RESULT=%s REMOTE_REASON=%s\n' "$phase" "$gate" "$result" "$reason"
+          }
+          rollout_log="$(mktemp /var/tmp/bukae-ai-rollout.XXXXXX)"
+          trap 'rm -f "$rollout_log"' EXIT
+          if /usr/bin/env bash /usr/local/sbin/bukae-ai-worker-deploy >"$rollout_log" 2>&1; then
+            emit_remote_marker ai_rollout image_digest PASS none
+            emit_remote_marker ai_rollout worker_container PASS none
+            emit_remote_marker ai_rollout worker_metrics PASS none
+            emit_remote_marker ai_rollout worker_logs PASS none
+            printf 'AI_READINESS=PASS\n'
+          else
+            status="$?"
+            rollback_file="/var/lib/bukae-ai-worker/rollback/rollback-$DEPLOY_RUN_ID.json"
+            first_deploy_file="/var/lib/bukae-ai-worker/rollback/failed-$DEPLOY_RUN_ID.json"
+            if grep -q '"result":"rollback"' "$rollback_file" 2>/dev/null && grep -q 'RESTORED_PREVIOUS_IMAGE' "$rollback_file" 2>/dev/null; then
+              emit_remote_marker ai_rollout rollback ROLLED_BACK restored_previous_image >&2
+            elif grep -q 'FIRST_DEPLOY_NO_PREVIOUS_IMAGE' "$first_deploy_file" 2>/dev/null; then
+              emit_remote_marker ai_rollout rollback BLOCKED no_previous_image >&2
+            else
+              emit_remote_marker ai_rollout worker_container BLOCKED worker_start >&2
+            fi
+            exit "$status"
+          fi
+          REMOTE_SCRIPT
+            printf '%s\n' 'REMOTE_BASH'
+          )"
+          parameters_json="$(jq -n --arg command "$commands" '{commands:[$command]}')"
+          command_id="$(aws ssm send-command --region "$AWS_REGION" --instance-ids "$EC2_INSTANCE_ID" --document-name AWS-RunShellScript \
+            --comment "bukae-ai-worker rollout $IMAGE_TAG" --parameters "$parameters_json" --query 'Command.CommandId' --output text)"
+          test -n "$command_id" && test "$command_id" != None
+          marker_pattern='^REMOTE_PHASE=(artifact_stage|temporal_reconcile|ai_rollout|post_deploy_verify) REMOTE_GATE=(artifact_decode|artifact_checksum|secret_metadata|artifact_install|compose_contract|binding|host_listener|container_state|postgres_state|systemd_active|temporal_recreate|cluster_health|namespace|image_digest|worker_container|worker_metrics|worker_logs|rollback|remote_output) REMOTE_RESULT=(PASS|BLOCKED|SKIPPED|ROLLED_BACK) REMOTE_REASON=(none|decode|checksum|secret_metadata|install|compose_contract|binding|connection_refused|container_state|postgres_state|systemd_start|recreate|cluster_health|namespace|image_digest|worker_start|worker_metrics|worker_logs|restored_previous_image|no_previous_image|invalid_marker)$'
+          declare -A seen_markers=()
+          invalid_marker=0
+          report_markers() {
+            local content="$1" line
+            while IFS= read -r line; do
+              [[ -n "$line" ]] || continue
+              if [[ "$line" == REMOTE_* ]]; then
+                if [[ "$line" =~ $marker_pattern ]]; then
+                  if [[ -z "${seen_markers[$line]:-}" ]]; then
+                    printf '%s\n' "$line"
+                    seen_markers[$line]=1
+                  fi
+                else
+                  invalid_marker=1
+                fi
+              fi
+            done <<< "$content"
+          }
+          wait_status=1
+          remote_status=""
+          invocation_json='{}'
+          for attempt in $(seq 1 72); do
+            set +e
+            invocation_json="$(aws ssm get-command-invocation --region "$AWS_REGION" --command-id "$command_id" --instance-id "$EC2_INSTANCE_ID" \
+              --query '{Status:Status,StatusDetails:StatusDetails,ResponseCode:ResponseCode,ExecutionElapsedTime:ExecutionElapsedTime,StandardOutputContent:StandardOutputContent,StandardErrorContent:StandardErrorContent}' --output json 2>/dev/null)"
+            invocation_status=$?
+            set -e
+            if [[ "$invocation_status" -eq 0 && -n "$invocation_json" ]]; then
+              remote_status="$(jq -r '.Status // empty' <<< "$invocation_json" 2>/dev/null || true)"
+              report_markers "$(jq -r '[.StandardOutputContent // "", .StandardErrorContent // ""] | join("\n")' <<< "$invocation_json" 2>/dev/null || true)"
+              case "$remote_status" in Success|Failed|Cancelled|TimedOut|Cancelling|Undeliverable|Terminated) wait_status=0; break ;; esac
+            fi
+            [[ "$attempt" -lt 72 ]] && sleep 5
+          done
+          [[ "$invalid_marker" -eq 0 ]] || { printf 'REMOTE_PHASE=ai_rollout REMOTE_GATE=remote_output REMOTE_RESULT=BLOCKED REMOTE_REASON=invalid_marker\n' >&2; exit 1; }
+          printf 'sanitized SSM invocation: Status=%s ResponseCode=%s Elapsed=%s\n' \
+            "$(jq -r '.Status // "unknown"' <<< "$invocation_json" 2>/dev/null || printf unknown)" \
+            "$(jq -r '.ResponseCode // "unknown"' <<< "$invocation_json" 2>/dev/null || printf unknown)" \
+            "$(jq -r '.ExecutionElapsedTime // "unknown"' <<< "$invocation_json" 2>/dev/null || printf unknown)"
+          test "$wait_status" -eq 0
+          test "$remote_status" = Success
+
+      - name: Verify AI worker availability through SSM
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          EC2_INSTANCE_ID: ${{ vars.AI_EC2_INSTANCE_ID }}
+          IMAGE_REPOSITORY: ${{ env.IMAGE_REPOSITORY }}
+          IMAGE_DIGEST: ${{ needs.publish.outputs.digest }}
+        run: |
+          set -euo pipefail
+          commands="$(
+            printf '%s\n' "exec /usr/bin/env bash -s <<'REMOTE_BASH'"
+            printf 'export AI_IMAGE_REPOSITORY=%q\n' "$IMAGE_REPOSITORY"
+            printf 'export AI_IMAGE_DIGEST=%q\n' "$IMAGE_DIGEST"
+            cat <<'REMOTE_SCRIPT'
+          set -euo pipefail
+          emit_remote_marker() {
+            local phase="$1" gate="$2" result="$3" reason="$4"
+            case "$phase" in artifact_stage|temporal_reconcile|ai_rollout|post_deploy_verify) ;; *) return 2 ;; esac
+            case "$gate" in artifact_decode|artifact_checksum|secret_metadata|artifact_install|compose_contract|binding|host_listener|container_state|postgres_state|systemd_active|temporal_recreate|cluster_health|namespace|image_digest|worker_container|worker_metrics|worker_logs|rollback|remote_output) ;; *) return 2 ;; esac
+            case "$result" in PASS|BLOCKED|SKIPPED|ROLLED_BACK) ;; *) return 2 ;; esac
+            case "$reason" in none|decode|checksum|secret_metadata|install|compose_contract|binding|connection_refused|container_state|postgres_state|systemd_start|recreate|cluster_health|namespace|image_digest|worker_start|worker_metrics|worker_logs|restored_previous_image|no_previous_image|invalid_marker) ;; *) return 2 ;; esac
+            printf 'REMOTE_PHASE=%s REMOTE_GATE=%s REMOTE_RESULT=%s REMOTE_REASON=%s\n' "$phase" "$gate" "$result" "$reason"
+          }
+          repo_digests="$(docker inspect --format '{{join .RepoDigests "\n"}}' bukae-ai-worker 2>/dev/null || true)"
+          if [[ "$repo_digests" != *"$AI_IMAGE_REPOSITORY@$AI_IMAGE_DIGEST"* ]]; then
+            emit_remote_marker post_deploy_verify image_digest BLOCKED image_digest >&2
+            exit 1
+          fi
+          emit_remote_marker post_deploy_verify image_digest PASS none
+          if ! docker inspect --format '{{.State.Running}} {{.RestartCount}} {{.State.OOMKilled}}' bukae-ai-worker 2>/dev/null | grep -qx 'true 0 false'; then
+            emit_remote_marker post_deploy_verify worker_container BLOCKED worker_start >&2
+            exit 1
+          fi
+          emit_remote_marker post_deploy_verify worker_container PASS none
+          if ! docker exec bukae-ai-worker python -c 'import urllib.request; s=urllib.request.urlopen("http://127.0.0.1:9808/metrics", timeout=2).read().decode(); raise SystemExit(0 if "bukae_worker_up 1" in s and "bukae_temporal_client_up 1" in s else 1)' >/dev/null 2>&1; then
+            emit_remote_marker post_deploy_verify worker_metrics BLOCKED worker_metrics >&2
+            exit 1
+          fi
+          emit_remote_marker post_deploy_verify worker_metrics PASS none
+          if ! docker logs bukae-ai-worker 2>/dev/null | grep -q 'ReferenceIntelligenceAiWorker 등록 완료'; then
+            emit_remote_marker post_deploy_verify worker_logs BLOCKED worker_logs >&2
+            exit 1
+          fi
+          emit_remote_marker post_deploy_verify worker_logs PASS none
+          printf 'AI_READINESS=PASS\n'
+          REMOTE_SCRIPT
+            printf '%s\n' 'REMOTE_BASH'
+          )"
+          parameters_json="$(jq -n --arg command "$commands" '{commands:[$command]}')"
+          command_id="$(aws ssm send-command --region "$AWS_REGION" --instance-ids "$EC2_INSTANCE_ID" --document-name AWS-RunShellScript \
+            --comment "bukae-ai-worker verify $IMAGE_DIGEST" --parameters "$parameters_json" --query 'Command.CommandId' --output text)"
+          test -n "$command_id" && test "$command_id" != None
+          marker_pattern='^REMOTE_PHASE=(artifact_stage|temporal_reconcile|ai_rollout|post_deploy_verify) REMOTE_GATE=(artifact_decode|artifact_checksum|secret_metadata|artifact_install|compose_contract|binding|host_listener|container_state|postgres_state|systemd_active|temporal_recreate|cluster_health|namespace|image_digest|worker_container|worker_metrics|worker_logs|rollback|remote_output) REMOTE_RESULT=(PASS|BLOCKED|SKIPPED|ROLLED_BACK) REMOTE_REASON=(none|decode|checksum|secret_metadata|install|compose_contract|binding|connection_refused|container_state|postgres_state|systemd_start|recreate|cluster_health|namespace|image_digest|worker_start|worker_metrics|worker_logs|restored_previous_image|no_previous_image|invalid_marker)$'
+          declare -A seen_markers=()
+          invalid_marker=0
+          report_markers() {
+            local content="$1" line
+            while IFS= read -r line; do
+              [[ -n "$line" ]] || continue
+              if [[ "$line" == REMOTE_* ]]; then
+                if [[ "$line" =~ $marker_pattern ]]; then
+                  if [[ -z "${seen_markers[$line]:-}" ]]; then printf '%s\n' "$line"; seen_markers[$line]=1; fi
+                else
+                  invalid_marker=1
+                fi
+              fi
+            done <<< "$content"
+          }
+          wait_status=1
+          remote_status=""
+          invocation_json='{}'
+          for attempt in $(seq 1 72); do
+            set +e
+            invocation_json="$(aws ssm get-command-invocation --region "$AWS_REGION" --command-id "$command_id" --instance-id "$EC2_INSTANCE_ID" \
+              --query '{Status:Status,StatusDetails:StatusDetails,ResponseCode:ResponseCode,ExecutionElapsedTime:ExecutionElapsedTime,StandardOutputContent:StandardOutputContent,StandardErrorContent:StandardErrorContent}' --output json 2>/dev/null)"
+            invocation_status=$?
+            set -e
+            if [[ "$invocation_status" -eq 0 && -n "$invocation_json" ]]; then
+              remote_status="$(jq -r '.Status // empty' <<< "$invocation_json" 2>/dev/null || true)"
+              report_markers "$(jq -r '[.StandardOutputContent // "", .StandardErrorContent // ""] | join("\n")' <<< "$invocation_json" 2>/dev/null || true)"
+              case "$remote_status" in Success|Failed|Cancelled|TimedOut|Cancelling|Undeliverable|Terminated) wait_status=0; break ;; esac
+            fi
+            [[ "$attempt" -lt 72 ]] && sleep 5
+          done
+          [[ "$invalid_marker" -eq 0 ]] || { printf 'REMOTE_PHASE=post_deploy_verify REMOTE_GATE=remote_output REMOTE_RESULT=BLOCKED REMOTE_REASON=invalid_marker\n' >&2; exit 1; }
+          printf 'sanitized SSM invocation: Status=%s ResponseCode=%s Elapsed=%s\n' \
+            "$(jq -r '.Status // "unknown"' <<< "$invocation_json" 2>/dev/null || printf unknown)" \
+            "$(jq -r '.ResponseCode // "unknown"' <<< "$invocation_json" 2>/dev/null || printf unknown)" \
+            "$(jq -r '.ExecutionElapsedTime // "unknown"' <<< "$invocation_json" 2>/dev/null || printf unknown)"
           test "$wait_status" -eq 0
           test "$remote_status" = Success

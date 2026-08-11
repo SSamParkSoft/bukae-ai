@@ -57,13 +57,14 @@ class AiDeploymentContractTest(unittest.TestCase):
         self.assertIn("compose_sha256", self.workflow)
         self.assertIn("atomic_install \"${artifact_dir}/compose.yaml\" /etc/bukae-temporal/compose.yaml 600", self.workflow)
         self.assertIn('export AI_IMAGE_REFERENCE="${AI_IMAGE_REPOSITORY}@${AI_IMAGE_DIGEST}"', self.workflow)
-        self.assertIn("config\n", self.workflow)
+        self.assertIn("docker compose --project-name bukae-temporal --file /etc/bukae-temporal/compose.yaml config", self.workflow)
         self.assertIn("port_section_count", self.workflow)
         self.assertIn("port_entry_count", self.workflow)
         self.assertIn('ingress|127.0.0.1|7233|"7233"|tcp', self.workflow)
         self.assertNotIn("/usr/bin/jq", self.workflow)
         self.assertIn("/usr/bin/docker compose --project-name bukae-temporal --file /etc/bukae-temporal/compose.yaml up -d --no-deps temporal", self.workflow)
-        self.assertIn("set -euo pipefail\n          artifact_dir=", self.workflow)
+        self.assertIn("set -euo pipefail", self.workflow)
+        self.assertIn("artifact_dir=", self.workflow)
         checksum_index = self.workflow.index("sha256sum -c -")
         self.assertLess(checksum_index, self.workflow.index("atomic_install"))
         self.assertLess(checksum_index, self.workflow.index("systemctl daemon-reload"))
@@ -83,7 +84,6 @@ class AiDeploymentContractTest(unittest.TestCase):
             self.workflow.index("artifact_dir=\"$(mktemp -d /var/tmp/bukae-ai-artifacts.XXXXXX)\""),
         )
         self.assertIn("/usr/bin/env bash /usr/local/sbin/bukae-reconcile-temporal-ai", self.workflow)
-        self.assertIn('export AI_WORKER_DEPLOY_SCRIPT=/usr/local/sbin/bukae-ai-worker-deploy', self.workflow)
         self.assertIn('rm -rf "${artifact_dir}"', self.workflow)
         self.assertIn("parameters_json=\"$(jq -n --arg command \"$commands\" '{commands:[$command]}')\"", self.workflow)
         self.assertIn("--parameters \"$parameters_json\"", self.workflow)
@@ -95,6 +95,42 @@ class AiDeploymentContractTest(unittest.TestCase):
         self.assertIn("StatusDetails:StatusDetails", self.workflow)
         self.assertIn("remote_status\" = Success", self.workflow)
         self.assertNotIn('--parameters "commands=', self.workflow)
+
+    def test_deployment_has_ordered_secret_safe_remote_phases_and_marker_filter(self):
+        phase_a = self.workflow.index("Stage artifacts and reconcile Temporal through SSM")
+        phase_b = self.workflow.index("Deploy immutable AI worker through SSM")
+        phase_c = self.workflow.index("Verify AI worker availability through SSM")
+        self.assertLess(phase_a, phase_b)
+        self.assertLess(phase_b, phase_c)
+        for field in ("REMOTE_PHASE", "REMOTE_GATE", "REMOTE_RESULT", "REMOTE_REASON"):
+            self.assertIn(field, self.workflow)
+        for value in (
+            "artifact_stage", "temporal_reconcile", "ai_rollout", "post_deploy_verify",
+            "artifact_checksum", "host_listener", "cluster_health", "namespace",
+            "image_digest", "worker_metrics", "worker_logs", "rollback",
+            "PASS", "BLOCKED", "SKIPPED", "ROLLED_BACK", "invalid_marker",
+        ):
+            self.assertIn(value, self.workflow)
+        self.assertIn("StandardOutputContent", self.workflow)
+        self.assertIn("StandardErrorContent", self.workflow)
+        self.assertIn("invalid_marker", self.workflow)
+        self.assertNotIn("printf '%s\\n' \"$invocation_json\"", self.workflow)
+
+    def test_temporal_failure_cannot_invoke_ai_and_post_deploy_is_read_only(self):
+        phase_a = self.workflow.index("Stage artifacts and reconcile Temporal through SSM")
+        phase_b = self.workflow.index("Deploy immutable AI worker through SSM")
+        phase_c = self.workflow.index("Verify AI worker availability through SSM")
+        temporal_phase = self.workflow[phase_a:phase_b]
+        ai_phase = self.workflow[phase_b:phase_c]
+        post_deploy_phase = self.workflow[phase_c:]
+        self.assertNotIn("/usr/bin/env bash /usr/local/sbin/bukae-ai-worker-deploy", temporal_phase)
+        self.assertNotIn("AI_WORKER_DEPLOY_SCRIPT", temporal_phase)
+        self.assertIn("bukae-ai-worker-deploy", ai_phase)
+        self.assertIn("AI_READINESS=PASS", post_deploy_phase)
+        self.assertIn("RepoDigests", post_deploy_phase)
+        self.assertIn("bukae_worker_up 1", post_deploy_phase)
+        self.assertIn("bukae_temporal_client_up 1", post_deploy_phase)
+        self.assertNotIn("analysis", post_deploy_phase.lower())
 
     def test_automatic_deploy_keeps_bounded_rollback_without_idle_gate(self):
         self.assertNotIn("idle-approved-until", self.deploy_script)
