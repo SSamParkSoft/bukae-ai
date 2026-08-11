@@ -26,16 +26,17 @@ FROM --platform=${TARGETPLATFORM} python:3.11-slim-bookworm
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
-    PYTHONPATH=/app \
-    TMPDIR=/tmp/bukae-ai \
-    DENO_DIR=/tmp/bukae-ai/deno \
-    XDG_CACHE_HOME=/tmp/bukae-ai/cache
+    PYTHONPATH=/app
 
 WORKDIR /app
 
 RUN apt-get update \
     && apt-get install --no-install-recommends --yes ca-certificates ffmpeg \
     && rm -rf /var/lib/apt/lists/*
+
+ENV TMPDIR=/tmp/bukae-ai \
+    DENO_DIR=/tmp/bukae-ai/deno \
+    XDG_CACHE_HOME=/tmp/bukae-ai/cache
 
 COPY --from=deno-runtime /opt/deno/deno /usr/local/bin/deno
 

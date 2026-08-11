@@ -198,6 +198,11 @@ class AiDeploymentContractTest(unittest.TestCase):
         self.assertIn("TMPDIR=/tmp/bukae-ai", self.dockerfile)
         self.assertIn("DENO_DIR=/tmp/bukae-ai/deno", self.dockerfile)
         self.assertIn("XDG_CACHE_HOME=/tmp/bukae-ai/cache", self.dockerfile)
+        final_apt_install = "ca-certificates ffmpeg"
+        self.assertLess(
+            self.dockerfile.index(final_apt_install),
+            self.dockerfile.index("TMPDIR=/tmp/bukae-ai"),
+        )
         self.assertNotIn("install.sh | sh", self.dockerfile)
         self.assertIn("load: true", self.workflow)
         self.assertIn("scripts/check_ai_worker_image_runtime.sh", self.workflow)
