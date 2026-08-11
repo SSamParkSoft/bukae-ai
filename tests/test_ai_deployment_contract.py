@@ -28,7 +28,7 @@ class AiDeploymentContractTest(unittest.TestCase):
         self.assertIn("push: true", self.workflow)
         self.assertIn("platforms: linux/amd64", self.workflow)
         self.assertNotIn("AI_CD_ENABLED: true", self.workflow)
-        self.assertNotIn("workflow_dispatch:", self.workflow)
+        self.assertIn("workflow_dispatch:", self.workflow)
 
     def test_ssm_boundary_is_ai_only_and_host_locked(self):
         self.assertIn("aws ssm send-command", self.workflow)

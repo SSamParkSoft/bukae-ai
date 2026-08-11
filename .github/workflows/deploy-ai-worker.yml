@@ -2,6 +2,7 @@ name: AI Worker CI/CD
 
 on:
   pull_request:
+  workflow_dispatch:
   push:
     branches:
       - main
@@ -72,7 +73,7 @@ jobs:
   publish:
     name: Publish immutable AI image
     needs: ci
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     outputs:
       digest: ${{ steps.build.outputs.digest }}
@@ -99,7 +100,7 @@ jobs:
   deploy:
     name: Deploy AI worker through SSM
     needs: publish
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AI_CD_ENABLED == 'true'
+    if: ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') && vars.AI_CD_ENABLED == 'true'
     environment:
       name: ai-production
     runs-on: ubuntu-latest
