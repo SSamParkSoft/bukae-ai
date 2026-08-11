@@ -1,4 +1,5 @@
 import os
+import socket
 import stat
 import subprocess
 import tempfile
@@ -57,6 +58,10 @@ if args and args[0] == 'inspect':
         raise SystemExit(1)
 """,
             )
+            listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            listener.bind(("127.0.0.1", 7233))
+            listener.listen(1)
             environment = os.environ | {
                 "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
                 "DOCKER_LOG": str(docker_log),
@@ -70,6 +75,7 @@ if args and args[0] == 'inspect':
                 capture_output=True,
                 check=True,
             )
+            listener.close()
 
             self.assertIn("TEMPORAL_ONLY_READINESS=PASS", result.stdout)
             self.assertNotIn("bukae-ai-worker", docker_log.read_text(encoding="utf-8"))
@@ -86,6 +92,18 @@ if args and args[0] == 'inspect':
 printf 'systemctl %s\\n' "$*" >> "$EVENTS_LOG"
 if [[ "$1" == start ]]; then exit 0; fi
 if [[ "$1" == is-active ]]; then printf 'active\\n'; exit 0; fi
+exit 1
+""",
+            )
+            _make_executable(
+                bin_dir / "docker",
+                """#!/usr/bin/env bash
+printf 'docker %s\\n' "$*" >> "$EVENTS_LOG"
+if [[ "$1" == inspect ]]; then
+  printf '0.0.0.0:7233->7233/tcp\\n'
+  exit 0
+fi
+if [[ "$1" == compose ]]; then exit 0; fi
 exit 1
 """,
             )
@@ -107,6 +125,8 @@ printf 'ai-deploy\\n' >> "$EVENTS_LOG"
                 "EVENTS_LOG": str(events),
                 "TEMPORAL_ONLY_READINESS_PATH": str(readiness),
                 "AI_WORKER_DEPLOY_SCRIPT": str(ai_deploy),
+                "DOCKER_BIN": str(bin_dir / "docker"),
+                "TEMPORAL_COMPOSE_FILE": str(root / "compose.yaml"),
                 "TEMPORAL_RECONCILE_POLL_ATTEMPTS": "1",
                 "TEMPORAL_RECONCILE_POLL_INTERVAL_SECONDS": "1",
             }
@@ -120,7 +140,13 @@ printf 'ai-deploy\\n' >> "$EVENTS_LOG"
 
             event_text = events.read_text(encoding="utf-8")
             self.assertIn("systemctl start --no-block bukae-temporal-stack.service", event_text)
+            self.assertIn(
+                f"docker compose --project-name bukae-temporal --file {root / 'compose.yaml'} up -d --no-deps --force-recreate temporal",
+                event_text,
+            )
             self.assertLess(event_text.index("readiness"), event_text.index("ai-deploy"))
+            self.assertNotIn("temporal-postgres", event_text)
+            self.assertNotIn("bukae-ai-worker", event_text)
             self.assertNotIn("backend", event_text.lower())
             self.assertNotIn("aws", RECONCILE.read_text(encoding="utf-8").lower())
             self.assertNotIn("ssm", RECONCILE.read_text(encoding="utf-8").lower())
@@ -147,6 +173,9 @@ printf 'ai-deploy\\n' >> "$EVENTS_LOG"
         self.assertIn('published: "7233"', compose)
         self.assertIn("target: 7233", compose)
         self.assertIn("protocol: tcp", compose)
+        readiness = TEMPORAL_READINESS.read_text(encoding="utf-8")
+        self.assertIn('/dev/tcp/127.0.0.1/7233', readiness)
+        self.assertIn('printf "%s:%s->%s"', readiness)
         self.assertIn("base64 < scripts/ai-worker-deploy.sh | tr -d '\\n'", workflow)
         self.assertIn("base64 < ops/production/scripts/reconcile-temporal-ai.sh | tr -d '\\n'", workflow)
         self.assertIn("base64 < ops/production/scripts/temporal-only-readiness.sh | tr -d '\\n'", workflow)
