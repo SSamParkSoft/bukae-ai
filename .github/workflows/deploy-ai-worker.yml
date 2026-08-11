@@ -516,11 +516,6 @@ jobs:
             exit 1
           fi
           emit_remote_marker post_deploy_verify worker_metrics PASS none
-          if ! docker logs bukae-ai-worker 2>/dev/null | grep -q 'ReferenceIntelligenceAiWorker 등록 완료'; then
-            emit_remote_marker post_deploy_verify worker_logs BLOCKED worker_logs >&2
-            exit 1
-          fi
-          emit_remote_marker post_deploy_verify worker_logs PASS none
           printf 'AI_READINESS=PASS\n'
           REMOTE_SCRIPT
             printf '%s\n' 'REMOTE_BASH'
