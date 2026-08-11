@@ -13,6 +13,8 @@ from src.platform.benchmark.benchmark_runtime import build_benchmark_analysis_as
 from src.platform.benchmark.source_materializer import (
     BenchmarkSourceDurationExceededError,
     BenchmarkSourceMaterializationError,
+    cleanup_prepared_benchmark_source,
+    prepare_benchmark_source,
     _duration_from_metadata,
     _probe_direct_video_metadata,
 )
@@ -125,6 +127,32 @@ def _duration_number(value: Any) -> float | None:
     return number if math.isfinite(number) else None
 
 
+def _materialize_reference_duration(
+    *,
+    source_url: str,
+    platform_type: str,
+    reference_analysis_id: str,
+) -> float:
+    prepared_source = None
+    try:
+        reference_namespace = f"reference-{reference_analysis_id}"
+        prepared_source = prepare_benchmark_source(
+            source_url=source_url,
+            platform_type=platform_type,
+            project_id=reference_namespace,
+            benchmark_submission_id=reference_namespace,
+        )
+        duration = _duration_number(prepared_source.duration_sec)
+        if duration is None:
+            raise BenchmarkSourceMaterializationError(
+                "reference source materialization did not provide a duration"
+            )
+        return duration
+    finally:
+        if prepared_source is not None:
+            cleanup_prepared_benchmark_source(prepared_source)
+
+
 @activity.defn(name=REFERENCE_ACTIVITY_FETCH_METADATA)
 async def fetch_reference_metadata(payload: dict[str, Any]) -> dict[str, Any]:
     value = _payload(payload)
@@ -134,8 +162,26 @@ async def fetch_reference_metadata(payload: dict[str, Any]) -> dict[str, Any]:
     if duration is None:
         source = _source_from_payload(value)
         source_url = str(source.get("originalUrl") or "").strip()
+        platform = str(source.get("platform") or value.get("platform") or "").strip().upper()
         try:
-            duration = _duration_from_metadata(_probe_direct_video_metadata(source_url))
+            if platform in {"INSTAGRAM", "TIKTOK"}:
+                duration = _materialize_reference_duration(
+                    source_url=source_url,
+                    platform_type=platform,
+                    reference_analysis_id=reference_analysis_id,
+                )
+            else:
+                duration = _duration_from_metadata(_probe_direct_video_metadata(source_url))
+        except BenchmarkSourceDurationExceededError as exc:
+            _reference_failure(
+                code="DURATION_EXCEEDED",
+                retryable=False,
+                reference_analysis_id=reference_analysis_id,
+                source_id=source_id,
+                duration_sec=exc.duration_sec,
+                max_duration_sec=exc.max_duration_sec,
+                message="reference source duration exceeds the 180 second limit",
+            )
         except Exception as exc:
             _reference_failure(
                 code="METADATA_UNAVAILABLE",
