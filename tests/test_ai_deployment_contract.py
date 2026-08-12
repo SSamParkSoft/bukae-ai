@@ -122,7 +122,7 @@ class AiDeploymentContractTest(unittest.TestCase):
         self.assertIn("invalid_marker", self.workflow)
         self.assertNotIn("printf '%s\\n' \"$invocation_json\"", self.workflow)
 
-    def test_temporal_failure_cannot_invoke_ai_and_post_deploy_is_read_only(self):
+    def test_temporal_failure_cannot_invoke_ai_and_post_deploy_excludes_analysis(self):
         phase_a = self.workflow.index("Stage artifacts and reconcile Temporal through SSM")
         phase_b = self.workflow.index("Deploy immutable AI worker through SSM")
         phase_c = self.workflow.index("Verify AI worker availability through SSM")
@@ -140,6 +140,38 @@ class AiDeploymentContractTest(unittest.TestCase):
         self.assertNotIn("emit_remote_marker post_deploy_verify worker_logs", post_deploy_phase)
         self.assertIn("emit_remote_marker ai_rollout worker_logs PASS none", ai_phase)
         self.assertNotIn("analysis", post_deploy_phase.lower())
+
+    def test_post_deploy_retains_only_current_tagged_worker_image(self):
+        phase_c = self.workflow.index("Verify AI worker availability through SSM")
+        post_deploy_phase = self.workflow[phase_c:]
+        retention_index = post_deploy_phase.index("retain_current_worker_image")
+        self.assertGreater(retention_index, post_deploy_phase.index("AI_READINESS=PASS"))
+        for expected in (
+            "docker inspect --format '{{.Image}}' bukae-ai-worker",
+            "docker image ls --no-trunc",
+            "docker image rm",
+            "*/bukae-ai-worker",
+            "sort -u",
+            "${#worker_image_ids[@]}",
+            "image_retention",
+            "image_in_use",
+            "retention_mismatch",
+        ):
+            self.assertIn(expected, post_deploy_phase)
+        retention_phase = post_deploy_phase[retention_index:]
+        for forbidden in (
+            "--force",
+            "docker image prune",
+            "docker system prune",
+            "docker container",
+            "docker volume",
+            "docker rm",
+            "docker stop",
+            "docker start",
+            "docker create",
+            "docker run",
+        ):
+            self.assertNotIn(forbidden, retention_phase)
 
     def test_automatic_deploy_keeps_bounded_rollback_without_idle_gate(self):
         self.assertNotIn("idle-approved-until", self.deploy_script)

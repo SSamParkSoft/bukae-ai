@@ -165,12 +165,12 @@ jobs:
               *) return 2 ;;
             esac
             case "${gate}" in
-              artifact_decode|artifact_checksum|secret_metadata|artifact_install|compose_contract|binding|host_listener|container_state|postgres_state|systemd_active|temporal_recreate|cluster_health|namespace|image_digest|worker_container|worker_metrics|worker_logs|rollback|remote_output) ;;
+              artifact_decode|artifact_checksum|secret_metadata|artifact_install|compose_contract|binding|host_listener|container_state|postgres_state|systemd_active|temporal_recreate|cluster_health|namespace|image_digest|worker_container|worker_metrics|worker_logs|image_retention|rollback|remote_output) ;;
               *) return 2 ;;
             esac
             case "${result}" in PASS|BLOCKED|SKIPPED|ROLLED_BACK) ;; *) return 2 ;; esac
             case "${reason}" in
-              none|decode|checksum|secret_metadata|install|compose_contract|binding|connection_refused|container_state|postgres_state|systemd_start|recreate|cluster_health|namespace|image_digest|worker_start|worker_metrics|worker_logs|restored_previous_image|no_previous_image|invalid_marker) ;;
+              none|decode|checksum|secret_metadata|install|compose_contract|binding|connection_refused|container_state|postgres_state|systemd_start|recreate|cluster_health|namespace|image_digest|worker_start|worker_metrics|worker_logs|image_in_use|retention_mismatch|restored_previous_image|no_previous_image|invalid_marker) ;;
               *) return 2 ;;
             esac
             printf 'REMOTE_PHASE=%s REMOTE_GATE=%s REMOTE_RESULT=%s REMOTE_REASON=%s\n' "${phase}" "${gate}" "${result}" "${reason}"
@@ -325,7 +325,7 @@ jobs:
             --output text)"
           test -n "$command_id" && test "$command_id" != None
 
-          marker_pattern='^REMOTE_PHASE=(artifact_stage|temporal_reconcile|ai_rollout|post_deploy_verify) REMOTE_GATE=(artifact_decode|artifact_checksum|secret_metadata|artifact_install|compose_contract|binding|host_listener|container_state|postgres_state|systemd_active|temporal_recreate|cluster_health|namespace|image_digest|worker_container|worker_metrics|worker_logs|rollback|remote_output) REMOTE_RESULT=(PASS|BLOCKED|SKIPPED|ROLLED_BACK) REMOTE_REASON=(none|decode|checksum|secret_metadata|install|compose_contract|binding|connection_refused|container_state|postgres_state|systemd_start|recreate|cluster_health|namespace|image_digest|worker_start|worker_metrics|worker_logs|restored_previous_image|no_previous_image|invalid_marker)$'
+          marker_pattern='^REMOTE_PHASE=(artifact_stage|temporal_reconcile|ai_rollout|post_deploy_verify) REMOTE_GATE=(artifact_decode|artifact_checksum|secret_metadata|artifact_install|compose_contract|binding|host_listener|container_state|postgres_state|systemd_active|temporal_recreate|cluster_health|namespace|image_digest|worker_container|worker_metrics|worker_logs|image_retention|rollback|remote_output) REMOTE_RESULT=(PASS|BLOCKED|SKIPPED|ROLLED_BACK) REMOTE_REASON=(none|decode|checksum|secret_metadata|install|compose_contract|binding|connection_refused|container_state|postgres_state|systemd_start|recreate|cluster_health|namespace|image_digest|worker_start|worker_metrics|worker_logs|image_in_use|retention_mismatch|restored_previous_image|no_previous_image|invalid_marker)$'
           declare -A seen_markers=()
           invalid_marker=0
           report_markers() {
@@ -405,9 +405,9 @@ jobs:
           emit_remote_marker() {
             local phase="$1" gate="$2" result="$3" reason="$4"
             case "$phase" in artifact_stage|temporal_reconcile|ai_rollout|post_deploy_verify) ;; *) return 2 ;; esac
-            case "$gate" in artifact_decode|artifact_checksum|secret_metadata|artifact_install|compose_contract|binding|host_listener|container_state|postgres_state|systemd_active|temporal_recreate|cluster_health|namespace|image_pull|image_digest|existing_worker_stop|helper_exit|worker_container|worker_metrics|worker_logs|rollback|remote_output) ;; *) return 2 ;; esac
+            case "$gate" in artifact_decode|artifact_checksum|secret_metadata|artifact_install|compose_contract|binding|host_listener|container_state|postgres_state|systemd_active|temporal_recreate|cluster_health|namespace|image_pull|image_digest|existing_worker_stop|helper_exit|worker_container|worker_metrics|worker_logs|image_retention|rollback|remote_output) ;; *) return 2 ;; esac
             case "$result" in PASS|BLOCKED|SKIPPED|ROLLED_BACK) ;; *) return 2 ;; esac
-            case "$reason" in none|decode|checksum|secret_metadata|install|compose_contract|binding|connection_refused|container_state|postgres_state|systemd_start|recreate|cluster_health|namespace|image_pull|image_digest|existing_worker_stop|unhandled_exit|worker_start|worker_metrics|worker_logs|restored_previous_image|no_previous_image|invalid_marker) ;; *) return 2 ;; esac
+            case "$reason" in none|decode|checksum|secret_metadata|install|compose_contract|binding|connection_refused|container_state|postgres_state|systemd_start|recreate|cluster_health|namespace|image_pull|image_digest|existing_worker_stop|unhandled_exit|worker_start|worker_metrics|worker_logs|image_in_use|retention_mismatch|restored_previous_image|no_previous_image|invalid_marker) ;; *) return 2 ;; esac
             printf 'REMOTE_PHASE=%s REMOTE_GATE=%s REMOTE_RESULT=%s REMOTE_REASON=%s\n' "$phase" "$gate" "$result" "$reason"
           }
           rollout_log="$(mktemp /var/tmp/bukae-ai-rollout.XXXXXX)"
@@ -455,7 +455,7 @@ jobs:
           command_id="$(aws ssm send-command --region "$AWS_REGION" --instance-ids "$EC2_INSTANCE_ID" --document-name AWS-RunShellScript \
             --comment "bukae-ai-worker rollout $IMAGE_TAG" --parameters "$parameters_json" --query 'Command.CommandId' --output text)"
           test -n "$command_id" && test "$command_id" != None
-          marker_pattern='^REMOTE_PHASE=(artifact_stage|temporal_reconcile|ai_rollout|post_deploy_verify) REMOTE_GATE=(artifact_decode|artifact_checksum|secret_metadata|artifact_install|compose_contract|binding|host_listener|container_state|postgres_state|systemd_active|temporal_recreate|cluster_health|namespace|image_pull|image_digest|existing_worker_stop|helper_exit|worker_container|worker_metrics|worker_logs|rollback|remote_output) REMOTE_RESULT=(PASS|BLOCKED|SKIPPED|ROLLED_BACK) REMOTE_REASON=(none|decode|checksum|secret_metadata|install|compose_contract|binding|connection_refused|container_state|postgres_state|systemd_start|recreate|cluster_health|namespace|image_pull|image_digest|existing_worker_stop|unhandled_exit|worker_start|worker_metrics|worker_logs|restored_previous_image|no_previous_image|invalid_marker)$'
+          marker_pattern='^REMOTE_PHASE=(artifact_stage|temporal_reconcile|ai_rollout|post_deploy_verify) REMOTE_GATE=(artifact_decode|artifact_checksum|secret_metadata|artifact_install|compose_contract|binding|host_listener|container_state|postgres_state|systemd_active|temporal_recreate|cluster_health|namespace|image_pull|image_digest|existing_worker_stop|helper_exit|worker_container|worker_metrics|worker_logs|image_retention|rollback|remote_output) REMOTE_RESULT=(PASS|BLOCKED|SKIPPED|ROLLED_BACK) REMOTE_REASON=(none|decode|checksum|secret_metadata|install|compose_contract|binding|connection_refused|container_state|postgres_state|systemd_start|recreate|cluster_health|namespace|image_pull|image_digest|existing_worker_stop|unhandled_exit|worker_start|worker_metrics|worker_logs|image_in_use|retention_mismatch|restored_previous_image|no_previous_image|invalid_marker)$'
           declare -A seen_markers=()
           invalid_marker=0
           report_markers() {
@@ -515,9 +515,9 @@ jobs:
           emit_remote_marker() {
             local phase="$1" gate="$2" result="$3" reason="$4"
             case "$phase" in artifact_stage|temporal_reconcile|ai_rollout|post_deploy_verify) ;; *) return 2 ;; esac
-            case "$gate" in artifact_decode|artifact_checksum|secret_metadata|artifact_install|compose_contract|binding|host_listener|container_state|postgres_state|systemd_active|temporal_recreate|cluster_health|namespace|image_digest|worker_container|worker_metrics|worker_logs|rollback|remote_output) ;; *) return 2 ;; esac
+            case "$gate" in artifact_decode|artifact_checksum|secret_metadata|artifact_install|compose_contract|binding|host_listener|container_state|postgres_state|systemd_active|temporal_recreate|cluster_health|namespace|image_digest|worker_container|worker_metrics|worker_logs|image_retention|rollback|remote_output) ;; *) return 2 ;; esac
             case "$result" in PASS|BLOCKED|SKIPPED|ROLLED_BACK) ;; *) return 2 ;; esac
-            case "$reason" in none|decode|checksum|secret_metadata|install|compose_contract|binding|connection_refused|container_state|postgres_state|systemd_start|recreate|cluster_health|namespace|image_digest|worker_start|worker_metrics|worker_logs|restored_previous_image|no_previous_image|invalid_marker) ;; *) return 2 ;; esac
+            case "$reason" in none|decode|checksum|secret_metadata|install|compose_contract|binding|connection_refused|container_state|postgres_state|systemd_start|recreate|cluster_health|namespace|image_digest|worker_start|worker_metrics|worker_logs|image_in_use|retention_mismatch|restored_previous_image|no_previous_image|invalid_marker) ;; *) return 2 ;; esac
             printf 'REMOTE_PHASE=%s REMOTE_GATE=%s REMOTE_RESULT=%s REMOTE_REASON=%s\n' "$phase" "$gate" "$result" "$reason"
           }
           container_image="$(docker inspect --format '{{.Config.Image}}' bukae-ai-worker 2>/dev/null || true)"
@@ -537,6 +537,55 @@ jobs:
           fi
           emit_remote_marker post_deploy_verify worker_metrics PASS none
           printf 'AI_READINESS=PASS\n'
+
+          canonical_repo() {
+            local repo="$1"
+            repo="${repo#docker.io/}"
+            repo="${repo#registry-1.docker.io/}"
+            repo="${repo#library/}"
+            printf '%s\n' "$repo"
+          }
+          retain_current_worker_image() {
+            local current_image_id expected_repo container_image candidate_image_id
+            local -a worker_image_ids
+            current_image_id="$(docker inspect --format '{{.Image}}' bukae-ai-worker 2>/dev/null || true)"
+            container_image="$(docker inspect --format '{{.Config.Image}}' bukae-ai-worker 2>/dev/null || true)"
+            expected_repo="$(canonical_repo "${AI_IMAGE_REPOSITORY}")"
+            if [[ -z "$current_image_id" || ( "$expected_repo" != */bukae-ai-worker && "$expected_repo" != bukae-ai-worker ) || "$container_image" != "${AI_IMAGE_REPOSITORY}@${AI_IMAGE_DIGEST}" ]]; then
+              emit_remote_marker post_deploy_verify image_retention BLOCKED retention_mismatch >&2
+              return 1
+            fi
+            mapfile -t worker_image_ids < <(
+              docker image ls --no-trunc --format '{{.ID}}\t{{.Repository}}' 2>/dev/null |
+                while IFS=$'\t' read -r candidate_image_id candidate_repository; do
+                  [[ -n "$candidate_image_id" && -n "$candidate_repository" ]] || continue
+                  [[ "$(canonical_repo "$candidate_repository")" = "$expected_repo" ]] || continue
+                  printf '%s\n' "$candidate_image_id"
+                done | sort -u
+            )
+            for candidate_image_id in "${worker_image_ids[@]}"; do
+              [[ "$candidate_image_id" = "$current_image_id" ]] && continue
+              if ! docker image rm "$candidate_image_id" >/dev/null 2>&1; then
+                emit_remote_marker post_deploy_verify image_retention BLOCKED image_in_use >&2
+                return 1
+              fi
+            done
+            mapfile -t worker_image_ids < <(
+              docker image ls --no-trunc --format '{{.ID}}\t{{.Repository}}' 2>/dev/null |
+                while IFS=$'\t' read -r candidate_image_id candidate_repository; do
+                  [[ -n "$candidate_image_id" && -n "$candidate_repository" ]] || continue
+                  [[ "$(canonical_repo "$candidate_repository")" = "$expected_repo" ]] || continue
+                  printf '%s\n' "$candidate_image_id"
+                done | sort -u
+            )
+            container_image="$(docker inspect --format '{{.Config.Image}}' bukae-ai-worker 2>/dev/null || true)"
+            if [[ "${#worker_image_ids[@]}" -ne 1 || "${worker_image_ids[0]:-}" != "$current_image_id" || "$container_image" != "${AI_IMAGE_REPOSITORY}@${AI_IMAGE_DIGEST}" ]]; then
+              emit_remote_marker post_deploy_verify image_retention BLOCKED retention_mismatch >&2
+              return 1
+            fi
+            emit_remote_marker post_deploy_verify image_retention PASS none
+          }
+          retain_current_worker_image
           REMOTE_SCRIPT
             printf '%s\n' 'REMOTE_BASH'
           )"
@@ -544,7 +593,7 @@ jobs:
           command_id="$(aws ssm send-command --region "$AWS_REGION" --instance-ids "$EC2_INSTANCE_ID" --document-name AWS-RunShellScript \
             --comment "bukae-ai-worker verify $IMAGE_DIGEST" --parameters "$parameters_json" --query 'Command.CommandId' --output text)"
           test -n "$command_id" && test "$command_id" != None
-          marker_pattern='^REMOTE_PHASE=(artifact_stage|temporal_reconcile|ai_rollout|post_deploy_verify) REMOTE_GATE=(artifact_decode|artifact_checksum|secret_metadata|artifact_install|compose_contract|binding|host_listener|container_state|postgres_state|systemd_active|temporal_recreate|cluster_health|namespace|image_digest|worker_container|worker_metrics|worker_logs|rollback|remote_output) REMOTE_RESULT=(PASS|BLOCKED|SKIPPED|ROLLED_BACK) REMOTE_REASON=(none|decode|checksum|secret_metadata|install|compose_contract|binding|connection_refused|container_state|postgres_state|systemd_start|recreate|cluster_health|namespace|image_digest|worker_start|worker_metrics|worker_logs|restored_previous_image|no_previous_image|invalid_marker)$'
+          marker_pattern='^REMOTE_PHASE=(artifact_stage|temporal_reconcile|ai_rollout|post_deploy_verify) REMOTE_GATE=(artifact_decode|artifact_checksum|secret_metadata|artifact_install|compose_contract|binding|host_listener|container_state|postgres_state|systemd_active|temporal_recreate|cluster_health|namespace|image_digest|worker_container|worker_metrics|worker_logs|image_retention|rollback|remote_output) REMOTE_RESULT=(PASS|BLOCKED|SKIPPED|ROLLED_BACK) REMOTE_REASON=(none|decode|checksum|secret_metadata|install|compose_contract|binding|connection_refused|container_state|postgres_state|systemd_start|recreate|cluster_health|namespace|image_digest|worker_start|worker_metrics|worker_logs|image_in_use|retention_mismatch|restored_previous_image|no_previous_image|invalid_marker)$'
           declare -A seen_markers=()
           invalid_marker=0
           report_markers() {

@@ -123,6 +123,21 @@ automatic replacement uses bounded `docker stop --time 60`; queued Temporal
 work remains in Temporal and interrupted activity behavior follows existing
 Temporal retry semantics. Duplicate-free interruption is not claimed.
 
+## Local worker image retention
+
+Only after the immutable-image, container-state, and worker-metrics checks all
+pass, the final SSM verification retains the image used by the running
+`bukae-ai-worker` and non-force removes other locally tagged images from the
+same worker repository. A rollout or verification failure skips retention, so
+the helper's rollback behavior is unchanged. ECR, containers, volumes, and
+build cache are never selected.
+
+If Docker refuses removal because another container still references a
+noncurrent worker image, the current healthy worker remains running and the CD
+retention gate fails with an allowlisted marker. The deployment does not force
+remove an image or preserve a separate local rollback image after successful
+final verification.
+
 If startup/readiness fails, the script restores the previous immutable image under the same lock. It writes only sanitized root-protected diagnostics containing image, state, label, and Temporal-network metadata; it does not persist runtime env values or raw log payloads.
 
 Loki/Grafana continuity is not claimed until existing Alloy collection of AI logs is separately proven. Monitoring is not restarted or reconfigured by this path.
