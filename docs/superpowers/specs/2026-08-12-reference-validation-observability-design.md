@@ -21,6 +21,12 @@ The implementation maps validation failures to fixed allowlists. It never
 copies an exception message, payload value, URL, transcript, Gemini response,
 or other generated content into any event field.
 
+The typed diagnostic is attached only at Reference V1 validation sites. A
+retryable typed validation failure adds no diagnostic event on attempt 1 and
+adds one diagnostic plus the existing terminal event on attempt 2. A terminal
+error without typed metadata adds no new event. The implementation plan holds
+the complete current-site mapping; no taxonomy is inferred in the engine.
+
 ## AI ownership and data flow
 
 `src/platform/reference_intelligence/contracts.py` remains the sole source of
@@ -85,7 +91,12 @@ with `reason=LOKI_TRANSPORT`, `LOKI_QUERY`, or `WORKER_LOG_STREAM_ABSENT`.
 Every branch warns and returns zero without calling `fail` or incrementing
 failures. The analysis ID is a log-body pipeline filter, never a Loki label;
 the worker panel expression is
-`{service="bukae-ai-worker",host_role="api",source="docker",log_type="worker"} |~ "${reference_analysis_id:regex}"`.
+`{service="bukae-ai-worker",host_role="api",source="docker",log_type="worker"} | json | reference_analysis_id=~"^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$" | reference_analysis_id=~"^${reference_analysis_id:regex}$"`.
+The textbox default/current value is empty and its accepted form is empty or a
+lowercase UUID; empty and invalid values yield no match, never a broad worker
+log scan. Before a monitoring deployment, the monitoring owner proves the
+Alloy container mounts the exact host Docker socket and that daemon sees the
+exact running worker name. BLOCKED stops monitoring config application only.
 Absent query results, Alloy readiness failure, or reload failure produces an
 observability-blocked result only; it must not alter AI worker readiness, API
 rollout, or either product's deployment outcome.
