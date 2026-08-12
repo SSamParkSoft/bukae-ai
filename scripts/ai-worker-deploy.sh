@@ -18,6 +18,10 @@ tiktok_cookie_container_path="${AI_TIKTOK_COOKIES_CONTAINER_PATH:-/run/secrets/b
 container_name="bukae-ai-worker"
 image="${AI_IMAGE_REPOSITORY}:${AI_IMAGE_TAG}"
 resolved_image="${AI_IMAGE_REPOSITORY}@${AI_IMAGE_DIGEST}"
+pull_attempts=2
+pull_timeout_seconds=90
+pull_backoff_seconds=10
+failure_file="${rollback_dir}/failure-${DEPLOY_RUN_ID}.json"
 
 tiktok_cookie_enabled=false
 
@@ -56,6 +60,12 @@ verify_tiktok_cookie_readable() {
 mkdir -p "${rollback_dir}"
 chmod 700 "${rollback_dir}"
 test "$(stat -c '%u:%g:%a' "${rollback_dir}")" = '0:0:700'
+write_failure() {
+  local gate="$1"
+  case "${gate}" in image_pull|image_digest|existing_worker_stop) ;; *) return 2 ;; esac
+  printf '{"phase":"ai_rollout","gate":"%s","reason":"%s"}\n' "${gate}" "${gate}" >"${failure_file}"
+  chmod 600 "${failure_file}"
+}
 exec 9>"${lock_path}"
 flock -w 900 9
 
@@ -105,8 +115,27 @@ cleanup_files() {
 }
 trap cleanup_files EXIT
 
-docker pull "${image}"
-test "$(docker image inspect --format '{{.Architecture}}' "${image}")" = "amd64"
+pull_verified_image() {
+  local attempt
+  for attempt in $(seq 1 "${pull_attempts}"); do
+    if timeout "${pull_timeout_seconds}" docker pull "${image}" >/dev/null 2>&1; then
+      return 0
+    fi
+    if [ "${attempt}" -lt "${pull_attempts}" ]; then
+      sleep "${pull_backoff_seconds}"
+    fi
+  done
+  return 1
+}
+
+if ! pull_verified_image; then
+  write_failure image_pull
+  exit 1
+fi
+if ! test "$(docker image inspect --format '{{.Architecture}}' "${image}")" = "amd64"; then
+  write_failure image_digest
+  exit 1
+fi
 canonical_repo() {
   local repo="$1"
   repo="${repo#docker.io/}"
@@ -124,7 +153,10 @@ while IFS= read -r repo_digest; do
     break
   fi
 done < <(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "${image}")
-test -n "${pulled_repo_digest}"
+if [ -z "${pulled_repo_digest}" ]; then
+  write_failure image_digest
+  exit 1
+fi
 
 run_worker_networks() {
   local run_image="$1"
@@ -210,8 +242,16 @@ restore_previous() {
 cleanup_new_on_abort=false
 
 if [ "${has_previous}" = true ]; then
-  docker stop --time 60 "${container_name}"
-  docker rm "${container_name}"
+  if ! docker stop --time 60 "${container_name}" >/dev/null 2>&1; then
+    write_failure existing_worker_stop
+    docker start "${container_name}" >/dev/null 2>&1 || true
+    exit 1
+  fi
+  if ! docker rm "${container_name}" >/dev/null 2>&1; then
+    write_failure existing_worker_stop
+    docker start "${container_name}" >/dev/null 2>&1 || true
+    exit 1
+  fi
 fi
 cleanup_new_on_abort=true
 run_worker_networks "${resolved_image}" "${AI_IMAGE_TAG}" "${runtime_env}" "${temporal_network}" "${egress_network}"
