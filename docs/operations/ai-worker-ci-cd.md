@@ -103,7 +103,9 @@ allowlisted. The runner fetches SSM `StandardOutputContent` and
 output and secrets, and reports sanitized status/response/elapsed fields. The
 first blocked marker is the authoritative failing gate.
 
-After `docker pull`, the helper requires the pulled image RepoDigest to equal `${AI_IMAGE_REPOSITORY}@${AI_IMAGE_DIGEST}` before stopping any existing worker. This prevents a tag from selecting an unverified image.
+The helper attempts the immutable-tag `docker pull` at most twice, each bounded to 90 seconds with a 10-second backoff. After a successful pull, it requires the pulled image RepoDigest to equal `${AI_IMAGE_REPOSITORY}@${AI_IMAGE_DIGEST}` before stopping any existing worker. This prevents a tag from selecting an unverified image and preserves the existing worker if pull or immutable-image validation fails.
+
+For pull, immutable-digest, or existing-worker-stop failure, the helper writes a root-only per-run fixed-schema record containing only one of `image_pull`, `image_digest`, or `existing_worker_stop`. The workflow reads only that allowlisted record and emits the matching sanitized marker; it never emits helper output or registry credentials.
 
 For the first deployment, no existing `bukae-ai-worker` is a supported state. The helper starts the new image and, if readiness fails, removes it and writes a protected `FIRST_DEPLOY_NO_PREVIOUS_IMAGE` diagnostic; it does not invent a rollback image. For an existing worker, readiness failure restores the captured previous immutable image and environment under the same lock.
 

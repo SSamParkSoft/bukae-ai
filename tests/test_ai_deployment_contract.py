@@ -157,6 +157,22 @@ class AiDeploymentContractTest(unittest.TestCase):
         self.assertIn("ReferenceIntelligenceAiWorker 등록 완료", self.deploy_script)
         self.assertIn("FIRST_DEPLOY_NO_PREVIOUS_IMAGE", self.deploy_script)
 
+    def test_pull_preflight_is_bounded_and_reports_only_fixed_failures(self):
+        self.assertIn("pull_attempts=2", self.deploy_script)
+        self.assertIn("pull_timeout_seconds=90", self.deploy_script)
+        self.assertIn("pull_backoff_seconds=10", self.deploy_script)
+        self.assertIn('timeout "${pull_timeout_seconds}" docker pull "${image}"', self.deploy_script)
+        self.assertIn("image_pull", self.deploy_script)
+        self.assertIn("image_digest", self.deploy_script)
+        self.assertIn("existing_worker_stop", self.deploy_script)
+        self.assertLess(
+            self.deploy_script.index("pull_verified_image"),
+            self.deploy_script.index('if [ "${has_previous}" = true ]; then'),
+        )
+        self.assertIn('failure_file="/var/lib/bukae-ai-worker/rollback/failure-$DEPLOY_RUN_ID.json"', self.workflow)
+        self.assertIn('REMOTE_GATE=remote_output', self.workflow)
+        self.assertNotIn('cat "$rollout_log"', self.workflow)
+
     def test_runtime_limits_labels_and_protected_diagnostics(self):
         for expected in (
             "create --name",
@@ -301,7 +317,11 @@ elif args and args[0] == "inspect":
         elif ".State.Running" in fmt:
             print("true 0 false" if state["container_present"] else "false 0 false")
 elif args and args[0] == "pull":
-    pass
+    remaining = state.get("pull_failures_remaining", 0)
+    if remaining:
+        state["pull_failures_remaining"] = remaining - 1
+        save()
+        raise SystemExit(1)
 elif len(args) >= 2 and args[0] == "image" and args[1] == "inspect":
     fmt = args[args.index("--format") + 1]
     if fmt == "{{.Architecture}}":
@@ -309,6 +329,8 @@ elif len(args) >= 2 and args[0] == "image" and args[1] == "inspect":
     elif "RepoDigests" in fmt:
         print(state["repository"] + "@" + state["digest"])
 elif args and args[0] == "stop":
+    if state.get("stop_fails"):
+        raise SystemExit(1)
     state["container_present"] = False
     save()
 elif args and args[0] == "rm":
@@ -356,7 +378,7 @@ else:
 
 
 class AiDeploymentFakeToolTest(unittest.TestCase):
-    def _run_helper(self, *, existing, new_ready, tiktok_cookie=False):
+    def _run_helper(self, *, existing, new_ready, tiktok_cookie=False, pull_failures=0, stop_fails=False):
         with tempfile.TemporaryDirectory(prefix="ai-deploy-fixture-") as temp_dir:
             root = Path(temp_dir)
             fake_bin = root / "bin"
@@ -374,6 +396,8 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
                 "other_container_image": "example/unrelated:keep",
                 "container_networks": ["bukae-temporal-net", "bukae-ai-egress"] if existing else [],
                 "commands": [],
+                "pull_failures_remaining": pull_failures,
+                "stop_fails": stop_fails,
             }
             state_path.write_text(json.dumps(state), encoding="utf-8")
 
@@ -480,6 +504,29 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
         self.assertTrue(state["container_present"])
         self.assertNotIn(["pull", "example/bukae-ai-worker:new-tag"], state["commands"])
         self.assertFalse(any(command[:1] == ["stop"] for command in state["commands"]))
+
+    def test_exhausted_pull_retries_preserve_old_worker_and_record_only_image_pull(self):
+        result, state, diagnostics = self._run_helper(existing=True, new_ready=True, pull_failures=2)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(state["container_present"])
+        self.assertEqual(state["current_image"], "sha256:old-image")
+        self.assertEqual(sum(command[:1] == ["pull"] for command in state["commands"]), 2)
+        self.assertFalse(any(command[:1] == ["stop"] for command in state["commands"]))
+        self.assertEqual(
+            diagnostics["failure-fixture-run.json"],
+            '{"phase":"ai_rollout","gate":"image_pull","reason":"image_pull"}\n',
+        )
+
+    def test_existing_worker_stop_failure_records_gate_without_candidate_creation(self):
+        result, state, diagnostics = self._run_helper(existing=True, new_ready=True, stop_fails=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(state["container_present"])
+        self.assertEqual(state["current_image"], "sha256:old-image")
+        self.assertFalse(any(command[:1] == ["create"] for command in state["commands"]))
+        self.assertEqual(
+            diagnostics["failure-fixture-run.json"],
+            '{"phase":"ai_rollout","gate":"existing_worker_stop","reason":"existing_worker_stop"}\n',
+        )
 
     def test_existing_deploy_failure_restores_previous_image_without_other_mutation(self):
         result, state, diagnostics = self._run_helper(existing=True, new_ready=False)
