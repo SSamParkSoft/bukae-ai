@@ -165,6 +165,8 @@ class AiDeploymentContractTest(unittest.TestCase):
         self.assertIn("image_pull", self.deploy_script)
         self.assertIn("image_digest", self.deploy_script)
         self.assertIn("existing_worker_stop", self.deploy_script)
+        self.assertIn("helper_exit:unhandled_exit", self.deploy_script)
+        self.assertIn("trap on_exit EXIT", self.deploy_script)
         self.assertLess(
             self.deploy_script.index("pull_verified_image"),
             self.deploy_script.index('if [ "${has_previous}" = true ]; then'),
@@ -172,6 +174,9 @@ class AiDeploymentContractTest(unittest.TestCase):
         self.assertIn('status_file="/var/lib/bukae-ai-worker/rollback/status-$DEPLOY_RUN_ID.json"', self.workflow)
         self.assertIn('REMOTE_GATE=remote_output REMOTE_RESULT=BLOCKED REMOTE_REASON=invalid_marker', self.workflow)
         self.assertIn("grep -Fxq 'REMOTE_PHASE=ai_rollout REMOTE_GATE=image_pull REMOTE_RESULT=BLOCKED REMOTE_REASON=image_pull' \"$rollout_log\"", self.workflow)
+        self.assertIn("REMOTE_GATE=helper_exit REMOTE_RESULT=BLOCKED REMOTE_REASON=unhandled_exit", self.workflow)
+        self.assertIn("grep -Fxq 'REMOTE_PHASE=ai_rollout REMOTE_GATE=helper_exit REMOTE_RESULT=BLOCKED REMOTE_REASON=unhandled_exit' \"$rollout_log\"", self.workflow)
+        self.assertIn("grep -qx '{\"phase\":\"ai_rollout\",\"gate\":\"helper_exit\",\"reason\":\"unhandled_exit\"}' \"$status_file\"", self.workflow)
         self.assertNotIn('cat "$rollout_log"', self.workflow)
         self.assertIn('status_file="${rollback_dir}/status-${DEPLOY_RUN_ID}.json"', self.deploy_script)
         self.assertIn('write_status started none', self.deploy_script)
@@ -382,7 +387,16 @@ else:
 
 
 class AiDeploymentFakeToolTest(unittest.TestCase):
-    def _run_helper(self, *, existing, new_ready, tiktok_cookie=False, pull_failures=0, stop_fails=False):
+    def _run_helper(
+        self,
+        *,
+        existing,
+        new_ready,
+        tiktok_cookie=False,
+        pull_failures=0,
+        stop_fails=False,
+        unhandled_after_started=False,
+    ):
         with tempfile.TemporaryDirectory(prefix="ai-deploy-fixture-") as temp_dir:
             root = Path(temp_dir)
             fake_bin = root / "bin"
@@ -460,8 +474,20 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
             )
             if cookie_host is not None:
                 env["AI_TIKTOK_COOKIES_HOST_PATH"] = str(cookie_host)
+            deploy_script = DEPLOY_SCRIPT
+            if unhandled_after_started:
+                deploy_script = root / "ai-worker-deploy-unhandled-fixture.sh"
+                deploy_script.write_text(
+                    DEPLOY_SCRIPT.read_text(encoding="utf-8").replace(
+                        "started_status_recorded=true\n",
+                        "started_status_recorded=true\nfalse\n",
+                        1,
+                    ),
+                    encoding="utf-8",
+                )
+                deploy_script.chmod(deploy_script.stat().st_mode | stat.S_IXUSR)
             result = subprocess.run(
-                ["bash", str(DEPLOY_SCRIPT)],
+                ["bash", str(deploy_script)],
                 cwd=REPO,
                 env=env,
                 text=True,
@@ -519,6 +545,25 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
         self.assertEqual(
             diagnostics["status-fixture-run.json"],
             '{"phase":"ai_rollout","gate":"image_pull","reason":"image_pull"}\n',
+        )
+
+    def test_unhandled_post_start_exit_records_only_helper_exit(self):
+        result, state, diagnostics = self._run_helper(
+            existing=True,
+            new_ready=True,
+            unhandled_after_started=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(state["container_present"])
+        self.assertEqual(state["current_image"], "sha256:old-image")
+        self.assertFalse(any(command[:1] == ["stop"] for command in state["commands"]))
+        self.assertEqual(
+            diagnostics["status-fixture-run.json"],
+            '{"phase":"ai_rollout","gate":"helper_exit","reason":"unhandled_exit"}\n',
+        )
+        self.assertEqual(
+            result.stdout,
+            "REMOTE_PHASE=ai_rollout REMOTE_GATE=helper_exit REMOTE_RESULT=BLOCKED REMOTE_REASON=unhandled_exit\n",
         )
 
     def test_existing_worker_stop_failure_records_gate_without_candidate_creation(self):

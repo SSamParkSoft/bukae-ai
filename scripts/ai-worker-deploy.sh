@@ -22,6 +22,8 @@ pull_timeout_seconds=210
 status_file="${rollback_dir}/status-${DEPLOY_RUN_ID}.json"
 
 tiktok_cookie_enabled=false
+started_status_recorded=false
+terminal_outcome_recorded=false
 
 prepare_tiktok_cookie_mount() {
   local run_env_file="$1"
@@ -63,7 +65,7 @@ write_status() {
   local reason="$2"
   local temporary
   case "${gate}:${reason}" in
-    started:none|image_pull:image_pull|image_digest:image_digest|existing_worker_stop:existing_worker_stop) ;;
+    started:none|image_pull:image_pull|image_digest:image_digest|existing_worker_stop:existing_worker_stop|helper_exit:unhandled_exit) ;;
     *) return 2 ;;
   esac
   temporary="$(mktemp "${rollback_dir}/status-${DEPLOY_RUN_ID}.XXXXXX")"
@@ -75,6 +77,7 @@ write_status() {
 emit_failure_marker() {
   local gate="$1"
   write_status "${gate}" "${gate}"
+  terminal_outcome_recorded=true
   printf 'REMOTE_PHASE=ai_rollout REMOTE_GATE=%s REMOTE_RESULT=BLOCKED REMOTE_REASON=%s\n' "${gate}" "${gate}"
 }
 exec 9>"${lock_path}"
@@ -124,13 +127,26 @@ cleanup_files() {
   [ -z "${old_networks_file}" ] || rm -f "${old_networks_file}"
   [ -z "${startup_log}" ] || rm -f "${startup_log}"
 }
-trap cleanup_files EXIT
+on_exit() {
+  local exit_status="$?"
+  trap - EXIT
+  set +e
+  if [ "${exit_status}" -ne 0 ] && [ "${started_status_recorded}" = true ] && [ "${terminal_outcome_recorded}" != true ]; then
+    if write_status helper_exit unhandled_exit; then
+      printf 'REMOTE_PHASE=ai_rollout REMOTE_GATE=helper_exit REMOTE_RESULT=BLOCKED REMOTE_REASON=unhandled_exit\n'
+    fi
+  fi
+  cleanup_files
+  exit "${exit_status}"
+}
+trap on_exit EXIT
 
 pull_verified_image() {
   timeout "${pull_timeout_seconds}" docker pull "${image}" >/dev/null 2>&1
 }
 
 write_status started none
+started_status_recorded=true
 if ! pull_verified_image; then
   emit_failure_marker image_pull
   exit 1
@@ -289,6 +305,7 @@ if [ "${ready}" != true ]; then
     write_diag failed FIRST_DEPLOY_NO_PREVIOUS_IMAGE
     docker stop --time 60 "${container_name}" || true
     docker rm "${container_name}" || true
+    terminal_outcome_recorded=true
     exit 1
   fi
 
@@ -296,8 +313,10 @@ if [ "${ready}" != true ]; then
   restore_previous
   cleanup_new_on_abort=false
   write_diag rollback RESTORED_PREVIOUS_IMAGE
+  terminal_outcome_recorded=true
   exit 1
 fi
 
 cleanup_new_on_abort=false
 write_diag success APPLIED
+terminal_outcome_recorded=true
