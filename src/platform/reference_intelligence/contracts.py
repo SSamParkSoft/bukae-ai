@@ -747,12 +747,32 @@ def _canonical_transcript_segments(value: Any) -> list[dict[str, Any]]:
 def _canonical_style(value: Any, field: str) -> dict[str, list[dict[str, Any]]]:
     style = _require_dict(value, field)
     keys = ("camera", "composition", "editing", "caption", "bgm", "soundEffects", "emotion")
-    return {key: _canonical_observations(style.get(key), f"{field}.{key}") for key in keys}
+    return {
+        key: _canonical_observations(
+            style.get(key),
+            f"{field}.{key}",
+            require_nonempty=key == "camera",
+        )
+        for key in keys
+    }
 
 
-def _canonical_observations(value: Any, field: str) -> list[dict[str, Any]]:
+def _canonical_observations(
+    value: Any,
+    field: str,
+    *,
+    require_nonempty: bool = False,
+) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         raise _contract_error(f"{field} must be an array", field=field, rule="array", value=value)
+    if require_nonempty and not value:
+        raise _contract_error(
+            f"{field} must be non-empty",
+            field=field,
+            rule="nonempty_array",
+            value=value,
+            actual_count=0,
+        )
     result = []
     for index, raw_observation in enumerate(value):
         observation = _require_dict(raw_observation, f"{field}[{index}]")

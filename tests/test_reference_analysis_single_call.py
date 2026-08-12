@@ -12,7 +12,10 @@ from src.platform.benchmark.engines.gemini_direct_engine import (
     GeminiDirectBenchmarkAnalysisEngine,
     ReferenceAnalysisGenerationError,
 )
-from src.platform.benchmark.prompts.reference_analysis_prompt import REFERENCE_ANALYSIS_RESPONSE_SCHEMA
+from src.platform.benchmark.prompts.reference_analysis_prompt import (
+    REFERENCE_ANALYSIS_RESPONSE_SCHEMA,
+    REFERENCE_ANALYSIS_STYLE_CAMERA_RETRY_PROMPT,
+)
 from src.platform.reference_intelligence.contracts import (
     ReferenceIntelligenceContractError,
     build_reference_analysis_result,
@@ -87,6 +90,36 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         self.assertEqual(result["frameworkStages"][0]["transcriptSegmentIds"], ["t1"])
         self.assertEqual(result["videoSummary"]["threeLineSummary"], ["하나", "둘", "셋"])
 
+    def test_response_schema_requires_nonempty_typed_camera_observations(self):
+        style = REFERENCE_ANALYSIS_RESPONSE_SCHEMA["properties"]["frameworkStages"]["items"]["properties"]["style"]
+        camera = style["properties"]["camera"]
+        self.assertEqual(style["type"], "object")
+        self.assertIn("camera", style["required"])
+        self.assertEqual(camera["type"], "array")
+        self.assertEqual(camera["minItems"], 1)
+        self.assertEqual(
+            set(camera["items"]["required"]),
+            {"startSec", "endSec", "description", "role", "intensity"},
+        )
+
+    def test_camera_null_missing_and_empty_are_rejected_without_normalization(self):
+        for mutation, rule, actual_type, actual_count in (
+            (lambda style: style.__setitem__("camera", None), "array", "NULL", None),
+            (lambda style: style.pop("camera"), "array", "NULL", None),
+            (lambda style: style.__setitem__("camera", []), "nonempty_array", "ARRAY", 0),
+        ):
+            payload = _payload()
+            mutation(payload["frameworkStages"][0]["style"])
+            with self.subTest(rule=rule, actual_type=actual_type), self.assertRaises(ReferenceIntelligenceContractError) as raised:
+                build_reference_analysis_result(
+                    payload, reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID
+                )
+            diagnostic = raised.exception.diagnostic
+            self.assertEqual(diagnostic.validation_path, "style_camera")
+            self.assertEqual(diagnostic.validation_rule, rule)
+            self.assertEqual(diagnostic.actual_type, actual_type)
+            self.assertEqual(diagnostic.actual_count, actual_count)
+
     def test_reference_validation_diagnostics_are_typed_and_never_store_values(self):
         cases = []
         schema = _payload()
@@ -144,6 +177,69 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         config = client.models.generate_content.call_args.kwargs["config"]
         self.assertEqual(config.max_output_tokens, 32768)
         self.assertEqual(REFERENCE_ANALYSIS_RESPONSE_SCHEMA["properties"]["schemaVersion"]["enum"], ["reference_analysis.v1"])
+
+    def test_style_camera_validation_uses_safe_corrective_second_attempt_prompt(self):
+        engine = GeminiDirectBenchmarkAnalysisEngine()
+        client = Mock()
+        invalid = _payload()
+        invalid["frameworkStages"][0]["style"]["camera"] = None
+        client.models.generate_content.side_effect = [
+            SimpleNamespace(parsed=invalid),
+            SimpleNamespace(parsed=_payload()),
+        ]
+        context = BenchmarkAnalysisEngineContext(
+            project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
+            benchmark_submission_id=f"reference-{REFERENCE_ANALYSIS_ID}",
+            source_url="https://example.test/video",
+            reference_analysis_id=REFERENCE_ANALYSIS_ID,
+            source_id=SOURCE_ID,
+            reference_mode="REFERENCE_V1",
+        )
+        prepared = SimpleNamespace(local_path=Path("/tmp/reference.mp4"), file_uri="", mime_type="video/mp4")
+        with patch.object(engine, "_create_client", return_value=client), \
+             patch.object(engine, "_close_client"), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.time.sleep"):
+            _, attempt = engine._run_reference_single_call(
+                context=context, model_name="gemini-test", prepared_source=prepared
+            )
+        self.assertEqual(attempt, 2)
+        first_text = client.models.generate_content.call_args_list[0].kwargs["contents"].parts[-1].text
+        second_text = client.models.generate_content.call_args_list[1].kwargs["contents"].parts[-1].text
+        self.assertNotIn(REFERENCE_ANALYSIS_STYLE_CAMERA_RETRY_PROMPT, first_text)
+        self.assertIn(REFERENCE_ANALYSIS_STYLE_CAMERA_RETRY_PROMPT, second_text)
+        self.assertNotIn("https://example.test/video", second_text)
+
+    def test_non_style_validation_does_not_add_camera_repair_instruction(self):
+        engine = GeminiDirectBenchmarkAnalysisEngine()
+        client = Mock()
+        invalid = _payload()
+        invalid["videoSummary"]["threeLineSummary"] = ["one"]
+        client.models.generate_content.side_effect = [
+            SimpleNamespace(parsed=invalid),
+            SimpleNamespace(parsed=_payload()),
+        ]
+        context = BenchmarkAnalysisEngineContext(
+            project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
+            benchmark_submission_id=f"reference-{REFERENCE_ANALYSIS_ID}",
+            source_url="https://example.test/video",
+            reference_analysis_id=REFERENCE_ANALYSIS_ID,
+            source_id=SOURCE_ID,
+            reference_mode="REFERENCE_V1",
+        )
+        prepared = SimpleNamespace(local_path=Path("/tmp/reference.mp4"), file_uri="", mime_type="video/mp4")
+        with patch.object(engine, "_create_client", return_value=client), \
+             patch.object(engine, "_close_client"), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.time.sleep"):
+            _, attempt = engine._run_reference_single_call(
+                context=context, model_name="gemini-test", prepared_source=prepared
+            )
+        self.assertEqual(attempt, 2)
+        second_text = client.models.generate_content.call_args_list[1].kwargs["contents"].parts[-1].text
+        self.assertNotIn(REFERENCE_ANALYSIS_STYLE_CAMERA_RETRY_PROMPT, second_text)
 
     def test_reference_youtube_uses_direct_url_without_source_materialization(self):
         engine = GeminiDirectBenchmarkAnalysisEngine()
