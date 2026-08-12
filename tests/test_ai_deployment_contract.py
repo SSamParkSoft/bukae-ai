@@ -157,10 +157,10 @@ class AiDeploymentContractTest(unittest.TestCase):
         self.assertIn("ReferenceIntelligenceAiWorker 등록 완료", self.deploy_script)
         self.assertIn("FIRST_DEPLOY_NO_PREVIOUS_IMAGE", self.deploy_script)
 
-    def test_pull_preflight_is_bounded_and_reports_only_fixed_failures(self):
-        self.assertIn("pull_attempts=2", self.deploy_script)
-        self.assertIn("pull_timeout_seconds=90", self.deploy_script)
-        self.assertIn("pull_backoff_seconds=10", self.deploy_script)
+    def test_pull_preflight_is_single_bounded_and_reports_only_fixed_failures(self):
+        self.assertNotIn("pull_attempts=", self.deploy_script)
+        self.assertNotIn("pull_backoff_seconds=", self.deploy_script)
+        self.assertIn("pull_timeout_seconds=210", self.deploy_script)
         self.assertIn('timeout "${pull_timeout_seconds}" docker pull "${image}"', self.deploy_script)
         self.assertIn("image_pull", self.deploy_script)
         self.assertIn("image_digest", self.deploy_script)
@@ -169,9 +169,13 @@ class AiDeploymentContractTest(unittest.TestCase):
             self.deploy_script.index("pull_verified_image"),
             self.deploy_script.index('if [ "${has_previous}" = true ]; then'),
         )
-        self.assertIn('failure_file="/var/lib/bukae-ai-worker/rollback/failure-$DEPLOY_RUN_ID.json"', self.workflow)
-        self.assertIn('REMOTE_GATE=remote_output', self.workflow)
+        self.assertIn('status_file="/var/lib/bukae-ai-worker/rollback/status-$DEPLOY_RUN_ID.json"', self.workflow)
+        self.assertIn('REMOTE_GATE=remote_output REMOTE_RESULT=BLOCKED REMOTE_REASON=invalid_marker', self.workflow)
+        self.assertIn("grep -Fxq 'REMOTE_PHASE=ai_rollout REMOTE_GATE=image_pull REMOTE_RESULT=BLOCKED REMOTE_REASON=image_pull' \"$rollout_log\"", self.workflow)
         self.assertNotIn('cat "$rollout_log"', self.workflow)
+        self.assertIn('status_file="${rollback_dir}/status-${DEPLOY_RUN_ID}.json"', self.deploy_script)
+        self.assertIn('write_status started none', self.deploy_script)
+        self.assertIn('emit_failure_marker image_pull', self.deploy_script)
 
     def test_runtime_limits_labels_and_protected_diagnostics(self):
         for expected in (
@@ -505,15 +509,15 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
         self.assertNotIn(["pull", "example/bukae-ai-worker:new-tag"], state["commands"])
         self.assertFalse(any(command[:1] == ["stop"] for command in state["commands"]))
 
-    def test_exhausted_pull_retries_preserve_old_worker_and_record_only_image_pull(self):
-        result, state, diagnostics = self._run_helper(existing=True, new_ready=True, pull_failures=2)
+    def test_bounded_pull_failure_preserves_old_worker_and_records_only_image_pull(self):
+        result, state, diagnostics = self._run_helper(existing=True, new_ready=True, pull_failures=1)
         self.assertNotEqual(result.returncode, 0)
         self.assertTrue(state["container_present"])
         self.assertEqual(state["current_image"], "sha256:old-image")
-        self.assertEqual(sum(command[:1] == ["pull"] for command in state["commands"]), 2)
+        self.assertEqual(sum(command[:1] == ["pull"] for command in state["commands"]), 1)
         self.assertFalse(any(command[:1] == ["stop"] for command in state["commands"]))
         self.assertEqual(
-            diagnostics["failure-fixture-run.json"],
+            diagnostics["status-fixture-run.json"],
             '{"phase":"ai_rollout","gate":"image_pull","reason":"image_pull"}\n',
         )
 
@@ -524,7 +528,7 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
         self.assertEqual(state["current_image"], "sha256:old-image")
         self.assertFalse(any(command[:1] == ["create"] for command in state["commands"]))
         self.assertEqual(
-            diagnostics["failure-fixture-run.json"],
+            diagnostics["status-fixture-run.json"],
             '{"phase":"ai_rollout","gate":"existing_worker_stop","reason":"existing_worker_stop"}\n',
         )
 

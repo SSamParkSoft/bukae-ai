@@ -420,21 +420,27 @@ jobs:
             printf 'AI_READINESS=PASS\n'
           else
             status="$?"
-            failure_file="/var/lib/bukae-ai-worker/rollback/failure-$DEPLOY_RUN_ID.json"
+            status_file="/var/lib/bukae-ai-worker/rollback/status-$DEPLOY_RUN_ID.json"
             rollback_file="/var/lib/bukae-ai-worker/rollback/rollback-$DEPLOY_RUN_ID.json"
             first_deploy_file="/var/lib/bukae-ai-worker/rollback/failed-$DEPLOY_RUN_ID.json"
-            if grep -qx '{"phase":"ai_rollout","gate":"image_pull","reason":"image_pull"}' "$failure_file" 2>/dev/null; then
+            if grep -Fxq 'REMOTE_PHASE=ai_rollout REMOTE_GATE=image_pull REMOTE_RESULT=BLOCKED REMOTE_REASON=image_pull' "$rollout_log"; then
               emit_remote_marker ai_rollout image_pull BLOCKED image_pull >&2
-            elif grep -qx '{"phase":"ai_rollout","gate":"image_digest","reason":"image_digest"}' "$failure_file" 2>/dev/null; then
+            elif grep -Fxq 'REMOTE_PHASE=ai_rollout REMOTE_GATE=image_digest REMOTE_RESULT=BLOCKED REMOTE_REASON=image_digest' "$rollout_log"; then
               emit_remote_marker ai_rollout image_digest BLOCKED image_digest >&2
-            elif grep -qx '{"phase":"ai_rollout","gate":"existing_worker_stop","reason":"existing_worker_stop"}' "$failure_file" 2>/dev/null; then
+            elif grep -Fxq 'REMOTE_PHASE=ai_rollout REMOTE_GATE=existing_worker_stop REMOTE_RESULT=BLOCKED REMOTE_REASON=existing_worker_stop' "$rollout_log"; then
+              emit_remote_marker ai_rollout existing_worker_stop BLOCKED existing_worker_stop >&2
+            elif grep -qx '{"phase":"ai_rollout","gate":"image_pull","reason":"image_pull"}' "$status_file" 2>/dev/null; then
+              emit_remote_marker ai_rollout image_pull BLOCKED image_pull >&2
+            elif grep -qx '{"phase":"ai_rollout","gate":"image_digest","reason":"image_digest"}' "$status_file" 2>/dev/null; then
+              emit_remote_marker ai_rollout image_digest BLOCKED image_digest >&2
+            elif grep -qx '{"phase":"ai_rollout","gate":"existing_worker_stop","reason":"existing_worker_stop"}' "$status_file" 2>/dev/null; then
               emit_remote_marker ai_rollout existing_worker_stop BLOCKED existing_worker_stop >&2
             elif grep -q '"result":"rollback"' "$rollback_file" 2>/dev/null && grep -q 'RESTORED_PREVIOUS_IMAGE' "$rollback_file" 2>/dev/null; then
               emit_remote_marker ai_rollout rollback ROLLED_BACK restored_previous_image >&2
             elif grep -q 'FIRST_DEPLOY_NO_PREVIOUS_IMAGE' "$first_deploy_file" 2>/dev/null; then
               emit_remote_marker ai_rollout rollback BLOCKED no_previous_image >&2
             else
-              emit_remote_marker ai_rollout worker_container BLOCKED worker_start >&2
+              emit_remote_marker ai_rollout remote_output BLOCKED invalid_marker >&2
             fi
             exit "$status"
           fi

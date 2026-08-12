@@ -18,10 +18,8 @@ tiktok_cookie_container_path="${AI_TIKTOK_COOKIES_CONTAINER_PATH:-/run/secrets/b
 container_name="bukae-ai-worker"
 image="${AI_IMAGE_REPOSITORY}:${AI_IMAGE_TAG}"
 resolved_image="${AI_IMAGE_REPOSITORY}@${AI_IMAGE_DIGEST}"
-pull_attempts=2
-pull_timeout_seconds=90
-pull_backoff_seconds=10
-failure_file="${rollback_dir}/failure-${DEPLOY_RUN_ID}.json"
+pull_timeout_seconds=210
+status_file="${rollback_dir}/status-${DEPLOY_RUN_ID}.json"
 
 tiktok_cookie_enabled=false
 
@@ -60,11 +58,24 @@ verify_tiktok_cookie_readable() {
 mkdir -p "${rollback_dir}"
 chmod 700 "${rollback_dir}"
 test "$(stat -c '%u:%g:%a' "${rollback_dir}")" = '0:0:700'
-write_failure() {
+write_status() {
   local gate="$1"
-  case "${gate}" in image_pull|image_digest|existing_worker_stop) ;; *) return 2 ;; esac
-  printf '{"phase":"ai_rollout","gate":"%s","reason":"%s"}\n' "${gate}" "${gate}" >"${failure_file}"
-  chmod 600 "${failure_file}"
+  local reason="$2"
+  local temporary
+  case "${gate}:${reason}" in
+    started:none|image_pull:image_pull|image_digest:image_digest|existing_worker_stop:existing_worker_stop) ;;
+    *) return 2 ;;
+  esac
+  temporary="$(mktemp "${rollback_dir}/status-${DEPLOY_RUN_ID}.XXXXXX")"
+  printf '{"phase":"ai_rollout","gate":"%s","reason":"%s"}\n' "${gate}" "${reason}" >"${temporary}"
+  chmod 600 "${temporary}"
+  mv -f "${temporary}" "${status_file}"
+}
+
+emit_failure_marker() {
+  local gate="$1"
+  write_status "${gate}" "${gate}"
+  printf 'REMOTE_PHASE=ai_rollout REMOTE_GATE=%s REMOTE_RESULT=BLOCKED REMOTE_REASON=%s\n' "${gate}" "${gate}"
 }
 exec 9>"${lock_path}"
 flock -w 900 9
@@ -116,24 +127,16 @@ cleanup_files() {
 trap cleanup_files EXIT
 
 pull_verified_image() {
-  local attempt
-  for attempt in $(seq 1 "${pull_attempts}"); do
-    if timeout "${pull_timeout_seconds}" docker pull "${image}" >/dev/null 2>&1; then
-      return 0
-    fi
-    if [ "${attempt}" -lt "${pull_attempts}" ]; then
-      sleep "${pull_backoff_seconds}"
-    fi
-  done
-  return 1
+  timeout "${pull_timeout_seconds}" docker pull "${image}" >/dev/null 2>&1
 }
 
+write_status started none
 if ! pull_verified_image; then
-  write_failure image_pull
+  emit_failure_marker image_pull
   exit 1
 fi
 if ! test "$(docker image inspect --format '{{.Architecture}}' "${image}")" = "amd64"; then
-  write_failure image_digest
+  emit_failure_marker image_digest
   exit 1
 fi
 canonical_repo() {
@@ -154,7 +157,7 @@ while IFS= read -r repo_digest; do
   fi
 done < <(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "${image}")
 if [ -z "${pulled_repo_digest}" ]; then
-  write_failure image_digest
+  emit_failure_marker image_digest
   exit 1
 fi
 
@@ -243,12 +246,12 @@ cleanup_new_on_abort=false
 
 if [ "${has_previous}" = true ]; then
   if ! docker stop --time 60 "${container_name}" >/dev/null 2>&1; then
-    write_failure existing_worker_stop
+    emit_failure_marker existing_worker_stop
     docker start "${container_name}" >/dev/null 2>&1 || true
     exit 1
   fi
   if ! docker rm "${container_name}" >/dev/null 2>&1; then
-    write_failure existing_worker_stop
+    emit_failure_marker existing_worker_stop
     docker start "${container_name}" >/dev/null 2>&1 || true
     exit 1
   fi
