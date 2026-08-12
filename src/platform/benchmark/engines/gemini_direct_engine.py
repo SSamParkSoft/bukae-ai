@@ -35,7 +35,10 @@ from src.platform.benchmark.prompts.reference_analysis_prompt import (
     REFERENCE_ANALYSIS_PROMPT,
     REFERENCE_ANALYSIS_RESPONSE_SCHEMA,
 )
-from src.platform.reference_intelligence.contracts import build_reference_analysis_result
+from src.platform.reference_intelligence.contracts import (
+    ReferenceIntelligenceContractError,
+    build_reference_analysis_result,
+)
 from src.platform.benchmark.scene_timeline_builder import (
     BenchmarkSceneTimelineError,
     finalize_benchmark_scene_timeline,
@@ -367,6 +370,30 @@ class GeminiDirectBenchmarkAnalysisEngine:
                         reference_failure_stage = "VALIDATION" if isinstance(
                             exc, (GeminiDirectAnalysisResponseError, ValueError)
                         ) else "GEMINI"
+                        diagnostic = (
+                            exc.diagnostic
+                            if isinstance(exc, ReferenceIntelligenceContractError)
+                            else None
+                        )
+                        if diagnostic is not None:
+                            metadata = {
+                                "reference_analysis_id": context.reference_analysis_id,
+                                "reference_application_attempt": application_attempt,
+                                "validation_path": diagnostic.validation_path,
+                                "validation_rule": diagnostic.validation_rule,
+                                "expected_category": diagnostic.expected_category,
+                                "actual_type": diagnostic.actual_type,
+                            }
+                            if diagnostic.actual_count is not None:
+                                metadata["actual_count"] = diagnostic.actual_count
+                            log_benchmark_workflow(
+                                logger,
+                                message="Reference V1 result validation failed",
+                                step="reference_result_validation_failed",
+                                project_id=context.project_id,
+                                benchmark_submission_id=context.benchmark_submission_id,
+                                **metadata,
+                            )
                         log_benchmark_workflow(
                             logger,
                             message="Reference V1 generation failed",

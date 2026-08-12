@@ -119,6 +119,29 @@ class LoggingConfigTest(unittest.TestCase):
         self.assertEqual(payload["pipeline_route"], "mixed_narration_subtitle")
         self.assertIn("나레이션 영상으로 판단", payload["message"])
 
+    def test_reference_validation_event_serializes_only_safe_metadata(self):
+        record = logging.LogRecord(
+            "BukaeWorker", logging.INFO, "worker.py", 10,
+            "[BenchmarkWorkflow] Reference V1 result validation failed", (), None,
+        )
+        record.benchmark_workflow = True
+        record.benchmark_step = "reference_result_validation_failed"
+        record.reference_analysis_id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        record.reference_application_attempt = 2
+        record.validation_path = "summary_three_lines"
+        record.validation_rule = "exact_count_3"
+        record.expected_category = "EXACT_COUNT_3"
+        record.actual_type = "ARRAY"
+        record.actual_count = 1
+
+        payload = json.loads(BukaeJsonFormatter().format(record))
+
+        self.assertEqual(payload["benchmark_step"], "reference_result_validation_failed")
+        self.assertEqual(payload["validation_path"], "summary_three_lines")
+        self.assertEqual(payload["actual_count"], 1)
+        self.assertNotIn("payload", payload)
+        self.assertNotIn("exception", payload)
+
     def test_pretty_stream_renders_benchmark_workflow_green(self):
         line = json.dumps(
             {
