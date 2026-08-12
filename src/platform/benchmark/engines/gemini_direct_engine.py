@@ -109,6 +109,19 @@ def _reference_generation_failure_code(exc: BaseException) -> str:
     return "PROVIDER_RATE_LIMITED" if status_code == 429 or "429" in str(exc or "") else "INTERNAL"
 
 
+def _reference_generation_inner_reason(exc: BaseException) -> str:
+    status_code = _reference_generation_status_code(exc)
+    if status_code == 429 or "429" in str(exc or ""):
+        return "PROVIDER_RATE_LIMIT"
+    if isinstance(exc, (TimeoutError, asyncio.TimeoutError)):
+        return "PROVIDER_TIMEOUT"
+    if isinstance(exc, GeminiDirectAnalysisResponseError):
+        return "RESPONSE_VALIDATION"
+    if isinstance(exc, ValueError):
+        return "RESULT_VALIDATION"
+    return "GENERATION_INTERNAL"
+
+
 class GeminiDirectBenchmarkAnalysisEngine:
     async def analyze(self, context: BenchmarkAnalysisEngineContext) -> BenchmarkAnalysisEngineResult:
         started_at = time.perf_counter()
@@ -351,10 +364,24 @@ class GeminiDirectBenchmarkAnalysisEngine:
                     code = _reference_generation_failure_code(exc)
                     retryable = _reference_generation_retryable(exc)
                     if application_attempt == 2 or not retryable:
+                        reference_failure_stage = "VALIDATION" if isinstance(
+                            exc, (GeminiDirectAnalysisResponseError, ValueError)
+                        ) else "GEMINI"
+                        log_benchmark_workflow(
+                            logger,
+                            message="Reference V1 generation failed",
+                            step="reference_generation_failed",
+                            project_id=context.project_id,
+                            benchmark_submission_id=context.benchmark_submission_id,
+                            reference_analysis_id=context.reference_analysis_id,
+                            reference_failure_stage=reference_failure_stage,
+                            reference_inner_reason=_reference_generation_inner_reason(exc),
+                            reference_application_attempt=application_attempt,
+                        )
                         raise ReferenceAnalysisGenerationError(
                             f"reference Gemini generation failed: {type(exc).__name__}",
                             code=code,
-                            stage="VALIDATION" if isinstance(exc, (GeminiDirectAnalysisResponseError, ValueError)) else "GEMINI",
+                            stage=reference_failure_stage,
                             application_attempt=application_attempt,
                         ) from exc
                     time.sleep(float(settings.benchmark_analysis_generate_retry_delay_seconds or 30.0))
