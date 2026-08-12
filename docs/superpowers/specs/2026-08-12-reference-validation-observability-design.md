@@ -23,13 +23,14 @@ or other generated content into any event field.
 
 ## AI ownership and data flow
 
-`src/platform/benchmark/engines/gemini_direct_engine.py` owns the insertion
-inside `_run_reference_single_call`: after
-`build_reference_analysis_result(...)` raises and before the existing terminal
-`log_benchmark_workflow(... step="reference_generation_failed")` call.
 `src/platform/reference_intelligence/contracts.py` remains the sole source of
-validation rules. A small AI-owned classifier converts only known contract
-failure categories into these fixed values:
+validation rules and diagnostic classification. It extends
+`ReferenceIntelligenceContractError` with an optional immutable safe diagnostic
+object produced by the Reference V1 validation branch that fails. The object
+contains only the fixed fields below; validation helpers must attach it at the
+failure site and must never derive it from an exception message or a raw
+payload after the fact. Unclassified contract failures deliberately have no
+diagnostic object.
 
 - `validation_path`: `schema_version`, `summary_three_lines`,
   `transcript_segments`, `transcript_segment_id`, `transcript_time_order`,
@@ -45,11 +46,19 @@ failure categories into these fixed values:
 - `actual_type`: `NULL`, `OBJECT`, `ARRAY`, `STRING`, `NUMBER`, `BOOLEAN`,
   `OTHER`.
 
+`src/platform/benchmark/engines/gemini_direct_engine.py` owns only event
+emission inside `_run_reference_single_call`: after
+`build_reference_analysis_result(...)` raises and before the existing terminal
+`log_benchmark_workflow(... step="reference_generation_failed")` call, it
+consumes the typed diagnostic object when present. It must not parse
+`str(exception)`, inspect the raw result, or duplicate contract validation
+rules. The event has no database, API, Supabase, or persistence contract
+change.
+
 `src/platform/benchmark/workflow_logging.py::log_benchmark_workflow` owns the
 existing structured event envelope (`benchmark_workflow=true` and
 `benchmark_step`). `src/utils/logging_config.py::BukaeJsonFormatter` preserves
-the allowlisted extra fields as top-level JSON fields. The event has no
-database, API, Supabase, or persistence contract change.
+the allowlisted extra fields as top-level JSON fields.
 
 ## Backend monitoring ownership and topology contract
 
@@ -69,22 +78,31 @@ claim that GPU worker collection is currently configured.
 Backend also owns the bounded Loki smoke through
 `ops/monitoring/smoke-check.sh::query_loki` and the dashboard query surface in
 `ops/monitoring/grafana/dashboards/bukae-failure-investigation.json`. The
-analysis ID is a log-body filter, never a Loki label. Absent query results,
-Alloy readiness failure, or reload failure produces an observability-blocked
-result only; it must not alter AI worker readiness, API rollout, or either
-product's deployment outcome.
+new `query_loki_worker_observability` wrapper sits immediately after
+`query_loki`, runs once after generic Loki queries, and emits exactly one of:
+`AI_WORKER_LOG_OBSERVABILITY=PASS`, or `AI_WORKER_LOG_OBSERVABILITY=BLOCKED`
+with `reason=LOKI_TRANSPORT`, `LOKI_QUERY`, or `WORKER_LOG_STREAM_ABSENT`.
+Every branch warns and returns zero without calling `fail` or incrementing
+failures. The analysis ID is a log-body pipeline filter, never a Loki label;
+the worker panel expression is
+`{service="bukae-ai-worker",host_role="api",source="docker",log_type="worker"} |~ "${reference_analysis_id:regex}"`.
+Absent query results, Alloy readiness failure, or reload failure produces an
+observability-blocked result only; it must not alter AI worker readiness, API
+rollout, or either product's deployment outcome.
 
 ## Test and deployment contract
 
-AI tests cover each fixed validation classification, the optional bounded
-count, and assertions that payload text, exception messages, URLs, and Gemini
-content are absent. Backend tests cover the Docker allowlist/relabel mapping,
-a bounded `service=bukae-ai-worker` Loki count/query, and a Grafana
-analysis-ID body-filter smoke. Deployment order is independent: the AI event
-can deploy without the collector change, and the collector may deploy only
-through Backend monitoring ownership. The combined verification is successful
-only when a deliberately generated safe fixture produces one searchable event
-with the fixed fields; it never requires a production reference submission.
+AI tests cover representative typed metadata emitted at the validation site,
+the optional bounded count, no-diagnostic unknown fallback, and assertions that
+payload text, exception messages, URLs, and Gemini content are absent. Backend
+tests cover the Docker allowlist/relabel mapping, a bounded
+`service=bukae-ai-worker` Loki count/query wrapper that distinguishes
+transport/query failure from an empty result, and a Grafana analysis-ID
+body-filter smoke. Deployment order is independent: the AI event can deploy
+without the collector change, and the collector may deploy only through
+Backend monitoring ownership. The combined verification is successful only
+when a deliberately generated safe fixture produces one searchable event with
+the fixed fields; it never requires a production reference submission.
 
 ## Failure handling
 
