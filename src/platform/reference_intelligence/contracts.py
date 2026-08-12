@@ -5,6 +5,7 @@ import math
 import re
 from collections import defaultdict
 from copy import deepcopy
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Iterable
 from uuid import UUID
@@ -41,19 +42,84 @@ REFERENCE_PLATFORMS = {"INSTAGRAM", "YOUTUBE", "TIKTOK"}
 COMMON_PLAN_NAMES = {"BETA": BETA_COMMON_REFERENCE_COUNT, "PRO": MAX_COMMON_REFERENCE_COUNT}
 
 
+@dataclass(frozen=True)
+class ReferenceValidationDiagnostic:
+    validation_path: str
+    validation_rule: str
+    expected_category: str
+    actual_type: str
+    actual_count: int | None = None
+
+
 class ReferenceIntelligenceContractError(ValueError):
     """Raised when a reference-intelligence transport cannot be formed safely."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        field: str = "",
+        rule: str = "",
+        actual_type: str = "",
+        actual_count: int | None = None,
+        diagnostic: ReferenceValidationDiagnostic | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.field = field
+        self.rule = rule
+        self.actual_type = actual_type
+        self.actual_count = actual_count
+        self.diagnostic = diagnostic
+
+
+def _actual_type(value: Any) -> str:
+    if value is None:
+        return "NULL"
+    if isinstance(value, bool):
+        return "BOOLEAN"
+    if isinstance(value, dict):
+        return "OBJECT"
+    if isinstance(value, list):
+        return "ARRAY"
+    if isinstance(value, str):
+        return "STRING"
+    if isinstance(value, (int, float)):
+        return "NUMBER"
+    return "OTHER"
+
+
+def _bounded_count(value: Any) -> int | None:
+    if not isinstance(value, int):
+        return None
+    return max(0, min(1000, value))
+
+
+def _contract_error(
+    message: str,
+    *,
+    field: str,
+    rule: str,
+    value: Any = None,
+    actual_count: int | None = None,
+) -> ReferenceIntelligenceContractError:
+    return ReferenceIntelligenceContractError(
+        message,
+        field=field,
+        rule=rule,
+        actual_type=_actual_type(value),
+        actual_count=_bounded_count(actual_count),
+    )
 
 
 def _require_dict(value: Any, field: str) -> dict[str, Any]:
     if not isinstance(value, dict):
-        raise ReferenceIntelligenceContractError(f"{field} must be an object")
+        raise _contract_error(f"{field} must be an object", field=field, rule="object", value=value)
     return value
 
 
 def _require_text(value: Any, field: str) -> str:
     if not isinstance(value, str) or not value.strip():
-        raise ReferenceIntelligenceContractError(f"{field} must be a non-empty string")
+        raise _contract_error(f"{field} must be a non-empty string", field=field, rule="nonempty_text", value=value)
     return value.strip()
 
 
@@ -74,18 +140,18 @@ def _require_uuid(value: Any, field: str) -> str:
     try:
         return str(UUID(text))
     except (ValueError, AttributeError) as exc:
-        raise ReferenceIntelligenceContractError(f"{field} must be a UUID") from exc
+        raise _contract_error(f"{field} must be a UUID", field=field, rule="uuid", value=value) from exc
 
 
 def _finite_number(value: Any, field: str) -> float:
     if isinstance(value, bool):
-        raise ReferenceIntelligenceContractError(f"{field} must be finite")
+        raise _contract_error(f"{field} must be finite", field=field, rule="finite_number", value=value)
     try:
         number = float(value)
     except (TypeError, ValueError) as exc:
-        raise ReferenceIntelligenceContractError(f"{field} must be finite") from exc
+        raise _contract_error(f"{field} must be finite", field=field, rule="finite_number", value=value) from exc
     if not math.isfinite(number):
-        raise ReferenceIntelligenceContractError(f"{field} must be finite")
+        raise _contract_error(f"{field} must be finite", field=field, rule="finite_number", value=value)
     return number
 
 
@@ -96,7 +162,13 @@ def _canonical_bytes(payload: dict[str, Any]) -> int:
 def _assert_size(payload: dict[str, Any], limit: int, label: str) -> dict[str, Any]:
     size = _canonical_bytes(payload)
     if size > limit:
-        raise ReferenceIntelligenceContractError(f"{label} exceeds {limit} canonical UTF-8 bytes: {size}")
+        raise _contract_error(
+            f"{label} exceeds {limit} canonical UTF-8 bytes: {size}",
+            field=label,
+            rule="max_bytes",
+            value=payload,
+            actual_count=size,
+        )
     return payload
 
 
@@ -108,11 +180,16 @@ def _string_list(value: Any, field: str, *, allow_empty: bool = True) -> list[st
     if value is None:
         return []
     if not isinstance(value, list):
-        raise ReferenceIntelligenceContractError(f"{field} must be an array")
+        raise _contract_error(f"{field} must be an array", field=field, rule="array", value=value)
     result = []
     for index, item in enumerate(value):
         if not isinstance(item, str):
-            raise ReferenceIntelligenceContractError(f"{field}[{index}] must be a string")
+            raise _contract_error(
+                f"{field}[{index}] must be a string",
+                field=f"{field}[{index}]",
+                rule="string_item",
+                value=item,
+            )
         text = item.strip()
         if text or allow_empty:
             result.append(text)
@@ -486,6 +563,93 @@ def build_individual_reference_result(
     return _assert_size(result, REFERENCE_RESULT_MAX_BYTES, "IndividualReferenceResult")
 
 
+def _reference_validation_diagnostic(error: ReferenceIntelligenceContractError) -> ReferenceValidationDiagnostic | None:
+    field = re.sub(r"\[\d+\]", "[]", error.field)
+    rule = error.rule
+    paths = {
+        "reference analysis result": "reference_result",
+        "schemaVersion": "schema_version",
+        "videoSummary": "video_summary",
+        "videoSummary.content": "video_summary_content",
+        "videoSummary.flow": "video_summary_flow",
+        "videoSummary.threeLineSummary": "summary_three_lines",
+        "transcriptSegments": "transcript_segments",
+        "transcriptSegments[]": "transcript_item",
+        "transcriptSegments[].id": "transcript_id",
+        "transcriptSegments[].startSec": "transcript_start",
+        "transcriptSegments[].endSec": "transcript_end",
+        "frameworkStages": "framework_stages",
+        "frameworkStages[]": "framework_stage",
+        "frameworkStages[].id": "framework_stage_id",
+        "frameworkStages[].name": "framework_stage_name",
+        "frameworkStages[].role": "framework_stage_role",
+        "frameworkStages[].contentSummary": "framework_stage_content_summary",
+        "frameworkStages[].startSec": "framework_stage_start",
+        "frameworkStages[].endSec": "framework_stage_end",
+        "frameworkStages[].transcriptSegmentIds": "framework_stage_segment_ids",
+        "frameworkStages[].style": "framework_stage_style",
+        "overallStyle": "overall_style",
+        "overallStyle.summary": "overall_style_summary",
+        "overallStyle.visualTone": "overall_style_visual_tone",
+        "overallStyle.editingRhythm": "overall_style_editing_rhythm",
+        "overallStyle.captionStrategy": "overall_style_caption_strategy",
+        "overallStyle.soundStrategy": "overall_style_sound_strategy",
+        "overallStyle.emotionalArc": "overall_style_emotional_arc",
+        "exportPrompt": "export_prompt",
+        "referenceAnalysisId": "reference_analysis_id",
+        "sourceId": "source_id",
+        "ReferenceAnalysisResult": "result_size",
+    }
+    if field.startswith("frameworkStages[].style."):
+        suffix = field.removeprefix("frameworkStages[].style.")
+        if suffix in {"camera", "composition", "editing", "caption", "bgm", "soundEffects", "emotion"}:
+            path = "style_" + re.sub(r"([A-Z])", r"_\1", suffix).lower()
+        elif suffix.endswith("[]"):
+            path = "style_observation"
+        elif suffix.endswith("[].startSec"):
+            path = "style_observation_start"
+        elif suffix.endswith("[].endSec"):
+            path = "style_observation_end"
+        elif suffix.endswith("[].description"):
+            path = "style_observation_description"
+        elif suffix.endswith("[].role"):
+            path = "style_observation_role"
+        elif suffix.endswith("[].intensity"):
+            path = "style_observation_intensity"
+        else:
+            return None
+    elif field == "transcriptSegments" and rule == "ordered_range":
+        path = "transcript_time_order"
+    elif field == "frameworkStages" and rule == "ordered_range":
+        path = "framework_stage_time_order"
+    elif field == "frameworkStages[].transcriptSegmentIds" and rule == "known_reference":
+        path = "framework_stage_segment_reference"
+    else:
+        path = paths.get(field)
+    categories = {
+        "object": "OBJECT", "version": "VERSION", "nonempty_text": "NONEMPTY_TEXT",
+        "array": "ARRAY", "exact_count_3": "EXACT_COUNT_3", "finite_number": "FINITE_NUMBER",
+        "unique_id": "UNIQUE_ID", "ordered_range": "ORDERED_RANGE", "string_item": "STRING",
+        "known_reference": "KNOWN_REFERENCE", "style_intensity": "STYLE_INTENSITY",
+        "uuid": "UUID", "max_bytes": "MAX_BYTES", "nonempty_array": "NONEMPTY_ARRAY",
+    }
+    if not path or rule not in categories:
+        return None
+    return ReferenceValidationDiagnostic(path, rule, categories[rule], error.actual_type, error.actual_count)
+
+
+def _reference_validation_boundary(function):
+    def wrapped(*args, **kwargs):
+        try:
+            return function(*args, **kwargs)
+        except ReferenceIntelligenceContractError as exc:
+            if exc.diagnostic is None:
+                exc.diagnostic = _reference_validation_diagnostic(exc)
+            raise
+    return wrapped
+
+
+@_reference_validation_boundary
 def build_reference_analysis_result(
     stored_result: dict[str, Any],
     *,
@@ -495,18 +659,23 @@ def build_reference_analysis_result(
     """Validate the byte-compatible single-call reference result."""
     value = _require_dict(stored_result, "reference analysis result")
     if value.get("schemaVersion") != REFERENCE_ANALYSIS_RESULT_VERSION:
-        raise ReferenceIntelligenceContractError(
-            f"expected {REFERENCE_ANALYSIS_RESULT_VERSION}, got {value.get('schemaVersion')}"
+        raise _contract_error(
+            "reference analysis schema version is invalid",
+            field="schemaVersion", rule="version", value=value.get("schemaVersion"),
         )
     summary = _require_dict(value.get("videoSummary"), "videoSummary")
     lines = summary.get("threeLineSummary")
-    if not isinstance(lines, list) or len(lines) != 3 or any(not isinstance(item, str) or not item.strip() for item in lines):
-        raise ReferenceIntelligenceContractError("videoSummary.threeLineSummary must contain exactly 3 nonblank strings")
+    if not isinstance(lines, list):
+        raise _contract_error("videoSummary.threeLineSummary must be an array", field="videoSummary.threeLineSummary", rule="array", value=lines)
+    if len(lines) != 3 or any(not isinstance(item, str) or not item.strip() for item in lines):
+        raise _contract_error("videoSummary.threeLineSummary is invalid", field="videoSummary.threeLineSummary", rule="exact_count_3", value=lines, actual_count=len(lines))
     transcript = _canonical_transcript_segments(value.get("transcriptSegments"))
     transcript_by_id = {item["id"]: item for item in transcript}
     stages = value.get("frameworkStages")
-    if not isinstance(stages, list) or not stages:
-        raise ReferenceIntelligenceContractError("frameworkStages must be a non-empty array")
+    if not isinstance(stages, list):
+        raise _contract_error("frameworkStages must be an array", field="frameworkStages", rule="array", value=stages)
+    if not stages:
+        raise _contract_error("frameworkStages must be non-empty", field="frameworkStages", rule="nonempty_array", value=stages, actual_count=0)
     seen_stage_ids: set[str] = set()
     normalized_stages: list[dict[str, Any]] = []
     previous_start = -1.0
@@ -514,16 +683,16 @@ def build_reference_analysis_result(
         stage = _require_dict(raw_stage, f"frameworkStages[{index}]")
         stage_id = _require_text(stage.get("id"), f"frameworkStages[{index}].id")
         if stage_id in seen_stage_ids:
-            raise ReferenceIntelligenceContractError("framework stage ids must be unique")
+            raise _contract_error("framework stage ids must be unique", field=f"frameworkStages[{index}].id", rule="unique_id", value=stage_id)
         seen_stage_ids.add(stage_id)
         start = _finite_number(stage.get("startSec"), f"frameworkStages[{index}].startSec")
         end = _finite_number(stage.get("endSec"), f"frameworkStages[{index}].endSec")
         if start < previous_start or end < start:
-            raise ReferenceIntelligenceContractError("framework stages must be ordered and non-overlapping")
+            raise _contract_error("framework stages must be ordered", field="frameworkStages", rule="ordered_range", value=stage)
         previous_start = start
         segment_ids = _string_list(stage.get("transcriptSegmentIds"), f"frameworkStages[{index}].transcriptSegmentIds", allow_empty=False)
         if any(segment_id not in transcript_by_id for segment_id in segment_ids):
-            raise ReferenceIntelligenceContractError("framework stage references an unknown transcript segment")
+            raise _contract_error("framework stage references an unknown transcript segment", field=f"frameworkStages[{index}].transcriptSegmentIds", rule="known_reference", value=segment_ids)
         normalized_stages.append({
             "id": stage_id,
             "name": _require_text(stage.get("name"), f"frameworkStages[{index}].name"),
@@ -556,7 +725,7 @@ def build_reference_analysis_result(
 
 def _canonical_transcript_segments(value: Any) -> list[dict[str, Any]]:
     if not isinstance(value, list):
-        raise ReferenceIntelligenceContractError("transcriptSegments must be an array")
+        raise _contract_error("transcriptSegments must be an array", field="transcriptSegments", rule="array", value=value)
     result: list[dict[str, Any]] = []
     seen: set[str] = set()
     previous_start = -1.0
@@ -564,11 +733,11 @@ def _canonical_transcript_segments(value: Any) -> list[dict[str, Any]]:
         segment = _require_dict(raw_segment, f"transcriptSegments[{index}]")
         segment_id = _require_text(segment.get("id"), f"transcriptSegments[{index}].id")
         if segment_id in seen:
-            raise ReferenceIntelligenceContractError("transcript segment ids must be unique")
+            raise _contract_error("transcript segment ids must be unique", field=f"transcriptSegments[{index}].id", rule="unique_id", value=segment_id)
         start = _finite_number(segment.get("startSec"), f"transcriptSegments[{index}].startSec")
         end = _finite_number(segment.get("endSec"), f"transcriptSegments[{index}].endSec")
         if start < previous_start or end < start:
-            raise ReferenceIntelligenceContractError("transcript segments must be ordered")
+            raise _contract_error("transcript segments must be ordered", field="transcriptSegments", rule="ordered_range", value=segment)
         seen.add(segment_id)
         previous_start = start
         result.append({"id": segment_id, "startSec": start, "endSec": end, "text": _optional_text(segment.get("text"))})
@@ -583,13 +752,18 @@ def _canonical_style(value: Any, field: str) -> dict[str, list[dict[str, Any]]]:
 
 def _canonical_observations(value: Any, field: str) -> list[dict[str, Any]]:
     if not isinstance(value, list):
-        raise ReferenceIntelligenceContractError(f"{field} must be an array")
+        raise _contract_error(f"{field} must be an array", field=field, rule="array", value=value)
     result = []
     for index, raw_observation in enumerate(value):
         observation = _require_dict(raw_observation, f"{field}[{index}]")
         intensity = _require_text(observation.get("intensity"), f"{field}[{index}].intensity").lower()
         if intensity not in {"low", "medium", "high"}:
-            raise ReferenceIntelligenceContractError(f"{field}[{index}].intensity is invalid")
+            raise _contract_error(
+                f"{field}[{index}].intensity is invalid",
+                field=f"{field}[{index}].intensity",
+                rule="style_intensity",
+                value=observation.get("intensity"),
+            )
         result.append({
             "startSec": _finite_number(observation.get("startSec"), f"{field}[{index}].startSec"),
             "endSec": _finite_number(observation.get("endSec"), f"{field}[{index}].endSec"),

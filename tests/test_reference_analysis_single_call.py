@@ -13,7 +13,10 @@ from src.platform.benchmark.engines.gemini_direct_engine import (
     ReferenceAnalysisGenerationError,
 )
 from src.platform.benchmark.prompts.reference_analysis_prompt import REFERENCE_ANALYSIS_RESPONSE_SCHEMA
-from src.platform.reference_intelligence.contracts import build_reference_analysis_result
+from src.platform.reference_intelligence.contracts import (
+    ReferenceIntelligenceContractError,
+    build_reference_analysis_result,
+)
 
 
 REFERENCE_ANALYSIS_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
@@ -65,6 +68,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
              patch("src.platform.benchmark.engines.gemini_direct_engine.time.sleep"), \
              self.assertRaises(ReferenceAnalysisGenerationError):
             engine._run_reference_single_call(context=context, model_name="gemini-test", prepared_source=prepared)
+        self._last_generation_markers = [call.kwargs for call in log_marker.call_args_list]
         return log_marker.call_args.kwargs
 
     def test_reference_path_has_no_local_whisper_or_secondary_generation_call(self):
@@ -82,6 +86,36 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         self.assertEqual(result["schemaVersion"], "reference_analysis.v1")
         self.assertEqual(result["frameworkStages"][0]["transcriptSegmentIds"], ["t1"])
         self.assertEqual(result["videoSummary"]["threeLineSummary"], ["하나", "둘", "셋"])
+
+    def test_reference_validation_diagnostics_are_typed_and_never_store_values(self):
+        cases = []
+        schema = _payload()
+        schema["schemaVersion"] = None
+        cases.append((schema, "schema_version", "version", "VERSION", "NULL", None))
+        boolean_number = _payload()
+        boolean_number["transcriptSegments"][0]["startSec"] = True
+        cases.append((boolean_number, "transcript_start", "finite_number", "FINITE_NUMBER", "BOOLEAN", None))
+        nonfinite_number = _payload()
+        nonfinite_number["transcriptSegments"][0]["startSec"] = float("nan")
+        cases.append((nonfinite_number, "transcript_start", "finite_number", "FINITE_NUMBER", "NUMBER", None))
+        unknown_reference = _payload()
+        unknown_reference["frameworkStages"][0]["transcriptSegmentIds"] = ["missing"]
+        cases.append((unknown_reference, "framework_stage_segment_reference", "known_reference", "KNOWN_REFERENCE", "ARRAY", None))
+        invalid_intensity = _payload()
+        invalid_intensity["frameworkStages"][0]["style"]["camera"][0]["intensity"] = "unsafe-sentinel"
+        cases.append((invalid_intensity, "style_observation_intensity", "style_intensity", "STYLE_INTENSITY", "STRING", None))
+        oversized = _payload()
+        oversized["exportPrompt"] = "x" * 300000
+        cases.append((oversized, "result_size", "max_bytes", "MAX_BYTES", "OBJECT", 1000))
+        for payload, path, rule, category, actual_type, count in cases:
+            with self.subTest(path=path), self.assertRaises(ReferenceIntelligenceContractError) as raised:
+                build_reference_analysis_result(payload, reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID)
+            diagnostic = raised.exception.diagnostic
+            self.assertIsNotNone(diagnostic)
+            self.assertEqual((diagnostic.validation_path, diagnostic.validation_rule, diagnostic.expected_category), (path, rule, category))
+            self.assertEqual(diagnostic.actual_type, actual_type)
+            self.assertEqual(diagnostic.actual_count, count)
+            self.assertNotIn("unsafe-sentinel", repr(diagnostic))
 
     def test_engine_uses_one_call_per_application_attempt_and_sdk_retry_zero(self):
         engine = GeminiDirectBenchmarkAnalysisEngine()
@@ -174,6 +208,41 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         self.assertEqual(marker["reference_failure_stage"], "GEMINI")
         self.assertEqual(marker["reference_inner_reason"], "GENERATION_INTERNAL")
         self.assertEqual(marker["reference_application_attempt"], 1)
+
+    def test_terminal_typed_validation_emits_one_safe_diagnostic_before_terminal_marker(self):
+        invalid = _payload()
+        invalid["videoSummary"]["threeLineSummary"] = ["payload-sentinel"]
+        with self.assertRaises(ReferenceIntelligenceContractError) as raised:
+            build_reference_analysis_result(
+                invalid, reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID
+            )
+        marker = self._generation_failure_marker(
+            generation_side_effect=SimpleNamespace(parsed=_payload()),
+            result_side_effect=raised.exception,
+        )
+        self.assertEqual(len(self._last_generation_markers), 2)
+        diagnostic, terminal = self._last_generation_markers
+        self.assertEqual(diagnostic["step"], "reference_result_validation_failed")
+        self.assertEqual(diagnostic["reference_analysis_id"], REFERENCE_ANALYSIS_ID)
+        self.assertEqual(diagnostic["reference_application_attempt"], 2)
+        self.assertEqual(diagnostic["validation_path"], "summary_three_lines")
+        self.assertEqual(diagnostic["validation_rule"], "exact_count_3")
+        self.assertEqual(diagnostic["expected_category"], "EXACT_COUNT_3")
+        self.assertEqual(diagnostic["actual_type"], "ARRAY")
+        self.assertEqual(diagnostic["actual_count"], 1)
+        self.assertEqual(terminal["step"], "reference_generation_failed")
+        self.assertNotIn("payload-sentinel", repr(diagnostic))
+        self.assertNotIn("exception", diagnostic)
+        self.assertNotIn("detail", diagnostic)
+
+    def test_unknown_validation_error_keeps_only_existing_terminal_marker(self):
+        marker = self._generation_failure_marker(
+            generation_side_effect=SimpleNamespace(parsed=_payload()),
+            result_side_effect=ReferenceIntelligenceContractError("opaque validation failure"),
+        )
+        self.assertEqual(len(self._last_generation_markers), 1)
+        self.assertEqual(marker["step"], "reference_generation_failed")
+        self.assertNotIn("validation_path", marker)
 
 
 if __name__ == "__main__":
