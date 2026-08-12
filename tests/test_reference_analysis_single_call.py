@@ -13,12 +13,22 @@ from src.platform.benchmark.engines.gemini_direct_engine import (
     ReferenceAnalysisGenerationError,
 )
 from src.platform.benchmark.prompts.reference_analysis_prompt import (
+    REFERENCE_ANALYSIS_PROMPT,
     REFERENCE_ANALYSIS_RESPONSE_SCHEMA,
+    REFERENCE_ANALYSIS_REPAIR_PROMPTS,
     REFERENCE_ANALYSIS_STYLE_CAMERA_RETRY_PROMPT,
 )
 from src.platform.reference_intelligence.contracts import (
+    REFERENCE_ANALYSIS_FRAMEWORK_STAGE_FIELDS,
+    REFERENCE_ANALYSIS_OVERALL_STYLE_FIELDS,
+    REFERENCE_ANALYSIS_ROOT_FIELDS,
+    REFERENCE_ANALYSIS_STYLE_DIMENSIONS,
+    REFERENCE_ANALYSIS_TRANSCRIPT_FIELDS,
+    REFERENCE_ANALYSIS_VIDEO_SUMMARY_FIELDS,
+    ReferenceValidationDiagnostic,
     ReferenceIntelligenceContractError,
     build_reference_analysis_result,
+    reference_analysis_repair_group,
 )
 
 
@@ -101,6 +111,131 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             set(camera["items"]["required"]),
             {"startSec", "endSec", "description", "role", "intensity"},
         )
+
+    def test_response_schema_matches_required_contract_matrix(self):
+        schema = REFERENCE_ANALYSIS_RESPONSE_SCHEMA
+        self.assertEqual(set(schema["required"]), set(REFERENCE_ANALYSIS_ROOT_FIELDS))
+        video_summary = schema["properties"]["videoSummary"]
+        self.assertEqual(set(video_summary["required"]), {"content", "flow", "threeLineSummary"})
+        transcript_item = schema["properties"]["transcriptSegments"]["items"]
+        self.assertEqual(set(transcript_item["required"]), {"id", "startSec", "endSec", "text"})
+        stage = schema["properties"]["frameworkStages"]
+        self.assertEqual(stage["minItems"], 1)
+        self.assertEqual(
+            set(stage["items"]["required"]),
+            {"id", "name", "startSec", "endSec", "role", "contentSummary", "transcriptSegmentIds", "style"},
+        )
+        style = stage["items"]["properties"]["style"]
+        self.assertEqual(set(style["required"]), set(REFERENCE_ANALYSIS_STYLE_DIMENSIONS))
+        overall = schema["properties"]["overallStyle"]
+        self.assertEqual(set(overall["required"]), set(REFERENCE_ANALYSIS_OVERALL_STYLE_FIELDS))
+        self.assertTrue(all(overall["properties"][key]["type"] == "string" for key in REFERENCE_ANALYSIS_OVERALL_STYLE_FIELDS))
+
+    def test_required_matrix_rejects_null_or_missing_values(self):
+        cases = []
+        missing_root = _payload()
+        missing_root.pop("exportPrompt")
+        cases.append((missing_root, "export_prompt", "nonempty_text", "NULL"))
+        null_summary = _payload()
+        null_summary["overallStyle"]["summary"] = None
+        cases.append((null_summary, "overall_style_summary", "nonempty_text", "NULL"))
+        missing_overall = _payload()
+        missing_overall["overallStyle"].pop("visualTone")
+        cases.append((missing_overall, "overall_style_visual_tone", "nonempty_text", "NULL"))
+        missing_segment_ids = _payload()
+        missing_segment_ids["frameworkStages"][0].pop("transcriptSegmentIds")
+        cases.append((missing_segment_ids, "framework_stage_segment_ids", "array", "NULL"))
+        empty_stages = _payload()
+        empty_stages["frameworkStages"] = []
+        cases.append((empty_stages, "framework_stages", "nonempty_array", "ARRAY"))
+        for payload, path, rule, actual_type in cases:
+            with self.subTest(path=path), self.assertRaises(ReferenceIntelligenceContractError) as raised:
+                build_reference_analysis_result(
+                    payload, reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID
+                )
+            diagnostic = raised.exception.diagnostic
+            self.assertEqual((diagnostic.validation_path, diagnostic.validation_rule, diagnostic.actual_type), (path, rule, actual_type))
+
+    def test_transcript_segment_ids_must_be_present_array_but_may_be_empty(self):
+        payload = _payload()
+        payload["frameworkStages"][0]["transcriptSegmentIds"] = []
+        result = build_reference_analysis_result(
+            payload, reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID
+        )
+        self.assertEqual(result["frameworkStages"][0]["transcriptSegmentIds"], [])
+
+    def test_all_overall_style_fields_reject_null_missing_blank_and_wrong_type(self):
+        for field in REFERENCE_ANALYSIS_OVERALL_STYLE_FIELDS:
+            expected_path = "overall_style_" + __import__("re").sub(r"([A-Z])", r"_\1", field).lower()
+            for mutation, actual_type in (
+                (lambda overall, key=field: overall.__setitem__(key, None), "NULL"),
+                (lambda overall, key=field: overall.pop(key), "NULL"),
+                (lambda overall, key=field: overall.__setitem__(key, "  "), "STRING"),
+                (lambda overall, key=field: overall.__setitem__(key, []), "ARRAY"),
+            ):
+                payload = _payload()
+                mutation(payload["overallStyle"])
+                with self.subTest(field=field, actual_type=actual_type), self.assertRaises(ReferenceIntelligenceContractError) as raised:
+                    build_reference_analysis_result(
+                        payload, reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID
+                    )
+                diagnostic = raised.exception.diagnostic
+                self.assertEqual(
+                    (diagnostic.validation_path, diagnostic.validation_rule, diagnostic.actual_type),
+                    (expected_path, "nonempty_text", actual_type),
+                )
+
+    def test_all_style_dimensions_are_present_arrays_and_only_camera_is_nonempty(self):
+        for dimension in REFERENCE_ANALYSIS_STYLE_DIMENSIONS:
+            payload = _payload()
+            payload["frameworkStages"][0]["style"][dimension] = None
+            with self.subTest(dimension=dimension), self.assertRaises(ReferenceIntelligenceContractError) as raised:
+                build_reference_analysis_result(
+                    payload, reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID
+                )
+            self.assertEqual(raised.exception.diagnostic.validation_rule, "array")
+            self.assertTrue(raised.exception.diagnostic.validation_path.startswith("style_"))
+        for dimension in REFERENCE_ANALYSIS_STYLE_DIMENSIONS:
+            payload = _payload()
+            payload["frameworkStages"][0]["style"][dimension] = []
+            if dimension == "camera":
+                with self.assertRaises(ReferenceIntelligenceContractError) as raised:
+                    build_reference_analysis_result(
+                        payload, reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID
+                    )
+                self.assertEqual(raised.exception.diagnostic.validation_rule, "nonempty_array")
+            else:
+                result = build_reference_analysis_result(
+                    payload, reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID
+                )
+                self.assertEqual(result["frameworkStages"][0]["style"][dimension], [])
+
+    def test_base_prompt_covers_all_contract_field_families_without_values(self):
+        for field in (
+            *REFERENCE_ANALYSIS_VIDEO_SUMMARY_FIELDS,
+            *REFERENCE_ANALYSIS_TRANSCRIPT_FIELDS,
+            *REFERENCE_ANALYSIS_FRAMEWORK_STAGE_FIELDS,
+            *REFERENCE_ANALYSIS_STYLE_DIMENSIONS,
+            *REFERENCE_ANALYSIS_OVERALL_STYLE_FIELDS,
+            "exportPrompt",
+        ):
+            self.assertIn(field, REFERENCE_ANALYSIS_PROMPT)
+
+    def test_typed_diagnostic_repair_group_matrix_is_complete_and_safe(self):
+        cases = {
+            "summary": "summary_three_lines",
+            "transcript": "transcript_start",
+            "framework": "framework_stage_name",
+            "style": "style_caption",
+            "overall_style": "overall_style_summary",
+            "result_size": "result_size",
+        }
+        for group, path in cases.items():
+            diagnostic = ReferenceValidationDiagnostic(path, "array", "ARRAY", "NULL")
+            with self.subTest(group=group):
+                self.assertEqual(reference_analysis_repair_group(diagnostic), group)
+        self.assertIsNone(reference_analysis_repair_group(None))
+        self.assertIsNone(reference_analysis_repair_group(ReferenceValidationDiagnostic("unknown", "array", "ARRAY", "NULL")))
 
     def test_camera_null_missing_and_empty_are_rejected_without_normalization(self):
         for mutation, rule, actual_type, actual_count in (
@@ -240,6 +375,50 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         self.assertEqual(attempt, 2)
         second_text = client.models.generate_content.call_args_list[1].kwargs["contents"].parts[-1].text
         self.assertNotIn(REFERENCE_ANALYSIS_STYLE_CAMERA_RETRY_PROMPT, second_text)
+
+    def test_typed_validation_families_select_only_their_safe_repair_prompt(self):
+        engine = GeminiDirectBenchmarkAnalysisEngine()
+        cases = (
+            ("overallStyle", "summary", None, "overall_style"),
+            ("frameworkStages", None, [], "framework"),
+            ("transcriptSegments", None, None, "transcript"),
+        )
+        for outer, inner, value, expected_group in cases:
+            with self.subTest(group=expected_group):
+                client = Mock()
+                invalid = _payload()
+                if inner is None:
+                    invalid[outer] = value
+                else:
+                    invalid[outer][inner] = value
+                client.models.generate_content.side_effect = [
+                    SimpleNamespace(parsed=invalid),
+                    SimpleNamespace(parsed=_payload()),
+                ]
+                context = BenchmarkAnalysisEngineContext(
+                    project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
+                    benchmark_submission_id=f"reference-{REFERENCE_ANALYSIS_ID}",
+                    source_url="https://example.test/video",
+                    reference_analysis_id=REFERENCE_ANALYSIS_ID,
+                    source_id=SOURCE_ID,
+                    reference_mode="REFERENCE_V1",
+                )
+                prepared = SimpleNamespace(local_path=Path("/tmp/reference.mp4"), file_uri="", mime_type="video/mp4")
+                with patch.object(engine, "_create_client", return_value=client), \
+                     patch.object(engine, "_close_client"), \
+                     patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
+                     patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")), \
+                     patch("src.platform.benchmark.engines.gemini_direct_engine.time.sleep"):
+                    _, attempt = engine._run_reference_single_call(
+                        context=context, model_name="gemini-test", prepared_source=prepared
+                    )
+                self.assertEqual(attempt, 2)
+                second_text = client.models.generate_content.call_args_list[1].kwargs["contents"].parts[-1].text
+                self.assertIn(REFERENCE_ANALYSIS_REPAIR_PROMPTS[expected_group], second_text)
+                for group, prompt in REFERENCE_ANALYSIS_REPAIR_PROMPTS.items():
+                    if group != expected_group:
+                        self.assertNotIn(prompt, second_text)
+                self.assertNotIn("https://example.test/video", second_text)
 
     def test_reference_youtube_uses_direct_url_without_source_materialization(self):
         engine = GeminiDirectBenchmarkAnalysisEngine()

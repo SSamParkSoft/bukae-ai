@@ -33,12 +33,13 @@ from src.platform.benchmark.prompts.gemini_direct_analysis_prompt import (
 )
 from src.platform.benchmark.prompts.reference_analysis_prompt import (
     REFERENCE_ANALYSIS_PROMPT,
+    REFERENCE_ANALYSIS_REPAIR_PROMPTS,
     REFERENCE_ANALYSIS_RESPONSE_SCHEMA,
-    REFERENCE_ANALYSIS_STYLE_CAMERA_RETRY_PROMPT,
 )
 from src.platform.reference_intelligence.contracts import (
     ReferenceIntelligenceContractError,
     build_reference_analysis_result,
+    reference_analysis_repair_group,
 )
 from src.platform.benchmark.scene_timeline_builder import (
     BenchmarkSceneTimelineError,
@@ -350,12 +351,12 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 thinking_config=types.ThinkingConfig(thinking_level="low"),
             )
             last_error: Exception | None = None
-            repair_style_camera = False
+            repair_group: str | None = None
             for application_attempt in range(1, 3):
                 try:
                     prompt = REFERENCE_ANALYSIS_PROMPT
-                    if application_attempt == 2 and repair_style_camera:
-                        prompt = f"{prompt}\n\n{REFERENCE_ANALYSIS_STYLE_CAMERA_RETRY_PROMPT}"
+                    if application_attempt == 2 and repair_group is not None:
+                        prompt = f"{prompt}\n\n{REFERENCE_ANALYSIS_REPAIR_PROMPTS[repair_group]}"
                     contents = types.Content(parts=[video_part, types.Part(text=prompt)])
                     response = client.models.generate_content(model=model_name, contents=contents, config=config)
                     payload = self._parse_response_payload(response)
@@ -421,11 +422,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                         if isinstance(exc, ReferenceIntelligenceContractError)
                         else None
                     )
-                    repair_style_camera = bool(
-                        diagnostic
-                        and diagnostic.validation_path == "style_camera"
-                        and diagnostic.validation_rule in {"array", "nonempty_array"}
-                    )
+                    repair_group = reference_analysis_repair_group(diagnostic)
                     time.sleep(float(settings.benchmark_analysis_generate_retry_delay_seconds or 30.0))
             raise last_error or RuntimeError("reference application retry exhausted")
         finally:
