@@ -399,6 +399,46 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(captured["platformType"], platform)
             self.assertEqual(captured["referenceMode"], "REFERENCE_V1")
 
+    async def test_reference_activity_envelope_preserves_workflow_and_run_identity(self):
+        workflow_id = f"reference-analysis:{ANALYSIS_1}"
+        run_id = "019ffa1f-682c-754f-9a7b-3b04f017b646"
+        payload = _live_reference_payload() | {
+            "workflowId": workflow_id,
+            "runId": run_id,
+        }
+
+        async def fake_runtime(context):
+            return {"referenceAnalysis": {"opaque": "reference"}, "applicationAttempt": 2}
+
+        with patch(
+            "src.platform.activities.reference_intelligence_activities.build_benchmark_analysis_async",
+            new=AsyncMock(side_effect=fake_runtime),
+        ), patch(
+            "src.platform.activities.reference_intelligence_activities.build_reference_analysis_result",
+            return_value={"schemaVersion": "reference_analysis.v1"},
+        ):
+            result = await analyze_individual_reference(payload)
+
+        self.assertEqual(
+            set(result),
+            {
+                "schemaVersion",
+                "referenceAnalysisId",
+                "sourceId",
+                "workflowId",
+                "runId",
+                "applicationAttempt",
+                "result",
+                "privateThumbnail",
+            },
+        )
+        self.assertEqual(result["schemaVersion"], "reference-analysis-activity-result.v2")
+        self.assertEqual(result["referenceAnalysisId"], ANALYSIS_1)
+        self.assertEqual(result["sourceId"], SOURCE_1)
+        self.assertEqual(result["workflowId"], workflow_id)
+        self.assertEqual(result["runId"], run_id)
+        self.assertEqual(result["applicationAttempt"], 2)
+
     async def test_reference_runtime_context_uses_authoritative_source_id_for_all_platforms(self):
         for platform in ("YOUTUBE", "TIKTOK", "INSTAGRAM"):
             for nested_source_id in (None, "", SOURCE_2):
