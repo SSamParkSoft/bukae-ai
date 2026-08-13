@@ -787,8 +787,6 @@ def build_reference_analysis_result(
     }
     result = {
         "schemaVersion": REFERENCE_ANALYSIS_RESULT_VERSION,
-        "referenceAnalysisId": _require_uuid(reference_analysis_id, "referenceAnalysisId"),
-        "sourceId": _require_uuid(source_id, "sourceId"),
         "videoSummary": {
             "content": _require_text(summary.get("content"), "videoSummary.content"),
             "flow": _require_text(summary.get("flow"), "videoSummary.flow"),
