@@ -399,6 +399,49 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(captured["platformType"], platform)
             self.assertEqual(captured["referenceMode"], "REFERENCE_V1")
 
+    async def test_reference_runtime_context_uses_authoritative_source_id_for_all_platforms(self):
+        for platform in ("YOUTUBE", "TIKTOK", "INSTAGRAM"):
+            for nested_source_id in (None, "", SOURCE_2):
+                with self.subTest(platform=platform, nested_source_id=nested_source_id):
+                    payload = _live_reference_payload()
+                    payload["source"] = _source() | {
+                        "platform": platform,
+                        "originalUrl": f"https://example.test/{platform.lower()}/video",
+                    }
+                    payload["analysisContext"] = payload["analysisContext"] | {"platformType": platform}
+                    if nested_source_id is None:
+                        payload["analysisContext"].pop("sourceId", None)
+                    else:
+                        payload["analysisContext"]["sourceId"] = nested_source_id
+                    captured: dict = {}
+
+                    async def fake_runtime(context):
+                        captured.update(context)
+                        return {"referenceAnalysis": {"opaque": platform}, "applicationAttempt": 1}
+
+                    with patch(
+                        "src.platform.activities.reference_intelligence_activities.build_benchmark_analysis_async",
+                        new=AsyncMock(side_effect=fake_runtime),
+                    ), patch(
+                        "src.platform.activities.reference_intelligence_activities.build_reference_analysis_result",
+                        return_value={"schemaVersion": "reference_analysis.v1"},
+                    ):
+                        await analyze_individual_reference(payload)
+
+                    self.assertEqual(captured["sourceId"], SOURCE_1)
+
+    async def test_reference_runtime_context_rejects_malformed_authoritative_source_id(self):
+        payload = _live_reference_payload()
+        payload["sourceId"] = "not-a-uuid"
+        with patch(
+            "src.platform.activities.reference_intelligence_activities.build_benchmark_analysis_async",
+            new=AsyncMock(),
+        ) as runtime:
+            with self.assertRaises(ReferenceIntelligenceContractError):
+                await analyze_individual_reference(payload)
+
+        runtime.assert_not_awaited()
+
     async def test_youtube_source_fills_missing_analysis_context_platform_type(self):
         payload = _live_reference_payload()
         payload["analysisContext"].pop("platformType")

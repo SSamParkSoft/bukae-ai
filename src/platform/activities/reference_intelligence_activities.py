@@ -105,6 +105,7 @@ def _canonical_reference_platform(*values: Any) -> str:
 def _reference_runtime_context(payload: dict[str, Any]) -> dict[str, Any]:
     context_value = payload.get("analysisContext")
     context = dict(context_value) if isinstance(context_value, dict) else dict(payload)
+    context["sourceId"] = _require_uuid(payload.get("sourceId"), "sourceId")
     source = _source_from_payload(payload)
     platform = _canonical_reference_platform(
         context.get("platformType"),
