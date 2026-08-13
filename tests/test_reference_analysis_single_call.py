@@ -96,6 +96,19 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         result = build_reference_analysis_result(
             _payload(), reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID
         )
+        self.assertEqual(
+            set(result),
+            {
+                "schemaVersion",
+                "videoSummary",
+                "transcriptSegments",
+                "frameworkStages",
+                "overallStyle",
+                "exportPrompt",
+            },
+        )
+        self.assertNotIn("referenceAnalysisId", result)
+        self.assertNotIn("sourceId", result)
         self.assertEqual(result["schemaVersion"], "reference_analysis.v1")
         self.assertEqual(result["frameworkStages"][0]["transcriptSegmentIds"], ["t1"])
         self.assertEqual(result["videoSummary"]["threeLineSummary"], ["하나", "둘", "셋"])
