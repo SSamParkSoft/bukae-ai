@@ -17,6 +17,7 @@ from src.platform.benchmark.prompts.reference_analysis_prompt import (
     REFERENCE_ANALYSIS_RESPONSE_SCHEMA,
     REFERENCE_ANALYSIS_REPAIR_PROMPTS,
     REFERENCE_ANALYSIS_STYLE_CAMERA_RETRY_PROMPT,
+    build_reference_analysis_korean_repair_instruction,
 )
 from src.platform.reference_intelligence.contracts import (
     REFERENCE_ANALYSIS_FRAMEWORK_STAGE_FIELDS,
@@ -28,6 +29,7 @@ from src.platform.reference_intelligence.contracts import (
     ReferenceValidationDiagnostic,
     ReferenceIntelligenceContractError,
     build_reference_analysis_result,
+    reference_analysis_korean_repair_group,
     reference_analysis_repair_group,
 )
 
@@ -180,11 +182,11 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
     def test_all_overall_style_fields_reject_null_missing_blank_and_wrong_type(self):
         for field in REFERENCE_ANALYSIS_OVERALL_STYLE_FIELDS:
             expected_path = "overall_style_" + __import__("re").sub(r"([A-Z])", r"_\1", field).lower()
-            for mutation, actual_type in (
-                (lambda overall, key=field: overall.__setitem__(key, None), "NULL"),
-                (lambda overall, key=field: overall.pop(key), "NULL"),
-                (lambda overall, key=field: overall.__setitem__(key, "  "), "STRING"),
-                (lambda overall, key=field: overall.__setitem__(key, []), "ARRAY"),
+            for mutation, rule, actual_type in (
+                (lambda overall, key=field: overall.__setitem__(key, None), "nonempty_text", "NULL"),
+                (lambda overall, key=field: overall.pop(key), "nonempty_text", "NULL"),
+                (lambda overall, key=field: overall.__setitem__(key, "  "), "KOREAN_NARRATIVE_REQUIRED", "STRING"),
+                (lambda overall, key=field: overall.__setitem__(key, []), "nonempty_text", "ARRAY"),
             ):
                 payload = _payload()
                 mutation(payload["overallStyle"])
@@ -195,7 +197,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
                 diagnostic = raised.exception.diagnostic
                 self.assertEqual(
                     (diagnostic.validation_path, diagnostic.validation_rule, diagnostic.actual_type),
-                    (expected_path, "nonempty_text", actual_type),
+                    (expected_path, rule, actual_type),
                 )
 
     def test_all_style_dimensions_are_present_arrays_and_only_camera_is_nonempty(self):
@@ -249,6 +251,78 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
                 self.assertEqual(reference_analysis_repair_group(diagnostic), group)
         self.assertIsNone(reference_analysis_repair_group(None))
         self.assertIsNone(reference_analysis_repair_group(ReferenceValidationDiagnostic("unknown", "array", "ARRAY", "NULL")))
+
+    def test_korean_narrative_fields_normalize_and_reject_english_only_with_safe_diagnostics(self):
+        accepted = _payload()
+        accepted["videoSummary"]["content"] = "  Ｋ-드라마 2026!  "
+        result = build_reference_analysis_result(
+            accepted, reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID
+        )
+        self.assertEqual(result["videoSummary"]["content"], "K-드라마 2026!")
+
+        cases = [
+            (lambda payload: payload["videoSummary"].__setitem__("content", "ENGLISH-ONLY-SENTINEL"), "video_summary_content", "SUMMARY"),
+            (lambda payload: payload["videoSummary"].__setitem__("flow", "ENGLISH-ONLY-SENTINEL"), "video_summary_flow", "SUMMARY"),
+        ]
+        cases.extend(
+            (
+                lambda payload, index=index: payload["videoSummary"]["threeLineSummary"].__setitem__(index, "ENGLISH-ONLY-SENTINEL"),
+                "summary_three_lines",
+                "SUMMARY",
+            )
+            for index in range(3)
+        )
+        cases.extend([
+            (lambda payload: payload["frameworkStages"][0].__setitem__("name", "ENGLISH-ONLY-SENTINEL"), "framework_stage_name", "FRAMEWORK"),
+            (lambda payload: payload["frameworkStages"][0].__setitem__("contentSummary", "ENGLISH-ONLY-SENTINEL"), "framework_stage_content_summary", "FRAMEWORK"),
+        ])
+        cases.extend(
+            (
+                lambda payload, key=field: payload["overallStyle"].__setitem__(key, "ENGLISH-ONLY-SENTINEL"),
+                "overall_style_" + __import__("re").sub(r"([A-Z])", r"_\1", field).lower(),
+                "OVERALL_STYLE",
+            )
+            for field in REFERENCE_ANALYSIS_OVERALL_STYLE_FIELDS
+        )
+        for mutate, path, repair_group in cases:
+            payload = _payload()
+            mutate(payload)
+            with self.subTest(path=path), self.assertRaises(ReferenceIntelligenceContractError) as raised:
+                build_reference_analysis_result(
+                    payload, reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID
+                )
+            diagnostic = raised.exception.diagnostic
+            self.assertEqual(
+                (diagnostic.validation_path, diagnostic.validation_rule, diagnostic.expected_category, diagnostic.actual_type),
+                (path, "KOREAN_NARRATIVE_REQUIRED", "KO_NARRATIVE", "STRING"),
+            )
+            self.assertEqual(reference_analysis_korean_repair_group(diagnostic), repair_group)
+            self.assertNotIn("ENGLISH-ONLY-SENTINEL", repr(diagnostic))
+
+        for rejected in ("   ", "!!!"):
+            payload = _payload()
+            payload["videoSummary"]["content"] = rejected
+            with self.subTest(rejected=repr(rejected)), self.assertRaises(ReferenceIntelligenceContractError) as raised:
+                build_reference_analysis_result(
+                    payload, reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID
+                )
+            self.assertEqual(
+                (raised.exception.diagnostic.validation_rule, raised.exception.diagnostic.expected_category),
+                ("KOREAN_NARRATIVE_REQUIRED", "KO_NARRATIVE"),
+            )
+
+    def test_technical_and_export_fields_do_not_use_korean_narrative_validation(self):
+        payload = _payload()
+        payload["frameworkStages"][0]["role"] = "hook"
+        payload["frameworkStages"][0]["style"]["camera"][0].update(
+            {"description": "static framing", "role": "framing", "intensity": "medium"}
+        )
+        payload["exportPrompt"] = "Create a distinct short-form video."
+        result = build_reference_analysis_result(
+            payload, reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID
+        )
+        self.assertEqual(result["frameworkStages"][0]["role"], "hook")
+        self.assertEqual(result["exportPrompt"], "Create a distinct short-form video.")
 
     def test_camera_null_missing_and_empty_are_rejected_without_normalization(self):
         for mutation, rule, actual_type, actual_count in (
@@ -358,6 +432,76 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         self.assertNotIn(REFERENCE_ANALYSIS_STYLE_CAMERA_RETRY_PROMPT, first_text)
         self.assertIn(REFERENCE_ANALYSIS_STYLE_CAMERA_RETRY_PROMPT, second_text)
         self.assertNotIn("https://example.test/video", second_text)
+
+    def test_korean_narrative_validation_uses_one_group_safe_second_attempt_prompt(self):
+        engine = GeminiDirectBenchmarkAnalysisEngine()
+        client = Mock()
+        invalid = _payload()
+        invalid["overallStyle"]["summary"] = "ENGLISH-ONLY-SENTINEL"
+        client.models.generate_content.side_effect = [
+            SimpleNamespace(parsed=invalid),
+            SimpleNamespace(parsed=_payload()),
+        ]
+        context = BenchmarkAnalysisEngineContext(
+            project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
+            benchmark_submission_id=f"reference-{REFERENCE_ANALYSIS_ID}",
+            source_url="https://example.test/video",
+            reference_analysis_id=REFERENCE_ANALYSIS_ID,
+            source_id=SOURCE_ID,
+            reference_mode="REFERENCE_V1",
+        )
+        prepared = SimpleNamespace(local_path=Path("/tmp/reference.mp4"), file_uri="", mime_type="video/mp4")
+        with patch.object(engine, "_create_client", return_value=client), \
+             patch.object(engine, "_close_client"), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.time.sleep"):
+            _, attempt = engine._run_reference_single_call(
+                context=context, model_name="gemini-test", prepared_source=prepared
+            )
+        self.assertEqual(attempt, 2)
+        first_text = client.models.generate_content.call_args_list[0].kwargs["contents"].parts[-1].text
+        second_text = client.models.generate_content.call_args_list[1].kwargs["contents"].parts[-1].text
+        instruction = build_reference_analysis_korean_repair_instruction("OVERALL_STYLE")
+        self.assertNotIn(instruction, first_text)
+        self.assertEqual(second_text.count(instruction), 1)
+        self.assertNotIn("ENGLISH-ONLY-SENTINEL", second_text)
+        self.assertNotIn("https://example.test/video", second_text)
+
+    def test_korean_narrative_retry_failure_keeps_terminal_attempt_two_behavior(self):
+        engine = GeminiDirectBenchmarkAnalysisEngine()
+        client = Mock()
+        invalid = _payload()
+        invalid["videoSummary"]["flow"] = "ENGLISH-ONLY-SENTINEL"
+        client.models.generate_content.side_effect = [
+            SimpleNamespace(parsed=invalid),
+            SimpleNamespace(parsed=invalid),
+        ]
+        context = BenchmarkAnalysisEngineContext(
+            project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
+            benchmark_submission_id=f"reference-{REFERENCE_ANALYSIS_ID}",
+            source_url="https://example.test/video",
+            reference_analysis_id=REFERENCE_ANALYSIS_ID,
+            source_id=SOURCE_ID,
+            reference_mode="REFERENCE_V1",
+        )
+        prepared = SimpleNamespace(local_path=Path("/tmp/reference.mp4"), file_uri="", mime_type="video/mp4")
+        with patch.object(engine, "_create_client", return_value=client), \
+             patch.object(engine, "_close_client"), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.time.sleep"):
+            with self.assertRaises(ReferenceAnalysisGenerationError) as raised:
+                engine._run_reference_single_call(
+                    context=context, model_name="gemini-test", prepared_source=prepared
+                )
+        self.assertEqual(raised.exception.application_attempt, 2)
+        second_text = client.models.generate_content.call_args_list[1].kwargs["contents"].parts[-1].text
+        self.assertEqual(
+            second_text.count(build_reference_analysis_korean_repair_instruction("SUMMARY")),
+            1,
+        )
+        self.assertNotIn("ENGLISH-ONLY-SENTINEL", second_text)
 
     def test_non_style_validation_does_not_add_camera_repair_instruction(self):
         engine = GeminiDirectBenchmarkAnalysisEngine()

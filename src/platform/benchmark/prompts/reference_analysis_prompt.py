@@ -52,6 +52,21 @@ REFERENCE_ANALYSIS_REPAIR_PROMPTS = {
     "result_size": "Correct the complete JSON response: keep the required structured result concise enough to fit the response contract while preserving grounded observations and required fields.",
 }
 
+_REFERENCE_ANALYSIS_KOREAN_REPAIR_PROMPTS = {
+    "SUMMARY": "Correct the complete JSON response: provide Korean narrative text containing at least one Hangul syllable for videoSummary.content, videoSummary.flow, and every threeLineSummary line. Do not echo rejected text.",
+    "FRAMEWORK": "Correct the complete JSON response: provide Korean narrative text containing at least one Hangul syllable for every framework stage name and contentSummary. Do not echo rejected text.",
+    "OVERALL_STYLE": "Correct the complete JSON response: provide Korean narrative text containing at least one Hangul syllable for every overallStyle field. Do not echo rejected text.",
+}
+
+
+def build_reference_analysis_korean_repair_instruction(group: str) -> str:
+    """Return the fixed safe Korean narrative repair instruction for one field family."""
+    try:
+        return _REFERENCE_ANALYSIS_KOREAN_REPAIR_PROMPTS[group]
+    except KeyError as exc:
+        raise ValueError("unsupported Korean narrative repair group") from exc
+
+
 REFERENCE_ANALYSIS_STYLE_CAMERA_RETRY_PROMPT = REFERENCE_ANALYSIS_REPAIR_PROMPTS["style"]
 
 

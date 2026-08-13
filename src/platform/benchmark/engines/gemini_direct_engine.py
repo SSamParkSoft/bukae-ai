@@ -35,10 +35,12 @@ from src.platform.benchmark.prompts.reference_analysis_prompt import (
     REFERENCE_ANALYSIS_PROMPT,
     REFERENCE_ANALYSIS_REPAIR_PROMPTS,
     REFERENCE_ANALYSIS_RESPONSE_SCHEMA,
+    build_reference_analysis_korean_repair_instruction,
 )
 from src.platform.reference_intelligence.contracts import (
     ReferenceIntelligenceContractError,
     build_reference_analysis_result,
+    reference_analysis_korean_repair_group,
     reference_analysis_repair_group,
 )
 from src.platform.benchmark.scene_timeline_builder import (
@@ -351,12 +353,12 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 thinking_config=types.ThinkingConfig(thinking_level="low"),
             )
             last_error: Exception | None = None
-            repair_group: str | None = None
+            repair_instruction: str | None = None
             for application_attempt in range(1, 3):
                 try:
                     prompt = REFERENCE_ANALYSIS_PROMPT
-                    if application_attempt == 2 and repair_group is not None:
-                        prompt = f"{prompt}\n\n{REFERENCE_ANALYSIS_REPAIR_PROMPTS[repair_group]}"
+                    if application_attempt == 2 and repair_instruction is not None:
+                        prompt = f"{prompt}\n\n{repair_instruction}"
                     contents = types.Content(parts=[video_part, types.Part(text=prompt)])
                     response = client.models.generate_content(model=model_name, contents=contents, config=config)
                     payload = self._parse_response_payload(response)
@@ -422,7 +424,16 @@ class GeminiDirectBenchmarkAnalysisEngine:
                         if isinstance(exc, ReferenceIntelligenceContractError)
                         else None
                     )
-                    repair_group = reference_analysis_repair_group(diagnostic)
+                    korean_repair_group = reference_analysis_korean_repair_group(diagnostic)
+                    if korean_repair_group is not None:
+                        repair_instruction = build_reference_analysis_korean_repair_instruction(korean_repair_group)
+                    else:
+                        repair_group = reference_analysis_repair_group(diagnostic)
+                        repair_instruction = (
+                            REFERENCE_ANALYSIS_REPAIR_PROMPTS[repair_group]
+                            if repair_group is not None
+                            else None
+                        )
                     time.sleep(float(settings.benchmark_analysis_generate_retry_delay_seconds or 30.0))
             raise last_error or RuntimeError("reference application retry exhausted")
         finally:
