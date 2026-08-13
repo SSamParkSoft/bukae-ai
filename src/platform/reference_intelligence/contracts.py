@@ -40,6 +40,51 @@ REFERENCE_PROMPT_PHASE_LABELS = {
 }
 REFERENCE_PLATFORMS = {"INSTAGRAM", "YOUTUBE", "TIKTOK"}
 COMMON_PLAN_NAMES = {"BETA": BETA_COMMON_REFERENCE_COUNT, "PRO": MAX_COMMON_REFERENCE_COUNT}
+REFERENCE_ANALYSIS_ROOT_FIELDS = (
+    "schemaVersion",
+    "videoSummary",
+    "transcriptSegments",
+    "frameworkStages",
+    "overallStyle",
+    "exportPrompt",
+)
+REFERENCE_ANALYSIS_VIDEO_SUMMARY_FIELDS = ("content", "flow", "threeLineSummary")
+REFERENCE_ANALYSIS_TRANSCRIPT_FIELDS = ("id", "startSec", "endSec", "text")
+REFERENCE_ANALYSIS_FRAMEWORK_STAGE_FIELDS = (
+    "id",
+    "name",
+    "startSec",
+    "endSec",
+    "role",
+    "contentSummary",
+    "transcriptSegmentIds",
+    "style",
+)
+REFERENCE_ANALYSIS_STYLE_DIMENSIONS = (
+    "camera",
+    "composition",
+    "editing",
+    "caption",
+    "bgm",
+    "soundEffects",
+    "emotion",
+)
+REFERENCE_ANALYSIS_STYLE_OBSERVATION_FIELDS = (
+    "startSec",
+    "endSec",
+    "description",
+    "role",
+    "intensity",
+)
+REFERENCE_ANALYSIS_STYLE_INTENSITIES = ("low", "medium", "high")
+REFERENCE_ANALYSIS_OVERALL_STYLE_FIELDS = (
+    "summary",
+    "visualTone",
+    "editingRhythm",
+    "captionStrategy",
+    "soundStrategy",
+    "emotionalArc",
+)
 
 
 @dataclass(frozen=True)
@@ -49,6 +94,26 @@ class ReferenceValidationDiagnostic:
     expected_category: str
     actual_type: str
     actual_count: int | None = None
+
+
+def reference_analysis_repair_group(diagnostic: ReferenceValidationDiagnostic | None) -> str | None:
+    """Select a safe retry instruction from typed contract metadata only."""
+    if diagnostic is None:
+        return None
+    path = diagnostic.validation_path
+    if path.startswith("style_"):
+        return "style"
+    if path.startswith("overall_style"):
+        return "overall_style"
+    if path.startswith("transcript_"):
+        return "transcript"
+    if path.startswith("framework_"):
+        return "framework"
+    if path in {"schema_version", "video_summary", "video_summary_content", "video_summary_flow", "summary_three_lines", "export_prompt"}:
+        return "summary"
+    if path == "result_size":
+        return "result_size"
+    return None
 
 
 class ReferenceIntelligenceContractError(ValueError):
@@ -690,7 +755,19 @@ def build_reference_analysis_result(
         if start < previous_start or end < start:
             raise _contract_error("framework stages must be ordered", field="frameworkStages", rule="ordered_range", value=stage)
         previous_start = start
-        segment_ids = _string_list(stage.get("transcriptSegmentIds"), f"frameworkStages[{index}].transcriptSegmentIds", allow_empty=False)
+        segment_ids_value = stage.get("transcriptSegmentIds")
+        if not isinstance(segment_ids_value, list):
+            raise _contract_error(
+                "framework stage transcriptSegmentIds must be an array",
+                field=f"frameworkStages[{index}].transcriptSegmentIds",
+                rule="array",
+                value=segment_ids_value,
+            )
+        segment_ids = _string_list(
+            segment_ids_value,
+            f"frameworkStages[{index}].transcriptSegmentIds",
+            allow_empty=False,
+        )
         if any(segment_id not in transcript_by_id for segment_id in segment_ids):
             raise _contract_error("framework stage references an unknown transcript segment", field=f"frameworkStages[{index}].transcriptSegmentIds", rule="known_reference", value=segment_ids)
         normalized_stages.append({
@@ -704,8 +781,10 @@ def build_reference_analysis_result(
             "style": _canonical_style(stage.get("style"), f"frameworkStages[{index}].style"),
         })
     overall_style = _require_dict(value.get("overallStyle"), "overallStyle")
-    overall_keys = ("summary", "visualTone", "editingRhythm", "captionStrategy", "soundStrategy", "emotionalArc")
-    normalized_overall_style = {key: _require_text(overall_style.get(key), f"overallStyle.{key}") for key in overall_keys}
+    normalized_overall_style = {
+        key: _require_text(overall_style.get(key), f"overallStyle.{key}")
+        for key in REFERENCE_ANALYSIS_OVERALL_STYLE_FIELDS
+    }
     result = {
         "schemaVersion": REFERENCE_ANALYSIS_RESULT_VERSION,
         "referenceAnalysisId": _require_uuid(reference_analysis_id, "referenceAnalysisId"),
@@ -746,14 +825,13 @@ def _canonical_transcript_segments(value: Any) -> list[dict[str, Any]]:
 
 def _canonical_style(value: Any, field: str) -> dict[str, list[dict[str, Any]]]:
     style = _require_dict(value, field)
-    keys = ("camera", "composition", "editing", "caption", "bgm", "soundEffects", "emotion")
     return {
         key: _canonical_observations(
             style.get(key),
             f"{field}.{key}",
             require_nonempty=key == "camera",
         )
-        for key in keys
+        for key in REFERENCE_ANALYSIS_STYLE_DIMENSIONS
     }
 
 
@@ -777,7 +855,7 @@ def _canonical_observations(
     for index, raw_observation in enumerate(value):
         observation = _require_dict(raw_observation, f"{field}[{index}]")
         intensity = _require_text(observation.get("intensity"), f"{field}[{index}].intensity").lower()
-        if intensity not in {"low", "medium", "high"}:
+        if intensity not in REFERENCE_ANALYSIS_STYLE_INTENSITIES:
             raise _contract_error(
                 f"{field}[{index}].intensity is invalid",
                 field=f"{field}[{index}].intensity",
