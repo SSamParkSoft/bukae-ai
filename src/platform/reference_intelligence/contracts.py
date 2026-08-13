@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import unicodedata
 from collections import defaultdict
 from copy import deepcopy
 from dataclasses import dataclass
@@ -116,6 +117,26 @@ def reference_analysis_repair_group(diagnostic: ReferenceValidationDiagnostic | 
     return None
 
 
+def reference_analysis_korean_repair_group(diagnostic: ReferenceValidationDiagnostic | None) -> str | None:
+    """Map only Korean-narrative validation diagnostics to safe repair families."""
+    if diagnostic is None or diagnostic.validation_rule != "KOREAN_NARRATIVE_REQUIRED":
+        return None
+    if diagnostic.validation_path in {
+        "video_summary_content",
+        "video_summary_flow",
+        "summary_three_lines",
+    }:
+        return "SUMMARY"
+    if diagnostic.validation_path in {
+        "framework_stage_name",
+        "framework_stage_content_summary",
+    }:
+        return "FRAMEWORK"
+    if diagnostic.validation_path.startswith("overall_style_"):
+        return "OVERALL_STYLE"
+    return None
+
+
 class ReferenceIntelligenceContractError(ValueError):
     """Raised when a reference-intelligence transport cannot be formed safely."""
 
@@ -186,6 +207,21 @@ def _require_text(value: Any, field: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise _contract_error(f"{field} must be a non-empty string", field=field, rule="nonempty_text", value=value)
     return value.strip()
+
+
+def _require_korean_narrative(value: Any, field: str) -> str:
+    """Require an allowlisted Reference V1 narrative field to contain Hangul text."""
+    if not isinstance(value, str):
+        return _require_text(value, field)
+    text = unicodedata.normalize("NFKC", value).strip()
+    if not re.search(r"[\uac00-\ud7a3]", text):
+        raise _contract_error(
+            "reference narrative must contain Korean text",
+            field=field,
+            rule="KOREAN_NARRATIVE_REQUIRED",
+            value=value,
+        )
+    return text
 
 
 def _optional_text(value: Any) -> str:
@@ -638,6 +674,7 @@ def _reference_validation_diagnostic(error: ReferenceIntelligenceContractError) 
         "videoSummary.content": "video_summary_content",
         "videoSummary.flow": "video_summary_flow",
         "videoSummary.threeLineSummary": "summary_three_lines",
+        "videoSummary.threeLineSummary[]": "summary_three_lines",
         "transcriptSegments": "transcript_segments",
         "transcriptSegments[]": "transcript_item",
         "transcriptSegments[].id": "transcript_id",
@@ -697,6 +734,7 @@ def _reference_validation_diagnostic(error: ReferenceIntelligenceContractError) 
         "unique_id": "UNIQUE_ID", "ordered_range": "ORDERED_RANGE", "string_item": "STRING",
         "known_reference": "KNOWN_REFERENCE", "style_intensity": "STYLE_INTENSITY",
         "uuid": "UUID", "max_bytes": "MAX_BYTES", "nonempty_array": "NONEMPTY_ARRAY",
+        "KOREAN_NARRATIVE_REQUIRED": "KO_NARRATIVE",
     }
     if not path or rule not in categories:
         return None
@@ -734,6 +772,10 @@ def build_reference_analysis_result(
         raise _contract_error("videoSummary.threeLineSummary must be an array", field="videoSummary.threeLineSummary", rule="array", value=lines)
     if len(lines) != 3 or any(not isinstance(item, str) or not item.strip() for item in lines):
         raise _contract_error("videoSummary.threeLineSummary is invalid", field="videoSummary.threeLineSummary", rule="exact_count_3", value=lines, actual_count=len(lines))
+    normalized_summary_lines = [
+        _require_korean_narrative(item, f"videoSummary.threeLineSummary[{index}]")
+        for index, item in enumerate(lines)
+    ]
     transcript = _canonical_transcript_segments(value.get("transcriptSegments"))
     transcript_by_id = {item["id"]: item for item in transcript}
     stages = value.get("frameworkStages")
@@ -772,25 +814,25 @@ def build_reference_analysis_result(
             raise _contract_error("framework stage references an unknown transcript segment", field=f"frameworkStages[{index}].transcriptSegmentIds", rule="known_reference", value=segment_ids)
         normalized_stages.append({
             "id": stage_id,
-            "name": _require_text(stage.get("name"), f"frameworkStages[{index}].name"),
+            "name": _require_korean_narrative(stage.get("name"), f"frameworkStages[{index}].name"),
             "startSec": start,
             "endSec": end,
             "role": _require_text(stage.get("role"), f"frameworkStages[{index}].role"),
-            "contentSummary": _require_text(stage.get("contentSummary"), f"frameworkStages[{index}].contentSummary"),
+            "contentSummary": _require_korean_narrative(stage.get("contentSummary"), f"frameworkStages[{index}].contentSummary"),
             "transcriptSegmentIds": segment_ids,
             "style": _canonical_style(stage.get("style"), f"frameworkStages[{index}].style"),
         })
     overall_style = _require_dict(value.get("overallStyle"), "overallStyle")
     normalized_overall_style = {
-        key: _require_text(overall_style.get(key), f"overallStyle.{key}")
+        key: _require_korean_narrative(overall_style.get(key), f"overallStyle.{key}")
         for key in REFERENCE_ANALYSIS_OVERALL_STYLE_FIELDS
     }
     result = {
         "schemaVersion": REFERENCE_ANALYSIS_RESULT_VERSION,
         "videoSummary": {
-            "content": _require_text(summary.get("content"), "videoSummary.content"),
-            "flow": _require_text(summary.get("flow"), "videoSummary.flow"),
-            "threeLineSummary": [item.strip() for item in lines],
+            "content": _require_korean_narrative(summary.get("content"), "videoSummary.content"),
+            "flow": _require_korean_narrative(summary.get("flow"), "videoSummary.flow"),
+            "threeLineSummary": normalized_summary_lines,
         },
         "transcriptSegments": transcript,
         "frameworkStages": normalized_stages,
