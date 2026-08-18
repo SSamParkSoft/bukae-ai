@@ -11,6 +11,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from src.platform.benchmark.benchmark_runtime import build_benchmark_analysis_async
+from src.platform.benchmark.engines.base import duration_sec_to_json_number
 from src.platform.benchmark.source_materializer import (
     BenchmarkSourceDurationExceededError,
     BenchmarkSourceMaterializationError,
@@ -46,6 +47,7 @@ from src.platform.reference_intelligence.contracts import (
     generate_reference_prompt_text,
     MAX_REFERENCE_DURATION_SEC,
     ReferenceIntelligenceContractError,
+    require_canonical_duration_sec,
     _require_uuid,
     validate_cleanup_receipt,
 )
@@ -352,10 +354,12 @@ async def analyze_individual_reference(payload: dict[str, Any]) -> dict[str, Any
     reference_analysis_id, source_id = _reference_identifiers(value)
     canonical_result = stored_result.get("referenceAnalysis") if isinstance(stored_result, dict) else None
     if isinstance(canonical_result, dict):
+        duration_sec = require_canonical_duration_sec(stored_result.get("durationSec"))
         result = build_reference_analysis_result(
             canonical_result,
             reference_analysis_id=reference_analysis_id,
             source_id=source_id,
+            duration_sec=duration_sec,
         )
         return {
             "schemaVersion": "reference-analysis-activity-result.v2",
@@ -364,6 +368,7 @@ async def analyze_individual_reference(payload: dict[str, Any]) -> dict[str, Any
             "workflowId": value.get("workflowId"),
             "runId": value.get("runId"),
             "applicationAttempt": int(stored_result.get("applicationAttempt") or value.get("applicationAttempt") or 1),
+            "durationSec": duration_sec_to_json_number(duration_sec),
             "result": result,
             "privateThumbnail": {
                 "schemaVersion": "reference-analysis-thumbnail.v1",

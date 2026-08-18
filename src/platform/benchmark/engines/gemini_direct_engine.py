@@ -4,6 +4,7 @@ import asyncio
 import json
 import time
 from copy import deepcopy
+from decimal import Decimal
 from json import JSONDecodeError
 from typing import Any
 
@@ -13,6 +14,7 @@ from google.genai import types
 from src.platform.benchmark.engines.base import (
     BenchmarkAnalysisEngineContext,
     BenchmarkAnalysisEngineResult,
+    duration_sec_to_json_number,
 )
 from src.platform.benchmark.gemini_video_inputs import (
     GeminiVideoInputCandidate,
@@ -32,16 +34,12 @@ from src.platform.benchmark.prompts.gemini_direct_analysis_prompt import (
     GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA,
 )
 from src.platform.benchmark.prompts.reference_analysis_prompt import (
-    REFERENCE_ANALYSIS_PROMPT,
-    REFERENCE_ANALYSIS_REPAIR_PROMPTS,
     REFERENCE_ANALYSIS_RESPONSE_SCHEMA,
-    build_reference_analysis_korean_repair_instruction,
+    build_reference_analysis_prompt,
 )
 from src.platform.reference_intelligence.contracts import (
     ReferenceIntelligenceContractError,
     build_reference_analysis_result,
-    reference_analysis_korean_repair_group,
-    reference_analysis_repair_group,
 )
 from src.platform.benchmark.scene_timeline_builder import (
     BenchmarkSceneTimelineError,
@@ -53,6 +51,7 @@ from src.platform.benchmark.source_materializer import (
     BenchmarkSourceDurationExceededError,
     PreparedBenchmarkSource,
     cleanup_prepared_benchmark_source,
+    normalize_duration_sec,
     prepare_benchmark_source,
 )
 from src.platform.benchmark.source_video_assets import (
@@ -94,21 +93,6 @@ def _reference_generation_status_code(exc: BaseException) -> int:
         return int(getattr(exc, "status_code", 0) or getattr(exc, "code", 0) or 0)
     except (TypeError, ValueError):
         return 0
-
-
-def _reference_generation_retryable(exc: BaseException) -> bool:
-    status_code = _reference_generation_status_code(exc)
-    if status_code in {400, 401, 403}:
-        return False
-    if status_code in {408, 425, 429, 500, 502, 503, 504}:
-        return True
-    if isinstance(exc, (TimeoutError, asyncio.TimeoutError, GeminiDirectAnalysisResponseError, ValueError)):
-        return True
-    text = str(exc or "").lower()
-    return any(
-        marker in text
-        for marker in ("429", "rate limit", "timeout", "timed out", "deadline exceeded", "temporarily unavailable")
-    )
 
 
 def _reference_generation_failure_code(exc: BaseException) -> str:
@@ -250,7 +234,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
         """Run the approved one-call Reference path and join its private thumbnail task."""
         source_task = asyncio.create_task(
             asyncio.to_thread(
-                self._prepare_reference_source,
+                self._prepare_reference_source_with_retry,
                 context=context,
             )
         )
@@ -282,14 +266,14 @@ class GeminiDirectBenchmarkAnalysisEngine:
             )
         )
         try:
-            canonical, application_attempt = await asyncio.shield(analysis_task)
+            canonical, application_attempt, canonical_duration_sec = await asyncio.shield(analysis_task)
             try:
                 thumbnail_asset = await thumbnail_task
             except Exception as exc:
                 logger.warning("Reference thumbnail failed; continuing without private thumbnail: %s", type(exc).__name__)
                 thumbnail_asset = None
             return BenchmarkAnalysisEngineResult(
-                analysis_version="reference_analysis.v1",
+                analysis_version="reference_analysis.v2",
                 video_type_guess="",
                 hook_summary=canonical["videoSummary"]["content"],
                 edit_pace="",
@@ -302,6 +286,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 reference_analysis_result=canonical,
                 reference_application_attempt=application_attempt,
                 is_reference_result=True,
+                reference_duration_sec=canonical_duration_sec,
             )
         except asyncio.CancelledError:
             try:
@@ -333,7 +318,24 @@ class GeminiDirectBenchmarkAnalysisEngine:
         context: BenchmarkAnalysisEngineContext,
         model_name: str,
         prepared_source: PreparedBenchmarkSource,
-    ) -> tuple[dict[str, Any], int]:
+    ) -> tuple[dict[str, Any], int, Decimal]:
+        raw_duration_sec = prepared_source.duration_sec
+        if raw_duration_sec is None:
+            raise ReferenceAnalysisGenerationError(
+                "reference source duration is unavailable",
+                code="DURATION_CONTRACT_INVALID",
+                stage="SOURCE",
+                application_attempt=1,
+            )
+        try:
+            canonical_reference_duration_sec = normalize_duration_sec(raw_duration_sec)
+        except BenchmarkSourceMaterializationError as exc:
+            raise ReferenceAnalysisGenerationError(
+                "reference source duration is not canonical",
+                code="DURATION_CONTRACT_INVALID",
+                stage="SOURCE",
+                application_attempt=1,
+            ) from exc
         candidates = GeminiVideoInputCandidateBuilder().build(
             source_url=context.source_url,
             platform_type=context.platform_type,
@@ -352,105 +354,70 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 media_resolution=types.MediaResolution.MEDIA_RESOLUTION_HIGH,
                 thinking_config=types.ThinkingConfig(thinking_level="low"),
             )
-            last_error: Exception | None = None
-            repair_instruction: str | None = None
-            for application_attempt in range(1, 3):
-                try:
-                    prompt = REFERENCE_ANALYSIS_PROMPT
-                    if application_attempt == 2 and repair_instruction is not None:
-                        prompt = f"{prompt}\n\n{repair_instruction}"
-                    contents = types.Content(parts=[video_part, types.Part(text=prompt)])
-                    response = client.models.generate_content(model=model_name, contents=contents, config=config)
-                    payload = self._parse_response_payload(response)
-                    return (
-                        build_reference_analysis_result(
-                            payload,
-                            reference_analysis_id=context.reference_analysis_id,
-                            source_id=context.source_id,
-                        ),
-                        application_attempt,
+            contents = types.Content(parts=[video_part, types.Part(text=build_reference_analysis_prompt(duration_sec=canonical_reference_duration_sec))])
+            try:
+                response = client.models.generate_content(model=model_name, contents=contents, config=config)
+                payload = self._parse_response_payload(response)
+                return (
+                    build_reference_analysis_result(
+                        payload,
+                        reference_analysis_id=context.reference_analysis_id,
+                        source_id=context.source_id,
+                        duration_sec=canonical_reference_duration_sec,
+                    ),
+                    1,
+                    canonical_reference_duration_sec,
+                )
+            except Exception as exc:
+                code = _reference_generation_failure_code(exc)
+                reference_failure_stage = "VALIDATION" if isinstance(
+                    exc, (GeminiDirectAnalysisResponseError, ValueError)
+                ) else "GEMINI"
+                diagnostic = exc.diagnostic if isinstance(exc, ReferenceIntelligenceContractError) else None
+                if diagnostic is not None:
+                    metadata = {
+                        "reference_analysis_id": context.reference_analysis_id,
+                        "reference_application_attempt": 1,
+                        "validation_path": diagnostic.validation_path,
+                        "validation_rule": diagnostic.validation_rule,
+                        "expected_category": diagnostic.expected_category,
+                        "actual_type": diagnostic.actual_type,
+                    }
+                    if diagnostic.actual_count is not None:
+                        metadata["actual_count"] = diagnostic.actual_count
+                    log_benchmark_workflow(
+                        logger,
+                        message="Reference V2 result validation failed",
+                        step="reference_result_validation_failed",
+                        project_id=context.project_id,
+                        benchmark_submission_id=context.benchmark_submission_id,
+                        **metadata,
                     )
-                except Exception as exc:
-                    last_error = exc
-                    code = _reference_generation_failure_code(exc)
-                    retryable = _reference_generation_retryable(exc)
-                    if application_attempt == 2 or not retryable:
-                        reference_failure_stage = "VALIDATION" if isinstance(
-                            exc, (GeminiDirectAnalysisResponseError, ValueError)
-                        ) else "GEMINI"
-                        diagnostic = (
-                            exc.diagnostic
-                            if isinstance(exc, ReferenceIntelligenceContractError)
-                            else None
-                        )
-                        if diagnostic is not None:
-                            metadata = {
-                                "reference_analysis_id": context.reference_analysis_id,
-                                "reference_application_attempt": application_attempt,
-                                "validation_path": diagnostic.validation_path,
-                                "validation_rule": diagnostic.validation_rule,
-                                "expected_category": diagnostic.expected_category,
-                                "actual_type": diagnostic.actual_type,
-                            }
-                            if diagnostic.actual_count is not None:
-                                metadata["actual_count"] = diagnostic.actual_count
-                            log_benchmark_workflow(
-                                logger,
-                                message="Reference V1 result validation failed",
-                                step="reference_result_validation_failed",
-                                project_id=context.project_id,
-                                benchmark_submission_id=context.benchmark_submission_id,
-                                **metadata,
-                            )
-                        log_benchmark_workflow(
-                            logger,
-                            message="Reference V1 generation failed",
-                            step="reference_generation_failed",
-                            project_id=context.project_id,
-                            benchmark_submission_id=context.benchmark_submission_id,
-                            reference_analysis_id=context.reference_analysis_id,
-                            reference_failure_stage=reference_failure_stage,
-                            reference_inner_reason=_reference_generation_inner_reason(exc),
-                            reference_application_attempt=application_attempt,
-                        )
-                        raise ReferenceAnalysisGenerationError(
-                            f"reference Gemini generation failed: {type(exc).__name__}",
-                            code=code,
-                            stage=reference_failure_stage,
-                            application_attempt=application_attempt,
-                        ) from exc
-                    diagnostic = (
-                        exc.diagnostic
-                        if isinstance(exc, ReferenceIntelligenceContractError)
-                        else None
-                    )
-                    korean_repair_group = reference_analysis_korean_repair_group(diagnostic)
-                    if korean_repair_group is not None:
-                        repair_instruction = build_reference_analysis_korean_repair_instruction(korean_repair_group)
-                    else:
-                        repair_group = reference_analysis_repair_group(diagnostic)
-                        repair_instruction = (
-                            REFERENCE_ANALYSIS_REPAIR_PROMPTS[repair_group]
-                            if repair_group is not None
-                            else None
-                        )
-                    time.sleep(float(settings.benchmark_analysis_generate_retry_delay_seconds or 30.0))
-            raise last_error or RuntimeError("reference application retry exhausted")
+                log_benchmark_workflow(
+                    logger,
+                    message="Reference V2 generation failed",
+                    step="reference_generation_failed",
+                    project_id=context.project_id,
+                    benchmark_submission_id=context.benchmark_submission_id,
+                    reference_analysis_id=context.reference_analysis_id,
+                    reference_failure_stage=reference_failure_stage,
+                    reference_inner_reason=_reference_generation_inner_reason(exc),
+                    reference_application_attempt=1,
+                )
+                raise ReferenceAnalysisGenerationError(
+                    f"reference Gemini generation failed: {type(exc).__name__}",
+                    code=code,
+                    stage=reference_failure_stage,
+                    application_attempt=1,
+                ) from exc
         finally:
             self._close_client(client)
 
     @staticmethod
-    def _prepare_reference_source(*, context: BenchmarkAnalysisEngineContext) -> PreparedBenchmarkSource:
-        if str(context.platform_type or "").strip().upper() == "YOUTUBE":
-            return PreparedBenchmarkSource(
-                mode="direct-url",
-                file_uri=str(context.source_url or "").strip(),
-                mime_type="video/*",
-            )
-        return GeminiDirectBenchmarkAnalysisEngine._prepare_reference_source_with_retry(context=context)
-
-    @staticmethod
-    def _prepare_reference_source_with_retry(*, context: BenchmarkAnalysisEngineContext) -> PreparedBenchmarkSource:
+    def _prepare_reference_source_with_retry(
+        *,
+        context: BenchmarkAnalysisEngineContext,
+    ) -> PreparedBenchmarkSource:
         last_error: Exception | None = None
         for application_attempt in range(1, 3):
             try:

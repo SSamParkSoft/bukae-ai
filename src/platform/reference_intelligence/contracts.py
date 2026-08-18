@@ -8,12 +8,64 @@ from collections import defaultdict
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 from typing import Any, Iterable
 from uuid import UUID
 
 
 INDIVIDUAL_REFERENCE_RESULT_VERSION = "reference-individual.v1"
-REFERENCE_ANALYSIS_RESULT_VERSION = "reference_analysis.v1"
+REFERENCE_ANALYSIS_RESULT_VERSION = "reference_analysis.v2"
+REFERENCE_STYLE_CATEGORIES = (
+    "camera",
+    "composition",
+    "editing",
+    "caption",
+    "bgm",
+    "soundEffects",
+    "emotion",
+)
+REFERENCE_OVERALL_STYLE_FIELDS = (
+    "summary",
+    "visualTone",
+    "editingRhythm",
+    "captionStrategy",
+    "soundStrategy",
+    "emotionalArc",
+)
+REFERENCE_RESULT_FIELDS = (
+    "schemaVersion",
+    "videoSummary",
+    "transcriptSegments",
+    "scenes",
+    "frameworkStages",
+    "overallStyle",
+    "exportPrompt",
+)
+REFERENCE_SCENE_FIELDS = (
+    "id",
+    "startSec",
+    "endSec",
+    "subject",
+    "action",
+    "camera",
+    "framing",
+    "composition",
+    "captionSignals",
+    "audioSignals",
+    "visibleContent",
+    "narrativeFunction",
+)
+REFERENCE_STAGE_FIELDS = (
+    "id",
+    "name",
+    "startSec",
+    "endSec",
+    "role",
+    "contentSummary",
+    "sceneIds",
+    "transcriptSegmentIds",
+    "style",
+)
 COMMON_REFERENCE_RESULT_VERSION = "reference-common.v1"
 PROMPT_REQUEST_VERSION = "reference-prompt.request.v1"
 PROMPT_RESPONSE_VERSION = "reference-prompt.v1"
@@ -41,51 +93,23 @@ REFERENCE_PROMPT_PHASE_LABELS = {
 }
 REFERENCE_PLATFORMS = {"INSTAGRAM", "YOUTUBE", "TIKTOK"}
 COMMON_PLAN_NAMES = {"BETA": BETA_COMMON_REFERENCE_COUNT, "PRO": MAX_COMMON_REFERENCE_COUNT}
-REFERENCE_ANALYSIS_ROOT_FIELDS = (
-    "schemaVersion",
-    "videoSummary",
-    "transcriptSegments",
-    "frameworkStages",
-    "overallStyle",
-    "exportPrompt",
-)
+REFERENCE_ANALYSIS_ROOT_FIELDS = REFERENCE_RESULT_FIELDS
 REFERENCE_ANALYSIS_VIDEO_SUMMARY_FIELDS = ("content", "flow", "threeLineSummary")
 REFERENCE_ANALYSIS_TRANSCRIPT_FIELDS = ("id", "startSec", "endSec", "text")
-REFERENCE_ANALYSIS_FRAMEWORK_STAGE_FIELDS = (
-    "id",
-    "name",
-    "startSec",
-    "endSec",
-    "role",
-    "contentSummary",
-    "transcriptSegmentIds",
-    "style",
-)
-REFERENCE_ANALYSIS_STYLE_DIMENSIONS = (
-    "camera",
-    "composition",
-    "editing",
-    "caption",
-    "bgm",
-    "soundEffects",
-    "emotion",
-)
+REFERENCE_ANALYSIS_FRAMEWORK_STAGE_FIELDS = REFERENCE_STAGE_FIELDS
+REFERENCE_ANALYSIS_STYLE_DIMENSIONS = REFERENCE_STYLE_CATEGORIES
 REFERENCE_ANALYSIS_STYLE_OBSERVATION_FIELDS = (
     "startSec",
     "endSec",
-    "description",
+    "sceneIds",
+    "choice",
+    "pattern",
+    "effect",
     "role",
     "intensity",
 )
 REFERENCE_ANALYSIS_STYLE_INTENSITIES = ("low", "medium", "high")
-REFERENCE_ANALYSIS_OVERALL_STYLE_FIELDS = (
-    "summary",
-    "visualTone",
-    "editingRhythm",
-    "captionStrategy",
-    "soundStrategy",
-    "emotionalArc",
-)
+REFERENCE_ANALYSIS_OVERALL_STYLE_FIELDS = REFERENCE_OVERALL_STYLE_FIELDS
 
 
 @dataclass(frozen=True)
@@ -95,46 +119,6 @@ class ReferenceValidationDiagnostic:
     expected_category: str
     actual_type: str
     actual_count: int | None = None
-
-
-def reference_analysis_repair_group(diagnostic: ReferenceValidationDiagnostic | None) -> str | None:
-    """Select a safe retry instruction from typed contract metadata only."""
-    if diagnostic is None:
-        return None
-    path = diagnostic.validation_path
-    if path.startswith("style_"):
-        return "style"
-    if path.startswith("overall_style"):
-        return "overall_style"
-    if path.startswith("transcript_"):
-        return "transcript"
-    if path.startswith("framework_"):
-        return "framework"
-    if path in {"schema_version", "video_summary", "video_summary_content", "video_summary_flow", "summary_three_lines", "export_prompt"}:
-        return "summary"
-    if path == "result_size":
-        return "result_size"
-    return None
-
-
-def reference_analysis_korean_repair_group(diagnostic: ReferenceValidationDiagnostic | None) -> str | None:
-    """Map only Korean-narrative validation diagnostics to safe repair families."""
-    if diagnostic is None or diagnostic.validation_rule != "KOREAN_NARRATIVE_REQUIRED":
-        return None
-    if diagnostic.validation_path in {
-        "video_summary_content",
-        "video_summary_flow",
-        "summary_three_lines",
-    }:
-        return "SUMMARY"
-    if diagnostic.validation_path in {
-        "framework_stage_name",
-        "framework_stage_content_summary",
-    }:
-        return "FRAMEWORK"
-    if diagnostic.validation_path.startswith("overall_style_"):
-        return "OVERALL_STYLE"
-    return None
 
 
 class ReferenceIntelligenceContractError(ValueError):
@@ -197,10 +181,38 @@ def _contract_error(
     )
 
 
+def _reference_validation_boundary(function):
+    def wrapped(*args, **kwargs):
+        try:
+            return function(*args, **kwargs)
+        except ReferenceIntelligenceContractError as exc:
+            if exc.diagnostic is None:
+                exc.diagnostic = ReferenceValidationDiagnostic(
+                    exc.field or "reference_result",
+                    exc.rule or "contract",
+                    exc.rule or "CONTRACT",
+                    exc.actual_type or "OTHER",
+                    exc.actual_count,
+                )
+            raise
+    return wrapped
+
+
 def _require_dict(value: Any, field: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise _contract_error(f"{field} must be an object", field=field, rule="object", value=value)
     return value
+
+
+def _reject_unknown_keys(value: dict[str, Any], allowed: Iterable[str], field: str) -> None:
+    unknown = sorted(set(value).difference(allowed))
+    if unknown:
+        raise _contract_error(
+            f"{field} contains unknown keys: {', '.join(unknown)}",
+            field=field,
+            rule="unknown_keys",
+            value=unknown,
+        )
 
 
 def _require_text(value: Any, field: str) -> str:
@@ -210,18 +222,16 @@ def _require_text(value: Any, field: str) -> str:
 
 
 def _require_korean_narrative(value: Any, field: str) -> str:
-    """Require an allowlisted Reference V1 narrative field to contain Hangul text."""
-    if not isinstance(value, str):
-        return _require_text(value, field)
-    text = unicodedata.normalize("NFKC", value).strip()
-    if not re.search(r"[\uac00-\ud7a3]", text):
+    text = _require_text(value, field)
+    normalized = unicodedata.normalize("NFKC", text)
+    if not re.search(r"[\uac00-\ud7a3]", normalized):
         raise _contract_error(
             "reference narrative must contain Korean text",
             field=field,
             rule="KOREAN_NARRATIVE_REQUIRED",
             value=value,
         )
-    return text
+    return normalized
 
 
 def _optional_text(value: Any) -> str:
@@ -256,6 +266,35 @@ def _finite_number(value: Any, field: str) -> float:
     return number
 
 
+def _finite_decimal(value: Any, field: str) -> Decimal:
+    if isinstance(value, bool):
+        raise _contract_error(f"{field} must be finite", field=field, rule="finite_number", value=value)
+    try:
+        number = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise _contract_error(f"{field} must be finite", field=field, rule="finite_number", value=value) from exc
+    if not number.is_finite():
+        raise _contract_error(f"{field} must be finite", field=field, rule="finite_number", value=value)
+    return number
+
+
+def require_canonical_duration_sec(value: Any) -> Decimal:
+    duration = _finite_decimal(value, "durationSec")
+    if duration.as_tuple().exponent != -3 or duration <= 0 or duration > Decimal("180.000"):
+        raise ReferenceIntelligenceContractError("durationSec must be a positive canonical scale-three value <= 180.000")
+    return duration
+
+
+def _strict_range(start: Any, end: Any, *, field: str, duration_sec: Decimal) -> tuple[float, float]:
+    start_number = _finite_decimal(start, f"{field}.startSec")
+    end_number = _finite_decimal(end, f"{field}.endSec")
+    if start_number < 0 or not start_number < end_number or end_number > duration_sec:
+        raise ReferenceIntelligenceContractError(
+            f"{field} must satisfy 0 <= startSec < endSec <= {duration_sec}"
+        )
+    return float(start_number), float(end_number)
+
+
 def _canonical_bytes(payload: dict[str, Any]) -> int:
     return len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
 
@@ -263,13 +302,7 @@ def _canonical_bytes(payload: dict[str, Any]) -> int:
 def _assert_size(payload: dict[str, Any], limit: int, label: str) -> dict[str, Any]:
     size = _canonical_bytes(payload)
     if size > limit:
-        raise _contract_error(
-            f"{label} exceeds {limit} canonical UTF-8 bytes: {size}",
-            field=label,
-            rule="max_bytes",
-            value=payload,
-            actual_count=size,
-        )
+        raise ReferenceIntelligenceContractError(f"{label} exceeds {limit} canonical UTF-8 bytes: {size}")
     return payload
 
 
@@ -281,16 +314,11 @@ def _string_list(value: Any, field: str, *, allow_empty: bool = True) -> list[st
     if value is None:
         return []
     if not isinstance(value, list):
-        raise _contract_error(f"{field} must be an array", field=field, rule="array", value=value)
+        raise ReferenceIntelligenceContractError(f"{field} must be an array")
     result = []
     for index, item in enumerate(value):
         if not isinstance(item, str):
-            raise _contract_error(
-                f"{field}[{index}] must be a string",
-                field=f"{field}[{index}]",
-                rule="string_item",
-                value=item,
-            )
+            raise ReferenceIntelligenceContractError(f"{field}[{index}] must be a string")
         text = item.strip()
         if text or allow_empty:
             result.append(text)
@@ -664,154 +692,86 @@ def build_individual_reference_result(
     return _assert_size(result, REFERENCE_RESULT_MAX_BYTES, "IndividualReferenceResult")
 
 
-def _reference_validation_diagnostic(error: ReferenceIntelligenceContractError) -> ReferenceValidationDiagnostic | None:
-    field = re.sub(r"\[\d+\]", "[]", error.field)
-    rule = error.rule
-    paths = {
-        "reference analysis result": "reference_result",
-        "schemaVersion": "schema_version",
-        "videoSummary": "video_summary",
-        "videoSummary.content": "video_summary_content",
-        "videoSummary.flow": "video_summary_flow",
-        "videoSummary.threeLineSummary": "summary_three_lines",
-        "videoSummary.threeLineSummary[]": "summary_three_lines",
-        "transcriptSegments": "transcript_segments",
-        "transcriptSegments[]": "transcript_item",
-        "transcriptSegments[].id": "transcript_id",
-        "transcriptSegments[].startSec": "transcript_start",
-        "transcriptSegments[].endSec": "transcript_end",
-        "frameworkStages": "framework_stages",
-        "frameworkStages[]": "framework_stage",
-        "frameworkStages[].id": "framework_stage_id",
-        "frameworkStages[].name": "framework_stage_name",
-        "frameworkStages[].role": "framework_stage_role",
-        "frameworkStages[].contentSummary": "framework_stage_content_summary",
-        "frameworkStages[].startSec": "framework_stage_start",
-        "frameworkStages[].endSec": "framework_stage_end",
-        "frameworkStages[].transcriptSegmentIds": "framework_stage_segment_ids",
-        "frameworkStages[].style": "framework_stage_style",
-        "overallStyle": "overall_style",
-        "overallStyle.summary": "overall_style_summary",
-        "overallStyle.visualTone": "overall_style_visual_tone",
-        "overallStyle.editingRhythm": "overall_style_editing_rhythm",
-        "overallStyle.captionStrategy": "overall_style_caption_strategy",
-        "overallStyle.soundStrategy": "overall_style_sound_strategy",
-        "overallStyle.emotionalArc": "overall_style_emotional_arc",
-        "exportPrompt": "export_prompt",
-        "referenceAnalysisId": "reference_analysis_id",
-        "sourceId": "source_id",
-        "ReferenceAnalysisResult": "result_size",
-    }
-    if field.startswith("frameworkStages[].style."):
-        suffix = field.removeprefix("frameworkStages[].style.")
-        if suffix in {"camera", "composition", "editing", "caption", "bgm", "soundEffects", "emotion"}:
-            path = "style_" + re.sub(r"([A-Z])", r"_\1", suffix).lower()
-        elif suffix.endswith("[]"):
-            path = "style_observation"
-        elif suffix.endswith("[].startSec"):
-            path = "style_observation_start"
-        elif suffix.endswith("[].endSec"):
-            path = "style_observation_end"
-        elif suffix.endswith("[].description"):
-            path = "style_observation_description"
-        elif suffix.endswith("[].role"):
-            path = "style_observation_role"
-        elif suffix.endswith("[].intensity"):
-            path = "style_observation_intensity"
-        else:
-            return None
-    elif field == "transcriptSegments" and rule == "ordered_range":
-        path = "transcript_time_order"
-    elif field == "frameworkStages" and rule == "ordered_range":
-        path = "framework_stage_time_order"
-    elif field == "frameworkStages[].transcriptSegmentIds" and rule == "known_reference":
-        path = "framework_stage_segment_reference"
-    else:
-        path = paths.get(field)
-    categories = {
-        "object": "OBJECT", "version": "VERSION", "nonempty_text": "NONEMPTY_TEXT",
-        "array": "ARRAY", "exact_count_3": "EXACT_COUNT_3", "finite_number": "FINITE_NUMBER",
-        "unique_id": "UNIQUE_ID", "ordered_range": "ORDERED_RANGE", "string_item": "STRING",
-        "known_reference": "KNOWN_REFERENCE", "style_intensity": "STYLE_INTENSITY",
-        "uuid": "UUID", "max_bytes": "MAX_BYTES", "nonempty_array": "NONEMPTY_ARRAY",
-        "KOREAN_NARRATIVE_REQUIRED": "KO_NARRATIVE",
-    }
-    if not path or rule not in categories:
-        return None
-    return ReferenceValidationDiagnostic(path, rule, categories[rule], error.actual_type, error.actual_count)
-
-
-def _reference_validation_boundary(function):
-    def wrapped(*args, **kwargs):
-        try:
-            return function(*args, **kwargs)
-        except ReferenceIntelligenceContractError as exc:
-            if exc.diagnostic is None:
-                exc.diagnostic = _reference_validation_diagnostic(exc)
-            raise
-    return wrapped
-
-
 @_reference_validation_boundary
 def build_reference_analysis_result(
     stored_result: dict[str, Any],
     *,
     reference_analysis_id: str,
     source_id: str,
+    duration_sec: Decimal,
 ) -> dict[str, Any]:
-    """Validate the byte-compatible single-call reference result."""
+    """Validate and canonicalize the closed V2 single-call reference result."""
     value = _require_dict(stored_result, "reference analysis result")
+    _reject_unknown_keys(value, REFERENCE_RESULT_FIELDS, "reference analysis result")
     if value.get("schemaVersion") != REFERENCE_ANALYSIS_RESULT_VERSION:
-        raise _contract_error(
-            "reference analysis schema version is invalid",
-            field="schemaVersion", rule="version", value=value.get("schemaVersion"),
+        raise ReferenceIntelligenceContractError(
+            f"expected {REFERENCE_ANALYSIS_RESULT_VERSION}, got {value.get('schemaVersion')}"
         )
+    _require_uuid(reference_analysis_id, "referenceAnalysisId")
+    _require_uuid(source_id, "sourceId")
+    canonical_duration = require_canonical_duration_sec(duration_sec)
+
     summary = _require_dict(value.get("videoSummary"), "videoSummary")
+    _reject_unknown_keys(summary, ("content", "flow", "threeLineSummary"), "videoSummary")
     lines = summary.get("threeLineSummary")
-    if not isinstance(lines, list):
-        raise _contract_error("videoSummary.threeLineSummary must be an array", field="videoSummary.threeLineSummary", rule="array", value=lines)
-    if len(lines) != 3 or any(not isinstance(item, str) or not item.strip() for item in lines):
-        raise _contract_error("videoSummary.threeLineSummary is invalid", field="videoSummary.threeLineSummary", rule="exact_count_3", value=lines, actual_count=len(lines))
+    if not isinstance(lines, list) or len(lines) != 3 or any(not isinstance(item, str) or not item.strip() for item in lines):
+        raise _contract_error(
+            "videoSummary.threeLineSummary must contain exactly 3 nonblank strings",
+            field="videoSummary.threeLineSummary",
+            rule="exact_count_3",
+            value=lines,
+            actual_count=len(lines) if isinstance(lines, list) else None,
+        )
     normalized_summary_lines = [
         _require_korean_narrative(item, f"videoSummary.threeLineSummary[{index}]")
         for index, item in enumerate(lines)
     ]
-    transcript = _canonical_transcript_segments(value.get("transcriptSegments"))
-    transcript_by_id = {item["id"]: item for item in transcript}
+
+    transcript = _canonical_transcript_segments(value.get("transcriptSegments"), duration_sec=canonical_duration)
+    transcript_ids = {item["id"] for item in transcript}
+    scenes = _canonical_scenes(value.get("scenes"), duration_sec=canonical_duration)
+    scene_ids = {item["id"] for item in scenes}
+    scene_index = {item["id"]: index for index, item in enumerate(scenes)}
+
     stages = value.get("frameworkStages")
-    if not isinstance(stages, list):
-        raise _contract_error("frameworkStages must be an array", field="frameworkStages", rule="array", value=stages)
-    if not stages:
-        raise _contract_error("frameworkStages must be non-empty", field="frameworkStages", rule="nonempty_array", value=stages, actual_count=0)
+    if not isinstance(stages, list) or not stages:
+        raise ReferenceIntelligenceContractError("frameworkStages must be a non-empty array")
     seen_stage_ids: set[str] = set()
+    owned_scene_ids: list[str] = []
     normalized_stages: list[dict[str, Any]] = []
-    previous_start = -1.0
+    previous_stage_start = -1.0
     for index, raw_stage in enumerate(stages):
         stage = _require_dict(raw_stage, f"frameworkStages[{index}]")
+        _reject_unknown_keys(stage, REFERENCE_STAGE_FIELDS, f"frameworkStages[{index}]")
         stage_id = _require_text(stage.get("id"), f"frameworkStages[{index}].id")
         if stage_id in seen_stage_ids:
-            raise _contract_error("framework stage ids must be unique", field=f"frameworkStages[{index}].id", rule="unique_id", value=stage_id)
+            raise ReferenceIntelligenceContractError("framework stage ids must be unique")
         seen_stage_ids.add(stage_id)
-        start = _finite_number(stage.get("startSec"), f"frameworkStages[{index}].startSec")
-        end = _finite_number(stage.get("endSec"), f"frameworkStages[{index}].endSec")
-        if start < previous_start or end < start:
-            raise _contract_error("framework stages must be ordered", field="frameworkStages", rule="ordered_range", value=stage)
-        previous_start = start
-        segment_ids_value = stage.get("transcriptSegmentIds")
-        if not isinstance(segment_ids_value, list):
-            raise _contract_error(
-                "framework stage transcriptSegmentIds must be an array",
-                field=f"frameworkStages[{index}].transcriptSegmentIds",
-                rule="array",
-                value=segment_ids_value,
-            )
-        segment_ids = _string_list(
-            segment_ids_value,
-            f"frameworkStages[{index}].transcriptSegmentIds",
-            allow_empty=False,
+        start, end = _strict_range(
+            stage.get("startSec"), stage.get("endSec"),
+            field=f"frameworkStages[{index}]", duration_sec=canonical_duration,
         )
-        if any(segment_id not in transcript_by_id for segment_id in segment_ids):
-            raise _contract_error("framework stage references an unknown transcript segment", field=f"frameworkStages[{index}].transcriptSegmentIds", rule="known_reference", value=segment_ids)
+        if start < previous_stage_start:
+            raise ReferenceIntelligenceContractError("framework stages must be ordered")
+        previous_stage_start = start
+        stage_scene_ids = _strict_string_list(
+            stage.get("sceneIds"), f"frameworkStages[{index}].sceneIds", require_nonempty=True
+        )
+        if any(scene_id not in scene_ids for scene_id in stage_scene_ids):
+            raise ReferenceIntelligenceContractError("framework stage references an unknown scene")
+        stage_indices = [scene_index[scene_id] for scene_id in stage_scene_ids]
+        if stage_indices != list(range(stage_indices[0], stage_indices[-1] + 1)):
+            raise ReferenceIntelligenceContractError("framework stage sceneIds must be contiguous and ordered")
+        first_scene = scenes[stage_indices[0]]
+        last_scene = scenes[stage_indices[-1]]
+        if start != first_scene["startSec"] or end != last_scene["endSec"]:
+            raise ReferenceIntelligenceContractError("framework stage bounds must match its first and last scene")
+        transcript_segment_ids = _strict_string_list(
+            stage.get("transcriptSegmentIds"), f"frameworkStages[{index}].transcriptSegmentIds"
+        )
+        if any(segment_id not in transcript_ids for segment_id in transcript_segment_ids):
+            raise ReferenceIntelligenceContractError("framework stage references an unknown transcript segment")
+        owned_scene_ids.extend(stage_scene_ids)
         normalized_stages.append({
             "id": stage_id,
             "name": _require_korean_narrative(stage.get("name"), f"frameworkStages[{index}].name"),
@@ -819,13 +779,23 @@ def build_reference_analysis_result(
             "endSec": end,
             "role": _require_text(stage.get("role"), f"frameworkStages[{index}].role"),
             "contentSummary": _require_korean_narrative(stage.get("contentSummary"), f"frameworkStages[{index}].contentSummary"),
-            "transcriptSegmentIds": segment_ids,
-            "style": _canonical_style(stage.get("style"), f"frameworkStages[{index}].style"),
+            "sceneIds": stage_scene_ids,
+            "transcriptSegmentIds": transcript_segment_ids,
+            "style": _canonical_style(
+                stage.get("style"),
+                f"frameworkStages[{index}].style",
+                duration_sec=canonical_duration,
+                scene_ids=scene_ids,
+            ),
         })
+    if owned_scene_ids != [scene["id"] for scene in scenes]:
+        raise ReferenceIntelligenceContractError("framework stages must own every scene exactly once in source order")
+
     overall_style = _require_dict(value.get("overallStyle"), "overallStyle")
+    _reject_unknown_keys(overall_style, REFERENCE_OVERALL_STYLE_FIELDS, "overallStyle")
     normalized_overall_style = {
         key: _require_korean_narrative(overall_style.get(key), f"overallStyle.{key}")
-        for key in REFERENCE_ANALYSIS_OVERALL_STYLE_FIELDS
+        for key in REFERENCE_OVERALL_STYLE_FIELDS
     }
     result = {
         "schemaVersion": REFERENCE_ANALYSIS_RESULT_VERSION,
@@ -835,6 +805,7 @@ def build_reference_analysis_result(
             "threeLineSummary": normalized_summary_lines,
         },
         "transcriptSegments": transcript,
+        "scenes": scenes,
         "frameworkStages": normalized_stages,
         "overallStyle": normalized_overall_style,
         "exportPrompt": _require_text(value.get("exportPrompt"), "exportPrompt"),
@@ -842,36 +813,101 @@ def build_reference_analysis_result(
     return _assert_size(result, REFERENCE_RESULT_MAX_BYTES, "ReferenceAnalysisResult")
 
 
-def _canonical_transcript_segments(value: Any) -> list[dict[str, Any]]:
+def _strict_string_list(value: Any, field: str, *, require_nonempty: bool = False) -> list[str]:
     if not isinstance(value, list):
-        raise _contract_error("transcriptSegments must be an array", field="transcriptSegments", rule="array", value=value)
+        raise ReferenceIntelligenceContractError(f"{field} must be an array")
+    result: list[str] = []
+    for index, item in enumerate(value):
+        if not isinstance(item, str) or (require_nonempty and not item.strip()):
+            raise ReferenceIntelligenceContractError(f"{field}[{index}] must be a non-empty string")
+        result.append(item.strip())
+    return result
+
+
+def _canonical_scenes(value: Any, *, duration_sec: Decimal) -> list[dict[str, Any]]:
+    if not isinstance(value, list) or not value:
+        raise ReferenceIntelligenceContractError("scenes must be a non-empty array")
+    result: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for index, raw_scene in enumerate(value):
+        scene = _require_dict(raw_scene, f"scenes[{index}]")
+        _reject_unknown_keys(scene, REFERENCE_SCENE_FIELDS, f"scenes[{index}]")
+        scene_id = _require_text(scene.get("id"), f"scenes[{index}].id")
+        if scene_id in seen_ids:
+            raise ReferenceIntelligenceContractError("scene ids must be unique")
+        seen_ids.add(scene_id)
+        start, end = _strict_range(
+            scene.get("startSec"), scene.get("endSec"),
+            field=f"scenes[{index}]", duration_sec=duration_sec,
+        )
+        result.append({
+            "id": scene_id,
+            "startSec": start,
+            "endSec": end,
+            "subject": _require_text(scene.get("subject"), f"scenes[{index}].subject"),
+            "action": _require_text(scene.get("action"), f"scenes[{index}].action"),
+            "camera": _require_text(scene.get("camera"), f"scenes[{index}].camera"),
+            "framing": _require_text(scene.get("framing"), f"scenes[{index}].framing"),
+            "composition": _require_text(scene.get("composition"), f"scenes[{index}].composition"),
+            "captionSignals": _strict_string_list(scene.get("captionSignals"), f"scenes[{index}].captionSignals"),
+            "audioSignals": _strict_string_list(scene.get("audioSignals"), f"scenes[{index}].audioSignals"),
+            "visibleContent": _require_text(scene.get("visibleContent"), f"scenes[{index}].visibleContent"),
+            "narrativeFunction": _require_text(scene.get("narrativeFunction"), f"scenes[{index}].narrativeFunction"),
+        })
+    if result[0]["startSec"] != 0.0:
+        raise ReferenceIntelligenceContractError("scenes must start at 0")
+    if result[-1]["endSec"] != float(duration_sec):
+        raise ReferenceIntelligenceContractError("scenes must end at durationSec")
+    for index in range(len(result) - 1):
+        if result[index]["endSec"] != result[index + 1]["startSec"]:
+            raise ReferenceIntelligenceContractError("scenes must be contiguous with no gaps or overlaps")
+    return result
+
+
+def _canonical_transcript_segments(value: Any, *, duration_sec: Decimal) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        raise ReferenceIntelligenceContractError("transcriptSegments must be an array")
     result: list[dict[str, Any]] = []
     seen: set[str] = set()
     previous_start = -1.0
     for index, raw_segment in enumerate(value):
         segment = _require_dict(raw_segment, f"transcriptSegments[{index}]")
+        _reject_unknown_keys(segment, ("id", "startSec", "endSec", "text"), f"transcriptSegments[{index}]")
         segment_id = _require_text(segment.get("id"), f"transcriptSegments[{index}].id")
         if segment_id in seen:
-            raise _contract_error("transcript segment ids must be unique", field=f"transcriptSegments[{index}].id", rule="unique_id", value=segment_id)
-        start = _finite_number(segment.get("startSec"), f"transcriptSegments[{index}].startSec")
-        end = _finite_number(segment.get("endSec"), f"transcriptSegments[{index}].endSec")
+            raise ReferenceIntelligenceContractError("transcript segment ids must be unique")
+        start, end = _strict_range(
+            segment.get("startSec"), segment.get("endSec"),
+            field=f"transcriptSegments[{index}]", duration_sec=duration_sec,
+        )
         if start < previous_start or end < start:
-            raise _contract_error("transcript segments must be ordered", field="transcriptSegments", rule="ordered_range", value=segment)
+            raise ReferenceIntelligenceContractError("transcript segments must be ordered")
+        text = segment.get("text")
+        if not isinstance(text, str):
+            raise ReferenceIntelligenceContractError(f"transcriptSegments[{index}].text must be a string")
         seen.add(segment_id)
         previous_start = start
-        result.append({"id": segment_id, "startSec": start, "endSec": end, "text": _optional_text(segment.get("text"))})
+        result.append({"id": segment_id, "startSec": start, "endSec": end, "text": text})
     return result
 
 
-def _canonical_style(value: Any, field: str) -> dict[str, list[dict[str, Any]]]:
+def _canonical_style(
+    value: Any,
+    field: str,
+    *,
+    duration_sec: Decimal,
+    scene_ids: set[str],
+) -> dict[str, list[dict[str, Any]]]:
     style = _require_dict(value, field)
+    _reject_unknown_keys(style, REFERENCE_STYLE_CATEGORIES, field)
     return {
         key: _canonical_observations(
             style.get(key),
             f"{field}.{key}",
-            require_nonempty=key == "camera",
+            duration_sec=duration_sec,
+            scene_ids=scene_ids,
         )
-        for key in REFERENCE_ANALYSIS_STYLE_DIMENSIONS
+        for key in REFERENCE_STYLE_CATEGORIES
     }
 
 
@@ -879,33 +915,38 @@ def _canonical_observations(
     value: Any,
     field: str,
     *,
-    require_nonempty: bool = False,
+    duration_sec: Decimal,
+    scene_ids: set[str],
 ) -> list[dict[str, Any]]:
     if not isinstance(value, list):
-        raise _contract_error(f"{field} must be an array", field=field, rule="array", value=value)
-    if require_nonempty and not value:
-        raise _contract_error(
-            f"{field} must be non-empty",
-            field=field,
-            rule="nonempty_array",
-            value=value,
-            actual_count=0,
-        )
+        raise ReferenceIntelligenceContractError(f"{field} must be an array")
     result = []
     for index, raw_observation in enumerate(value):
         observation = _require_dict(raw_observation, f"{field}[{index}]")
+        _reject_unknown_keys(
+            observation,
+            ("startSec", "endSec", "sceneIds", "choice", "pattern", "effect", "role", "intensity"),
+            f"{field}[{index}]",
+        )
         intensity = _require_text(observation.get("intensity"), f"{field}[{index}].intensity").lower()
-        if intensity not in REFERENCE_ANALYSIS_STYLE_INTENSITIES:
-            raise _contract_error(
-                f"{field}[{index}].intensity is invalid",
-                field=f"{field}[{index}].intensity",
-                rule="style_intensity",
-                value=observation.get("intensity"),
-            )
+        if intensity not in {"low", "medium", "high"}:
+            raise ReferenceIntelligenceContractError(f"{field}[{index}].intensity is invalid")
+        start, end = _strict_range(
+            observation.get("startSec"), observation.get("endSec"),
+            field=f"{field}[{index}]", duration_sec=duration_sec,
+        )
+        observation_scene_ids = _strict_string_list(
+            observation.get("sceneIds"), f"{field}[{index}].sceneIds", require_nonempty=True
+        )
+        if any(scene_id not in scene_ids for scene_id in observation_scene_ids):
+            raise ReferenceIntelligenceContractError(f"{field}[{index}] references an unknown scene")
         result.append({
-            "startSec": _finite_number(observation.get("startSec"), f"{field}[{index}].startSec"),
-            "endSec": _finite_number(observation.get("endSec"), f"{field}[{index}].endSec"),
-            "description": _require_text(observation.get("description"), f"{field}[{index}].description"),
+            "startSec": start,
+            "endSec": end,
+            "sceneIds": observation_scene_ids,
+            "choice": _require_text(observation.get("choice"), f"{field}[{index}].choice"),
+            "pattern": _require_text(observation.get("pattern"), f"{field}[{index}].pattern"),
+            "effect": _require_text(observation.get("effect"), f"{field}[{index}].effect"),
             "role": _require_text(observation.get("role"), f"{field}[{index}].role"),
             "intensity": intensity,
         })
@@ -921,19 +962,45 @@ def _plan_count(plan: Any) -> int:
 
 def _framework_tree(result: dict[str, Any]) -> list[dict[str, Any]]:
     tree = []
-    for step in result.get("frameworkSteps") or []:
+    scenes_by_id = {scene["id"]: scene for scene in result.get("scenes") or []}
+    for stage in result.get("frameworkStages") or []:
+        important_moments = []
+        for scene_id in stage.get("sceneIds") or []:
+            scene = scenes_by_id[scene_id]
+            important_moments.append({
+                "momentId": scene["id"],
+                "startTimeSec": scene["startSec"],
+                "endTimeSec": scene["endSec"],
+                "quote": None,
+                "meaning": scene["narrativeFunction"],
+            })
+        techniques = {
+            category: [
+                {
+                    "choice": observation["choice"],
+                    "pattern": observation["pattern"],
+                    "effect": observation["effect"],
+                    "role": observation["role"],
+                    "intensity": observation["intensity"],
+                    "sceneIds": observation["sceneIds"],
+                }
+                for observation in stage.get("style", {}).get(category, [])
+            ]
+            for category in REFERENCE_STYLE_CATEGORIES
+        }
         tree.append({
-            "nodeId": step["stepId"],
-            "title": step["title"],
-            "role": step["primaryRole"],
-            "summary": step["summary"],
-            "importantMoments": deepcopy(step.get("importantMoments") or []),
-            "techniques": deepcopy(step.get("techniques") or {}),
+            "nodeId": stage["id"],
+            "title": stage["name"],
+            "role": stage["role"],
+            "summary": stage["contentSummary"],
+            "importantMoments": important_moments,
+            "techniques": techniques,
             "children": [],
         })
     return tree
 
 
+@_reference_validation_boundary
 def build_common_reference_result(
     individual_results: list[dict[str, Any]],
     *,
@@ -949,38 +1016,58 @@ def build_common_reference_result(
         raise ReferenceIntelligenceContractError("Beta common analysis requires exactly 2 completed individual results")
     if plan.strip().upper() == "PRO" and not 2 <= len(results) <= required_count:
         raise ReferenceIntelligenceContractError("Pro common analysis requires exactly 2 to 5 completed individual results")
+    normalized_results: list[tuple[dict[str, Any], dict[str, Any], str]] = []
     source_ids: list[str] = []
-    for index, result in enumerate(results):
-        if result.get("schemaVersion") != INDIVIDUAL_REFERENCE_RESULT_VERSION:
-            raise ReferenceIntelligenceContractError(f"individualResults[{index}] must be a completed reference-individual.v1 result")
-        source_id = _require_uuid(result.get("sourceId"), f"individualResults[{index}].sourceId")
+    for index, envelope in enumerate(results):
+        if envelope.get("schemaVersion") != "reference-analysis-activity-result.v2":
+            raise _contract_error(
+                f"individualResults[{index}] must be a completed V2 activity result",
+                field=f"individualResults[{index}].schemaVersion",
+                rule="version",
+                value=envelope.get("schemaVersion"),
+            )
+        result = _require_dict(envelope.get("result"), f"individualResults[{index}].result")
+        if result.get("schemaVersion") != REFERENCE_ANALYSIS_RESULT_VERSION:
+            raise _contract_error(
+                f"individualResults[{index}].result must be a completed V2 result",
+                field=f"individualResults[{index}].result.schemaVersion",
+                rule="version",
+                value=result.get("schemaVersion"),
+            )
+        source_id = _require_uuid(envelope.get("sourceId"), f"individualResults[{index}].sourceId")
         if source_id in source_ids:
-            raise ReferenceIntelligenceContractError("common analysis sourceIds must be unique")
+            raise _contract_error(
+                "common analysis sourceIds must be unique",
+                field=f"individualResults[{index}].sourceId",
+                rule="unique_id",
+                value=source_id,
+            )
         source_ids.append(source_id)
+        normalized_results.append((envelope, result, source_id))
     role_groups: dict[str, list[tuple[dict[str, Any], dict[str, Any]]]] = defaultdict(list)
-    for result in results:
-        for step in result.get("frameworkSteps") or []:
-            role = _require_text(step.get("primaryRole"), "frameworkSteps.primaryRole").lower()
-            role_groups[role].append((result, step))
+    for envelope, result, source_id in normalized_results:
+        for stage in result.get("frameworkStages") or []:
+            role = _require_text(stage.get("role"), "frameworkStages.role").lower()
+            role_groups[role].append(({"sourceId": source_id, "result": result}, stage))
     patterns = []
     alternatives = []
     for role, entries in sorted(role_groups.items()):
         grouped_sources = list(dict.fromkeys(item[0]["sourceId"] for item in entries))
         if len(grouped_sources) < 2:
             continue
-        meanings = list(dict.fromkeys(_optional_text(step.get("summary")) for _, step in entries if _optional_text(step.get("summary"))))
+        meanings = list(dict.fromkeys(_optional_text(stage.get("contentSummary")) for _, stage in entries if _optional_text(stage.get("contentSummary"))))
         patterns.append({
             "patternId": f"pattern-{re.sub(r'[^a-z0-9]+', '-', role).strip('-') or 'role'}",
             "semanticRole": role,
             "meaning": meanings[0] if len(meanings) == 1 else None,
             "meanings": meanings,
             "sourceIds": grouped_sources,
-            "frameworkStepIds": [step["stepId"] for _, step in entries],
+            "frameworkStepIds": [stage["id"] for _, stage in entries],
         })
         technique_groups: dict[str, list[tuple[dict[str, Any], dict[str, Any]]]] = defaultdict(list)
-        for result, step in entries:
-            fingerprint = json.dumps(step.get("techniques") or {}, ensure_ascii=False, sort_keys=True)
-            technique_groups[fingerprint].append((result, step))
+        for envelope, stage in entries:
+            fingerprint = json.dumps(stage.get("style") or {}, ensure_ascii=False, sort_keys=True)
+            technique_groups[fingerprint].append((envelope, stage))
         if len(technique_groups) > 1:
             alternatives.append({
                 "alternativeId": f"alternative-{re.sub(r'[^a-z0-9]+', '-', role).strip('-') or 'role'}",
@@ -988,21 +1075,22 @@ def build_common_reference_result(
                 "sourceIds": grouped_sources,
                 "expressions": [
                     {
-                        "sourceId": result["sourceId"],
-                        "frameworkStepId": step["stepId"],
-                        "techniques": deepcopy(step.get("techniques") or {}),
+                        "sourceId": envelope["sourceId"],
+                        "frameworkStepId": stage["id"],
+                        "techniques": deepcopy(stage.get("style") or {}),
                     }
                     for group in technique_groups.values()
-                    for result, step in group
+                    for envelope, stage in group
+                    for source_id in [envelope["sourceId"]]
                 ],
             })
     source_summaries = [
         {
-            "sourceId": result["sourceId"],
-            "summary3Lines": deepcopy(result.get("summary3Lines") or []),
+            "sourceId": source_id,
+            "summary3Lines": deepcopy(result["videoSummary"]["threeLineSummary"]),
             "frameworkTree": _framework_tree(result),
         }
-        for result in results
+        for _, result, source_id in normalized_results
     ]
     output = {
         "schemaVersion": COMMON_REFERENCE_RESULT_VERSION,

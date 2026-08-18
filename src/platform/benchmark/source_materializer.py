@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import time
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation, ROUND_DOWN
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -172,6 +173,8 @@ def requires_local_video_upload(*, source_url: str, platform_type: str) -> bool:
 
 
 def _should_materialize_local_source(*, source_url: str, platform_type: str) -> bool:
+    if _is_youtube_source(source_url=source_url, platform_type=platform_type):
+        return False
     if requires_local_video_upload(source_url=source_url, platform_type=platform_type):
         return True
     if not bool(settings.benchmark_source_video_asset_enabled):
@@ -182,6 +185,26 @@ def _should_materialize_local_source(*, source_url: str, platform_type: str) -> 
     if parsed.scheme.lower() not in {"http", "https"}:
         return False
     return True
+
+
+def _is_youtube_source(*, source_url: str, platform_type: str) -> bool:
+    platform = str(platform_type or "").strip().upper()
+    host = urlparse(str(source_url or "").strip()).netloc.lower()
+    return platform == "YOUTUBE" or host == "youtube.com" or host.endswith(".youtube.com") or host in {"youtu.be", "www.youtu.be"}
+
+
+def normalize_duration_sec(raw_duration: object) -> Decimal:
+    """Return the Reference-only canonical duration without changing shared source data."""
+    try:
+        raw = Decimal(str(raw_duration))
+    except (InvalidOperation, ValueError):
+        raise BenchmarkSourceMaterializationError("durationSec is not a decimal") from None
+    if not raw.is_finite() or raw <= 0:
+        raise BenchmarkSourceMaterializationError("durationSec must be finite and positive")
+    canonical = raw.quantize(Decimal("0.001"), rounding=ROUND_DOWN)
+    if canonical <= 0 or canonical > Decimal("180.000"):
+        raise BenchmarkSourceMaterializationError("durationSec must be in (0, 180.000]")
+    return canonical
 
 
 def build_gallery_dl_command(
