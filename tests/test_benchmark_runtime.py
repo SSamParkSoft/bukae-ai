@@ -1,5 +1,6 @@
 import asyncio
 import unittest
+from decimal import Decimal
 from unittest.mock import AsyncMock, Mock, patch
 
 from src.platform.benchmark.benchmark_runtime import (
@@ -21,6 +22,7 @@ class BenchmarkRuntimeTest(unittest.TestCase):
             persuasion_structure_summary="structure",
             target_audience_guess="audience",
             reference_thumbnail_storage_key="users/user/projects/reference/thumbnail.jpg",
+            reference_duration_sec=Decimal("84.123"),
             is_reference_result=True,
         )
 
