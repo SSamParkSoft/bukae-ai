@@ -1,6 +1,6 @@
 # Reference Scene-First Framework Analysis Design
 
-Status: approved design for task `20260818141334-fd9549` (`BUKAE_DESIGN_APPROVED`)
+Status: approved V2-only design revision for task `20260818144759-ab669f` (`BUKAE_SPEC_REVISION_APPROVED`)
 
 This document defines a document-only design for richer Reference framework analysis. It does not modify product code, database state, API deployments, or runtime configuration.
 
@@ -18,7 +18,7 @@ Ordinary or low-salience scenes are not omitted. A shot transition creates a sce
 
 The model receives one prompt and returns one structured response. The intermediate `scenes[]` array is part of that response, not a hidden chain-of-thought trace. Only observable, concise scene evidence is exposed. No private reasoning, chain-of-thought, keyword ban list, or keyword-based semantic classifier is part of this design.
 
-## Current baseline
+## Current baseline and cutover target
 
 The current Reference prompt and schema are:
 
@@ -28,7 +28,7 @@ The current Reference prompt and schema are:
 - `src/platform/benchmark/engines/gemini_direct_engine.py::GeminiDirectBenchmarkAnalysisEngine._run_reference_single_call`
 - `src/platform/reference_intelligence/contracts.py::build_reference_analysis_result`
 
-The current result contains `transcriptSegments`, `frameworkStages`, `overallStyle`, and `exportPrompt`, but no complete visual-scene timeline. Framework stages currently carry timestamp ranges, transcript references, and a style object. This design adds an explicit scene layer and makes stage-to-scene coverage a canonical contract.
+The current implementation baseline is V1 and contains `transcriptSegments`, `frameworkStages`, `overallStyle`, and `exportPrompt`, but no complete visual-scene timeline. This design replaces that result and public envelope with V2 at coordinated cutover. V1 is not a supported read or write format after cutover: V1 persisted rows are unavailable and are never displayed, adapted, rewritten, backfilled, or reanalyzed.
 
 The existing authoritative duration contract remains unchanged:
 
@@ -60,11 +60,34 @@ The existing authoritative duration contract remains unchanged:
 - Adding a second provider call, scene detector service, downloader, or frame materializer.
 - Repairing invalid timestamps by clamping, scaling, truncating, dropping, redistributing, or UI concealment.
 - Changing the current duration acquisition policy.
-- Implementing product code, database migrations, deployment, or production backfill in this document-only task.
+- Implementing product code, database DDL, deployment, or production data changes in this document-only task.
 
-## Proposed response contract
+## V2-only response contract
 
-The new model contract is `reference_analysis.v2`. The existing public response envelope remains a separate compatibility concern and must not silently reinterpret a v2 nested result as v1. A coordinated consumer update is required before v2 is exposed through the public Reference detail response.
+The only supported model contract is `reference_analysis.v2`. The only supported public detail envelope is `reference-analysis-response.v2`. The only supported persisted canonical result is V2. There is no nested V1/V2 union, V1 adapter, legacy display path, fallback, or version inference.
+
+The public detail envelope retains the existing detail fields and status semantics, changes its version to `reference-analysis-response.v2`, and contains a V2 result only when the status is `COMPLETED`:
+
+```json
+{
+  "schemaVersion": "reference-analysis-response.v2",
+  "referenceAnalysisId": "uuid",
+  "sourceId": "uuid",
+  "sourceUrl": "string",
+  "platform": "YOUTUBE|INSTAGRAM|TIKTOK",
+  "platformVideoId": "string",
+  "durationSec": 84.500,
+  "title": "string|null",
+  "memo": "string|null",
+  "status": "QUEUED|RUNNING|COMPLETED|FAILED|EXPIRED",
+  "failure": null,
+  "createdAt": "ISO-8601",
+  "updatedAt": "ISO-8601",
+  "result": { "schemaVersion": "reference_analysis.v2" }
+}
+```
+
+For non-completed statuses, `result` is null according to the existing lifecycle contract. A requested V1 persisted row returns the same V2 envelope with terminal `FAILED`, `result: null`, and `failure.code: "REFERENCE_ANALYSIS_VERSION_UNSUPPORTED"`, `retryable: false`; it is not converted into V2.
 
 The v2 result has these top-level fields:
 
@@ -177,7 +200,7 @@ Stage rules:
 
 ### Style observations
 
-Each of the seven style arrays is required, including when empty. Non-empty observations must derive from one or more scene IDs and explain a concrete choice, a pattern, and an effect:
+Each of the seven style arrays is required, including when empty. Every non-empty observation has exactly `startSec`, `endSec`, `sceneIds`, `choice`, `pattern`, `effect`, `role`, and `intensity`. Observations must derive from one or more scene IDs and explain a concrete choice, a pattern, and an effect:
 
 ```json
 {
@@ -204,7 +227,7 @@ The one-call prompt is organized into explicit instructions, in this order:
 4. First enumerate every visual scene/shot transition into `scenes[]`, including ordinary scenes, with the complete field set.
 5. Then group contiguous `scenes[]` records into semantic `frameworkStages`; never create a stage solely because a shot exists.
 6. Produce one chronological unified transcript and preserve transcript references.
-7. Derive all seven style categories from scene IDs and require choice/pattern/effect explanations.
+7. Derive all seven style categories from scene IDs and require the exact eight-field observation object, including choice/pattern/effect explanations, role, and intensity.
 8. Produce the three nonblank Korean summary lines and remaining export fields.
 9. Do not expose chain-of-thought, provider evidence, keyword-ban lists, or ungrounded claims.
 
@@ -217,8 +240,8 @@ The prompt must name the exact required JSON keys and the scene-to-stage ownersh
 3. Gemini returns `videoSummary`, `transcriptSegments`, complete `scenes[]`, `frameworkStages`, `overallStyle`, and `exportPrompt` in one JSON response.
 4. AI canonical validation verifies duration bounds, scene coverage, scene/stage ownership, contiguity, references, all seven style categories, and required evidence fields.
 5. Only a fully valid v2 result crosses the AI activity boundary. `durationSec` remains top-level activity metadata and is not duplicated inside the nested result.
-6. Backend, in a separately coordinated compatibility change, validates and persists the same result without changing duration or scene timestamps.
-7. Frontend, in the same coordinated rollout, maps and displays the scene timeline, stage grouping, and evidence-backed style observations. Invalid or incomplete data remains non-canonical and cannot produce a report/PDF.
+6. Backend validates and persists only the V2 result without changing duration or scene timestamps. A non-V2 persisted payload is terminally unsupported and cannot complete.
+7. Frontend parses only `reference-analysis-response.v2`, maps and displays the scene timeline, stage grouping, and evidence-backed style observations. A V1 response or V1 persisted record is an unavailable invalid state and cannot produce a report/PDF.
 
 ## Boundary invariants and failure behavior
 
@@ -240,18 +263,18 @@ Additional invariants:
 
 Any violation is a terminal canonical contract failure. The result is not completed, persisted as canonical, displayed as canonical, or rendered as a report/PDF. No clamp, scale, truncation, dropping, redistribution, UI concealment, or keyword-based repair is permitted. This design adds no generation retry policy; existing generic runtime behavior must not be treated as a correctness mechanism.
 
-## Compatibility impact
+## V2-only cutover and rollout
 
-This is not wire-compatible with the current `reference_analysis.v1` nested result because:
+V2 is a replacement cutover:
 
-- `schemaVersion` changes to `reference_analysis.v2`.
-- `scenes[]` becomes required.
-- `frameworkStages[].sceneIds` becomes required.
-- style observation records gain scene evidence and choice/pattern/effect fields.
+1. Backend deploys the V2-only persistence validator and `reference-analysis-response.v2` DTO/mapper. It accepts and serves only canonical V2 results; a V1 result payload is terminally unsupported.
+2. Frontend deploys the strict V2 response schema, mapper, UI, report, and PDF behavior. It does not contain a V1 parser, adapter, fallback, or legacy display branch.
+3. A shared V2 fixture smoke test verifies exact fields, ranges, scene ownership, style evidence, and the V2 public envelope across all three repositories.
+4. Only after the first three gates pass is AI V2 analysis traffic enabled. This document does not authorize production deployment or enablement.
 
-The existing top-level public envelope and top-level `durationSec` semantics remain conceptually unchanged, but Backend and Frontend strict schemas must be updated in a coordinated rollout before a v2 result is exposed. Existing v1 stored results cannot be silently treated as v2: they lack complete scene coverage and scene ownership evidence.
+Existing V1 completed analyses are intentionally unavailable after cutover. A direct detail request for a V1 row returns the V2 envelope with `status=FAILED`, `result=null`, `failure.code=REFERENCE_ANALYSIS_VERSION_UNSUPPORTED`, and `retryable=false`. The row is not displayed as a completed analysis, is not included as a completed history item, and cannot produce a report or PDF. The history response retains exactly its existing nine fields and adds no version field; Backend filters unavailable V1 analyses from completed history results.
 
-Legacy v1 records may remain readable through an explicitly versioned legacy display path only if the existing consumer contract permits it; they are not eligible for v2 framework/report claims without re-analysis. No automatic scene reconstruction from timestamps, keywords, or the last transcript point is allowed.
+No V1-to-V2 conversion, reanalysis, backfill, data migration, legacy adapter, fallback, or timestamp reconstruction is permitted. V2-only consumers must fail closed if any V1 payload or envelope is received.
 
 ## Error taxonomy
 
@@ -261,8 +284,8 @@ Legacy v1 records may remain readable through an explicitly versioned legacy dis
 - Scene appears in zero or multiple stages: AI result contract failure.
 - Stage references unknown scene or transcript ID: AI result contract failure.
 - Style observation lacks evidence, required explanation, or valid range: AI result contract failure.
-- Backend receives v1 where v2 is required, or receives v2 with invalid invariants: terminal no-partial contract failure.
-- Frontend receives a result it cannot validate: explicit invalid state; no canonical report/PDF.
+- Backend receives a V1 payload where V2 is required: terminal `REFERENCE_ANALYSIS_VERSION_UNSUPPORTED`, `retryable=false`, HTTP-200 V2 envelope, no persistence completion.
+- Frontend receives a V1 envelope/result or any result it cannot validate: explicit unavailable/invalid state; no canonical display, report, or PDF Blob.
 
 No error path converts an invalid result into a plausible successful result.
 
@@ -295,19 +318,22 @@ No error path converts an invalid result into a plausible successful result.
 - A coarse stage-wide label without scene evidence fails.
 - A table-driven test covers each of camera, composition, editing, caption, bgm, soundEffects, and emotion.
 
-### Duration and integration tests
+### Duration, V1 rejection, and integration tests
 
 - Exact boundary passes and `durationSec + 0.001` fails for scenes, stages, transcript, and all style categories.
 - Zero-length and negative intervals fail.
 - One Gemini call returns both `scenes[]` and `frameworkStages` in the same parsed response; no secondary scene-analysis call occurs.
 - Invalid v2 output cannot cross the AI activity boundary.
-- v1 result compatibility behavior is explicit: legacy result is either handled by a versioned legacy path or rejected as not v2-ready; it is never silently upgraded.
+- AI rejects a V1 payload at the V2 activity boundary without adaptation or persistence.
+- Backend rejects a V1 persisted/result payload with `REFERENCE_ANALYSIS_VERSION_UNSUPPORTED`, `retryable=false`, no completion, and no rewritten row; the V1 row is absent from completed history.
+- Frontend rejects a V1 envelope/result with its strict V2 schema, shows unavailable/invalid state, and creates no report/PDF Blob.
+- The shared V2 fixture passes through AI, Backend, and Frontend with the public `reference-analysis-response.v2` envelope and no V1 union.
 
 ## Scope and exclusions
 
-In scope: AI Reference prompt/schema design, scene-first response contract, scene coverage and stage ownership invariants, seven style evidence contract, duration-bound validation, one-call response flow, compatibility analysis, and focused test requirements.
+In scope: AI Reference prompt/schema design, V2-only scene-first response contract, scene coverage and stage ownership invariants, seven style evidence contract, duration-bound validation, one-call response flow, V1 rejection/cutover behavior, and focused test requirements.
 
-Excluded: product-code changes, Backend/Frontend implementation, database migration, data backfill, new provider or downloader, YouTube acquisition changes, keyword ban lists, chain-of-thought exposure, automatic repair, deployment, push, and production mutation.
+Excluded: product-code changes, Backend/Frontend implementation, database DDL or migration, V1 backfill, V1 reanalysis, new provider or downloader, YouTube acquisition changes, legacy adapters, fallback, keyword ban lists, chain-of-thought exposure, automatic repair, deployment, push, and production mutation.
 
 ## Self-review
 
@@ -316,7 +342,9 @@ Excluded: product-code changes, Backend/Frontend implementation, database migrat
 - Ordinary scenes are explicitly covered and cannot be silently omitted.
 - Scene-first ordering is unambiguous: complete `scenes[]` first, semantic contiguous grouping second, one Gemini call total.
 - Stage count is not coupled to shot count; every scene still belongs to exactly one stage.
-- Style observations require scene evidence and choice/pattern/effect explanations without keyword heuristics or chain-of-thought.
+- Style observations require the exact eight fields, scene evidence, and choice/pattern/effect explanations without keyword heuristics or chain-of-thought.
 - Duration and timestamp invariants remain identical to the approved Reference contract.
-- Compatibility impact explicitly requires coordinated consumer rollout; this document does not authorize product implementation.
+- V2-only cutover, V1 rejection, history filtering without a version field, and coordinated Backend/Frontend/AI rollout are explicit; no V1 display, adapter, fallback, backfill, migration, or reanalysis path remains.
+- V1 rejection tests cover AI, Backend, and Frontend independently and the shared V2 fixture uses one exact public envelope.
+- V1 appears only in the baseline, explicit rejection, and cutover rules; no V1 support path or obsolete version-support promise remains.
 - This commit contains only this design document.
