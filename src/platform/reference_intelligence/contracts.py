@@ -6,6 +6,7 @@ import re
 from collections import defaultdict
 from copy import deepcopy
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 from typing import Any, Iterable
 from uuid import UUID
 
@@ -87,6 +88,35 @@ def _finite_number(value: Any, field: str) -> float:
     if not math.isfinite(number):
         raise ReferenceIntelligenceContractError(f"{field} must be finite")
     return number
+
+
+def _finite_decimal(value: Any, field: str) -> Decimal:
+    if isinstance(value, bool):
+        raise ReferenceIntelligenceContractError(f"{field} must be finite")
+    try:
+        number = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise ReferenceIntelligenceContractError(f"{field} must be finite") from exc
+    if not number.is_finite():
+        raise ReferenceIntelligenceContractError(f"{field} must be finite")
+    return number
+
+
+def require_canonical_duration_sec(value: Any) -> Decimal:
+    duration = _finite_decimal(value, "durationSec")
+    if duration.as_tuple().exponent != -3 or duration <= 0 or duration > Decimal("180.000"):
+        raise ReferenceIntelligenceContractError("durationSec must be a positive canonical scale-three value <= 180.000")
+    return duration
+
+
+def _strict_range(start: Any, end: Any, *, field: str, duration_sec: Decimal) -> tuple[float, float]:
+    start_number = _finite_decimal(start, f"{field}.startSec")
+    end_number = _finite_decimal(end, f"{field}.endSec")
+    if start_number < 0 or not start_number < end_number or end_number > duration_sec:
+        raise ReferenceIntelligenceContractError(
+            f"{field} must satisfy 0 <= startSec < endSec <= {duration_sec}"
+        )
+    return float(start_number), float(end_number)
 
 
 def _canonical_bytes(payload: dict[str, Any]) -> int:
@@ -491,6 +521,7 @@ def build_reference_analysis_result(
     *,
     reference_analysis_id: str,
     source_id: str,
+    duration_sec: Decimal,
 ) -> dict[str, Any]:
     """Validate the byte-compatible single-call reference result."""
     value = _require_dict(stored_result, "reference analysis result")
@@ -498,11 +529,12 @@ def build_reference_analysis_result(
         raise ReferenceIntelligenceContractError(
             f"expected {REFERENCE_ANALYSIS_RESULT_VERSION}, got {value.get('schemaVersion')}"
         )
+    canonical_duration = require_canonical_duration_sec(duration_sec)
     summary = _require_dict(value.get("videoSummary"), "videoSummary")
     lines = summary.get("threeLineSummary")
     if not isinstance(lines, list) or len(lines) != 3 or any(not isinstance(item, str) or not item.strip() for item in lines):
         raise ReferenceIntelligenceContractError("videoSummary.threeLineSummary must contain exactly 3 nonblank strings")
-    transcript = _canonical_transcript_segments(value.get("transcriptSegments"))
+    transcript = _canonical_transcript_segments(value.get("transcriptSegments"), duration_sec=canonical_duration)
     transcript_by_id = {item["id"]: item for item in transcript}
     stages = value.get("frameworkStages")
     if not isinstance(stages, list) or not stages:
@@ -516,8 +548,10 @@ def build_reference_analysis_result(
         if stage_id in seen_stage_ids:
             raise ReferenceIntelligenceContractError("framework stage ids must be unique")
         seen_stage_ids.add(stage_id)
-        start = _finite_number(stage.get("startSec"), f"frameworkStages[{index}].startSec")
-        end = _finite_number(stage.get("endSec"), f"frameworkStages[{index}].endSec")
+        start, end = _strict_range(
+            stage.get("startSec"), stage.get("endSec"),
+            field=f"frameworkStages[{index}]", duration_sec=canonical_duration,
+        )
         if start < previous_start or end < start:
             raise ReferenceIntelligenceContractError("framework stages must be ordered and non-overlapping")
         previous_start = start
@@ -532,7 +566,7 @@ def build_reference_analysis_result(
             "role": _require_text(stage.get("role"), f"frameworkStages[{index}].role"),
             "contentSummary": _require_text(stage.get("contentSummary"), f"frameworkStages[{index}].contentSummary"),
             "transcriptSegmentIds": segment_ids,
-            "style": _canonical_style(stage.get("style"), f"frameworkStages[{index}].style"),
+            "style": _canonical_style(stage.get("style"), f"frameworkStages[{index}].style", duration_sec=canonical_duration),
         })
     overall_style = _require_dict(value.get("overallStyle"), "overallStyle")
     overall_keys = ("summary", "visualTone", "editingRhythm", "captionStrategy", "soundStrategy", "emotionalArc")
@@ -554,7 +588,7 @@ def build_reference_analysis_result(
     return _assert_size(result, REFERENCE_RESULT_MAX_BYTES, "ReferenceAnalysisResult")
 
 
-def _canonical_transcript_segments(value: Any) -> list[dict[str, Any]]:
+def _canonical_transcript_segments(value: Any, *, duration_sec: Decimal) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         raise ReferenceIntelligenceContractError("transcriptSegments must be an array")
     result: list[dict[str, Any]] = []
@@ -565,8 +599,10 @@ def _canonical_transcript_segments(value: Any) -> list[dict[str, Any]]:
         segment_id = _require_text(segment.get("id"), f"transcriptSegments[{index}].id")
         if segment_id in seen:
             raise ReferenceIntelligenceContractError("transcript segment ids must be unique")
-        start = _finite_number(segment.get("startSec"), f"transcriptSegments[{index}].startSec")
-        end = _finite_number(segment.get("endSec"), f"transcriptSegments[{index}].endSec")
+        start, end = _strict_range(
+            segment.get("startSec"), segment.get("endSec"),
+            field=f"transcriptSegments[{index}]", duration_sec=duration_sec,
+        )
         if start < previous_start or end < start:
             raise ReferenceIntelligenceContractError("transcript segments must be ordered")
         seen.add(segment_id)
@@ -575,13 +611,13 @@ def _canonical_transcript_segments(value: Any) -> list[dict[str, Any]]:
     return result
 
 
-def _canonical_style(value: Any, field: str) -> dict[str, list[dict[str, Any]]]:
+def _canonical_style(value: Any, field: str, *, duration_sec: Decimal) -> dict[str, list[dict[str, Any]]]:
     style = _require_dict(value, field)
     keys = ("camera", "composition", "editing", "caption", "bgm", "soundEffects", "emotion")
-    return {key: _canonical_observations(style.get(key), f"{field}.{key}") for key in keys}
+    return {key: _canonical_observations(style.get(key), f"{field}.{key}", duration_sec=duration_sec) for key in keys}
 
 
-def _canonical_observations(value: Any, field: str) -> list[dict[str, Any]]:
+def _canonical_observations(value: Any, field: str, *, duration_sec: Decimal) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         raise ReferenceIntelligenceContractError(f"{field} must be an array")
     result = []
@@ -590,9 +626,13 @@ def _canonical_observations(value: Any, field: str) -> list[dict[str, Any]]:
         intensity = _require_text(observation.get("intensity"), f"{field}[{index}].intensity").lower()
         if intensity not in {"low", "medium", "high"}:
             raise ReferenceIntelligenceContractError(f"{field}[{index}].intensity is invalid")
+        start, end = _strict_range(
+            observation.get("startSec"), observation.get("endSec"),
+            field=f"{field}[{index}]", duration_sec=duration_sec,
+        )
         result.append({
-            "startSec": _finite_number(observation.get("startSec"), f"{field}[{index}].startSec"),
-            "endSec": _finite_number(observation.get("endSec"), f"{field}[{index}].endSec"),
+            "startSec": start,
+            "endSec": end,
             "description": _require_text(observation.get("description"), f"{field}[{index}].description"),
             "role": _require_text(observation.get("role"), f"{field}[{index}].role"),
             "intensity": intensity,

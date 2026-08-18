@@ -4,6 +4,7 @@ import asyncio
 import json
 import time
 from copy import deepcopy
+from decimal import Decimal
 from json import JSONDecodeError
 from typing import Any
 
@@ -13,6 +14,7 @@ from google.genai import types
 from src.platform.benchmark.engines.base import (
     BenchmarkAnalysisEngineContext,
     BenchmarkAnalysisEngineResult,
+    duration_sec_to_json_number,
 )
 from src.platform.benchmark.gemini_video_inputs import (
     GeminiVideoInputCandidate,
@@ -32,8 +34,8 @@ from src.platform.benchmark.prompts.gemini_direct_analysis_prompt import (
     GEMINI_DIRECT_BENCHMARK_ANALYSIS_RESPONSE_SCHEMA,
 )
 from src.platform.benchmark.prompts.reference_analysis_prompt import (
-    REFERENCE_ANALYSIS_PROMPT,
     REFERENCE_ANALYSIS_RESPONSE_SCHEMA,
+    build_reference_analysis_prompt,
 )
 from src.platform.reference_intelligence.contracts import build_reference_analysis_result
 from src.platform.benchmark.scene_timeline_builder import (
@@ -46,6 +48,7 @@ from src.platform.benchmark.source_materializer import (
     BenchmarkSourceDurationExceededError,
     PreparedBenchmarkSource,
     cleanup_prepared_benchmark_source,
+    normalize_duration_sec,
     prepare_benchmark_source,
 )
 from src.platform.benchmark.source_video_assets import (
@@ -262,7 +265,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
             )
         )
         try:
-            canonical, application_attempt = await asyncio.shield(analysis_task)
+            canonical, application_attempt, canonical_duration_sec = await asyncio.shield(analysis_task)
             try:
                 thumbnail_asset = await thumbnail_task
             except Exception as exc:
@@ -282,6 +285,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 reference_analysis_result=canonical,
                 reference_application_attempt=application_attempt,
                 is_reference_result=True,
+                reference_duration_sec=canonical_duration_sec,
             )
         except asyncio.CancelledError:
             try:
@@ -313,7 +317,24 @@ class GeminiDirectBenchmarkAnalysisEngine:
         context: BenchmarkAnalysisEngineContext,
         model_name: str,
         prepared_source: PreparedBenchmarkSource,
-    ) -> tuple[dict[str, Any], int]:
+    ) -> tuple[dict[str, Any], int, Decimal]:
+        raw_duration_sec = prepared_source.duration_sec
+        if raw_duration_sec is None:
+            raise ReferenceAnalysisGenerationError(
+                "reference source duration is unavailable",
+                code="DURATION_CONTRACT_INVALID",
+                stage="SOURCE",
+                application_attempt=1,
+            )
+        try:
+            canonical_reference_duration_sec = normalize_duration_sec(raw_duration_sec)
+        except BenchmarkSourceMaterializationError as exc:
+            raise ReferenceAnalysisGenerationError(
+                "reference source duration is not canonical",
+                code="DURATION_CONTRACT_INVALID",
+                stage="SOURCE",
+                application_attempt=1,
+            ) from exc
         candidates = GeminiVideoInputCandidateBuilder().build(
             source_url=context.source_url,
             platform_type=context.platform_type,
@@ -332,7 +353,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 media_resolution=types.MediaResolution.MEDIA_RESOLUTION_HIGH,
                 thinking_config=types.ThinkingConfig(thinking_level="low"),
             )
-            contents = types.Content(parts=[video_part, types.Part(text=REFERENCE_ANALYSIS_PROMPT)])
+            contents = types.Content(parts=[video_part, types.Part(text=build_reference_analysis_prompt(duration_sec=canonical_reference_duration_sec))])
             last_error: Exception | None = None
             for application_attempt in range(1, 3):
                 try:
@@ -343,8 +364,10 @@ class GeminiDirectBenchmarkAnalysisEngine:
                             payload,
                             reference_analysis_id=context.reference_analysis_id,
                             source_id=context.source_id,
+                            duration_sec=canonical_reference_duration_sec,
                         ),
                         application_attempt,
+                        canonical_reference_duration_sec,
                     )
                 except Exception as exc:
                     last_error = exc

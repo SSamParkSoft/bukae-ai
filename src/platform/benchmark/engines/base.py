@@ -1,10 +1,20 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any, Callable, Protocol
+
+from src.platform.reference_intelligence.contracts import ReferenceIntelligenceContractError
 
 
 BenchmarkEngineProgressCallback = Callable[[dict[str, Any]], None]
+
+
+def duration_sec_to_json_number(duration_sec: Decimal) -> float:
+    encoded_duration_sec = float(duration_sec)
+    if Decimal(str(encoded_duration_sec)) != duration_sec:
+        raise ReferenceIntelligenceContractError("durationSec JSON serialization changed the canonical value")
+    return encoded_duration_sec
 
 
 @dataclass(frozen=True)
@@ -40,6 +50,7 @@ class BenchmarkAnalysisEngineResult:
     reference_analysis_result: dict[str, Any] | None = field(default=None, repr=False)
     reference_application_attempt: int = field(default=1, repr=False)
     is_reference_result: bool = field(default=False, repr=False)
+    reference_duration_sec: Decimal | None = field(default=None, repr=False)
 
     def to_runtime_payload(self) -> dict[str, Any]:
         payload = {
@@ -59,6 +70,9 @@ class BenchmarkAnalysisEngineResult:
             "analysisRawPayload": dict(self.analysis_raw_payload),
         }
         if self.is_reference_result:
+            if self.reference_duration_sec is None:
+                raise ReferenceIntelligenceContractError("Reference result is missing durationSec")
+            payload["durationSec"] = duration_sec_to_json_number(self.reference_duration_sec)
             payload["thumbnailStorageKey"] = self.reference_thumbnail_storage_key
             payload["applicationAttempt"] = max(1, min(2, int(self.reference_application_attempt or 1)))
             if self.reference_analysis_result is not None:

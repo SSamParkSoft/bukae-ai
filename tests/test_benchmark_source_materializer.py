@@ -1,4 +1,5 @@
 import asyncio
+from decimal import Decimal
 import subprocess
 import tempfile
 import unittest
@@ -21,16 +22,21 @@ from src.platform.benchmark.source_materializer import (
     BenchmarkSourceAuthenticationError,
     BenchmarkSourceDownloadTimeoutError,
     BenchmarkSourceDurationExceededError,
+    BenchmarkSourceMaterializationError,
     BenchmarkSourceProbeTimeoutError,
     BenchmarkSourceUnsupportedUrlError,
     PreparedBenchmarkSource,
+    normalize_duration_sec,
     _validate_single_content_url,
     build_gallery_dl_command,
     build_yt_dlp_download_command,
     prepare_benchmark_source,
     requires_local_video_upload,
 )
-from src.platform.benchmark.source_video_assets import BenchmarkSourceVideoAsset
+from src.platform.benchmark.source_video_assets import (
+    BenchmarkSourceVideoAsset,
+    create_benchmark_source_video_asset,
+)
 
 
 class FakeResponse:
@@ -56,6 +62,38 @@ class FakeResponse:
 
 
 class BenchmarkSourceMaterializerTest(unittest.TestCase):
+    def test_reference_duration_normalization_rounds_down_without_changing_shared_source_type(self):
+        self.assertEqual(normalize_duration_sec(84.1239), Decimal("84.123"))
+        self.assertEqual(normalize_duration_sec(180.0009), Decimal("180.000"))
+        with self.assertRaises(BenchmarkSourceMaterializationError):
+            normalize_duration_sec(180.001)
+
+    def test_non_reference_source_asset_preserves_float_duration_serialization(self):
+        prepared = PreparedBenchmarkSource(
+            mode="downloaded-video",
+            file_uri="file:///tmp/ordinary-source.mp4",
+            mime_type="video/mp4",
+            local_path=Path("/tmp/ordinary-source.mp4"),
+            duration_sec=84.1239,
+        )
+        uploaded = [
+            SimpleNamespace(signed_url="https://example.test/source", storage_key="source", bucket="b", content_type="video/webm"),
+            SimpleNamespace(signed_url="https://example.test/muted", storage_key="muted", bucket="b", content_type="video/webm"),
+        ]
+        with patch("src.platform.benchmark.source_video_assets.is_supabase_storage_configured", return_value=True), \
+             patch("src.platform.benchmark.source_video_assets._prepare_source_video_upload_paths", return_value={"source": Path("/tmp/source.webm"), "muted_ocr": Path("/tmp/muted.webm")}), \
+             patch("src.platform.benchmark.source_video_assets.upload_file_to_supabase_storage", side_effect=uploaded), \
+             patch("src.platform.benchmark.source_video_assets._file_size_bytes", return_value=1):
+            asset = create_benchmark_source_video_asset(
+                prepared_source=prepared,
+                project_id="p",
+                user_id="u",
+                benchmark_submission_id="s",
+            )
+        self.assertIsNotNone(asset)
+        self.assertIsInstance(asset.duration_sec, float)
+        self.assertEqual(asset.duration_sec, 84.1239)
+
     def test_requires_local_video_upload_for_instagram_and_tiktok(self):
         self.assertTrue(
             requires_local_video_upload(
@@ -87,6 +125,44 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
                 )
 
         run.assert_not_called()
+
+    def test_prepare_youtube_is_metadata_only_when_asset_storage_is_enabled(self):
+        with patch("src.platform.benchmark.source_materializer.is_supabase_storage_configured", return_value=True), \
+             patch("src.platform.benchmark.source_materializer.settings.benchmark_source_video_asset_enabled", True), \
+             patch("src.platform.benchmark.source_materializer.subprocess.run") as run, \
+             patch("src.platform.benchmark.source_materializer._download_local_video_source") as download:
+            run.return_value = SimpleNamespace(returncode=0, stdout='{"duration":84.5}')
+            prepared = prepare_benchmark_source(
+                source_url="https://www.youtube.com/watch?v=abc123",
+                platform_type="YOUTUBE",
+                project_id="project",
+                benchmark_submission_id="submission",
+            )
+        self.assertEqual(prepared.mode, "direct-url")
+        self.assertEqual(prepared.duration_sec, 84.5)
+        self.assertEqual(
+            run.call_args.args[0][:5],
+            ["yt-dlp", "--dump-single-json", "--no-playlist", "--skip-download", "https://www.youtube.com/watch?v=abc123"],
+        )
+        download.assert_not_called()
+
+    def test_prepare_instagram_uses_exact_downloaded_media_for_ffprobe_duration(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            local_path = Path(temp_dir) / "source.mp4"
+            local_path.write_bytes(b"fixture")
+            with patch("src.platform.benchmark.source_materializer._download_local_video_source") as download, \
+                 patch("src.platform.benchmark.source_materializer._find_downloaded_video", return_value=local_path), \
+                 patch("src.platform.benchmark.source_materializer._probe_local_video_duration_sec", return_value=12.25) as ffprobe:
+                prepared = prepare_benchmark_source(
+                    source_url="https://www.instagram.com/reel/demo/",
+                    platform_type="INSTAGRAM",
+                    project_id="project",
+                    benchmark_submission_id="submission",
+                )
+        download.assert_called_once()
+        ffprobe.assert_called_once_with(local_path)
+        self.assertEqual(prepared.mode, "downloaded-video")
+        self.assertEqual(prepared.duration_sec, 12.25)
 
     def test_prepare_youtube_lookalike_host_fails_before_ytdlp_probe(self):
         with patch("src.platform.benchmark.source_materializer.subprocess.run") as run:

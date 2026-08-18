@@ -92,6 +92,37 @@ def _source() -> dict:
     }
 
 
+def _canonical_single_call_result() -> dict:
+    return {
+        "schemaVersion": "reference_analysis.v1",
+        "videoSummary": {
+            "content": "요약",
+            "flow": "전개",
+            "threeLineSummary": ["하나", "둘", "셋"],
+        },
+        "transcriptSegments": [{"id": "t1", "startSec": 0, "endSec": 1, "text": "관찰된 대사"}],
+        "frameworkStages": [{
+            "id": "stage-1",
+            "name": "훅",
+            "startSec": 0,
+            "endSec": 1,
+            "role": "hook",
+            "contentSummary": "첫 장면",
+            "transcriptSegmentIds": ["t1"],
+            "style": {key: [] for key in ("camera", "composition", "editing", "caption", "bgm", "soundEffects", "emotion")},
+        }],
+        "overallStyle": {
+            "summary": "스타일",
+            "visualTone": "톤",
+            "editingRhythm": "리듬",
+            "captionStrategy": "자막",
+            "soundStrategy": "소리",
+            "emotionalArc": "감정",
+        },
+        "exportPrompt": "새 영상",
+    }
+
+
 class ReferenceIntelligenceContractTest(unittest.TestCase):
     def test_individual_result_preserves_dynamic_framework_fields(self):
         result = build_individual_reference_result(
@@ -211,6 +242,21 @@ def _live_reference_payload() -> dict:
 
 
 class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
+    async def test_reference_analysis_revalidates_and_returns_top_level_duration(self):
+        result = await analyze_individual_reference({
+            "schemaVersion": "reference-individual-analysis.v1",
+            "referenceAnalysisId": ANALYSIS_1,
+            "sourceId": SOURCE_1,
+            "storedResult": {
+                "durationSec": 84.123,
+                "applicationAttempt": 1,
+                "referenceAnalysis": _canonical_single_call_result(),
+            },
+        })
+
+        self.assertEqual(result["durationSec"], 84.123)
+        self.assertNotIn("durationSec", result["result"])
+
     async def test_fetch_reference_metadata_resolves_null_duration_without_work_file(self):
         with patch(
             "src.platform.activities.reference_intelligence_activities._probe_direct_video_metadata",

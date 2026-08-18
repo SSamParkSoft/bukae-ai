@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any
 
 
@@ -16,6 +17,21 @@ videoSummary.threeLineSummary must contain exactly three nonblank Korean lines.
 Style observations must use {startSec,endSec,description,role,intensity}, with
 intensity one of low, medium, high. IDs are nonblank unique strings.
 """.strip()
+
+
+def build_reference_analysis_prompt(*, duration_sec: Decimal) -> str:
+    if not isinstance(duration_sec, Decimal) or not duration_sec.is_finite() or duration_sec.as_tuple().exponent != -3:
+        raise ValueError("durationSec must be a finite scale-three Decimal")
+    if duration_sec <= 0 or duration_sec > Decimal("180.000"):
+        raise ValueError("durationSec must be in (0, 180.000]")
+    duration = f"{duration_sec:.3f}"
+    return (
+        REFERENCE_ANALYSIS_PROMPT
+        + "\n\n"
+        + f"Authoritative actual video duration: {duration} seconds.\n"
+        + f"Every timestamp must satisfy 0 <= startSec < endSec <= {duration}.\n"
+        + "Use seconds only, ground every interval in the supplied video, and do not invent or repair timestamps."
+    )
 
 
 REFERENCE_ANALYSIS_RESPONSE_SCHEMA: dict[str, Any] = {
