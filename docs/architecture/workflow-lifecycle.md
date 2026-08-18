@@ -14,12 +14,12 @@
 1. 프로젝트 생성
   - backend가 workflow를 시작한다.
 2. 레퍼런스 영상 분석
-  - 원본 영상을 Gemini 단일 멀티모달 호출로 분석한다. Reference V1은 별도 OCR/STT/나레이션 호출을 수행하지 않는다.
-  - 분석 구조가 깨지면 구조적 복구 가능 여부를 판단하고, 의미 품질은 LLM 계약으로 다룬다.
-  - benchmark의 canonical scene 경계와 개수는 AI가 영상을 보고 결정하며, 계약 검증 실패 시에도 AI repair로 복구한다. 서버가 의미를 보지 않고 scene 중간을 결정론적으로 나누는 fallback은 사용하지 않는다.
-  - Reference V1은 transient source materialization 후 unified chronological transcript와 semantic stages를 단일 result로 반환하며 source path는 persist/public 계약에 노출하지 않는다.
-  - 기존 Benchmark transcript pipeline은 레거시 호환 경계로만 유지되고 Reference V1 경로에서 호출되지 않는다.
-  - scene timeline은 OCR/narration 근거와 Gemini 의미 경계를 받은 뒤 AI finalizer가 연속 구간으로 닫는다. 전체 coverage/order/gap/overlap/finite만 fatal이고 10초 목표, 권장 7~13초, scene count, dense는 품질 신호다.
+  - 원본 영상을 Gemini 단일 멀티모달 호출로 분석하고, 결과는 closed `reference_analysis.v2`로만 인정한다. 별도 OCR/STT/나레이션 호출이나 V1 result fallback은 수행하지 않는다.
+  - 분석 구조가 깨지면 구조 검증 실패로 명시적 실패시키고, 의미 품질은 LLM 계약으로 다룬다.
+  - benchmark의 canonical scene 경계와 개수는 AI가 영상을 보고 결정하며, 계약 검증 실패는 repair/backfill/reanalysis 없이 fail closed 한다. 서버가 의미를 보지 않고 scene 중간을 결정론적으로 나누는 fallback은 사용하지 않는다.
+  - V2는 scene-first result로 unified chronological transcript와 semantic stages를 반환한다. 장면은 전체 duration을 gap/overlap 없이 덮고, 각 stage는 장면 소유권을 정확히 한 번씩 선언한다. source path는 persist/public 계약에 노출하지 않는다.
+  - 기존 Benchmark transcript pipeline은 레거시 호환 경계로만 유지되고 V2 reference 경로에서 호출되지 않는다.
+  - scene timeline은 Gemini가 정한 의미 경계를 AI finalizer가 연속 구간으로 닫는다. 전체 coverage/order/gap/overlap/finite와 구조화 필드 정합성은 fatal이며, 품질 신호는 성공 fallback으로 복구하지 않는다.
 3. 초기 제약조건 반영
   - 카테고리, 길이, 촬영 제약, 플랫폼을 저장한다.
 4. pt.1 fast 질문 생성

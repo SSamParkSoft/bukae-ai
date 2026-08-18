@@ -93,23 +93,48 @@ def _source() -> dict:
 
 
 def _canonical_single_call_result() -> dict:
+    observation = {
+        "startSec": 0,
+        "endSec": 84.123,
+        "sceneIds": ["scene-1"],
+        "choice": "close-up",
+        "pattern": "중앙 배치",
+        "effect": "집중",
+        "role": "attention",
+        "intensity": "medium",
+    }
     return {
-        "schemaVersion": "reference_analysis.v1",
+        "schemaVersion": "reference_analysis.v2",
         "videoSummary": {
             "content": "요약",
             "flow": "전개",
             "threeLineSummary": ["하나", "둘", "셋"],
         },
-        "transcriptSegments": [{"id": "t1", "startSec": 0, "endSec": 1, "text": "관찰된 대사"}],
+        "transcriptSegments": [{"id": "t1", "startSec": 0, "endSec": 84.123, "text": "관찰된 대사"}],
+        "scenes": [{
+            "id": "scene-1",
+            "startSec": 0,
+            "endSec": 84.123,
+            "subject": "제품",
+            "action": "제품을 보여줌",
+            "camera": "close-up",
+            "framing": "single subject",
+            "composition": "중앙",
+            "captionSignals": [],
+            "audioSignals": [],
+            "visibleContent": "제품",
+            "narrativeFunction": "주의",
+        }],
         "frameworkStages": [{
             "id": "stage-1",
             "name": "훅",
             "startSec": 0,
-            "endSec": 1,
+            "endSec": 84.123,
             "role": "hook",
             "contentSummary": "첫 장면",
+            "sceneIds": ["scene-1"],
             "transcriptSegmentIds": ["t1"],
-            "style": {key: [] for key in ("camera", "composition", "editing", "caption", "bgm", "soundEffects", "emotion")},
+            "style": {key: [observation] for key in ("camera", "composition", "editing", "caption", "bgm", "soundEffects", "emotion")},
         }],
         "overallStyle": {
             "summary": "스타일",
@@ -256,6 +281,21 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result["durationSec"], 84.123)
         self.assertNotIn("durationSec", result["result"])
+
+    async def test_v1_result_is_rejected_at_the_v2_activity_boundary(self):
+        legacy = _canonical_single_call_result()
+        legacy["schemaVersion"] = "reference_analysis.v1"
+        with self.assertRaises(ReferenceIntelligenceContractError):
+            await analyze_individual_reference({
+                "schemaVersion": "reference-individual-analysis.v1",
+                "referenceAnalysisId": ANALYSIS_1,
+                "sourceId": SOURCE_1,
+                "storedResult": {
+                    "durationSec": 84.123,
+                    "applicationAttempt": 1,
+                    "referenceAnalysis": legacy,
+                },
+            })
 
     async def test_fetch_reference_metadata_resolves_null_duration_without_work_file(self):
         with patch(

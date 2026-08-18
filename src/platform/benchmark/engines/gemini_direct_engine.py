@@ -92,21 +92,6 @@ def _reference_generation_status_code(exc: BaseException) -> int:
         return 0
 
 
-def _reference_generation_retryable(exc: BaseException) -> bool:
-    status_code = _reference_generation_status_code(exc)
-    if status_code in {400, 401, 403}:
-        return False
-    if status_code in {408, 425, 429, 500, 502, 503, 504}:
-        return True
-    if isinstance(exc, (TimeoutError, asyncio.TimeoutError, GeminiDirectAnalysisResponseError, ValueError)):
-        return True
-    text = str(exc or "").lower()
-    return any(
-        marker in text
-        for marker in ("429", "rate limit", "timeout", "timed out", "deadline exceeded", "temporarily unavailable")
-    )
-
-
 def _reference_generation_failure_code(exc: BaseException) -> str:
     status_code = _reference_generation_status_code(exc)
     return "PROVIDER_RATE_LIMITED" if status_code == 429 or "429" in str(exc or "") else "INTERNAL"
@@ -272,7 +257,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 logger.warning("Reference thumbnail failed; continuing without private thumbnail: %s", type(exc).__name__)
                 thumbnail_asset = None
             return BenchmarkAnalysisEngineResult(
-                analysis_version="reference_analysis.v1",
+                analysis_version="reference_analysis.v2",
                 video_type_guess="",
                 hook_summary=canonical["videoSummary"]["content"],
                 edit_pace="",
@@ -354,34 +339,27 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 thinking_config=types.ThinkingConfig(thinking_level="low"),
             )
             contents = types.Content(parts=[video_part, types.Part(text=build_reference_analysis_prompt(duration_sec=canonical_reference_duration_sec))])
-            last_error: Exception | None = None
-            for application_attempt in range(1, 3):
-                try:
-                    response = client.models.generate_content(model=model_name, contents=contents, config=config)
-                    payload = self._parse_response_payload(response)
-                    return (
-                        build_reference_analysis_result(
-                            payload,
-                            reference_analysis_id=context.reference_analysis_id,
-                            source_id=context.source_id,
-                            duration_sec=canonical_reference_duration_sec,
-                        ),
-                        application_attempt,
-                        canonical_reference_duration_sec,
-                    )
-                except Exception as exc:
-                    last_error = exc
-                    code = _reference_generation_failure_code(exc)
-                    retryable = _reference_generation_retryable(exc)
-                    if application_attempt == 2 or not retryable:
-                        raise ReferenceAnalysisGenerationError(
-                            f"reference Gemini generation failed: {type(exc).__name__}",
-                            code=code,
-                            stage="VALIDATION" if isinstance(exc, (GeminiDirectAnalysisResponseError, ValueError)) else "GEMINI",
-                            application_attempt=application_attempt,
-                        ) from exc
-                    time.sleep(float(settings.benchmark_analysis_generate_retry_delay_seconds or 30.0))
-            raise last_error or RuntimeError("reference application retry exhausted")
+            try:
+                response = client.models.generate_content(model=model_name, contents=contents, config=config)
+                payload = self._parse_response_payload(response)
+                return (
+                    build_reference_analysis_result(
+                        payload,
+                        reference_analysis_id=context.reference_analysis_id,
+                        source_id=context.source_id,
+                        duration_sec=canonical_reference_duration_sec,
+                    ),
+                    1,
+                    canonical_reference_duration_sec,
+                )
+            except Exception as exc:
+                code = _reference_generation_failure_code(exc)
+                raise ReferenceAnalysisGenerationError(
+                    f"reference Gemini generation failed: {type(exc).__name__}",
+                    code=code,
+                    stage="VALIDATION" if isinstance(exc, (GeminiDirectAnalysisResponseError, ValueError)) else "GEMINI",
+                    application_attempt=1,
+                ) from exc
         finally:
             self._close_client(client)
 
