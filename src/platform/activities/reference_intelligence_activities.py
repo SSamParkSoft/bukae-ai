@@ -10,6 +10,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from src.platform.benchmark.benchmark_runtime import build_benchmark_analysis_async
+from src.platform.benchmark.engines.base import duration_sec_to_json_number
 from src.platform.benchmark.source_materializer import (
     BenchmarkSourceDurationExceededError,
     BenchmarkSourceMaterializationError,
@@ -249,7 +250,7 @@ async def analyze_individual_reference(payload: dict[str, Any]) -> dict[str, Any
             "workflowId": value.get("workflowId"),
             "runId": value.get("runId"),
             "applicationAttempt": int(stored_result.get("applicationAttempt") or value.get("applicationAttempt") or 1),
-            "durationSec": float(duration_sec),
+            "durationSec": duration_sec_to_json_number(duration_sec),
             "result": result,
             "privateThumbnail": {
                 "schemaVersion": "reference-analysis-thumbnail.v1",
