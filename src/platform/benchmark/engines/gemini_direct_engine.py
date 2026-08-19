@@ -350,7 +350,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
             config = types.GenerateContentConfig(
                 max_output_tokens=int(settings.benchmark_analysis_max_output_tokens or 32768),
                 response_mime_type="application/json",
-                response_schema=REFERENCE_ANALYSIS_RESPONSE_SCHEMA,
+                response_json_schema=REFERENCE_ANALYSIS_RESPONSE_SCHEMA,
                 media_resolution=types.MediaResolution.MEDIA_RESOLUTION_HIGH,
                 thinking_config=types.ThinkingConfig(thinking_level="low"),
             )
