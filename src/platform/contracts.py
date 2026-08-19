@@ -49,7 +49,7 @@ class WorkflowPayloadModel(BaseModel):
 class ProjectWorkflowStartInput(WorkflowPayloadModel):
     project_id: str = Field(alias="projectId")
     user_id: str = Field(alias="userId")
-    title: str = ""
+    title: str | None = None
     memo: str | None = None
 
 
@@ -64,7 +64,7 @@ class SubmitBenchmarkSignalInput(WorkflowPayloadModel):
 class SubmitIntakeSignalInput(WorkflowPayloadModel):
     project_id: str = Field(alias="projectId")
     intake_submission_id: str = Field(alias="intakeSubmissionId")
-    category: str
+    category: str | None = None
     normalized_payload: dict[str, Any] = Field(default_factory=dict, alias="normalizedPayload")
 
 
