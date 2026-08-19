@@ -8,6 +8,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
+from google.genai import models, types
+
 from src.platform.benchmark.engines.base import BenchmarkAnalysisEngineContext, BenchmarkAnalysisEngineResult
 from src.platform.benchmark.engines.gemini_direct_engine import GeminiDirectAnalysisResponseError, GeminiDirectBenchmarkAnalysisEngine, ReferenceAnalysisGenerationError
 from src.platform.benchmark.prompts.reference_analysis_prompt import (
@@ -96,6 +98,72 @@ def build_reference_analysis_result(payload, *, reference_analysis_id, source_id
 
 
 class ReferenceAnalysisContractTest(unittest.TestCase):
+    @staticmethod
+    def _plain_sdk_value(value):
+        if hasattr(value, "model_dump"):
+            return value.model_dump(by_alias=True, exclude_none=True)
+        if isinstance(value, dict):
+            return {key: ReferenceAnalysisContractTest._plain_sdk_value(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [ReferenceAnalysisContractTest._plain_sdk_value(item) for item in value]
+        return value
+
+    @classmethod
+    def _schema_keyword_paths(cls, value, path="root"):
+        paths = []
+        if isinstance(value, dict):
+            for key, child in value.items():
+                if key in {"additionalProperties", "additional_properties"}:
+                    paths.append(f"{path}.{key}")
+                paths.extend(cls._schema_keyword_paths(child, f"{path}.{key}"))
+        elif isinstance(value, list):
+            for index, child in enumerate(value):
+                paths.extend(cls._schema_keyword_paths(child, f"{path}[{index}]"))
+        return paths
+
+    def test_reference_generation_uses_native_json_schema_without_mutating_canonical_schema(self):
+        canonical_before = deepcopy(REFERENCE_ANALYSIS_RESPONSE_SCHEMA)
+        engine = GeminiDirectBenchmarkAnalysisEngine()
+        client = Mock()
+        client.models.generate_content.side_effect = RuntimeError("stop after request construction")
+        context = BenchmarkAnalysisEngineContext(
+            project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
+            benchmark_submission_id=f"reference-{REFERENCE_ANALYSIS_ID}",
+            source_url="https://example.test/video",
+            reference_analysis_id=REFERENCE_ANALYSIS_ID,
+            source_id=SOURCE_ID,
+            reference_mode="REFERENCE_V1",
+        )
+        with patch.object(engine, "_create_client", return_value=client), \
+             patch.object(engine, "_close_client"), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.log_benchmark_workflow"), \
+             self.assertRaises(ReferenceAnalysisGenerationError):
+            engine._run_reference_single_call(context=context, model_name="gemini-test", prepared_source=_prepared())
+
+        config = client.models.generate_content.call_args.kwargs["config"]
+        self.assertIsInstance(config, types.GenerateContentConfig)
+        self.assertIsNotNone(config.response_json_schema)
+        self.assertIsNone(config.response_schema)
+        wire = self._plain_sdk_value(
+            models._GenerateContentConfig_to_mldev(SimpleNamespace(vertexai=False), config)
+        )
+        self.assertIn("responseJsonSchema", wire)
+        self.assertNotIn("responseSchema", wire)
+        schema = wire["responseJsonSchema"]
+        keyword_paths = self._schema_keyword_paths(schema, "responseJsonSchema")
+        self.assertTrue(keyword_paths)
+        self.assertTrue(all(path.endswith(".additionalProperties") for path in keyword_paths))
+        self.assertNotIn("additional_properties", repr(schema))
+        self.assertIs(schema["additionalProperties"], False)
+        self.assertIs(schema["properties"]["scenes"]["items"]["additionalProperties"], False)
+        self.assertTrue(self._schema_keyword_paths(canonical_before, "canonical"))
+        self.assertEqual(REFERENCE_ANALYSIS_RESPONSE_SCHEMA, canonical_before)
+        self.assertEqual(schema["properties"]["scenes"]["items"]["required"], canonical_before["properties"]["scenes"]["items"]["required"])
+        self.assertEqual(schema["properties"]["frameworkStages"]["items"]["properties"]["style"]["required"], canonical_before["properties"]["frameworkStages"]["items"]["properties"]["style"]["required"])
+        self.assertEqual(schema["properties"]["overallStyle"]["properties"].keys(), canonical_before["properties"]["overallStyle"]["properties"].keys())
+
     def _generation_failure_marker(self, *, generation_side_effect, result_side_effect=None):
         engine = GeminiDirectBenchmarkAnalysisEngine()
         client = Mock()
