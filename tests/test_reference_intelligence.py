@@ -28,6 +28,7 @@ from src.platform.reference_intelligence.contracts import (
     build_individual_reference_result,
     build_prompt_request,
     build_prompt_response,
+    require_canonical_duration_sec,
 )
 
 
@@ -95,7 +96,7 @@ def _source() -> dict:
     }
 
 
-def _canonical_single_call_result() -> dict:
+def _canonical_single_call_result(duration_sec: float = 10.0) -> dict:
     observation = {
         "startSec": 0.0,
         "endSec": 5.0,
@@ -118,14 +119,14 @@ def _canonical_single_call_result() -> dict:
                 "audioSignals": ["음성"], "visibleContent": "제품", "narrativeFunction": "훅",
             },
             {
-                "id": "scene-2", "startSec": 5.0, "endSec": 10.0,
+                "id": "scene-2", "startSec": 5.0, "endSec": duration_sec,
                 "subject": "사용자", "action": "사용함", "camera": "medium",
                 "framing": "medium", "composition": "전경", "captionSignals": [],
                 "audioSignals": [], "visibleContent": "사용 장면", "narrativeFunction": "행동",
             },
         ],
         "frameworkStages": [{
-            "id": "stage-1", "name": "훅", "startSec": 0.0, "endSec": 10.0,
+            "id": "stage-1", "name": "훅", "startSec": 0.0, "endSec": duration_sec,
             "role": "hook", "contentSummary": "훅과 행동", "sceneIds": ["scene-1", "scene-2"],
             "transcriptSegmentIds": ["t1"],
             "style": {key: [observation] for key in ("camera", "composition", "editing", "caption", "bgm", "soundEffects", "emotion")},
@@ -140,7 +141,7 @@ def _canonical_single_call_result() -> dict:
         raw,
         reference_analysis_id=ANALYSIS_1,
         source_id=SOURCE_1,
-        duration_sec=Decimal("10.000"),
+        duration_sec=Decimal(f"{duration_sec:.3f}"),
     )
 
 
@@ -159,6 +160,40 @@ def _activity_result(source_id: str, analysis_id: str, editing: str) -> dict:
 
 
 class ReferenceIntelligenceContractTest(unittest.TestCase):
+    def test_canonical_duration_normalizes_json_numbers_to_scale_three(self):
+        for value, expected in (
+            (85, "85.000"),
+            (85.0, "85.000"),
+            (85.00, "85.000"),
+            (85.000, "85.000"),
+            (85.5, "85.500"),
+            (85.001, "85.001"),
+        ):
+            with self.subTest(value=value):
+                result = require_canonical_duration_sec(value)
+                self.assertEqual(result, Decimal(expected))
+                self.assertEqual(result.as_tuple().exponent, -3)
+
+    def test_canonical_duration_rejects_non_exact_or_invalid_json_numbers(self):
+        for value in (
+            85.0001,
+            Decimal("85.0001"),
+            float("nan"),
+            float("inf"),
+            Decimal("NaN"),
+            Decimal("Infinity"),
+            -1,
+            0,
+            180.001,
+            181,
+            None,
+            True,
+            "85",
+            "85.000",
+        ):
+            with self.subTest(value=value), self.assertRaises(ReferenceIntelligenceContractError):
+                require_canonical_duration_sec(value)
+
     def test_individual_result_preserves_closed_v2_framework_fields(self):
         result = _activity_result(SOURCE_1, ANALYSIS_1, "hard_cut")
 
@@ -417,6 +452,27 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(captured["benchmarkSubmissionId"], f"reference-{ANALYSIS_1}")
         self.assertEqual(captured["source"]["durationSec"], 10)
         self.assertEqual(captured["durationSec"], 10)
+
+    async def test_reference_analysis_normalizes_json_number_duration_before_persistence(self):
+        payload = _live_reference_payload()
+        payload["source"]["durationSec"] = 85
+
+        async def fake_runtime(context):
+            return {
+                "referenceAnalysis": _canonical_single_call_result(85.0),
+                "durationSec": 85.0,
+                "applicationAttempt": 1,
+            }
+
+        with patch(
+            "src.platform.activities.reference_intelligence_activities.build_benchmark_analysis_async",
+            new=AsyncMock(side_effect=fake_runtime),
+        ):
+            result = await analyze_individual_reference(payload)
+
+        self.assertEqual(result["durationSec"], 85.0)
+        self.assertEqual(result["result"]["scenes"][-1]["endSec"], 85.0)
+        self.assertEqual(result["result"]["frameworkStages"][0]["endSec"], 85.0)
 
     async def test_all_reference_platforms_handoff_canonical_analysis_after_metadata(self):
         for platform in ("YOUTUBE", "TIKTOK", "INSTAGRAM"):
