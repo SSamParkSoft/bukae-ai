@@ -426,6 +426,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                     platform_type=context.platform_type,
                     project_id=context.project_id,
                     benchmark_submission_id=context.benchmark_submission_id,
+                    duration_sec=context.source_duration_sec,
                 )
             except BenchmarkSourceDurationExceededError:
                 raise
@@ -599,6 +600,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                     platform_type=context.platform_type,
                     project_id=context.project_id,
                     benchmark_submission_id=context.benchmark_submission_id,
+                    duration_sec=context.source_duration_sec,
                 )
             log_benchmark_workflow(
                 logger,

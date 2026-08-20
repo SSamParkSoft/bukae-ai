@@ -37,6 +37,7 @@ from src.platform.benchmark.source_video_assets import (
     BenchmarkSourceVideoAsset,
     create_benchmark_source_video_asset,
 )
+from src.platform.reference_intelligence.youtube_data_api import YouTubeDataApiError
 
 
 class FakeResponse:
@@ -126,25 +127,35 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
 
         run.assert_not_called()
 
-    def test_prepare_youtube_is_metadata_only_when_asset_storage_is_enabled(self):
-        with patch("src.platform.benchmark.source_materializer.is_supabase_storage_configured", return_value=True), \
-             patch("src.platform.benchmark.source_materializer.settings.benchmark_source_video_asset_enabled", True), \
-             patch("src.platform.benchmark.source_materializer.subprocess.run") as run, \
+    def test_prepare_youtube_uses_supplied_duration_without_any_subprocess(self):
+        with patch("src.platform.benchmark.source_materializer.subprocess.run") as run, \
+             patch("src.platform.benchmark.source_materializer.fetch_youtube_video_duration") as api, \
              patch("src.platform.benchmark.source_materializer._download_local_video_source") as download:
-            run.return_value = SimpleNamespace(returncode=0, stdout='{"duration":84.5}')
+            prepared = prepare_benchmark_source(
+                source_url="https://www.youtube.com/watch?v=abc123",
+                platform_type="YOUTUBE",
+                project_id="project",
+                benchmark_submission_id="submission",
+                duration_sec=84.5129,
+            )
+        self.assertEqual(prepared.mode, "direct-url")
+        self.assertEqual(prepared.duration_sec, 84.512)
+        run.assert_not_called()
+        api.assert_not_called()
+        download.assert_not_called()
+
+    def test_prepare_youtube_without_supplied_duration_uses_data_api_not_subprocess(self):
+        with patch("src.platform.benchmark.source_materializer.subprocess.run") as run, \
+             patch("src.platform.benchmark.source_materializer.fetch_youtube_video_duration", return_value=84.5) as api:
             prepared = prepare_benchmark_source(
                 source_url="https://www.youtube.com/watch?v=abc123",
                 platform_type="YOUTUBE",
                 project_id="project",
                 benchmark_submission_id="submission",
             )
-        self.assertEqual(prepared.mode, "direct-url")
         self.assertEqual(prepared.duration_sec, 84.5)
-        self.assertEqual(
-            run.call_args.args[0][:5],
-            ["yt-dlp", "--dump-single-json", "--no-playlist", "--skip-download", "https://www.youtube.com/watch?v=abc123"],
-        )
-        download.assert_not_called()
+        api.assert_called_once_with(video_id="abc123")
+        run.assert_not_called()
 
     def test_prepare_instagram_uses_exact_downloaded_media_for_ffprobe_duration(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -541,13 +552,8 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
                     )
 
     def test_prepare_youtube_source_rejects_video_longer_than_limit(self):
-        def fake_run(*args, **kwargs):
-            command = args[0]
-            self.assertEqual(command[0], "yt-dlp")
-            return SimpleNamespace(returncode=0, stdout='{"duration":91.1}')
-
-        with patch("src.platform.benchmark.source_materializer.subprocess.run", side_effect=fake_run), \
-             patch("src.platform.benchmark.source_materializer.settings.benchmark_source_max_duration_seconds", 90):
+        with patch("src.platform.benchmark.source_materializer.fetch_youtube_video_duration", return_value=181.0), \
+             patch("src.platform.benchmark.source_materializer.subprocess.run") as run:
             with self.assertRaisesRegex(BenchmarkSourceDurationExceededError, BENCHMARK_SOURCE_TOO_LONG_MESSAGE):
                 prepare_benchmark_source(
                     source_url="https://www.youtube.com/shorts/demo",
@@ -555,30 +561,25 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
                     project_id="project",
                     benchmark_submission_id="submission",
                 )
+        run.assert_not_called()
 
-    def test_prepare_youtube_source_raises_probe_timeout_error(self):
-        def fake_run(*args, **kwargs):
-            command = args[0]
-            self.assertEqual(command[0], "yt-dlp")
-            raise subprocess.TimeoutExpired(command, timeout=30)
-
-        with patch("src.platform.benchmark.source_materializer.subprocess.run", side_effect=fake_run):
-            with self.assertRaisesRegex(BenchmarkSourceProbeTimeoutError, "timed out while verifying"):
+    def test_prepare_youtube_source_fails_closed_when_data_api_is_unavailable(self):
+        with patch(
+            "src.platform.benchmark.source_materializer.fetch_youtube_video_duration",
+            side_effect=YouTubeDataApiError("VIDEO_UNAVAILABLE"),
+        ), patch("src.platform.benchmark.source_materializer.subprocess.run") as run:
+            with self.assertRaisesRegex(BenchmarkSourceMaterializationError, "youtube data api duration lookup failed"):
                 prepare_benchmark_source(
                     source_url="https://www.youtube.com/shorts/demo",
                     platform_type="YOUTUBE",
                     project_id="project",
                     benchmark_submission_id="submission",
                 )
+        run.assert_not_called()
 
     def test_prepare_youtube_source_accepts_video_at_limit(self):
-        def fake_run(*args, **kwargs):
-            command = args[0]
-            self.assertEqual(command[0], "yt-dlp")
-            return SimpleNamespace(returncode=0, stdout='{"duration":180,"thumbnail":"https://img.youtube.com/demo.jpg"}')
-
-        with patch("src.platform.benchmark.source_materializer.subprocess.run", side_effect=fake_run), \
-             patch("src.platform.benchmark.source_materializer.settings.benchmark_source_max_duration_seconds", 180):
+        with patch("src.platform.benchmark.source_materializer.fetch_youtube_video_duration", return_value=180), \
+             patch("src.platform.benchmark.source_materializer.subprocess.run") as run:
             prepared = prepare_benchmark_source(
                 source_url="https://www.youtube.com/shorts/demo",
                 platform_type="YOUTUBE",
@@ -588,26 +589,20 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
 
         self.assertEqual(prepared.mode, "direct-url")
         self.assertEqual(prepared.duration_sec, 180.0)
-        self.assertEqual(prepared.thumbnail_url, "https://img.youtube.com/demo.jpg")
+        self.assertEqual(prepared.thumbnail_url, "")
+        run.assert_not_called()
 
-    def test_prepare_youtube_source_accepts_video_with_limit_tolerance(self):
-        def fake_run(*args, **kwargs):
-            command = args[0]
-            self.assertEqual(command[0], "yt-dlp")
-            return SimpleNamespace(returncode=0, stdout='{"duration":180.5,"thumbnail":"https://img.youtube.com/demo.jpg"}')
-
-        with patch("src.platform.benchmark.source_materializer.subprocess.run", side_effect=fake_run), \
-             patch("src.platform.benchmark.source_materializer.settings.benchmark_source_max_duration_seconds", 180), \
-             patch("src.platform.benchmark.source_materializer.settings.benchmark_source_duration_limit_tolerance_seconds", 1):
-            prepared = prepare_benchmark_source(
-                source_url="https://www.youtube.com/shorts/demo",
-                platform_type="YOUTUBE",
-                project_id="project",
-                benchmark_submission_id="submission",
-            )
-
-        self.assertEqual(prepared.mode, "direct-url")
-        self.assertEqual(prepared.duration_sec, 180.5)
+    def test_prepare_youtube_source_rejects_duration_above_canonical_limit(self):
+        with patch("src.platform.benchmark.source_materializer.fetch_youtube_video_duration", return_value=180.5), \
+             patch("src.platform.benchmark.source_materializer.subprocess.run") as run:
+            with self.assertRaises(BenchmarkSourceDurationExceededError):
+                prepare_benchmark_source(
+                    source_url="https://www.youtube.com/shorts/demo",
+                    platform_type="YOUTUBE",
+                    project_id="project",
+                    benchmark_submission_id="submission",
+                )
+        run.assert_not_called()
 
     def test_prepare_downloaded_source_rejects_video_longer_than_limit_and_cleans_up(self):
         with tempfile.TemporaryDirectory() as tmp_dir:

@@ -27,6 +27,7 @@ class BenchmarkAnalysisEngineContext:
     source_id: str = ""
     platform_type: str = ""
     reference_mode: str = ""
+    source_duration_sec: object | None = None
     progress_callback: BenchmarkEngineProgressCallback | None = None
 
 

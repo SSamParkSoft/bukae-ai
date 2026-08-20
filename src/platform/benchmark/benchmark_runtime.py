@@ -45,6 +45,10 @@ async def build_benchmark_analysis_async(
     source_url = _string_value(context.get("normalizedSourceUrl"), _string_value(context.get("sourceUrl"), ""))
     platform_type = _string_value(context.get("platformType"), "")
     reference_mode = _string_value(context.get("referenceMode"), "")
+    source_payload = context.get("source")
+    source_duration_sec = context.get("durationSec")
+    if source_duration_sec is None and isinstance(source_payload, dict):
+        source_duration_sec = source_payload.get("durationSec")
     if reference_mode == "REFERENCE_V1":
         try:
             reference_analysis_id = str(UUID(_string_value(context.get("referenceAnalysisId"), "")))
@@ -111,6 +115,7 @@ async def build_benchmark_analysis_async(
             source_id=_string_value(context.get("sourceId"), ""),
             platform_type=platform_type,
             reference_mode=reference_mode,
+            source_duration_sec=source_duration_sec,
             progress_callback=_engine_progress,
         )
     )

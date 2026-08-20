@@ -415,6 +415,8 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(captured["referenceMode"], "REFERENCE_V1")
         self.assertEqual(captured["projectId"], f"reference-{ANALYSIS_1}")
         self.assertEqual(captured["benchmarkSubmissionId"], f"reference-{ANALYSIS_1}")
+        self.assertEqual(captured["source"]["durationSec"], 10)
+        self.assertEqual(captured["durationSec"], 10)
 
     async def test_all_reference_platforms_handoff_canonical_analysis_after_metadata(self):
         for platform in ("YOUTUBE", "TIKTOK", "INSTAGRAM"):

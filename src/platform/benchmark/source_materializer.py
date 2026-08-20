@@ -14,6 +14,10 @@ from urllib.parse import urlparse
 from src.utils.concurrency import thread_concurrency_limit
 from src.utils.settings import settings
 from src.utils.supabase_storage import is_supabase_storage_configured
+from src.platform.reference_intelligence.youtube_data_api import (
+    YouTubeDataApiError,
+    fetch_youtube_video_duration,
+)
 
 
 BENCHMARK_SOURCE_TOO_LONG_MESSAGE = "영상이 3분을 초과했습니다. 3분 이하 영상만 분석할 수 있습니다."
@@ -76,6 +80,7 @@ def prepare_benchmark_source(
     platform_type: str,
     project_id: str,
     benchmark_submission_id: str,
+    duration_sec: object | None = None,
 ) -> PreparedBenchmarkSource:
     with thread_concurrency_limit("source_materialization", settings.source_materialization_concurrency):
         return _prepare_benchmark_source_unlimited(
@@ -83,6 +88,7 @@ def prepare_benchmark_source(
             platform_type=platform_type,
             project_id=project_id,
             benchmark_submission_id=benchmark_submission_id,
+            duration_sec=duration_sec,
         )
 
 
@@ -92,6 +98,7 @@ def _prepare_benchmark_source_unlimited(
     platform_type: str,
     project_id: str,
     benchmark_submission_id: str,
+    duration_sec: object | None = None,
 ) -> PreparedBenchmarkSource:
     normalized_url = str(source_url or "").strip()
     if not normalized_url:
@@ -99,9 +106,17 @@ def _prepare_benchmark_source_unlimited(
     _validate_single_content_url(normalized_url, platform_type=platform_type)
 
     if not _should_materialize_local_source(source_url=normalized_url, platform_type=platform_type):
-        metadata = _probe_direct_video_metadata(normalized_url)
+        if _is_youtube_source(source_url=normalized_url, platform_type=platform_type) and duration_sec is not None:
+            canonical_duration_sec = _normalize_youtube_duration(duration_sec)
+            duration_sec = float(canonical_duration_sec)
+            metadata = {"duration": duration_sec}
+        else:
+            metadata = _probe_direct_video_metadata(normalized_url)
         duration_sec = _duration_from_metadata(metadata)
-        _validate_video_duration(duration_sec)
+        if _is_youtube_source(source_url=normalized_url, platform_type=platform_type):
+            duration_sec = float(_normalize_youtube_duration(duration_sec))
+        else:
+            _validate_video_duration(duration_sec)
         return PreparedBenchmarkSource(
             mode="direct-url",
             file_uri=normalized_url,
@@ -205,6 +220,22 @@ def normalize_duration_sec(raw_duration: object) -> Decimal:
     if canonical <= 0 or canonical > Decimal("180.000"):
         raise BenchmarkSourceMaterializationError("durationSec must be in (0, 180.000]")
     return canonical
+
+
+def _normalize_youtube_duration(raw_duration: object) -> Decimal:
+    try:
+        return normalize_duration_sec(raw_duration)
+    except BenchmarkSourceMaterializationError:
+        try:
+            numeric_duration = float(raw_duration)
+        except (TypeError, ValueError):
+            raise
+        if numeric_duration > 180.0:
+            raise BenchmarkSourceDurationExceededError(
+                duration_sec=numeric_duration,
+                max_duration_sec=180.0,
+            ) from None
+        raise
 
 
 def build_gallery_dl_command(
@@ -606,6 +637,16 @@ def _query_param(query: str, key: str) -> str:
 
 
 def _probe_direct_video_metadata(source_url: str) -> dict[str, object]:
+    if _is_youtube_source(source_url=source_url, platform_type=""):
+        video_id = _youtube_video_id_from_url(source_url)
+        try:
+            duration_sec = fetch_youtube_video_duration(video_id=video_id)
+        except YouTubeDataApiError as exc:
+            raise BenchmarkSourceMaterializationError(
+                f"youtube data api duration lookup failed: {exc.category}"
+            ) from None
+        return {"duration": float(duration_sec)}
+
     command = [
         "yt-dlp",
         "--dump-single-json",
@@ -635,6 +676,22 @@ def _probe_direct_video_metadata(source_url: str) -> dict[str, object]:
     except json.JSONDecodeError as exc:
         raise BenchmarkSourceMaterializationError("yt-dlp returned invalid video metadata JSON") from exc
     return payload
+
+
+def _youtube_video_id_from_url(source_url: str) -> str:
+    parsed = urlparse(str(source_url or "").strip())
+    host = (parsed.netloc or "").lower()
+    segments = _path_segments(parsed.path)
+    if _host_matches(host, "youtu.be"):
+        return segments[0] if segments else ""
+    if not _host_matches(host, "youtube.com") or not segments:
+        return ""
+    first = segments[0].lower()
+    if first == "watch":
+        return _query_param(parsed.query, "v")
+    if first in {"shorts", "live", "embed", "v"} and len(segments) >= 2:
+        return segments[1]
+    return ""
 
 
 def _duration_from_metadata(payload: dict[str, object]) -> float:
