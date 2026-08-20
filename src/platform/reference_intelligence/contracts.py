@@ -279,10 +279,22 @@ def _finite_decimal(value: Any, field: str) -> Decimal:
 
 
 def require_canonical_duration_sec(value: Any) -> Decimal:
+    if value is None or isinstance(value, (bool, str)):
+        raise ReferenceIntelligenceContractError(
+            "durationSec must be a JSON number"
+        )
     duration = _finite_decimal(value, "durationSec")
-    if duration.as_tuple().exponent != -3 or duration <= 0 or duration > Decimal("180.000"):
+    if duration <= 0 or duration > Decimal("180.000"):
         raise ReferenceIntelligenceContractError("durationSec must be a positive canonical scale-three value <= 180.000")
-    return duration
+    try:
+        canonical_duration = duration.quantize(Decimal("0.001"))
+    except InvalidOperation as exc:
+        raise ReferenceIntelligenceContractError(
+            "durationSec must be a positive canonical scale-three value <= 180.000"
+        ) from exc
+    if canonical_duration != duration:
+        raise ReferenceIntelligenceContractError("durationSec must be a positive canonical scale-three value <= 180.000")
+    return canonical_duration
 
 
 def _strict_range(start: Any, end: Any, *, field: str, duration_sec: Decimal) -> tuple[float, float]:
