@@ -77,11 +77,13 @@ class BenchmarkRuntimeTest(unittest.TestCase):
                         "benchmarkSubmissionId": "submission-1",
                         "sourceUrl": "https://www.youtube.com/shorts/demo",
                         "platformType": "YOUTUBE",
+                        "source": {"durationSec": 84.512},
                     }
                 )
             )
 
         analyze_mock.assert_awaited_once()
+        self.assertEqual(analyze_mock.call_args.args[0].source_duration_sec, 84.512)
         self.assertEqual(result["analysisVersion"], "gemini_direct_frontend_analysis.v1")
         self.assertEqual(result["benchmarkProfile"]["profile_summary"], "Gemini direct profile")
         self.assertEqual(result["benchmarkDna"]["hook_model"], "visual_first")

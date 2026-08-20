@@ -120,6 +120,9 @@ def _reference_runtime_context(payload: dict[str, Any]) -> dict[str, Any]:
     if source_url:
         context.setdefault("sourceUrl", source_url)
         context.setdefault("normalizedSourceUrl", source_url)
+    context.setdefault("source", source)
+    if source.get("durationSec") is not None:
+        context.setdefault("durationSec", source.get("durationSec"))
     context["platformType"] = platform
     return context
 
@@ -288,6 +291,10 @@ async def analyze_individual_reference(payload: dict[str, Any]) -> dict[str, Any
     stored_result = value.get("storedResult") or value.get("individualResult")
     if not isinstance(stored_result, dict):
         analysis_context = dict(value.get("analysisContext") or value)
+        if isinstance(value.get("source"), dict):
+            analysis_context.setdefault("source", dict(value["source"]))
+        if value.get("durationSec") is not None:
+            analysis_context.setdefault("durationSec", value.get("durationSec"))
         reference_mode = str(
             analysis_context.get("referenceMode") or value.get("referenceMode") or ""
         ).strip()
