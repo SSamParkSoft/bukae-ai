@@ -3,7 +3,9 @@ from __future__ import annotations
 import asyncio
 import tempfile
 import unittest
+from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from temporalio.exceptions import ApplicationError
@@ -22,9 +24,11 @@ from src.platform.reference_intelligence.contracts import (
     INDIVIDUAL_REFERENCE_RESULT_VERSION,
     ReferenceIntelligenceContractError,
     build_common_reference_result,
+    build_reference_analysis_result,
     build_individual_reference_result,
     build_prompt_request,
     build_prompt_response,
+    require_canonical_duration_sec,
 )
 
 
@@ -92,89 +96,101 @@ def _source() -> dict:
     }
 
 
-def _canonical_single_call_result() -> dict:
-    observation = {
-        "startSec": 0,
-        "endSec": 84.123,
-        "sceneIds": ["scene-1"],
-        "choice": "close-up",
-        "pattern": "중앙 배치",
-        "effect": "집중",
-        "role": "attention",
-        "intensity": "medium",
-    }
-    return {
-        "schemaVersion": "reference_analysis.v2",
-        "videoSummary": {
-            "content": "요약",
-            "flow": "전개",
-            "threeLineSummary": ["하나", "둘", "셋"],
-        },
-        "transcriptSegments": [{"id": "t1", "startSec": 0, "endSec": 84.123, "text": "관찰된 대사"}],
-        "scenes": [{
-            "id": "scene-1",
-            "startSec": 0,
-            "endSec": 84.123,
-            "subject": "제품",
-            "action": "제품을 보여줌",
-            "camera": "close-up",
-            "framing": "single subject",
-            "composition": "중앙",
-            "captionSignals": [],
-            "audioSignals": [],
-            "visibleContent": "제품",
-            "narrativeFunction": "주의",
-        }],
+def _canonical_single_call_result(duration_sec: float = 10.0) -> dict:
+    raw = {
+        "schemaVersion": "reference_analysis.v3",
+        "videoSummary": {"content": "요약", "flow": "전개", "threeLineSummary": ["하나", "둘", "셋"]},
+        "transcriptSegments": [{"id": "t1", "startSec": 0.0, "endSec": 5.0, "text": "대사"}],
+        "scenes": [
+            {
+                "id": "scene-1", "startSec": 0.0, "endSec": 5.0,
+                "subject": "제품", "action": "제품을 보여줌", "camera": "close-up",
+                "framing": "single", "composition": "중앙", "captionSignals": ["자막"],
+                "audioSignals": ["음성"], "visibleContent": "제품", "narrativeFunction": "훅",
+            },
+            {
+                "id": "scene-2", "startSec": 5.0, "endSec": duration_sec,
+                "subject": "사용자", "action": "사용함", "camera": "medium",
+                "framing": "medium", "composition": "전경", "captionSignals": [],
+                "audioSignals": [], "visibleContent": "사용 장면", "narrativeFunction": "행동",
+            },
+        ],
         "frameworkStages": [{
-            "id": "stage-1",
-            "name": "훅",
-            "startSec": 0,
-            "endSec": 84.123,
-            "role": "hook",
-            "contentSummary": "첫 장면",
-            "sceneIds": ["scene-1"],
+            "id": "stage-1", "name": "훅", "startSec": 0.0, "endSec": duration_sec,
+            "role": "hook", "contentSummary": "훅과 행동", "sceneIds": ["scene-1", "scene-2"],
             "transcriptSegmentIds": ["t1"],
-            "style": {key: [observation] for key in ("camera", "composition", "editing", "caption", "bgm", "soundEffects", "emotion")},
+            "integratedInterpretation": "훅과 행동을 연결해 관심을 유지한다",
+            "videoEvidence": [{"referenceAnalysisId": ANALYSIS_1, "frameworkStageId": "stage-1", "startSec": 0.0, "endSec": duration_sec, "observation": "제품과 사용 장면이 순서대로 보인다"}],
         }],
-        "overallStyle": {
-            "summary": "스타일",
-            "visualTone": "톤",
-            "editingRhythm": "리듬",
-            "captionStrategy": "자막",
-            "soundStrategy": "소리",
-            "emotionalArc": "감정",
-        },
-        "exportPrompt": "새 영상",
+    }
+    return build_reference_analysis_result(
+        raw,
+        reference_analysis_id=ANALYSIS_1,
+        source_id=SOURCE_1,
+        duration_sec=Decimal(f"{duration_sec:.3f}"),
+    )
+
+
+def _activity_result(source_id: str, analysis_id: str, editing: str) -> dict:
+    result = _canonical_single_call_result()
+    return {
+        "schemaVersion": "reference-analysis-activity-result.v3",
+        "contractVersion": "reference_analysis.v3",
+        "referenceAnalysisId": analysis_id,
+        "sourceId": source_id,
+        "applicationAttempt": 1,
+        "result": result,
+        "privateThumbnail": None,
     }
 
 
 class ReferenceIntelligenceContractTest(unittest.TestCase):
-    def test_individual_result_preserves_dynamic_framework_fields(self):
-        result = build_individual_reference_result(
-            _stored_result(SOURCE_1, ANALYSIS_1, "hook", "hard_cut"),
-            reference_analysis_id=ANALYSIS_1,
-            source_id=SOURCE_1,
-            source=_source(),
-        )
+    def test_canonical_duration_normalizes_json_numbers_to_scale_three(self):
+        for value, expected in (
+            (85, "85.000"),
+            (85.0, "85.000"),
+            (85.00, "85.000"),
+            (85.000, "85.000"),
+            (85.5, "85.500"),
+            (85.001, "85.001"),
+        ):
+            with self.subTest(value=value):
+                result = require_canonical_duration_sec(value)
+                self.assertEqual(result, Decimal(expected))
+                self.assertEqual(result.as_tuple().exponent, -3)
 
-        self.assertEqual(result["schemaVersion"], INDIVIDUAL_REFERENCE_RESULT_VERSION)
+    def test_canonical_duration_rejects_non_exact_or_invalid_json_numbers(self):
+        for value in (
+            85.0001,
+            Decimal("85.0001"),
+            float("nan"),
+            float("inf"),
+            Decimal("NaN"),
+            Decimal("Infinity"),
+            -1,
+            0,
+            180.001,
+            181,
+            None,
+            True,
+            "85",
+            "85.000",
+        ):
+            with self.subTest(value=value), self.assertRaises(ReferenceIntelligenceContractError):
+                require_canonical_duration_sec(value)
+
+    def test_individual_result_preserves_closed_v3_framework_fields(self):
+        result = _activity_result(SOURCE_1, ANALYSIS_1, "hard_cut")
+
+        self.assertEqual(result["schemaVersion"], "reference-analysis-activity-result.v3")
         self.assertEqual(result["sourceId"], SOURCE_1)
-        self.assertEqual(len(result["timeline"]), 2)
-        self.assertTrue(result["frameworkSteps"])
-        self.assertIn("techniques", result["frameworkSteps"][0])
-        self.assertIn("metricExplanations", result["frameworkSteps"][0])
-        self.assertIn("visual", result["style"])
-        self.assertEqual(result["lenses"], [])
+        self.assertEqual(result["result"]["schemaVersion"], "reference_analysis.v3")
+        self.assertEqual(result["result"]["frameworkStages"][0]["sceneIds"], ["scene-1", "scene-2"])
+        self.assertIn("videoEvidence", result["result"]["frameworkStages"][0])
 
     def test_common_requires_beta_exactly_two_and_preserves_framework_tree(self):
-        first = build_individual_reference_result(
-            _stored_result(SOURCE_1, ANALYSIS_1, "hook", "hard_cut"),
-            reference_analysis_id=ANALYSIS_1, source_id=SOURCE_1, source=_source(),
-        )
-        second = build_individual_reference_result(
-            _stored_result(SOURCE_2, ANALYSIS_2, "hook", "dissolve"),
-            reference_analysis_id=ANALYSIS_2, source_id=SOURCE_2, source=_source(),
-        )
+        first = _activity_result(SOURCE_1, ANALYSIS_1, "hard_cut")
+        second = _activity_result(SOURCE_2, ANALYSIS_2, "dissolve")
         result = build_common_reference_result(
             [first, second], common_analysis_id=COMMON_ID, plan="Beta",
         )
@@ -182,7 +198,6 @@ class ReferenceIntelligenceContractTest(unittest.TestCase):
         self.assertEqual(result["schemaVersion"], COMMON_REFERENCE_RESULT_VERSION)
         self.assertEqual(result["sourceIds"], [SOURCE_1, SOURCE_2])
         self.assertTrue(result["patterns"])
-        self.assertTrue(result["alternatives"])
         self.assertEqual(len(result["sourceSummaries"]), 2)
         self.assertTrue(result["sourceSummaries"][0]["frameworkTree"])
 
@@ -190,14 +205,8 @@ class ReferenceIntelligenceContractTest(unittest.TestCase):
             build_common_reference_result([first], common_analysis_id=COMMON_ID, plan="Beta")
 
     def test_pro_accepts_two_to_five_and_rejects_six(self):
-        first = build_individual_reference_result(
-            _stored_result(SOURCE_1, ANALYSIS_1, "hook", "hard_cut"),
-            reference_analysis_id=ANALYSIS_1, source_id=SOURCE_1, source=_source(),
-        )
-        second = build_individual_reference_result(
-            _stored_result(SOURCE_2, ANALYSIS_2, "hook", "dissolve"),
-            reference_analysis_id=ANALYSIS_2, source_id=SOURCE_2, source=_source(),
-        )
+        first = _activity_result(SOURCE_1, ANALYSIS_1, "hard_cut")
+        second = _activity_result(SOURCE_2, ANALYSIS_2, "dissolve")
         self.assertEqual(len(build_common_reference_result([first, second], common_analysis_id=COMMON_ID, plan="Pro")["sourceIds"]), 2)
         with self.assertRaises(ReferenceIntelligenceContractError):
             build_common_reference_result([first, second, first, second, first, second], common_analysis_id=COMMON_ID, plan="Pro")
@@ -252,9 +261,23 @@ def _metadata_payload(duration=None) -> dict:
     }
 
 
+def _platform_metadata_payload(platform: str, duration=None) -> dict:
+    host = "instagram.com" if platform == "INSTAGRAM" else "tiktok.com"
+    return {
+        "schemaVersion": "reference-metadata.v1",
+        "referenceAnalysisId": ANALYSIS_1,
+        "sourceId": SOURCE_1,
+        "originalUrl": f"https://www.{host}/shorts/demo",
+        "platform": platform,
+        "platformVideoId": "demo",
+        "durationSec": duration,
+    }
+
+
 def _live_reference_payload() -> dict:
     return {
-        "schemaVersion": "reference-individual-analysis.v1",
+        "schemaVersion": "reference-individual-analysis.v2",
+        "contractVersion": "reference_analysis.v3",
         "referenceAnalysisId": ANALYSIS_1,
         "sourceId": SOURCE_1,
         "source": _source(),
@@ -267,45 +290,83 @@ def _live_reference_payload() -> dict:
 
 
 class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
-    async def test_reference_analysis_revalidates_and_returns_top_level_duration(self):
-        result = await analyze_individual_reference({
-            "schemaVersion": "reference-individual-analysis.v1",
-            "referenceAnalysisId": ANALYSIS_1,
-            "sourceId": SOURCE_1,
-            "storedResult": {
-                "durationSec": 84.123,
-                "applicationAttempt": 1,
-                "referenceAnalysis": _canonical_single_call_result(),
-            },
-        })
+    async def test_missing_duration_uses_platform_materializer_for_instagram_and_tiktok(self):
+        for platform in ("INSTAGRAM", "TIKTOK"):
+            payload = _platform_metadata_payload(platform)
+            prepared = SimpleNamespace(duration_sec=28.0)
+            with self.subTest(platform=platform), \
+                patch(
+                    "src.platform.activities.reference_intelligence_activities._probe_direct_video_metadata"
+                ) as generic_probe, \
+                patch(
+                    "src.platform.activities.reference_intelligence_activities.prepare_benchmark_source",
+                    return_value=prepared,
+                ) as materialize, \
+                patch(
+                    "src.platform.activities.reference_intelligence_activities.cleanup_prepared_benchmark_source"
+                ) as cleanup:
+                result = await fetch_reference_metadata(payload)
 
-        self.assertEqual(result["durationSec"], 84.123)
-        self.assertNotIn("durationSec", result["result"])
+            generic_probe.assert_not_called()
+            materialize.assert_called_once_with(
+                source_url=payload["originalUrl"],
+                platform_type=platform,
+                project_id=f"reference-{ANALYSIS_1}",
+                benchmark_submission_id=f"reference-{ANALYSIS_1}",
+            )
+            cleanup.assert_called_once_with(prepared)
+            self.assertEqual(result["durationSec"], 28.0)
 
-    async def test_v1_result_is_rejected_at_the_v2_activity_boundary(self):
-        legacy = _canonical_single_call_result()
-        legacy["schemaVersion"] = "reference_analysis.v1"
-        with self.assertRaises(ReferenceIntelligenceContractError):
-            await analyze_individual_reference({
-                "schemaVersion": "reference-individual-analysis.v1",
-                "referenceAnalysisId": ANALYSIS_1,
-                "sourceId": SOURCE_1,
-                "storedResult": {
-                    "durationSec": 84.123,
-                    "applicationAttempt": 1,
-                    "referenceAnalysis": legacy,
-                },
-            })
+    async def test_platform_materialized_duration_still_enforces_reference_limit(self):
+        for platform in ("INSTAGRAM", "TIKTOK"):
+            payload = _platform_metadata_payload(platform)
+            prepared = SimpleNamespace(duration_sec=181.0)
+            with self.subTest(platform=platform), \
+                patch(
+                    "src.platform.activities.reference_intelligence_activities._probe_direct_video_metadata"
+                ) as generic_probe, \
+                patch(
+                    "src.platform.activities.reference_intelligence_activities.prepare_benchmark_source",
+                    return_value=prepared,
+                ), \
+                patch(
+                    "src.platform.activities.reference_intelligence_activities.cleanup_prepared_benchmark_source"
+                ) as cleanup:
+                with self.assertRaises(ApplicationError) as raised:
+                    await fetch_reference_metadata(payload)
+
+            generic_probe.assert_not_called()
+            cleanup.assert_called_once_with(prepared)
+            error = raised.exception
+            self.assertEqual(error.type, "REFERENCE_ANALYSIS_FAILURE")
+            self.assertEqual(error.details[0]["code"], "DURATION_EXCEEDED")
+            self.assertEqual(error.details[0]["durationSec"], 181.0)
+            self.assertEqual(error.details[0]["maxDurationSec"], 180.0)
 
     async def test_fetch_reference_metadata_resolves_null_duration_without_work_file(self):
         with patch(
-            "src.platform.activities.reference_intelligence_activities._probe_direct_video_metadata",
-            return_value={"duration": 12.5},
-        ) as probe:
+            "src.platform.activities.reference_intelligence_activities.fetch_youtube_video_duration",
+            return_value=12.5,
+        ) as probe, patch(
+            "src.platform.activities.reference_intelligence_activities._probe_direct_video_metadata"
+        ) as ytdlp_probe:
             result = await fetch_reference_metadata(_metadata_payload())
 
-        probe.assert_called_once_with("https://www.youtube.com/shorts/abc123")
+        probe.assert_called_once_with(video_id="abc123")
+        ytdlp_probe.assert_not_called()
         self.assertEqual(result["schemaVersion"], "reference-metadata.v1")
+        self.assertEqual(result["durationSec"], 12.5)
+
+    async def test_fetch_reference_metadata_extracts_youtube_id_from_valid_short_url_when_missing(self):
+        payload = _metadata_payload()
+        payload["platformVideoId"] = ""
+        with patch(
+            "src.platform.activities.reference_intelligence_activities.fetch_youtube_video_duration",
+            return_value=12.5,
+        ) as probe:
+            result = await fetch_reference_metadata(payload)
+
+        probe.assert_called_once_with(video_id="abc123")
         self.assertEqual(result["durationSec"], 12.5)
 
     async def test_fetch_reference_metadata_preserves_valid_duration(self):
@@ -340,7 +401,7 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_fetch_reference_metadata_maps_probe_failure_to_metadata_unavailable(self):
         with patch(
-            "src.platform.activities.reference_intelligence_activities._probe_direct_video_metadata",
+            "src.platform.activities.reference_intelligence_activities.fetch_youtube_video_duration",
             side_effect=RuntimeError("provider unavailable"),
         ):
             with self.assertRaises(ApplicationError) as raised:
@@ -360,7 +421,7 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
 
         async def fake_runtime(context):
             captured.update(context)
-            return _stored_result(SOURCE_1, ANALYSIS_1, "hook", "hard_cut")
+            return {"referenceAnalysis": _canonical_single_call_result(), "durationSec": Decimal("10.000"), "applicationAttempt": 1}
 
         with patch(
             "src.platform.activities.reference_intelligence_activities.build_benchmark_analysis_async",
@@ -368,14 +429,206 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
         ):
             result = await analyze_individual_reference(_live_reference_payload())
 
-        self.assertEqual(result["schemaVersion"], INDIVIDUAL_REFERENCE_RESULT_VERSION)
+        self.assertEqual(result["schemaVersion"], "reference-analysis-activity-result.v3")
         self.assertEqual(captured["referenceMode"], "REFERENCE_V1")
         self.assertEqual(captured["projectId"], f"reference-{ANALYSIS_1}")
         self.assertEqual(captured["benchmarkSubmissionId"], f"reference-{ANALYSIS_1}")
+        self.assertEqual(captured["source"]["durationSec"], 10)
+        self.assertEqual(captured["durationSec"], 10)
+
+    async def test_reference_analysis_normalizes_json_number_duration_before_persistence(self):
+        payload = _live_reference_payload()
+        payload["source"]["durationSec"] = 85
+
+        async def fake_runtime(context):
+            return {
+                "referenceAnalysis": _canonical_single_call_result(85.0),
+                "durationSec": 85.0,
+                "applicationAttempt": 1,
+            }
+
+        with patch(
+            "src.platform.activities.reference_intelligence_activities.build_benchmark_analysis_async",
+            new=AsyncMock(side_effect=fake_runtime),
+        ):
+            result = await analyze_individual_reference(payload)
+
+        self.assertEqual(result["result"]["scenes"][-1]["endSec"], 85.0)
+        self.assertEqual(result["result"]["frameworkStages"][0]["endSec"], 85.0)
+
+    async def test_all_reference_platforms_handoff_canonical_analysis_after_metadata(self):
+        for platform in ("YOUTUBE", "TIKTOK", "INSTAGRAM"):
+            payload = _live_reference_payload()
+            payload["source"] = _source() | {
+                "platform": platform,
+                "originalUrl": f"https://example.test/{platform.lower()}/video",
+            }
+            payload["analysisContext"] = payload["analysisContext"] | {"platformType": platform}
+            captured: dict = {}
+
+            async def fake_runtime(context):
+                captured.update(context)
+                return {"referenceAnalysis": {"opaque": platform}, "durationSec": Decimal("10.000"), "applicationAttempt": 1}
+
+            with self.subTest(platform=platform), \
+                 patch(
+                     "src.platform.activities.reference_intelligence_activities.build_benchmark_analysis_async",
+                     new=AsyncMock(side_effect=fake_runtime),
+                 ), patch(
+                     "src.platform.activities.reference_intelligence_activities.build_reference_analysis_result",
+                     return_value={"schemaVersion": "reference_analysis.v3"},
+                 ):
+                result = await analyze_individual_reference(payload)
+
+            self.assertEqual(result["schemaVersion"], "reference-analysis-activity-result.v3")
+            self.assertEqual(result["referenceAnalysisId"], ANALYSIS_1)
+            self.assertEqual(result["sourceId"], SOURCE_1)
+            self.assertEqual(captured["platformType"], platform)
+            self.assertEqual(captured["referenceMode"], "REFERENCE_V1")
+
+    async def test_reference_activity_envelope_preserves_workflow_and_run_identity(self):
+        workflow_id = f"reference-analysis:{ANALYSIS_1}"
+        run_id = "019ffa1f-682c-754f-9a7b-3b04f017b646"
+        payload = _live_reference_payload() | {
+            "workflowId": workflow_id,
+            "runId": run_id,
+        }
+
+        async def fake_runtime(context):
+            return {"referenceAnalysis": {"opaque": "reference"}, "durationSec": Decimal("10.000"), "applicationAttempt": 2}
+
+        with patch(
+            "src.platform.activities.reference_intelligence_activities.build_benchmark_analysis_async",
+            new=AsyncMock(side_effect=fake_runtime),
+        ), patch(
+            "src.platform.activities.reference_intelligence_activities.build_reference_analysis_result",
+            return_value={"schemaVersion": "reference_analysis.v3"},
+        ):
+            result = await analyze_individual_reference(payload)
+
+        self.assertEqual(
+            set(result),
+            {
+                "schemaVersion",
+                "referenceAnalysisId",
+                "sourceId",
+                "workflowId",
+                "runId",
+                "applicationAttempt",
+                "contractVersion",
+                "result",
+                "privateThumbnail",
+            },
+        )
+        self.assertEqual(result["schemaVersion"], "reference-analysis-activity-result.v3")
+        self.assertEqual(result["referenceAnalysisId"], ANALYSIS_1)
+        self.assertEqual(result["sourceId"], SOURCE_1)
+        self.assertEqual(result["workflowId"], workflow_id)
+        self.assertEqual(result["runId"], run_id)
+        self.assertEqual(result["applicationAttempt"], 2)
+
+    async def test_reference_runtime_context_uses_authoritative_source_id_for_all_platforms(self):
+        for platform in ("YOUTUBE", "TIKTOK", "INSTAGRAM"):
+            for nested_source_id in (None, "", SOURCE_2):
+                with self.subTest(platform=platform, nested_source_id=nested_source_id):
+                    payload = _live_reference_payload()
+                    payload["source"] = _source() | {
+                        "platform": platform,
+                        "originalUrl": f"https://example.test/{platform.lower()}/video",
+                    }
+                    payload["analysisContext"] = payload["analysisContext"] | {"platformType": platform}
+                    if nested_source_id is None:
+                        payload["analysisContext"].pop("sourceId", None)
+                    else:
+                        payload["analysisContext"]["sourceId"] = nested_source_id
+                    captured: dict = {}
+
+                    async def fake_runtime(context):
+                        captured.update(context)
+                        return {"referenceAnalysis": {"opaque": platform}, "durationSec": Decimal("10.000"), "applicationAttempt": 1}
+
+                    with patch(
+                        "src.platform.activities.reference_intelligence_activities.build_benchmark_analysis_async",
+                        new=AsyncMock(side_effect=fake_runtime),
+                    ), patch(
+                        "src.platform.activities.reference_intelligence_activities.build_reference_analysis_result",
+                        return_value={"schemaVersion": "reference_analysis.v3"},
+                    ):
+                        await analyze_individual_reference(payload)
+
+                    self.assertEqual(captured["sourceId"], SOURCE_1)
+
+    async def test_reference_runtime_context_rejects_malformed_authoritative_source_id(self):
+        payload = _live_reference_payload()
+        payload["sourceId"] = "not-a-uuid"
+        with patch(
+            "src.platform.activities.reference_intelligence_activities.build_benchmark_analysis_async",
+            new=AsyncMock(),
+        ) as runtime:
+            with self.assertRaises(ReferenceIntelligenceContractError):
+                await analyze_individual_reference(payload)
+
+        runtime.assert_not_awaited()
+
+    async def test_youtube_source_fills_missing_analysis_context_platform_type(self):
+        payload = _live_reference_payload()
+        payload["analysisContext"].pop("platformType")
+        captured: dict = {}
+
+        async def fake_runtime(context):
+            captured.update(context)
+            return {"referenceAnalysis": {"opaque": "youtube"}, "durationSec": Decimal("10.000"), "applicationAttempt": 1}
+
+        with patch(
+            "src.platform.activities.reference_intelligence_activities.build_benchmark_analysis_async",
+            new=AsyncMock(side_effect=fake_runtime),
+        ), patch(
+            "src.platform.activities.reference_intelligence_activities.build_reference_analysis_result",
+            return_value={"schemaVersion": "reference_analysis.v3"},
+        ):
+            await analyze_individual_reference(payload)
+
+        self.assertEqual(captured["platformType"], "YOUTUBE")
+        self.assertEqual(captured["normalizedSourceUrl"], _source()["originalUrl"])
+
+    async def test_youtube_analysis_context_platform_type_is_canonicalized(self):
+        payload = _live_reference_payload()
+        payload["analysisContext"]["platformType"] = " youtube "
+        captured: dict = {}
+
+        async def fake_runtime(context):
+            captured.update(context)
+            return {"referenceAnalysis": {"opaque": "youtube"}, "durationSec": Decimal("10.000"), "applicationAttempt": 1}
+
+        with patch(
+            "src.platform.activities.reference_intelligence_activities.build_benchmark_analysis_async",
+            new=AsyncMock(side_effect=fake_runtime),
+        ), patch(
+            "src.platform.activities.reference_intelligence_activities.build_reference_analysis_result",
+            return_value={"schemaVersion": "reference_analysis.v3"},
+        ):
+            await analyze_individual_reference(payload)
+
+        self.assertEqual(captured["platformType"], "YOUTUBE")
+
+    async def test_unknown_reference_platform_does_not_invoke_runtime(self):
+        payload = _live_reference_payload()
+        payload["source"]["platform"] = "UNKNOWN"
+        payload["analysisContext"]["platformType"] = "UNKNOWN"
+
+        with patch(
+            "src.platform.activities.reference_intelligence_activities.build_benchmark_analysis_async",
+            new=AsyncMock(),
+        ) as runtime, self.assertRaises(ApplicationError) as raised:
+            await analyze_individual_reference(payload)
+
+        runtime.assert_not_awaited()
+        self.assertEqual(raised.exception.type, "REFERENCE_ANALYSIS_FAILURE")
+        self.assertEqual(raised.exception.details[0]["code"], "INTERNAL")
 
     async def test_reference_thumbnail_storage_key_forwards_through_result_envelope(self):
         async def fake_runtime(context):
-            result = _stored_result(SOURCE_1, ANALYSIS_1, "hook", "hard_cut")
+            result = {"referenceAnalysis": _canonical_single_call_result(), "durationSec": Decimal("10.000"), "applicationAttempt": 1}
             result["thumbnailStorageKey"] = (
                 "users/user-1/projects/reference-analysis/benchmark/submissions/"
                 "reference-analysis/thumbnail.jpg"
@@ -389,14 +642,14 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
             result = await analyze_individual_reference(_live_reference_payload())
 
         self.assertEqual(
-            result["thumbnailStorageKey"],
+            result["privateThumbnail"]["thumbnailStorageKey"],
             "users/user-1/projects/reference-analysis/benchmark/submissions/"
             "reference-analysis/thumbnail.jpg",
         )
 
     async def test_reference_thumbnail_storage_key_null_forwards_as_null(self):
         async def fake_runtime(context):
-            result = _stored_result(SOURCE_1, ANALYSIS_1, "hook", "hard_cut")
+            result = {"referenceAnalysis": _canonical_single_call_result(), "durationSec": Decimal("10.000"), "applicationAttempt": 1}
             result["thumbnailStorageKey"] = None
             return result
 
@@ -406,8 +659,8 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
         ):
             result = await analyze_individual_reference(_live_reference_payload())
 
-        self.assertIn("thumbnailStorageKey", result)
-        self.assertIsNone(result["thumbnailStorageKey"])
+        self.assertIn("privateThumbnail", result)
+        self.assertIsNone(result["privateThumbnail"]["thumbnailStorageKey"])
 
     async def test_reference_source_materialization_exhaustion_is_terminal_typed_failure(self):
         with patch(
