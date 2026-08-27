@@ -100,3 +100,15 @@ class CommonReferenceInsightsTest(unittest.IsolatedAsyncioTestCase):
         client.generate_json_structured_async = AsyncMock(return_value={"candidates": [_insight(0)], "researchRequest": None})
         with self.assertRaises(ReferenceIntelligenceContractError):
             await synthesize_common_reference_insights([_completed(SOURCE_1, ANALYSIS_1), _completed(SOURCE_2, ANALYSIS_2)], client=client)
+
+    async def test_invalid_grounded_citation_is_omitted_not_persisted(self):
+        candidate = _insight(0)
+        candidate["externalEvidence"] = [{"claim": "근거", "sourceTitle": "출처", "publisher": "발행", "url": "http://invalid.example"}]
+        client = type("Client", (), {})()
+        client.generate_json_structured_async = AsyncMock(side_effect=[
+            {"candidates": [_insight(index) for index in range(6)], "researchRequest": "외부 근거"},
+            {"insights": [candidate, _insight(1), _insight(2), _insight(3)]},
+        ])
+        client.generate_grounded_json_structured_async = AsyncMock(return_value={"externalEvidence": candidate["externalEvidence"]})
+        result = await synthesize_common_reference_insights([_completed(SOURCE_1, ANALYSIS_1), _completed(SOURCE_2, ANALYSIS_2)], client=client)
+        self.assertNotIn("externalEvidence", result["insights"][0])
