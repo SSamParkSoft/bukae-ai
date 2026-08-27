@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from typing import Any
+from urllib.parse import urlparse
 
 from src.agent.llm_client import llm_client
 from src.platform.reference_intelligence.contracts import (
@@ -149,7 +150,14 @@ def _omit_unverified_external_evidence(
                 if not isinstance(item, dict):
                     continue
                 identity = tuple(str(item.get(key, "")).strip() for key in ("claim", "sourceTitle", "publisher", "url"))
-                if grounded_evidence is not None and identity in grounded_evidence:
+                parsed = urlparse(identity[3])
+                if (
+                    grounded_evidence is not None
+                    and all(identity)
+                    and parsed.scheme == "https"
+                    and bool(parsed.netloc)
+                    and identity in grounded_evidence
+                ):
                     allowed.append(item)
             if allowed:
                 copied["externalEvidence"] = allowed
@@ -201,10 +209,14 @@ async def synthesize_common_reference_insights(
             )
             evidence_items = research_response.get("externalEvidence") if isinstance(research_response, dict) else None
             if isinstance(evidence_items, list):
-                grounded_evidence = {
-                    (str(item.get("claim", "")).strip(), str(item.get("sourceTitle", "")).strip(), str(item.get("publisher", "")).strip(), str(item.get("url", "")).strip())
-                    for item in evidence_items if isinstance(item, dict)
-                }
+                grounded_evidence = set()
+                for item in evidence_items:
+                    if not isinstance(item, dict):
+                        continue
+                    identity = tuple(str(item.get(key, "")).strip() for key in ("claim", "sourceTitle", "publisher", "url"))
+                    parsed = urlparse(identity[3])
+                    if all(identity) and parsed.scheme == "https" and parsed.netloc:
+                        grounded_evidence.add(identity)
         except Exception:
             # Research does not make a structurally valid Common analysis fail.
             grounded_evidence = None

@@ -406,6 +406,9 @@ async def analyze_common_reference(payload: dict[str, Any]) -> dict[str, Any]:
         leaf = _payload(leaf_value)
         if set(leaf) != {"referenceAnalysisId", "sourceId", "source", "result"}:
             raise ReferenceIntelligenceContractError("Common input leaves must use the closed V3 leaf keys")
+        source = leaf.get("source")
+        if not isinstance(source, dict) or set(source) != {"originalUrl", "platform", "durationSec", "platformVideoId"}:
+            raise ReferenceIntelligenceContractError("Common input leaf source must use the closed source keys")
         completed_results.append({
             "schemaVersion": "reference-analysis-activity-result.v3",
             "contractVersion": "reference_analysis.v3",
