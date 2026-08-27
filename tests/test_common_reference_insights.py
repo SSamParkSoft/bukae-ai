@@ -57,6 +57,17 @@ class CommonReferenceInsightsTest(unittest.IsolatedAsyncioTestCase):
         second = _completed("00000000-0000-0000-0000-000000000004", "00000000-0000-0000-0000-000000000003", end_sec=1.0)
         from src.platform.reference_intelligence.contracts import build_common_reference_result
         self.assertEqual(build_common_reference_result([first, second], common)["schemaVersion"], "reference-common.v2")
+        basic_public_completed = json.loads((fixture_dir / "basic-v3-public-completed.json").read_text(encoding="utf-8"))
+        basic_public_failed = json.loads((fixture_dir / "basic-v3-public-failed.json").read_text(encoding="utf-8"))
+        common_public_completed = json.loads((fixture_dir / "common-v2-public-completed.json").read_text(encoding="utf-8"))
+        common_public_failed = json.loads((fixture_dir / "common-v2-public-failed.json").read_text(encoding="utf-8"))
+        manifest = json.loads((fixture_dir / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(basic_public_completed), set(manifest["basicPublicKeys"]))
+        self.assertEqual(set(basic_public_failed), set(manifest["basicPublicKeys"]))
+        self.assertEqual(set(common_public_completed), set(manifest["commonPublicKeys"]))
+        self.assertEqual(set(common_public_failed), set(manifest["commonPublicKeys"]))
+        self.assertIsNone(basic_public_failed["result"])
+        self.assertEqual(common_public_failed["failure"], manifest["terminalFailure"])
 
     async def test_generates_six_candidates_then_normal_four_without_research(self):
         client = type("Client", (), {})()
