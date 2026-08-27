@@ -44,10 +44,12 @@ STYLE_CATEGORIES_SCHEMA: dict[str, Any] = {
 REFERENCE_ANALYSIS_PROMPT = """
 Analyze the supplied original short-form video as a BUKAE reference.
 Return JSON only. Use only concise, observable evidence grounded in the video.
+All required narrative text must be nonblank Korean text; do not invent
+techniques or infer meaning with keyword lists or regexes.
 
 Use exactly one chronological unified transcript. Do not split captions and
-spoken words into competing lanes, do not emit provider/source evidence, and do
-not expose hidden reasoning.
+spoken words into competing lanes, do not emit provider/source evidence, do not
+duplicate overlap, and do not expose hidden reasoning.
 
 First enumerate every visual scene or shot transition in source order, including
 ordinary low-salience scenes. Every scene must have the exact keys
@@ -56,19 +58,22 @@ audioSignals,visibleContent,narrativeFunction}. Do not omit a scene and do not
 invent a boundary that cannot be grounded in the supplied video.
 
 Then group contiguous scenes into a small number of semantic framework stages.
+Each stage has exactly {id,name,startSec,endSec,role,contentSummary,sceneIds,
+transcriptSegmentIds,integratedInterpretation,videoEvidence}.
 Every scene id must appear in exactly one stage's sceneIds, in source order; a
 stage is not created merely because a shot exists. Every transcriptSegmentIds
-reference must resolve.
+reference must resolve. Stage name and contentSummary must be grounded Korean
+narrative text.
 
-The seven stage style categories are exactly camera, composition, editing,
-caption, bgm, soundEffects, and emotion. Each non-empty observation must have
-exactly {startSec,endSec,sceneIds,choice,pattern,effect,role,intensity} and must
-be grounded in its referenced scenes. Do not use keyword lists or regexes to
-infer meaning.
-
-overallStyle must have exactly the six string keys
-{summary,visualTone,editingRhythm,captionStrategy,soundStrategy,emotionalArc}.
-videoSummary.threeLineSummary must contain exactly three nonblank Korean lines.
+Each framework stage must include integratedInterpretation: a grounded Korean
+explanation that integrates its concrete observations into a reusable meaning.
+Each stage must also include non-empty videoEvidence. Every evidence item has
+exactly {referenceAnalysisId,frameworkStageId,startSec,endSec,observation}; use
+the supplied reference analysis id and the enclosing stage id, keep its range
+inside that stage, and describe only what is visible in Korean. Do not emit
+style, overallStyle, exportPrompt, keyword-derived meaning, or hidden reasoning.
+videoSummary.content, videoSummary.flow, and threeLineSummary must be nonblank
+Korean text, and threeLineSummary must contain exactly three lines.
 """.strip()
 
 

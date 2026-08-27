@@ -5,6 +5,7 @@ import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
@@ -14,6 +15,8 @@ from src.platform.benchmark.engines.base import duration_sec_to_json_number
 from src.platform.benchmark.source_materializer import (
     BenchmarkSourceDurationExceededError,
     BenchmarkSourceMaterializationError,
+    cleanup_prepared_benchmark_source,
+    prepare_benchmark_source,
     _duration_from_metadata,
     _probe_direct_video_metadata,
 )
@@ -35,7 +38,6 @@ from src.platform.reference_intelligence.contracts import (
     COMMON_REFERENCE_RESULT_VERSION,
     INDIVIDUAL_REFERENCE_RESULT_VERSION,
     PROMPT_REQUEST_VERSION,
-    build_common_reference_result,
     build_reference_analysis_result,
     build_individual_reference_result,
     build_prompt_request,
@@ -48,11 +50,17 @@ from src.platform.reference_intelligence.contracts import (
     _require_uuid,
     validate_cleanup_receipt,
 )
+from src.platform.reference_intelligence.common_insights import synthesize_common_reference_insights
+from src.platform.reference_intelligence.youtube_data_api import (
+    YouTubeDataApiError,
+    fetch_youtube_video_duration,
+)
 
 
 PROJECT_LIFECYCLE_TASK_QUEUE = "project-lifecycle"
 REFERENCE_ANALYSIS_FAILURE_TYPE = "REFERENCE_ANALYSIS_FAILURE"
 REFERENCE_ANALYSIS_ERROR_VERSION = "reference-analysis-error.v1"
+_REFERENCE_ANALYSIS_PLATFORMS = frozenset({"YOUTUBE", "TIKTOK", "INSTAGRAM"})
 
 
 def _payload(value: Any) -> dict[str, Any]:
@@ -86,6 +94,54 @@ def _reference_identifiers(payload: dict[str, Any]) -> tuple[str, str]:
     )
     source_id = _require_uuid(payload.get("sourceId"), "sourceId")
     return reference_analysis_id, source_id
+
+
+def _canonical_reference_platform(*values: Any) -> str:
+    for value in values:
+        platform = str(value or "").strip().upper()
+        if platform in _REFERENCE_ANALYSIS_PLATFORMS:
+            return platform
+    return ""
+
+
+def _reference_runtime_context(payload: dict[str, Any]) -> dict[str, Any]:
+    context_value = payload.get("analysisContext")
+    context = dict(context_value) if isinstance(context_value, dict) else dict(payload)
+    context["sourceId"] = _require_uuid(payload.get("sourceId"), "sourceId")
+    source = _source_from_payload(payload)
+    platform = _canonical_reference_platform(
+        context.get("platformType"),
+        source.get("platform"),
+        payload.get("platform"),
+    )
+    if not platform:
+        raise ReferenceIntelligenceContractError("reference analysis requires a supported platformType")
+    source_url = str(source.get("originalUrl") or payload.get("sourceUrl") or "").strip()
+    if source_url:
+        context.setdefault("sourceUrl", source_url)
+        context.setdefault("normalizedSourceUrl", source_url)
+    context.setdefault("source", source)
+    if source.get("durationSec") is not None:
+        context.setdefault("durationSec", source.get("durationSec"))
+    context["platformType"] = platform
+    return context
+
+
+def _youtube_video_id(source: dict[str, Any]) -> str:
+    explicit = str(source.get("platformVideoId") or "").strip()
+    if explicit:
+        return explicit
+    parsed = urlparse(str(source.get("originalUrl") or "").strip())
+    host = parsed.netloc.lower()
+    segments = [segment for segment in parsed.path.split("/") if segment]
+    if host == "youtu.be" or host.endswith(".youtu.be"):
+        return segments[0] if segments else ""
+    if host == "youtube.com" or host.endswith(".youtube.com"):
+        if segments and segments[0].lower() in {"shorts", "embed", "live", "v"} and len(segments) >= 2:
+            return segments[1]
+        if segments and segments[0].lower() == "watch":
+            return str(parse_qs(parsed.query).get("v", [""])[0]).strip()
+    return ""
 
 
 def _reference_failure(
@@ -127,6 +183,32 @@ def _duration_number(value: Any) -> float | None:
     return number if math.isfinite(number) else None
 
 
+def _materialize_reference_duration(
+    *,
+    source_url: str,
+    platform_type: str,
+    reference_analysis_id: str,
+) -> float:
+    prepared_source = None
+    try:
+        reference_namespace = f"reference-{reference_analysis_id}"
+        prepared_source = prepare_benchmark_source(
+            source_url=source_url,
+            platform_type=platform_type,
+            project_id=reference_namespace,
+            benchmark_submission_id=reference_namespace,
+        )
+        duration = _duration_number(prepared_source.duration_sec)
+        if duration is None:
+            raise BenchmarkSourceMaterializationError(
+                "reference source materialization did not provide a duration"
+            )
+        return duration
+    finally:
+        if prepared_source is not None:
+            cleanup_prepared_benchmark_source(prepared_source)
+
+
 @activity.defn(name=REFERENCE_ACTIVITY_FETCH_METADATA)
 async def fetch_reference_metadata(payload: dict[str, Any]) -> dict[str, Any]:
     value = _payload(payload)
@@ -136,8 +218,45 @@ async def fetch_reference_metadata(payload: dict[str, Any]) -> dict[str, Any]:
     if duration is None:
         source = _source_from_payload(value)
         source_url = str(source.get("originalUrl") or "").strip()
+        platform = str(source.get("platform") or value.get("platform") or "").strip().upper()
         try:
-            duration = _duration_from_metadata(_probe_direct_video_metadata(source_url))
+            if platform in {"INSTAGRAM", "TIKTOK"}:
+                duration = _materialize_reference_duration(
+                    source_url=source_url,
+                    platform_type=platform,
+                    reference_analysis_id=reference_analysis_id,
+                )
+            elif platform == "YOUTUBE":
+                video_id = _youtube_video_id(source)
+                duration = fetch_youtube_video_duration(video_id=video_id)
+                if not str(source.get("platformVideoId") or "").strip():
+                    nested_source = value.get("source")
+                    if isinstance(nested_source, dict):
+                        nested_source["platformVideoId"] = video_id
+                    else:
+                        value["platformVideoId"] = video_id
+            else:
+                duration = _duration_from_metadata(_probe_direct_video_metadata(source_url))
+        except BenchmarkSourceDurationExceededError as exc:
+            _reference_failure(
+                code="DURATION_EXCEEDED",
+                retryable=False,
+                reference_analysis_id=reference_analysis_id,
+                source_id=source_id,
+                duration_sec=exc.duration_sec,
+                max_duration_sec=exc.max_duration_sec,
+                message="reference source duration exceeds the 180 second limit",
+            )
+        except YouTubeDataApiError as exc:
+            _reference_failure(
+                code="METADATA_UNAVAILABLE",
+                retryable=exc.retryable,
+                reference_analysis_id=reference_analysis_id,
+                source_id=source_id,
+                duration_sec=None,
+                max_duration_sec=None,
+                message=f"reference metadata duration lookup failed: {exc.category}",
+            )
         except Exception as exc:
             _reference_failure(
                 code="METADATA_UNAVAILABLE",
@@ -172,6 +291,10 @@ async def analyze_individual_reference(payload: dict[str, Any]) -> dict[str, Any
     stored_result = value.get("storedResult") or value.get("individualResult")
     if not isinstance(stored_result, dict):
         analysis_context = dict(value.get("analysisContext") or value)
+        if isinstance(value.get("source"), dict):
+            analysis_context.setdefault("source", dict(value["source"]))
+        if value.get("durationSec") is not None:
+            analysis_context.setdefault("durationSec", value.get("durationSec"))
         reference_mode = str(
             analysis_context.get("referenceMode") or value.get("referenceMode") or ""
         ).strip()
@@ -181,11 +304,13 @@ async def analyze_individual_reference(payload: dict[str, Any]) -> dict[str, Any
                 "referenceAnalysisId",
             )
             namespace = f"reference-{reference_analysis_id}"
-            analysis_context["referenceAnalysisId"] = reference_analysis_id
-            analysis_context["referenceMode"] = reference_mode
-            analysis_context["projectId"] = namespace
-            analysis_context["benchmarkSubmissionId"] = namespace
         try:
+            if reference_mode == "REFERENCE_V1":
+                analysis_context = _reference_runtime_context(value)
+                analysis_context["referenceAnalysisId"] = reference_analysis_id
+                analysis_context["referenceMode"] = reference_mode
+                analysis_context["projectId"] = namespace
+                analysis_context["benchmarkSubmissionId"] = namespace
             stored_result = await build_benchmark_analysis_async(analysis_context)
         except BenchmarkSourceDurationExceededError as exc:
             if reference_mode != "REFERENCE_V1":
@@ -270,15 +395,38 @@ async def analyze_individual_reference(payload: dict[str, Any]) -> dict[str, Any
 async def analyze_common_reference(payload: dict[str, Any]) -> dict[str, Any]:
     value = _payload(payload)
     _payload_version(value, REFERENCE_COMMON_PAYLOAD_VERSION)
-    results = value.get("individualResults") or value.get("completedIndividualResults") or []
-    if not isinstance(results, list):
-        raise ReferenceIntelligenceContractError("individualResults must be an array")
-    return build_common_reference_result(
-        results,
-        common_analysis_id=value.get("commonAnalysisId"),
-        plan=value.get("plan"),
-        generated_at=value.get("generatedAt"),
-    )
+    contract_version = value.get("contractVersion")
+    if contract_version != COMMON_REFERENCE_RESULT_VERSION:
+        raise ReferenceIntelligenceContractError("Common input contractVersion must be reference-common.v2")
+    leaves = value.get("leaves")
+    if not isinstance(leaves, list):
+        raise ReferenceIntelligenceContractError("Common input leaves must be an array")
+    completed_results: list[dict[str, Any]] = []
+    for index, leaf_value in enumerate(leaves):
+        leaf = _payload(leaf_value)
+        if set(leaf) != {"referenceAnalysisId", "sourceId", "source", "result"}:
+            raise ReferenceIntelligenceContractError("Common input leaves must use the closed V3 leaf keys")
+        completed_results.append({
+            "schemaVersion": "reference-analysis-activity-result.v3",
+            "contractVersion": "reference_analysis.v3",
+            "referenceAnalysisId": leaf.get("referenceAnalysisId"),
+            "sourceId": leaf.get("sourceId"),
+            "result": leaf.get("result"),
+        })
+    source_ids = [item.get("sourceId") for item in completed_results]
+    if value.get("sourceIds") != source_ids:
+        raise ReferenceIntelligenceContractError("Common input sourceIds must preserve leaf order")
+    result = await synthesize_common_reference_insights(completed_results)
+    return {
+        "schemaVersion": "common-reference-analysis-activity-result.v2",
+        "contractVersion": contract_version,
+        "commonAnalysisId": _require_uuid(value.get("commonAnalysisId"), "commonAnalysisId"),
+        "sourceIds": source_ids,
+        "workflowId": value.get("workflowId"),
+        "runId": value.get("runId"),
+        "applicationAttempt": _activity_attempt(),
+        "result": result,
+    }
 
 
 @activity.defn(name=REFERENCE_ACTIVITY_GENERATE_PROMPT)
