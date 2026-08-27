@@ -117,7 +117,8 @@ _FRAMEWORK_STAGE_PROPERTIES: dict[str, Any] = {
     "contentSummary": {"type": "string"},
     "sceneIds": {"type": "array", "minItems": 1, "items": {"type": "string"}},
     "transcriptSegmentIds": {"type": "array", "items": {"type": "string"}},
-    "style": STYLE_CATEGORIES_SCHEMA,
+    "integratedInterpretation": {"type": "string"},
+    "videoEvidence": {"type": "array", "minItems": 1, "items": {"type": "object", "additionalProperties": False, "properties": {"referenceAnalysisId": {"type": "string"}, "frameworkStageId": {"type": "string"}, "startSec": {"type": "number"}, "endSec": {"type": "number"}, "observation": {"type": "string"}}, "required": ["referenceAnalysisId", "frameworkStageId", "startSec", "endSec", "observation"]}},
 }
 
 
@@ -125,7 +126,7 @@ REFERENCE_ANALYSIS_RESPONSE_SCHEMA: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
     "properties": {
-        "schemaVersion": {"type": "string", "enum": ["reference_analysis.v2"]},
+        "schemaVersion": {"type": "string", "enum": ["reference_analysis.v3"]},
         "videoSummary": {
             "type": "object",
             "additionalProperties": False,
@@ -175,16 +176,6 @@ REFERENCE_ANALYSIS_RESPONSE_SCHEMA: dict[str, Any] = {
                 "required": list(_FRAMEWORK_STAGE_PROPERTIES),
             },
         },
-        "overallStyle": {
-            "type": "object",
-            "additionalProperties": False,
-            "properties": {
-                key: {"type": "string"}
-                for key in ("summary", "visualTone", "editingRhythm", "captionStrategy", "soundStrategy", "emotionalArc")
-            },
-            "required": ["summary", "visualTone", "editingRhythm", "captionStrategy", "soundStrategy", "emotionalArc"],
-        },
-        "exportPrompt": {"type": "string"},
     },
-    "required": ["schemaVersion", "videoSummary", "transcriptSegments", "scenes", "frameworkStages", "overallStyle", "exportPrompt"],
+    "required": ["schemaVersion", "videoSummary", "transcriptSegments", "scenes", "frameworkStages"],
 }

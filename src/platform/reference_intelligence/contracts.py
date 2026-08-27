@@ -14,7 +14,7 @@ from uuid import UUID
 
 
 INDIVIDUAL_REFERENCE_RESULT_VERSION = "reference-individual.v1"
-REFERENCE_ANALYSIS_RESULT_VERSION = "reference_analysis.v2"
+REFERENCE_ANALYSIS_RESULT_VERSION = "reference_analysis.v3"
 REFERENCE_STYLE_CATEGORIES = (
     "camera",
     "composition",
@@ -38,8 +38,6 @@ REFERENCE_RESULT_FIELDS = (
     "transcriptSegments",
     "scenes",
     "frameworkStages",
-    "overallStyle",
-    "exportPrompt",
 )
 REFERENCE_SCENE_FIELDS = (
     "id",
@@ -64,7 +62,8 @@ REFERENCE_STAGE_FIELDS = (
     "contentSummary",
     "sceneIds",
     "transcriptSegmentIds",
-    "style",
+    "integratedInterpretation",
+    "videoEvidence",
 )
 COMMON_REFERENCE_RESULT_VERSION = "reference-common.v1"
 PROMPT_REQUEST_VERSION = "reference-prompt.request.v1"
@@ -793,22 +792,12 @@ def build_reference_analysis_result(
             "contentSummary": _require_korean_narrative(stage.get("contentSummary"), f"frameworkStages[{index}].contentSummary"),
             "sceneIds": stage_scene_ids,
             "transcriptSegmentIds": transcript_segment_ids,
-            "style": _canonical_style(
-                stage.get("style"),
-                f"frameworkStages[{index}].style",
-                duration_sec=canonical_duration,
-                scene_ids=scene_ids,
-            ),
+            "integratedInterpretation": _require_korean_narrative(stage.get("integratedInterpretation"), f"frameworkStages[{index}].integratedInterpretation"),
+            "videoEvidence": _canonical_video_evidence(stage.get("videoEvidence"), reference_analysis_id, stage_id, start, end, canonical_duration),
         })
     if owned_scene_ids != [scene["id"] for scene in scenes]:
         raise ReferenceIntelligenceContractError("framework stages must own every scene exactly once in source order")
 
-    overall_style = _require_dict(value.get("overallStyle"), "overallStyle")
-    _reject_unknown_keys(overall_style, REFERENCE_OVERALL_STYLE_FIELDS, "overallStyle")
-    normalized_overall_style = {
-        key: _require_korean_narrative(overall_style.get(key), f"overallStyle.{key}")
-        for key in REFERENCE_OVERALL_STYLE_FIELDS
-    }
     result = {
         "schemaVersion": REFERENCE_ANALYSIS_RESULT_VERSION,
         "videoSummary": {
@@ -819,10 +808,24 @@ def build_reference_analysis_result(
         "transcriptSegments": transcript,
         "scenes": scenes,
         "frameworkStages": normalized_stages,
-        "overallStyle": normalized_overall_style,
-        "exportPrompt": _require_text(value.get("exportPrompt"), "exportPrompt"),
     }
     return _assert_size(result, REFERENCE_RESULT_MAX_BYTES, "ReferenceAnalysisResult")
+
+
+def _canonical_video_evidence(value: Any, analysis_id: str, stage_id: str, stage_start: Decimal, stage_end: Decimal, duration: Decimal) -> list[dict[str, Any]]:
+    if not isinstance(value, list) or not value:
+        raise ReferenceIntelligenceContractError("videoEvidence must be a non-empty array")
+    result = []
+    for index, raw in enumerate(value):
+        item = _require_dict(raw, f"videoEvidence[{index}]")
+        _reject_unknown_keys(item, ("referenceAnalysisId", "frameworkStageId", "startSec", "endSec", "observation"), f"videoEvidence[{index}]")
+        if item.get("referenceAnalysisId") != analysis_id or item.get("frameworkStageId") != stage_id:
+            raise ReferenceIntelligenceContractError("videoEvidence linkage mismatch")
+        start, end = _strict_range(item.get("startSec"), item.get("endSec"), field=f"videoEvidence[{index}]", duration_sec=duration)
+        if start < stage_start or end > stage_end:
+            raise ReferenceIntelligenceContractError("videoEvidence range must be inside stage")
+        result.append({"referenceAnalysisId": analysis_id, "frameworkStageId": stage_id, "startSec": start, "endSec": end, "observation": _require_korean_narrative(item.get("observation"), f"videoEvidence[{index}].observation")})
+    return result
 
 
 def _strict_string_list(value: Any, field: str, *, require_nonempty: bool = False) -> list[str]:
@@ -1031,9 +1034,9 @@ def build_common_reference_result(
     normalized_results: list[tuple[dict[str, Any], dict[str, Any], str]] = []
     source_ids: list[str] = []
     for index, envelope in enumerate(results):
-        if envelope.get("schemaVersion") != "reference-analysis-activity-result.v2":
+        if envelope.get("schemaVersion") != "reference-analysis-activity-result.v3":
             raise _contract_error(
-                f"individualResults[{index}] must be a completed V2 activity result",
+                f"individualResults[{index}] must be a completed V3 activity result",
                 field=f"individualResults[{index}].schemaVersion",
                 rule="version",
                 value=envelope.get("schemaVersion"),
@@ -1041,7 +1044,7 @@ def build_common_reference_result(
         result = _require_dict(envelope.get("result"), f"individualResults[{index}].result")
         if result.get("schemaVersion") != REFERENCE_ANALYSIS_RESULT_VERSION:
             raise _contract_error(
-                f"individualResults[{index}].result must be a completed V2 result",
+                f"individualResults[{index}].result must be a completed V3 result",
                 field=f"individualResults[{index}].result.schemaVersion",
                 rule="version",
                 value=result.get("schemaVersion"),

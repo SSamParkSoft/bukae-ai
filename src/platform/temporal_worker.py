@@ -26,7 +26,6 @@ from src.platform.activities.reference_intelligence_activities import (
     analyze_common_reference,
     analyze_individual_reference,
     fetch_reference_metadata,
-    generate_reference_prompt,
     delete_ai_owned_reference_work_file,
 )
 from src.platform.benchmark.benchmark_runtime import prewarm_analysis_runtime
@@ -98,7 +97,6 @@ def build_reference_intelligence_worker(client: Client) -> Worker:
             fetch_reference_metadata,
             analyze_individual_reference,
             analyze_common_reference,
-            generate_reference_prompt,
         ],
         max_concurrent_activities=positive_limit_or_none(settings.temporal_max_concurrent_activities),
         max_concurrent_activity_task_polls=positive_limit_or_none(settings.temporal_max_concurrent_activity_task_polls),
@@ -149,7 +147,6 @@ async def _run_registered_workers(client: Client) -> None:
             "fetchReferenceMetadata",
             "analyzeIndividualReference",
             "analyzeCommonReference",
-            "generateReferencePrompt",
         ],
     )
 

@@ -97,18 +97,8 @@ def _source() -> dict:
 
 
 def _canonical_single_call_result(duration_sec: float = 10.0) -> dict:
-    observation = {
-        "startSec": 0.0,
-        "endSec": 5.0,
-        "sceneIds": ["scene-1"],
-        "choice": "첫 장면을 보여줌",
-        "pattern": "대상을 중앙에 둠",
-        "effect": "주의를 모음",
-        "role": "hook",
-        "intensity": "medium",
-    }
     raw = {
-        "schemaVersion": "reference_analysis.v2",
+        "schemaVersion": "reference_analysis.v3",
         "videoSummary": {"content": "요약", "flow": "전개", "threeLineSummary": ["하나", "둘", "셋"]},
         "transcriptSegments": [{"id": "t1", "startSec": 0.0, "endSec": 5.0, "text": "대사"}],
         "scenes": [
@@ -129,13 +119,9 @@ def _canonical_single_call_result(duration_sec: float = 10.0) -> dict:
             "id": "stage-1", "name": "훅", "startSec": 0.0, "endSec": duration_sec,
             "role": "hook", "contentSummary": "훅과 행동", "sceneIds": ["scene-1", "scene-2"],
             "transcriptSegmentIds": ["t1"],
-            "style": {key: [observation] for key in ("camera", "composition", "editing", "caption", "bgm", "soundEffects", "emotion")},
+            "integratedInterpretation": "훅과 행동을 연결해 관심을 유지한다",
+            "videoEvidence": [{"referenceAnalysisId": ANALYSIS_1, "frameworkStageId": "stage-1", "startSec": 0.0, "endSec": duration_sec, "observation": "제품과 사용 장면이 순서대로 보인다"}],
         }],
-        "overallStyle": {
-            "summary": "스타일", "visualTone": "톤", "editingRhythm": "리듬",
-            "captionStrategy": "자막", "soundStrategy": "소리", "emotionalArc": "감정",
-        },
-        "exportPrompt": "새 영상 구조",
     }
     return build_reference_analysis_result(
         raw,
@@ -147,13 +133,12 @@ def _canonical_single_call_result(duration_sec: float = 10.0) -> dict:
 
 def _activity_result(source_id: str, analysis_id: str, editing: str) -> dict:
     result = _canonical_single_call_result()
-    result["frameworkStages"][0]["style"]["editing"][0]["choice"] = editing
     return {
-        "schemaVersion": "reference-analysis-activity-result.v2",
+        "schemaVersion": "reference-analysis-activity-result.v3",
+        "contractVersion": "reference_analysis.v3",
         "referenceAnalysisId": analysis_id,
         "sourceId": source_id,
         "applicationAttempt": 1,
-        "durationSec": Decimal("10.000"),
         "result": result,
         "privateThumbnail": None,
     }
@@ -194,16 +179,14 @@ class ReferenceIntelligenceContractTest(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ReferenceIntelligenceContractError):
                 require_canonical_duration_sec(value)
 
-    def test_individual_result_preserves_closed_v2_framework_fields(self):
+    def test_individual_result_preserves_closed_v3_framework_fields(self):
         result = _activity_result(SOURCE_1, ANALYSIS_1, "hard_cut")
 
-        self.assertEqual(result["schemaVersion"], "reference-analysis-activity-result.v2")
+        self.assertEqual(result["schemaVersion"], "reference-analysis-activity-result.v3")
         self.assertEqual(result["sourceId"], SOURCE_1)
-        self.assertEqual(result["result"]["schemaVersion"], "reference_analysis.v2")
+        self.assertEqual(result["result"]["schemaVersion"], "reference_analysis.v3")
         self.assertEqual(result["result"]["frameworkStages"][0]["sceneIds"], ["scene-1", "scene-2"])
-        self.assertEqual(set(result["result"]["overallStyle"]), {
-            "summary", "visualTone", "editingRhythm", "captionStrategy", "soundStrategy", "emotionalArc",
-        })
+        self.assertIn("videoEvidence", result["result"]["frameworkStages"][0])
 
     def test_common_requires_beta_exactly_two_and_preserves_framework_tree(self):
         first = _activity_result(SOURCE_1, ANALYSIS_1, "hard_cut")
@@ -215,7 +198,6 @@ class ReferenceIntelligenceContractTest(unittest.TestCase):
         self.assertEqual(result["schemaVersion"], COMMON_REFERENCE_RESULT_VERSION)
         self.assertEqual(result["sourceIds"], [SOURCE_1, SOURCE_2])
         self.assertTrue(result["patterns"])
-        self.assertTrue(result["alternatives"])
         self.assertEqual(len(result["sourceSummaries"]), 2)
         self.assertTrue(result["sourceSummaries"][0]["frameworkTree"])
 
@@ -294,7 +276,8 @@ def _platform_metadata_payload(platform: str, duration=None) -> dict:
 
 def _live_reference_payload() -> dict:
     return {
-        "schemaVersion": "reference-individual-analysis.v1",
+        "schemaVersion": "reference-individual-analysis.v2",
+        "contractVersion": "reference_analysis.v3",
         "referenceAnalysisId": ANALYSIS_1,
         "sourceId": SOURCE_1,
         "source": _source(),
@@ -446,7 +429,7 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
         ):
             result = await analyze_individual_reference(_live_reference_payload())
 
-        self.assertEqual(result["schemaVersion"], "reference-analysis-activity-result.v2")
+        self.assertEqual(result["schemaVersion"], "reference-analysis-activity-result.v3")
         self.assertEqual(captured["referenceMode"], "REFERENCE_V1")
         self.assertEqual(captured["projectId"], f"reference-{ANALYSIS_1}")
         self.assertEqual(captured["benchmarkSubmissionId"], f"reference-{ANALYSIS_1}")
@@ -470,7 +453,6 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
         ):
             result = await analyze_individual_reference(payload)
 
-        self.assertEqual(result["durationSec"], 85.0)
         self.assertEqual(result["result"]["scenes"][-1]["endSec"], 85.0)
         self.assertEqual(result["result"]["frameworkStages"][0]["endSec"], 85.0)
 
@@ -494,11 +476,11 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
                      new=AsyncMock(side_effect=fake_runtime),
                  ), patch(
                      "src.platform.activities.reference_intelligence_activities.build_reference_analysis_result",
-                     return_value={"schemaVersion": "reference_analysis.v2"},
+                     return_value={"schemaVersion": "reference_analysis.v3"},
                  ):
                 result = await analyze_individual_reference(payload)
 
-            self.assertEqual(result["schemaVersion"], "reference-analysis-activity-result.v2")
+            self.assertEqual(result["schemaVersion"], "reference-analysis-activity-result.v3")
             self.assertEqual(result["referenceAnalysisId"], ANALYSIS_1)
             self.assertEqual(result["sourceId"], SOURCE_1)
             self.assertEqual(captured["platformType"], platform)
@@ -520,7 +502,7 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
             new=AsyncMock(side_effect=fake_runtime),
         ), patch(
             "src.platform.activities.reference_intelligence_activities.build_reference_analysis_result",
-            return_value={"schemaVersion": "reference_analysis.v2"},
+            return_value={"schemaVersion": "reference_analysis.v3"},
         ):
             result = await analyze_individual_reference(payload)
 
@@ -533,12 +515,12 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
                 "workflowId",
                 "runId",
                 "applicationAttempt",
-                "durationSec",
+                "contractVersion",
                 "result",
                 "privateThumbnail",
             },
         )
-        self.assertEqual(result["schemaVersion"], "reference-analysis-activity-result.v2")
+        self.assertEqual(result["schemaVersion"], "reference-analysis-activity-result.v3")
         self.assertEqual(result["referenceAnalysisId"], ANALYSIS_1)
         self.assertEqual(result["sourceId"], SOURCE_1)
         self.assertEqual(result["workflowId"], workflow_id)
@@ -570,7 +552,7 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
                         new=AsyncMock(side_effect=fake_runtime),
                     ), patch(
                         "src.platform.activities.reference_intelligence_activities.build_reference_analysis_result",
-                        return_value={"schemaVersion": "reference_analysis.v2"},
+                        return_value={"schemaVersion": "reference_analysis.v3"},
                     ):
                         await analyze_individual_reference(payload)
 
@@ -602,7 +584,7 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
             new=AsyncMock(side_effect=fake_runtime),
         ), patch(
             "src.platform.activities.reference_intelligence_activities.build_reference_analysis_result",
-            return_value={"schemaVersion": "reference_analysis.v2"},
+            return_value={"schemaVersion": "reference_analysis.v3"},
         ):
             await analyze_individual_reference(payload)
 
@@ -623,7 +605,7 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
             new=AsyncMock(side_effect=fake_runtime),
         ), patch(
             "src.platform.activities.reference_intelligence_activities.build_reference_analysis_result",
-            return_value={"schemaVersion": "reference_analysis.v2"},
+            return_value={"schemaVersion": "reference_analysis.v3"},
         ):
             await analyze_individual_reference(payload)
 
