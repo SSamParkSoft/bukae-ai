@@ -273,7 +273,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 logger.warning("Reference thumbnail failed; continuing without private thumbnail: %s", type(exc).__name__)
                 thumbnail_asset = None
             return BenchmarkAnalysisEngineResult(
-                analysis_version="reference_analysis.v2",
+                analysis_version="reference_analysis.v3",
                 video_type_guess="",
                 hook_summary=canonical["videoSummary"]["content"],
                 edit_pace="",

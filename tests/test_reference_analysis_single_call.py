@@ -21,9 +21,7 @@ from src.platform.benchmark.source_materializer import normalize_duration_sec
 from src.platform.benchmark.engines.gemini_direct_engine import duration_sec_to_json_number
 from src.platform.reference_intelligence.contracts import (
     REFERENCE_ANALYSIS_FRAMEWORK_STAGE_FIELDS,
-    REFERENCE_ANALYSIS_OVERALL_STYLE_FIELDS,
     REFERENCE_ANALYSIS_ROOT_FIELDS,
-    REFERENCE_ANALYSIS_STYLE_DIMENSIONS,
     REFERENCE_ANALYSIS_TRANSCRIPT_FIELDS,
     REFERENCE_ANALYSIS_VIDEO_SUMMARY_FIELDS,
     ReferenceValidationDiagnostic,
@@ -41,18 +39,8 @@ def _prepared() -> SimpleNamespace:
 
 
 def _payload() -> dict:
-    observation = {
-        "startSec": 0.0,
-        "endSec": 1.0,
-        "sceneIds": ["scene-1"],
-        "choice": "첫 장면을 close-up으로 제시",
-        "pattern": "핵심 대상이 중앙에 배치됨",
-        "effect": "시선을 고정함",
-        "role": "attention",
-        "intensity": "medium",
-    }
     return {
-        "schemaVersion": "reference_analysis.v2",
+        "schemaVersion": "reference_analysis.v3",
         "videoSummary": {"content": "요약", "flow": "전개", "threeLineSummary": ["하나", "둘", "셋"]},
         "transcriptSegments": [{"id": "t1", "startSec": 0.0, "endSec": 1.0, "text": "통합 대사"}],
         "scenes": [
@@ -75,13 +63,9 @@ def _payload() -> dict:
             "id": "stage-1", "name": "훅", "startSec": 0.0, "endSec": 84.5,
             "role": "hook", "contentSummary": "첫 장면과 해결", "sceneIds": ["scene-1", "scene-2"],
             "transcriptSegmentIds": ["t1"],
-            "style": {key: [observation] for key in ("camera", "composition", "editing", "caption", "bgm", "soundEffects", "emotion")},
+            "integratedInterpretation": "첫 장면의 관심을 사용 장면의 해결로 연결한다",
+            "videoEvidence": [{"referenceAnalysisId": REFERENCE_ANALYSIS_ID, "frameworkStageId": "stage-1", "startSec": 0.0, "endSec": 84.5, "observation": "제품 소개 뒤 사용 장면이 이어진다"}],
         }],
-        "overallStyle": {
-            "summary": "스타일", "visualTone": "톤", "editingRhythm": "리듬",
-            "captionStrategy": "자막", "soundStrategy": "소리", "emotionalArc": "감정",
-        },
-        "exportPrompt": "구조를 참고하되 원본을 복제하지 않는 새 영상",
     }
 
 
@@ -161,8 +145,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         self.assertTrue(self._schema_keyword_paths(canonical_before, "canonical"))
         self.assertEqual(REFERENCE_ANALYSIS_RESPONSE_SCHEMA, canonical_before)
         self.assertEqual(schema["properties"]["scenes"]["items"]["required"], canonical_before["properties"]["scenes"]["items"]["required"])
-        self.assertEqual(schema["properties"]["frameworkStages"]["items"]["properties"]["style"]["required"], canonical_before["properties"]["frameworkStages"]["items"]["properties"]["style"]["required"])
-        self.assertEqual(schema["properties"]["overallStyle"]["properties"].keys(), canonical_before["properties"]["overallStyle"]["properties"].keys())
+        self.assertEqual(schema["properties"]["frameworkStages"]["items"]["properties"]["videoEvidence"]["items"]["required"], canonical_before["properties"]["frameworkStages"]["items"]["properties"]["videoEvidence"]["items"]["required"])
 
     def _generation_failure_marker(self, *, generation_side_effect, result_side_effect=None):
         engine = GeminiDirectBenchmarkAnalysisEngine()
@@ -212,26 +195,21 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
                 "transcriptSegments",
                 "scenes",
                 "frameworkStages",
-                "overallStyle",
-                "exportPrompt",
             },
         )
         self.assertNotIn("referenceAnalysisId", result)
         self.assertNotIn("sourceId", result)
-        self.assertEqual(result["schemaVersion"], "reference_analysis.v2")
+        self.assertEqual(result["schemaVersion"], "reference_analysis.v3")
         self.assertEqual(result["frameworkStages"][0]["transcriptSegmentIds"], ["t1"])
         self.assertEqual(result["videoSummary"]["threeLineSummary"], ["하나", "둘", "셋"])
 
-    def test_response_schema_requires_nonempty_typed_camera_observations(self):
-        style = REFERENCE_ANALYSIS_RESPONSE_SCHEMA["properties"]["frameworkStages"]["items"]["properties"]["style"]
-        camera = style["properties"]["camera"]
-        self.assertEqual(style["type"], "object")
-        self.assertIn("camera", style["required"])
-        self.assertEqual(camera["type"], "array")
-        self.assertNotIn("minItems", camera)
+    def test_response_schema_requires_nonempty_linked_video_evidence(self):
+        evidence = REFERENCE_ANALYSIS_RESPONSE_SCHEMA["properties"]["frameworkStages"]["items"]["properties"]["videoEvidence"]
+        self.assertEqual(evidence["type"], "array")
+        self.assertEqual(evidence["minItems"], 1)
         self.assertEqual(
-            set(camera["items"]["required"]),
-            {"startSec", "endSec", "sceneIds", "choice", "pattern", "effect", "role", "intensity"},
+            set(evidence["items"]["required"]),
+            {"referenceAnalysisId", "frameworkStageId", "startSec", "endSec", "observation"},
         )
 
     def test_response_schema_matches_required_contract_matrix(self):
@@ -245,25 +223,17 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         self.assertEqual(stage["minItems"], 1)
         self.assertEqual(
             set(stage["items"]["required"]),
-            {"id", "name", "startSec", "endSec", "role", "contentSummary", "sceneIds", "transcriptSegmentIds", "style"},
+            {"id", "name", "startSec", "endSec", "role", "contentSummary", "sceneIds", "transcriptSegmentIds", "integratedInterpretation", "videoEvidence"},
         )
-        style = stage["items"]["properties"]["style"]
-        self.assertEqual(set(style["required"]), set(REFERENCE_ANALYSIS_STYLE_DIMENSIONS))
-        overall = schema["properties"]["overallStyle"]
-        self.assertEqual(set(overall["required"]), set(REFERENCE_ANALYSIS_OVERALL_STYLE_FIELDS))
-        self.assertTrue(all(overall["properties"][key]["type"] == "string" for key in REFERENCE_ANALYSIS_OVERALL_STYLE_FIELDS))
 
     def test_required_matrix_rejects_null_or_missing_values(self):
         cases = []
         missing_root = _payload()
-        missing_root.pop("exportPrompt")
-        cases.append((missing_root, "exportPrompt", "nonempty_text", "NULL"))
-        null_summary = _payload()
-        null_summary["overallStyle"]["summary"] = None
-        cases.append((null_summary, "overallStyle.summary", "nonempty_text", "NULL"))
-        missing_overall = _payload()
-        missing_overall["overallStyle"].pop("visualTone")
-        cases.append((missing_overall, "overallStyle.visualTone", "nonempty_text", "NULL"))
+        missing_root.pop("videoSummary")
+        cases.append((missing_root, "videoSummary", "object", "NULL"))
+        null_interpretation = _payload()
+        null_interpretation["frameworkStages"][0]["integratedInterpretation"] = None
+        cases.append((null_interpretation, "frameworkStages[0].integratedInterpretation", "nonempty_text", "NULL"))
         missing_segment_ids = _payload()
         missing_segment_ids["frameworkStages"][0].pop("transcriptSegmentIds")
         cases.append((missing_segment_ids, "frameworkStages[0].transcriptSegmentIds", "array", "NULL"))
@@ -286,50 +256,23 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         )
         self.assertEqual(result["frameworkStages"][0]["transcriptSegmentIds"], [])
 
-    def test_all_overall_style_fields_reject_null_missing_blank_and_wrong_type(self):
-        for field in REFERENCE_ANALYSIS_OVERALL_STYLE_FIELDS:
-            expected_path = "overallStyle." + field
-            for mutation, rule, actual_type in (
-                (lambda overall, key=field: overall.__setitem__(key, None), "nonempty_text", "NULL"),
-                (lambda overall, key=field: overall.pop(key), "nonempty_text", "NULL"),
-                (lambda overall, key=field: overall.__setitem__(key, "  "), "KOREAN_NARRATIVE_REQUIRED", "STRING"),
-                (lambda overall, key=field: overall.__setitem__(key, []), "nonempty_text", "ARRAY"),
-            ):
-                payload = _payload()
-                mutation(payload["overallStyle"])
-                with self.subTest(field=field, actual_type=actual_type), self.assertRaises(ReferenceIntelligenceContractError) as raised:
-                    build_reference_analysis_result(
-                        payload, reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID
-                    )
-                diagnostic = raised.exception.diagnostic
-                self.assertEqual(diagnostic.validation_path, expected_path)
-                self.assertEqual(diagnostic.actual_type, actual_type)
-
-    def test_all_style_dimensions_are_present_arrays_and_only_camera_is_nonempty(self):
-        for dimension in REFERENCE_ANALYSIS_STYLE_DIMENSIONS:
+    def test_video_evidence_is_required_and_linked_to_its_stage(self):
+        for mutation in (
+            lambda stage: stage.__setitem__("videoEvidence", None),
+            lambda stage: stage.pop("videoEvidence"),
+            lambda stage: stage.__setitem__("videoEvidence", []),
+            lambda stage: stage["videoEvidence"][0].__setitem__("referenceAnalysisId", SOURCE_ID),
+        ):
             payload = _payload()
-            payload["frameworkStages"][0]["style"][dimension] = None
-            with self.subTest(dimension=dimension), self.assertRaises(ReferenceIntelligenceContractError) as raised:
-                build_reference_analysis_result(
-                    payload, reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID
-                )
-            self.assertIsNotNone(raised.exception.diagnostic)
-        for dimension in REFERENCE_ANALYSIS_STYLE_DIMENSIONS:
-            payload = _payload()
-            payload["frameworkStages"][0]["style"][dimension] = []
-            result = build_reference_analysis_result(
-                payload, reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID
-            )
-            self.assertEqual(result["frameworkStages"][0]["style"][dimension], [])
+            mutation(payload["frameworkStages"][0])
+            with self.subTest(mutation=repr(mutation)), self.assertRaises(ReferenceIntelligenceContractError):
+                build_reference_analysis_result(payload, reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID)
 
     def test_base_prompt_covers_all_contract_field_families_without_values(self):
         for field in (
             *REFERENCE_ANALYSIS_VIDEO_SUMMARY_FIELDS,
             *REFERENCE_ANALYSIS_TRANSCRIPT_FIELDS,
             *REFERENCE_ANALYSIS_FRAMEWORK_STAGE_FIELDS,
-            *REFERENCE_ANALYSIS_STYLE_DIMENSIONS,
-            *REFERENCE_ANALYSIS_OVERALL_STYLE_FIELDS,
-            "exportPrompt",
         ):
             self.assertIn(field, REFERENCE_ANALYSIS_PROMPT)
 
@@ -364,14 +307,10 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             (lambda payload: payload["frameworkStages"][0].__setitem__("name", "ENGLISH-ONLY-SENTINEL"), "framework_stage_name", "FRAMEWORK"),
             (lambda payload: payload["frameworkStages"][0].__setitem__("contentSummary", "ENGLISH-ONLY-SENTINEL"), "framework_stage_content_summary", "FRAMEWORK"),
         ])
-        cases.extend(
-            (
-                lambda payload, key=field: payload["overallStyle"].__setitem__(key, "ENGLISH-ONLY-SENTINEL"),
-                "overallStyle." + field,
-                "OVERALL_STYLE",
-            )
-            for field in REFERENCE_ANALYSIS_OVERALL_STYLE_FIELDS
-        )
+        cases.extend([
+            (lambda payload: payload["frameworkStages"][0].__setitem__("integratedInterpretation", "ENGLISH-ONLY-SENTINEL"), "integratedInterpretation", "FRAMEWORK"),
+            (lambda payload: payload["frameworkStages"][0]["videoEvidence"][0].__setitem__("observation", "ENGLISH-ONLY-SENTINEL"), "videoEvidence", "FRAMEWORK"),
+        ])
         for mutate, path, _ in cases:
             payload = _payload()
             mutate(payload)
@@ -395,36 +334,13 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
                 )
             self.assertIsNotNone(raised.exception.diagnostic)
 
-    def test_technical_and_export_fields_do_not_use_korean_narrative_validation(self):
+    def test_technical_role_field_does_not_use_korean_narrative_validation(self):
         payload = _payload()
         payload["frameworkStages"][0]["role"] = "hook"
-        payload["frameworkStages"][0]["style"]["camera"][0].update(
-            {"choice": "static framing", "pattern": "안정된 화면", "effect": "집중", "role": "framing", "intensity": "medium"}
-        )
-        payload["exportPrompt"] = "Create a distinct short-form video."
         result = build_reference_analysis_result(
             payload, reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID
         )
         self.assertEqual(result["frameworkStages"][0]["role"], "hook")
-        self.assertEqual(result["exportPrompt"], "Create a distinct short-form video.")
-
-    def test_camera_null_missing_and_empty_are_rejected_without_normalization(self):
-        for mutation in (
-            lambda style: style.__setitem__("camera", None),
-            lambda style: style.pop("camera"),
-        ):
-            payload = _payload()
-            mutation(payload["frameworkStages"][0]["style"])
-            with self.assertRaises(ReferenceIntelligenceContractError):
-                build_reference_analysis_result(
-                    payload, reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID
-                )
-        payload = _payload()
-        payload["frameworkStages"][0]["style"]["camera"] = []
-        result = build_reference_analysis_result(
-            payload, reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID
-        )
-        self.assertEqual(result["frameworkStages"][0]["style"]["camera"], [])
 
     def test_reference_validation_diagnostics_are_typed_and_never_store_values(self):
         cases = []
@@ -440,11 +356,11 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         unknown_reference = _payload()
         unknown_reference["frameworkStages"][0]["transcriptSegmentIds"] = ["missing"]
         cases.append((unknown_reference, "unknown-reference"))
-        invalid_intensity = _payload()
-        invalid_intensity["frameworkStages"][0]["style"]["camera"][0]["intensity"] = "unsafe-sentinel"
-        cases.append((invalid_intensity, "unsafe-sentinel"))
+        invalid_evidence = _payload()
+        invalid_evidence["frameworkStages"][0]["videoEvidence"][0]["observation"] = "unsafe-sentinel"
+        cases.append((invalid_evidence, "unsafe-sentinel"))
         oversized = _payload()
-        oversized["exportPrompt"] = "x" * 300000
+        oversized["videoSummary"]["content"] = "가" * 300000
         cases.append((oversized, "oversized"))
         for payload, label in cases:
             with self.subTest(label=label), self.assertRaises(ReferenceIntelligenceContractError) as raised:
@@ -474,19 +390,19 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             result = engine._run_reference_single_call(
                 context=context, model_name="gemini-3.5-flash-lite", prepared_source=prepared
             )
-        self.assertEqual(result[0]["schemaVersion"], "reference_analysis.v2")
+        self.assertEqual(result[0]["schemaVersion"], "reference_analysis.v3")
         self.assertEqual(result[1], 1)
         self.assertEqual(result[2], Decimal("84.500"))
         self.assertEqual(client.models.generate_content.call_count, 1)
         config = client.models.generate_content.call_args.kwargs["config"]
         self.assertEqual(config.max_output_tokens, 32768)
-        self.assertEqual(REFERENCE_ANALYSIS_RESPONSE_SCHEMA["properties"]["schemaVersion"]["enum"], ["reference_analysis.v2"])
+        self.assertEqual(REFERENCE_ANALYSIS_RESPONSE_SCHEMA["properties"]["schemaVersion"]["enum"], ["reference_analysis.v3"])
 
-    def test_style_camera_validation_is_terminal_without_corrective_second_attempt(self):
+    def test_missing_video_evidence_is_terminal_without_corrective_second_attempt(self):
         engine = GeminiDirectBenchmarkAnalysisEngine()
         client = Mock()
         invalid = _payload()
-        invalid["frameworkStages"][0]["style"]["camera"] = None
+        invalid["frameworkStages"][0]["videoEvidence"] = None
         client.models.generate_content.return_value = SimpleNamespace(parsed=invalid)
         context = BenchmarkAnalysisEngineContext(
             project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
@@ -513,7 +429,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         engine = GeminiDirectBenchmarkAnalysisEngine()
         client = Mock()
         invalid = _payload()
-        invalid["overallStyle"]["summary"] = "ENGLISH-ONLY-SENTINEL"
+        invalid["frameworkStages"][0]["integratedInterpretation"] = "ENGLISH-ONLY-SENTINEL"
         client.models.generate_content.return_value = SimpleNamespace(parsed=invalid)
         context = BenchmarkAnalysisEngineContext(
             project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
@@ -592,9 +508,8 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
     def test_typed_validation_families_fail_closed_without_repair_prompt(self):
         engine = GeminiDirectBenchmarkAnalysisEngine()
         cases = (
-            ("overallStyle", "summary", None),
             ("frameworkStages", None, []),
-            ("transcriptSegments", None, None),
+            ("videoSummary", None, None),
         )
         for outer, inner, value in cases:
             with self.subTest(field=outer):
@@ -652,7 +567,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         prepare.assert_called_once()
         prepared = analyze.call_args.kwargs["prepared_source"]
         self.assertEqual(prepared.duration_sec, 84.5)
-        self.assertEqual(result.analysis_version, "reference_analysis.v2")
+        self.assertEqual(result.analysis_version, "reference_analysis.v3")
         self.assertEqual(result.reference_duration_sec, Decimal("84.500"))
 
     def test_reference_generation_failure_logs_allowlisted_id_bound_marker(self):

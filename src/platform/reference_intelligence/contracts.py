@@ -65,7 +65,7 @@ REFERENCE_STAGE_FIELDS = (
     "integratedInterpretation",
     "videoEvidence",
 )
-COMMON_REFERENCE_RESULT_VERSION = "reference-common.v1"
+COMMON_REFERENCE_RESULT_VERSION = "reference-common.v2"
 PROMPT_REQUEST_VERSION = "reference-prompt.request.v1"
 PROMPT_RESPONSE_VERSION = "reference-prompt.v1"
 REFERENCE_METADATA_VERSION = "reference-metadata.v1"
@@ -1015,108 +1015,142 @@ def _framework_tree(result: dict[str, Any]) -> list[dict[str, Any]]:
     return tree
 
 
+def _common_input_evidence(individual_results: list[dict[str, Any]]) -> tuple[list[str], set[tuple[str, str, Decimal, Decimal]]]:
+    """Return ordered sources and the only lineage ranges a Common result may cite."""
+    if not 2 <= len(individual_results) <= MAX_COMMON_REFERENCE_COUNT:
+        raise ReferenceIntelligenceContractError("common analysis requires between 2 and 5 completed V3 results")
+    source_ids: list[str] = []
+    analysis_ids: set[str] = set()
+    evidence: set[tuple[str, str, Decimal, Decimal]] = set()
+    for index, candidate in enumerate(individual_results):
+        envelope = _require_dict(candidate, f"individualResults[{index}]")
+        if envelope.get("schemaVersion") != "reference-analysis-activity-result.v3":
+            raise _contract_error("Common input must be a completed V3 activity result", field=f"individualResults[{index}].schemaVersion", rule="version", value=envelope.get("schemaVersion"))
+        if envelope.get("contractVersion") != REFERENCE_ANALYSIS_RESULT_VERSION:
+            raise _contract_error("Common input contractVersion must be reference_analysis.v3", field=f"individualResults[{index}].contractVersion", rule="version", value=envelope.get("contractVersion"))
+        source_id = _require_uuid(envelope.get("sourceId"), f"individualResults[{index}].sourceId")
+        analysis_id = _require_uuid(envelope.get("referenceAnalysisId"), f"individualResults[{index}].referenceAnalysisId")
+        result = _require_dict(envelope.get("result"), f"individualResults[{index}].result")
+        if result.get("schemaVersion") != REFERENCE_ANALYSIS_RESULT_VERSION:
+            raise _contract_error("Common input result must be reference_analysis.v3", field=f"individualResults[{index}].result.schemaVersion", rule="version", value=result.get("schemaVersion"))
+        if source_id in source_ids or analysis_id in analysis_ids:
+            raise _contract_error("Common input source and analysis identities must be unique", field=f"individualResults[{index}]", rule="unique_id", value=envelope)
+        source_ids.append(source_id)
+        analysis_ids.add(analysis_id)
+        stages = result.get("frameworkStages")
+        if not isinstance(stages, list):
+            raise _contract_error("Common input frameworkStages must be an array", field=f"individualResults[{index}].result.frameworkStages", rule="array", value=stages)
+        for stage_index, stage_value in enumerate(stages):
+            stage = _require_dict(stage_value, f"individualResults[{index}].result.frameworkStages[{stage_index}]")
+            stage_id = _require_text(stage.get("id"), f"individualResults[{index}].result.frameworkStages[{stage_index}].id")
+            stage_evidence = stage.get("videoEvidence")
+            if not isinstance(stage_evidence, list) or not stage_evidence:
+                raise _contract_error("Common input requires non-empty videoEvidence", field=f"individualResults[{index}].result.frameworkStages[{stage_index}].videoEvidence", rule="nonempty_array", value=stage_evidence)
+            for evidence_index, evidence_value in enumerate(stage_evidence):
+                item = _require_dict(evidence_value, f"individualResults[{index}].result.frameworkStages[{stage_index}].videoEvidence[{evidence_index}]")
+                _reject_unknown_keys(item, ("referenceAnalysisId", "frameworkStageId", "startSec", "endSec", "observation"), "videoEvidence")
+                if _require_uuid(item.get("referenceAnalysisId"), "videoEvidence.referenceAnalysisId") != analysis_id or _require_text(item.get("frameworkStageId"), "videoEvidence.frameworkStageId") != stage_id:
+                    raise ReferenceIntelligenceContractError("Common input videoEvidence identity does not match its stage")
+                start = _finite_decimal(item.get("startSec"), "videoEvidence.startSec")
+                end = _finite_decimal(item.get("endSec"), "videoEvidence.endSec")
+                if start < 0 or end < start:
+                    raise ReferenceIntelligenceContractError("videoEvidence must satisfy 0 <= startSec <= endSec")
+                evidence.add((analysis_id, stage_id, start, end))
+    return source_ids, evidence
+
+
+def _canonical_external_evidence(value: Any, *, grounded_evidence: set[tuple[str, str, str, str]] | None) -> list[dict[str, str]] | None:
+    if value is None or value == []:
+        return None
+    if not isinstance(value, list) or not value:
+        raise ReferenceIntelligenceContractError("externalEvidence must be omitted, null, or a non-empty array")
+    if grounded_evidence is None:
+        raise ReferenceIntelligenceContractError("externalEvidence requires a grounded research result")
+    normalized: list[dict[str, str]] = []
+    for index, item_value in enumerate(value):
+        item = _require_dict(item_value, f"externalEvidence[{index}]")
+        _reject_unknown_keys(item, ("claim", "sourceTitle", "publisher", "url"), f"externalEvidence[{index}]")
+        canonical = {
+            "claim": _require_text(item.get("claim"), f"externalEvidence[{index}].claim"),
+            "sourceTitle": _require_text(item.get("sourceTitle"), f"externalEvidence[{index}].sourceTitle"),
+            "publisher": _require_text(item.get("publisher"), f"externalEvidence[{index}].publisher"),
+            "url": _require_text(item.get("url"), f"externalEvidence[{index}].url"),
+        }
+        from urllib.parse import urlparse
+        parsed = urlparse(canonical["url"])
+        if parsed.scheme != "https" or not parsed.netloc:
+            raise ReferenceIntelligenceContractError("externalEvidence.url must be an absolute HTTPS URL")
+        identity = (canonical["claim"], canonical["sourceTitle"], canonical["publisher"], canonical["url"])
+        if identity not in grounded_evidence:
+            raise ReferenceIntelligenceContractError("externalEvidence must be returned by the grounded research call")
+        normalized.append(canonical)
+    return normalized
+
+
 @_reference_validation_boundary
 def build_common_reference_result(
     individual_results: list[dict[str, Any]],
+    raw_result: dict[str, Any],
     *,
-    common_analysis_id: str,
-    plan: str,
-    generated_at: str | None = None,
+    grounded_evidence: set[tuple[str, str, str, str]] | None = None,
 ) -> dict[str, Any]:
+    """Validate the closed Common v2 result; semantic synthesis belongs to the LLM."""
     results = [_require_dict(item, f"individualResults[{index}]") for index, item in enumerate(individual_results)]
-    required_count = _plan_count(plan)
-    if len(results) < 2 or len(results) > MAX_COMMON_REFERENCE_COUNT:
-        raise ReferenceIntelligenceContractError("common analysis requires between 2 and 5 completed individual results")
-    if plan.strip().upper() == "BETA" and len(results) != BETA_COMMON_REFERENCE_COUNT:
-        raise ReferenceIntelligenceContractError("Beta common analysis requires exactly 2 completed individual results")
-    if plan.strip().upper() == "PRO" and not 2 <= len(results) <= required_count:
-        raise ReferenceIntelligenceContractError("Pro common analysis requires exactly 2 to 5 completed individual results")
-    normalized_results: list[tuple[dict[str, Any], dict[str, Any], str]] = []
-    source_ids: list[str] = []
-    for index, envelope in enumerate(results):
-        if envelope.get("schemaVersion") != "reference-analysis-activity-result.v3":
-            raise _contract_error(
-                f"individualResults[{index}] must be a completed V3 activity result",
-                field=f"individualResults[{index}].schemaVersion",
-                rule="version",
-                value=envelope.get("schemaVersion"),
-            )
-        result = _require_dict(envelope.get("result"), f"individualResults[{index}].result")
-        if result.get("schemaVersion") != REFERENCE_ANALYSIS_RESULT_VERSION:
-            raise _contract_error(
-                f"individualResults[{index}].result must be a completed V3 result",
-                field=f"individualResults[{index}].result.schemaVersion",
-                rule="version",
-                value=result.get("schemaVersion"),
-            )
-        source_id = _require_uuid(envelope.get("sourceId"), f"individualResults[{index}].sourceId")
-        if source_id in source_ids:
-            raise _contract_error(
-                "common analysis sourceIds must be unique",
-                field=f"individualResults[{index}].sourceId",
-                rule="unique_id",
-                value=source_id,
-            )
-        source_ids.append(source_id)
-        normalized_results.append((envelope, result, source_id))
-    role_groups: dict[str, list[tuple[dict[str, Any], dict[str, Any]]]] = defaultdict(list)
-    for envelope, result, source_id in normalized_results:
-        for stage in result.get("frameworkStages") or []:
-            role = _require_text(stage.get("role"), "frameworkStages.role").lower()
-            role_groups[role].append(({"sourceId": source_id, "result": result}, stage))
-    patterns = []
-    alternatives = []
-    for role, entries in sorted(role_groups.items()):
-        grouped_sources = list(dict.fromkeys(item[0]["sourceId"] for item in entries))
-        if len(grouped_sources) < 2:
-            continue
-        meanings = list(dict.fromkeys(_optional_text(stage.get("contentSummary")) for _, stage in entries if _optional_text(stage.get("contentSummary"))))
-        patterns.append({
-            "patternId": f"pattern-{re.sub(r'[^a-z0-9]+', '-', role).strip('-') or 'role'}",
-            "semanticRole": role,
-            "meaning": meanings[0] if len(meanings) == 1 else None,
-            "meanings": meanings,
-            "sourceIds": grouped_sources,
-            "frameworkStepIds": [stage["id"] for _, stage in entries],
-        })
-        technique_groups: dict[str, list[tuple[dict[str, Any], dict[str, Any]]]] = defaultdict(list)
-        for envelope, stage in entries:
-            fingerprint = json.dumps(stage.get("style") or {}, ensure_ascii=False, sort_keys=True)
-            technique_groups[fingerprint].append((envelope, stage))
-        if len(technique_groups) > 1:
-            alternatives.append({
-                "alternativeId": f"alternative-{re.sub(r'[^a-z0-9]+', '-', role).strip('-') or 'role'}",
-                "semanticRole": role,
-                "sourceIds": grouped_sources,
-                "expressions": [
-                    {
-                        "sourceId": envelope["sourceId"],
-                        "frameworkStepId": stage["id"],
-                        "techniques": deepcopy(stage.get("style") or {}),
-                    }
-                    for group in technique_groups.values()
-                    for envelope, stage in group
-                    for source_id in [envelope["sourceId"]]
-                ],
-            })
-    source_summaries = [
-        {
-            "sourceId": source_id,
-            "summary3Lines": deepcopy(result["videoSummary"]["threeLineSummary"]),
-            "frameworkTree": _framework_tree(result),
+    source_ids, permitted_lineage = _common_input_evidence(results)
+    raw = _require_dict(raw_result, "commonResult")
+    _reject_unknown_keys(raw, ("schemaVersion", "sourceIds", "insights"), "commonResult")
+    if raw.get("schemaVersion") != COMMON_REFERENCE_RESULT_VERSION:
+        raise _contract_error("Common result must be reference-common.v2", field="commonResult.schemaVersion", rule="version", value=raw.get("schemaVersion"))
+    raw_source_ids = raw.get("sourceIds")
+    if raw_source_ids != source_ids:
+        raise ReferenceIntelligenceContractError("Common result sourceIds must preserve submitted source order")
+    insights_value = raw.get("insights")
+    if not isinstance(insights_value, list) or len(insights_value) > 4:
+        raise ReferenceIntelligenceContractError("Common result insights must be an array with at most four items")
+    insights: list[dict[str, Any]] = []
+    fingerprints: set[tuple[str, str]] = set()
+    for index, value in enumerate(insights_value):
+        insight = _require_dict(value, f"commonResult.insights[{index}]")
+        _reject_unknown_keys(insight, ("title", "concept", "abstraction", "transfer", "lineage", "externalEvidence"), f"commonResult.insights[{index}]")
+        canonical = {
+            "title": _require_text(insight.get("title"), f"commonResult.insights[{index}].title"),
+            "concept": _require_text(insight.get("concept"), f"commonResult.insights[{index}].concept"),
+            "abstraction": _require_text(insight.get("abstraction"), f"commonResult.insights[{index}].abstraction"),
+            "transfer": _require_text(insight.get("transfer"), f"commonResult.insights[{index}].transfer"),
         }
-        for _, result, source_id in normalized_results
-    ]
-    output = {
-        "schemaVersion": COMMON_REFERENCE_RESULT_VERSION,
-        "commonAnalysisId": _require_uuid(common_analysis_id, "commonAnalysisId"),
-        "sourceIds": source_ids,
-        "patterns": patterns,
-        "alternatives": alternatives,
-        "sourceSummaries": source_summaries,
-        "generatedAt": generated_at or _now_iso(),
-    }
-    return _assert_size(output, REFERENCE_RESULT_MAX_BYTES, "CommonReferenceResult")
+        fingerprint = (canonical["title"], canonical["concept"])
+        if fingerprint in fingerprints:
+            raise ReferenceIntelligenceContractError("Common insights must be nonduplicate")
+        fingerprints.add(fingerprint)
+        lineage_value = insight.get("lineage")
+        if not isinstance(lineage_value, list) or not lineage_value:
+            raise ReferenceIntelligenceContractError("Common insight lineage must be a non-empty array")
+        lineage: list[dict[str, Any]] = []
+        seen_lineage: set[tuple[str, str, Decimal, Decimal]] = set()
+        lineage_analysis_ids: set[str] = set()
+        for lineage_index, lineage_item_value in enumerate(lineage_value):
+            lineage_item = _require_dict(lineage_item_value, f"commonResult.insights[{index}].lineage[{lineage_index}]")
+            _reject_unknown_keys(lineage_item, ("referenceAnalysisId", "frameworkStageId", "startSec", "endSec"), "Common insight lineage")
+            reference_analysis_id = _require_uuid(lineage_item.get("referenceAnalysisId"), "lineage.referenceAnalysisId")
+            framework_stage_id = _require_text(lineage_item.get("frameworkStageId"), "lineage.frameworkStageId")
+            start = _finite_decimal(lineage_item.get("startSec"), "lineage.startSec")
+            end = _finite_decimal(lineage_item.get("endSec"), "lineage.endSec")
+            key = (reference_analysis_id, framework_stage_id, start, end)
+            if start < 0 or end < start or key not in permitted_lineage:
+                raise ReferenceIntelligenceContractError("Common insight lineage must exactly match submitted videoEvidence")
+            if key in seen_lineage:
+                raise ReferenceIntelligenceContractError("Common insight lineage must not contain duplicates")
+            seen_lineage.add(key)
+            lineage_analysis_ids.add(reference_analysis_id)
+            lineage.append({"referenceAnalysisId": reference_analysis_id, "frameworkStageId": framework_stage_id, "startSec": float(start), "endSec": float(end)})
+        if len(lineage_analysis_ids) < 2:
+            raise ReferenceIntelligenceContractError("Common insight lineage must reference at least two submitted analyses")
+        canonical["lineage"] = lineage
+        external_evidence = _canonical_external_evidence(insight.get("externalEvidence"), grounded_evidence=grounded_evidence)
+        if external_evidence is not None:
+            canonical["externalEvidence"] = external_evidence
+        insights.append(canonical)
+    return _assert_size({"schemaVersion": COMMON_REFERENCE_RESULT_VERSION, "sourceIds": list(source_ids), "insights": insights}, REFERENCE_RESULT_MAX_BYTES, "CommonReferenceResult")
 
 
 def _prompt_common_fields(
@@ -1192,8 +1226,10 @@ def build_prompt_response(
 
 def generate_reference_prompt_text(reference_payload: dict[str, Any], *, phase: str, question_number: int) -> str:
     payload = _require_dict(reference_payload, "reference payload")
+    if payload.get("schemaVersion") == REFERENCE_ANALYSIS_RESULT_VERSION:
+        raise ReferenceIntelligenceContractError("REFERENCE_PROMPT_UNSUPPORTED: V3 reference results do not expose an export prompt")
     if payload.get("schemaVersion") not in {INDIVIDUAL_REFERENCE_RESULT_VERSION, COMMON_REFERENCE_RESULT_VERSION}:
-        raise ReferenceIntelligenceContractError("prompt input must be a saved reference-individual.v1 or reference-common.v1 result")
+        raise ReferenceIntelligenceContractError("prompt input must be a saved reference result")
     if phase not in REFERENCE_PROMPT_PHASES:
         raise ReferenceIntelligenceContractError("phase must be PHASE_1 through PHASE_5")
     phase_label = REFERENCE_PROMPT_PHASE_LABELS[phase]

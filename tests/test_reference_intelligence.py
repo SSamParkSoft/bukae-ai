@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, patch
 from temporalio.exceptions import ApplicationError
 
 from src.platform.activities.reference_intelligence_activities import (
+    analyze_common_reference,
     analyze_individual_reference,
     delete_ai_owned_reference_work_file,
     fetch_reference_metadata,
@@ -29,6 +30,7 @@ from src.platform.reference_intelligence.contracts import (
     build_prompt_request,
     build_prompt_response,
     require_canonical_duration_sec,
+    generate_reference_prompt_text,
 )
 
 
@@ -96,7 +98,12 @@ def _source() -> dict:
     }
 
 
-def _canonical_single_call_result(duration_sec: float = 10.0) -> dict:
+def _canonical_single_call_result(
+    duration_sec: float = 10.0,
+    *,
+    source_id: str = SOURCE_1,
+    analysis_id: str = ANALYSIS_1,
+) -> dict:
     raw = {
         "schemaVersion": "reference_analysis.v3",
         "videoSummary": {"content": "요약", "flow": "전개", "threeLineSummary": ["하나", "둘", "셋"]},
@@ -120,19 +127,19 @@ def _canonical_single_call_result(duration_sec: float = 10.0) -> dict:
             "role": "hook", "contentSummary": "훅과 행동", "sceneIds": ["scene-1", "scene-2"],
             "transcriptSegmentIds": ["t1"],
             "integratedInterpretation": "훅과 행동을 연결해 관심을 유지한다",
-            "videoEvidence": [{"referenceAnalysisId": ANALYSIS_1, "frameworkStageId": "stage-1", "startSec": 0.0, "endSec": duration_sec, "observation": "제품과 사용 장면이 순서대로 보인다"}],
+            "videoEvidence": [{"referenceAnalysisId": analysis_id, "frameworkStageId": "stage-1", "startSec": 0.0, "endSec": duration_sec, "observation": "제품과 사용 장면이 순서대로 보인다"}],
         }],
     }
     return build_reference_analysis_result(
         raw,
-        reference_analysis_id=ANALYSIS_1,
-        source_id=SOURCE_1,
+        reference_analysis_id=analysis_id,
+        source_id=source_id,
         duration_sec=Decimal(f"{duration_sec:.3f}"),
     )
 
 
 def _activity_result(source_id: str, analysis_id: str, editing: str) -> dict:
-    result = _canonical_single_call_result()
+    result = _canonical_single_call_result(source_id=source_id, analysis_id=analysis_id)
     return {
         "schemaVersion": "reference-analysis-activity-result.v3",
         "contractVersion": "reference_analysis.v3",
@@ -188,28 +195,61 @@ class ReferenceIntelligenceContractTest(unittest.TestCase):
         self.assertEqual(result["result"]["frameworkStages"][0]["sceneIds"], ["scene-1", "scene-2"])
         self.assertIn("videoEvidence", result["result"]["frameworkStages"][0])
 
-    def test_common_requires_beta_exactly_two_and_preserves_framework_tree(self):
+    def test_common_v2_preserves_order_and_validates_submitted_video_evidence(self):
         first = _activity_result(SOURCE_1, ANALYSIS_1, "hard_cut")
         second = _activity_result(SOURCE_2, ANALYSIS_2, "dissolve")
+        raw_result = {
+            "schemaVersion": "reference-common.v2",
+            "sourceIds": [SOURCE_1, SOURCE_2],
+            "insights": [{
+                "title": "반복 가능한 훅 전개",
+                "concept": "첫 장면에서 문제와 사용 장면을 연결한다",
+                "abstraction": "초기 관찰을 행동 증거로 빠르게 전환한다",
+                "transfer": "다른 제품 영상에서도 첫 장면과 사용 장면을 연속 배치한다",
+                "lineage": [
+                    {"referenceAnalysisId": ANALYSIS_1, "frameworkStageId": "stage-1", "startSec": 0.0, "endSec": 10.0},
+                    {"referenceAnalysisId": ANALYSIS_2, "frameworkStageId": "stage-1", "startSec": 0.0, "endSec": 10.0},
+                ],
+            }],
+        }
         result = build_common_reference_result(
-            [first, second], common_analysis_id=COMMON_ID, plan="Beta",
+            [first, second], raw_result,
         )
 
         self.assertEqual(result["schemaVersion"], COMMON_REFERENCE_RESULT_VERSION)
         self.assertEqual(result["sourceIds"], [SOURCE_1, SOURCE_2])
-        self.assertTrue(result["patterns"])
-        self.assertEqual(len(result["sourceSummaries"]), 2)
-        self.assertTrue(result["sourceSummaries"][0]["frameworkTree"])
+        self.assertEqual(len(result["insights"]), 1)
+        self.assertNotIn("externalEvidence", result["insights"][0])
 
         with self.assertRaises(ReferenceIntelligenceContractError):
-            build_common_reference_result([first], common_analysis_id=COMMON_ID, plan="Beta")
+            build_common_reference_result([first], raw_result)
 
-    def test_pro_accepts_two_to_five_and_rejects_six(self):
+    def test_common_rejects_nonmatching_or_single_source_lineage(self):
         first = _activity_result(SOURCE_1, ANALYSIS_1, "hard_cut")
         second = _activity_result(SOURCE_2, ANALYSIS_2, "dissolve")
-        self.assertEqual(len(build_common_reference_result([first, second], common_analysis_id=COMMON_ID, plan="Pro")["sourceIds"]), 2)
+        raw_result = {
+            "schemaVersion": "reference-common.v2", "sourceIds": [SOURCE_1, SOURCE_2],
+            "insights": [{"title": "제목", "concept": "개념", "abstraction": "추상", "transfer": "전이", "lineage": [
+                {"referenceAnalysisId": ANALYSIS_1, "frameworkStageId": "stage-1", "startSec": 0.0, "endSec": 9.0},
+            ]}],
+        }
         with self.assertRaises(ReferenceIntelligenceContractError):
-            build_common_reference_result([first, second, first, second, first, second], common_analysis_id=COMMON_ID, plan="Pro")
+            build_common_reference_result([first, second], raw_result)
+
+    def test_v3_prompt_helper_is_local_fail_closed(self):
+        with self.assertRaisesRegex(ReferenceIntelligenceContractError, "REFERENCE_PROMPT_UNSUPPORTED"):
+            generate_reference_prompt_text(_canonical_single_call_result(), phase="PHASE_1", question_number=1)
+
+    def test_common_activity_requires_closed_v3_leaves(self):
+        payload = {
+            "schemaVersion": "reference-common-analysis.v3",
+            "contractVersion": "reference-common.v2",
+            "commonAnalysisId": COMMON_ID,
+            "sourceIds": [SOURCE_1],
+            "leaves": [],
+        }
+        with self.assertRaisesRegex(ReferenceIntelligenceContractError, "sourceIds must preserve leaf order"):
+            asyncio.run(analyze_common_reference(payload))
 
     def test_prompt_request_and_response_use_phase_and_text_only_contract(self):
         request = build_prompt_request(
