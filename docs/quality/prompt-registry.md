@@ -30,6 +30,7 @@ Last updated: 2026-05-12
 | Prompt | Status | Runtime condition | Purpose |
 | --- | --- | --- | --- |
 | `src/platform/benchmark/prompts/gemini_direct_analysis_prompt.py` | active-direct | `BENCHMARK_ANALYSIS_ENGINE=gemini_direct` | Gemini video input 기반 프론트 표시용 benchmark 분석 |
+| `src/platform/benchmark/prompts/reference_analysis_prompt.py` | active-reference | reference analysis Gemini direct generation | V3 프레임워크별 상세 통합 해석과 관찰·행동 구조·해석 연결 근거 생성 |
 
 ## Product Promotion PT1/PT2
 
