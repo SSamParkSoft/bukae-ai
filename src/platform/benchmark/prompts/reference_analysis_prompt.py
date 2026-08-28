@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from copy import deepcopy
 from typing import Any
 
 
@@ -178,3 +179,45 @@ REFERENCE_ANALYSIS_RESPONSE_SCHEMA: dict[str, Any] = {
     },
     "required": ["schemaVersion", "videoSummary", "transcriptSegments", "scenes", "frameworkStages"],
 }
+
+
+_REPAIR_FAMILIES = frozenset({"videoSummary", "transcriptSegments", "scenes", "frameworkStages", "videoEvidence"})
+
+
+def build_reference_analysis_repair_schema(family: str) -> dict[str, Any]:
+    """Closed schema for one replacement family; it cannot return a V3 root."""
+    if family not in _REPAIR_FAMILIES:
+        raise ValueError("unsupported reference validation repair family")
+    if family == "videoSummary":
+        value = deepcopy(REFERENCE_ANALYSIS_RESPONSE_SCHEMA["properties"]["videoSummary"])
+    elif family == "transcriptSegments":
+        value = deepcopy(REFERENCE_ANALYSIS_RESPONSE_SCHEMA["properties"]["transcriptSegments"])
+    elif family == "scenes":
+        value = deepcopy(REFERENCE_ANALYSIS_RESPONSE_SCHEMA["properties"]["scenes"])
+    elif family == "frameworkStages":
+        value = deepcopy(REFERENCE_ANALYSIS_RESPONSE_SCHEMA["properties"]["frameworkStages"])
+    else:
+        value = {
+            "type": "object", "additionalProperties": False,
+            "properties": {
+                "stageId": {"type": "string"},
+                "videoEvidence": deepcopy(_FRAMEWORK_STAGE_PROPERTIES["videoEvidence"]),
+            },
+            "required": ["stageId", "videoEvidence"],
+        }
+    return {
+        "type": "object", "additionalProperties": False,
+        "properties": {family: value}, "required": [family],
+    }
+
+
+def build_reference_analysis_repair_prompt(*, family: str, validation_path: str, validation_rule: str, duration_sec: Decimal) -> str:
+    if family not in _REPAIR_FAMILIES:
+        raise ValueError("unsupported reference validation repair family")
+    duration = f"{duration_sec:.3f}"
+    return (
+        "Return JSON only. Return exactly one replacement field family, not a complete analysis. "
+        f"Family={family}; validation path={validation_path}; rule={validation_rule}; "
+        f"authoritative duration={duration}. Preserve only observed video content. "
+        "Do not include any sibling root key, unknown key, explanation, or hidden reasoning."
+    )
