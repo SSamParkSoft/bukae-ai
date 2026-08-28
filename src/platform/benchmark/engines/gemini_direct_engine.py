@@ -36,10 +36,14 @@ from src.platform.benchmark.prompts.gemini_direct_analysis_prompt import (
 from src.platform.benchmark.prompts.reference_analysis_prompt import (
     REFERENCE_ANALYSIS_RESPONSE_SCHEMA,
     build_reference_analysis_prompt,
+    build_reference_analysis_repair_prompt,
+    build_reference_analysis_repair_schema,
 )
 from src.platform.reference_intelligence.contracts import (
     ReferenceIntelligenceContractError,
     build_reference_analysis_result,
+    reference_validation_is_semantic,
+    reference_validation_repair_family,
 )
 from src.platform.benchmark.scene_timeline_builder import (
     BenchmarkSceneTimelineError,
@@ -86,6 +90,7 @@ class ReferenceAnalysisGenerationError(RuntimeError):
 
 
 _BENCHMARK_ANALYSIS_REPAIR_MAX_ATTEMPTS = 1
+_REFERENCE_VALIDATION_REPAIR_MAX_ROUNDS = 3
 
 
 def _reference_generation_status_code(exc: BaseException) -> int:
@@ -98,6 +103,28 @@ def _reference_generation_status_code(exc: BaseException) -> int:
 def _reference_generation_failure_code(exc: BaseException) -> str:
     status_code = _reference_generation_status_code(exc)
     return "PROVIDER_RATE_LIMITED" if status_code == 429 or "429" in str(exc or "") else "INTERNAL"
+
+
+def _merge_reference_validation_repair(payload: dict[str, Any], *, family: str, repair: dict[str, Any]) -> dict[str, Any]:
+    """Return a new V3 payload after a single closed replacement family."""
+    if set(repair) != {family}:
+        raise GeminiDirectAnalysisResponseError("reference repair returned keys outside its declared family")
+    merged = deepcopy(payload)
+    replacement = repair[family]
+    if family == "videoEvidence":
+        if not isinstance(replacement, dict) or set(replacement) != {"stageId", "videoEvidence"}:
+            raise GeminiDirectAnalysisResponseError("videoEvidence repair has an invalid closed shape")
+        stage_id = replacement["stageId"]
+        stages = merged.get("frameworkStages")
+        if not isinstance(stage_id, str) or not isinstance(stages, list):
+            raise GeminiDirectAnalysisResponseError("videoEvidence repair cannot resolve its stage")
+        matches = [stage for stage in stages if isinstance(stage, dict) and stage.get("id") == stage_id]
+        if len(matches) != 1:
+            raise GeminiDirectAnalysisResponseError("videoEvidence repair cannot resolve exactly one stage")
+        matches[0]["videoEvidence"] = replacement["videoEvidence"]
+        return merged
+    merged[family] = replacement
+    return merged
 
 
 class GeminiDirectBenchmarkAnalysisEngine:
@@ -345,13 +372,66 @@ class GeminiDirectBenchmarkAnalysisEngine:
             try:
                 response = client.models.generate_content(model=model_name, contents=contents, config=config)
                 payload = self._parse_response_payload(response)
+                repair_round = 0
+                while True:
+                    try:
+                        canonical = build_reference_analysis_result(
+                            payload,
+                            reference_analysis_id=context.reference_analysis_id,
+                            source_id=context.source_id,
+                            duration_sec=canonical_reference_duration_sec,
+                        )
+                        break
+                    except ReferenceIntelligenceContractError as validation_error:
+                        diagnostic = validation_error.diagnostic
+                        family = reference_validation_repair_family(diagnostic)
+                        if repair_round >= _REFERENCE_VALIDATION_REPAIR_MAX_ROUNDS:
+                            if reference_validation_is_semantic(diagnostic):
+                                canonical = build_reference_analysis_result(
+                                    payload,
+                                    reference_analysis_id=context.reference_analysis_id,
+                                    source_id=context.source_id,
+                                    duration_sec=canonical_reference_duration_sec,
+                                    allow_semantic_warnings=True,
+                                )
+                                log_benchmark_workflow(
+                                    logger,
+                                    message="레퍼런스 의미 품질 경고로 결과 반환",
+                                    step="reference_result_validation_warning",
+                                    project_id=context.project_id,
+                                    benchmark_submission_id=context.benchmark_submission_id,
+                                    reference_analysis_id=context.reference_analysis_id,
+                                    validation_path=diagnostic.validation_path if diagnostic else "reference_result",
+                                    validation_rule=diagnostic.validation_rule if diagnostic else "contract",
+                                )
+                                break
+                            raise
+                        if family is None:
+                            raise
+                        repair_config = types.GenerateContentConfig(
+                            max_output_tokens=int(settings.benchmark_analysis_max_output_tokens or 32768),
+                            response_mime_type="application/json",
+                            response_json_schema=build_reference_analysis_repair_schema(family),
+                            media_resolution=types.MediaResolution.MEDIA_RESOLUTION_HIGH,
+                            thinking_config=types.ThinkingConfig(thinking_level="low"),
+                        )
+                        repair_contents = types.Content(parts=[
+                            video_part,
+                            types.Part(text=build_reference_analysis_repair_prompt(
+                                family=family,
+                                validation_path=diagnostic.validation_path if diagnostic else "reference_result",
+                                validation_rule=diagnostic.validation_rule if diagnostic else "contract",
+                                duration_sec=canonical_reference_duration_sec,
+                            )),
+                        ])
+                        repair_response = client.models.generate_content(
+                            model=model_name, contents=repair_contents, config=repair_config,
+                        )
+                        repair = self._parse_response_payload(repair_response)
+                        payload = _merge_reference_validation_repair(payload, family=family, repair=repair)
+                        repair_round += 1
                 return (
-                    build_reference_analysis_result(
-                        payload,
-                        reference_analysis_id=context.reference_analysis_id,
-                        source_id=context.source_id,
-                        duration_sec=canonical_reference_duration_sec,
-                    ),
+                    canonical,
                     1,
                     canonical_reference_duration_sec,
                 )

@@ -6,6 +6,7 @@ import math
 import re
 import unicodedata
 from collections import defaultdict
+from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -142,6 +143,37 @@ class ReferenceIntelligenceContractError(ValueError):
         self.diagnostic = diagnostic
 
 
+_STRUCTURAL_VALIDATION_RULES = frozenset({
+    "object", "array", "unknown_keys", "nonempty_text", "uuid", "version",
+    "finite_number", "exact_count_3", "nonempty_array",
+})
+_ALLOW_SEMANTIC_WARNING = ContextVar("reference_allow_semantic_warning", default=False)
+
+
+def reference_validation_repair_family(
+    diagnostic: ReferenceValidationDiagnostic | None,
+) -> str | None:
+    """Return the one safe replacement family, never a generic retry class."""
+    if diagnostic is None or diagnostic.validation_rule in _STRUCTURAL_VALIDATION_RULES:
+        return None
+    path = diagnostic.validation_path
+    if path.startswith("videoSummary"):
+        return "videoSummary"
+    if path.startswith("transcriptSegments"):
+        return "transcriptSegments"
+    if path.startswith("scenes"):
+        return "scenes"
+    if path.startswith("frameworkStages"):
+        return "frameworkStages"
+    if path.startswith("videoEvidence"):
+        return "videoEvidence"
+    return None
+
+
+def reference_validation_is_semantic(diagnostic: ReferenceValidationDiagnostic | None) -> bool:
+    return bool(diagnostic and diagnostic.validation_rule == "KOREAN_NARRATIVE_REQUIRED")
+
+
 def _actual_type(value: Any) -> str:
     if value is None:
         return "NULL"
@@ -183,10 +215,22 @@ def _contract_error(
 
 def _reference_validation_boundary(function):
     def wrapped(*args, **kwargs):
+        token = _ALLOW_SEMANTIC_WARNING.set(bool(kwargs.get("allow_semantic_warnings", False)))
         try:
             return function(*args, **kwargs)
         except ReferenceIntelligenceContractError as exc:
             if exc.diagnostic is None:
+                message = str(exc)
+                if "must satisfy 0 <= startSec < endSec" in message:
+                    exc.field, exc.rule = exc.field or "range", exc.rule or "range_within_duration"
+                elif "stage bounds must match" in message:
+                    exc.field, exc.rule = exc.field or "frameworkStages", exc.rule or "scene_bounds_match"
+                elif "sceneIds must be contiguous" in message:
+                    exc.field, exc.rule = exc.field or "frameworkStages", exc.rule or "scene_ids_contiguous"
+                elif "must own every scene" in message:
+                    exc.field, exc.rule = exc.field or "frameworkStages", exc.rule or "scene_ownership"
+                elif "must be ordered" in message:
+                    exc.field, exc.rule = exc.field or "reference_result", exc.rule or "ordered"
                 exc.diagnostic = ReferenceValidationDiagnostic(
                     exc.field or "reference_result",
                     exc.rule or "contract",
@@ -195,6 +239,8 @@ def _reference_validation_boundary(function):
                     exc.actual_count,
                 )
             raise
+        finally:
+            _ALLOW_SEMANTIC_WARNING.reset(token)
     return wrapped
 
 
@@ -225,6 +271,8 @@ def _require_korean_narrative(value: Any, field: str) -> str:
     text = _require_text(value, field)
     normalized = unicodedata.normalize("NFKC", text)
     if not re.search(r"[\uac00-\ud7a3]", normalized):
+        if _ALLOW_SEMANTIC_WARNING.get():
+            return normalized
         raise _contract_error(
             "reference narrative must contain Korean text",
             field=field,
@@ -301,8 +349,11 @@ def _strict_range(start: Any, end: Any, *, field: str, duration_sec: Decimal) ->
     start_number = _finite_decimal(start, f"{field}.startSec")
     end_number = _finite_decimal(end, f"{field}.endSec")
     if start_number < 0 or not start_number < end_number or end_number > duration_sec:
-        raise ReferenceIntelligenceContractError(
-            f"{field} must satisfy 0 <= startSec < endSec <= {duration_sec}"
+        raise _contract_error(
+            f"{field} must satisfy 0 <= startSec < endSec <= {duration_sec}",
+            field=field,
+            rule="range_within_duration",
+            value={"startSec": start, "endSec": end},
         )
     return float(start_number), float(end_number)
 
@@ -711,6 +762,7 @@ def build_reference_analysis_result(
     reference_analysis_id: str,
     source_id: str,
     duration_sec: Decimal,
+    allow_semantic_warnings: bool = False,
 ) -> dict[str, Any]:
     """Validate and canonicalize the closed V2 single-call reference result."""
     value = _require_dict(stored_result, "reference analysis result")
@@ -820,8 +872,6 @@ def _canonical_video_evidence(value: Any, analysis_id: str, stage_id: str, stage
     for index, raw in enumerate(value):
         item = _require_dict(raw, f"videoEvidence[{index}]")
         _reject_unknown_keys(item, ("referenceAnalysisId", "frameworkStageId", "startSec", "endSec", "observation"), f"videoEvidence[{index}]")
-        if item.get("referenceAnalysisId") != analysis_id or item.get("frameworkStageId") != stage_id:
-            raise ReferenceIntelligenceContractError("videoEvidence linkage mismatch")
         start, end = _strict_range(item.get("startSec"), item.get("endSec"), field=f"videoEvidence[{index}]", duration_sec=duration)
         if start < stage_start or end > stage_end:
             raise ReferenceIntelligenceContractError("videoEvidence range must be inside stage")

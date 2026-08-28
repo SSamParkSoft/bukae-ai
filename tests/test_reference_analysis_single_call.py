@@ -256,17 +256,20 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         )
         self.assertEqual(result["frameworkStages"][0]["transcriptSegmentIds"], [])
 
-    def test_video_evidence_is_required_and_linked_to_its_stage(self):
+    def test_video_evidence_is_required_and_server_normalizes_linkage(self):
         for mutation in (
             lambda stage: stage.__setitem__("videoEvidence", None),
             lambda stage: stage.pop("videoEvidence"),
             lambda stage: stage.__setitem__("videoEvidence", []),
-            lambda stage: stage["videoEvidence"][0].__setitem__("referenceAnalysisId", SOURCE_ID),
         ):
             payload = _payload()
             mutation(payload["frameworkStages"][0])
             with self.subTest(mutation=repr(mutation)), self.assertRaises(ReferenceIntelligenceContractError):
                 build_reference_analysis_result(payload, reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID)
+        payload = _payload()
+        payload["frameworkStages"][0]["videoEvidence"][0]["referenceAnalysisId"] = SOURCE_ID
+        result = build_reference_analysis_result(payload, reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID)
+        self.assertEqual(result["frameworkStages"][0]["videoEvidence"][0]["referenceAnalysisId"], REFERENCE_ANALYSIS_ID)
 
     def test_base_prompt_covers_all_contract_field_families_without_values(self):
         for field in (
@@ -425,12 +428,15 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         self.assertEqual(raised.exception.application_attempt, 1)
         self.assertEqual(client.models.generate_content.call_count, 1)
 
-    def test_korean_narrative_validation_is_terminal_without_repair_prompt(self):
+    def test_korean_narrative_validation_repairs_its_framework_family(self):
         engine = GeminiDirectBenchmarkAnalysisEngine()
         client = Mock()
         invalid = _payload()
         invalid["frameworkStages"][0]["integratedInterpretation"] = "ENGLISH-ONLY-SENTINEL"
-        client.models.generate_content.return_value = SimpleNamespace(parsed=invalid)
+        client.models.generate_content.side_effect = [
+            SimpleNamespace(parsed=invalid),
+            SimpleNamespace(parsed={"frameworkStages": _payload()["frameworkStages"]}),
+        ]
         context = BenchmarkAnalysisEngineContext(
             project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
             benchmark_submission_id=f"reference-{REFERENCE_ANALYSIS_ID}",
@@ -445,19 +451,23 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.time.sleep"):
-            with self.assertRaises(ReferenceAnalysisGenerationError) as raised:
-                engine._run_reference_single_call(
-                    context=context, model_name="gemini-test", prepared_source=prepared
-                )
-        self.assertEqual(raised.exception.application_attempt, 1)
-        self.assertEqual(client.models.generate_content.call_count, 1)
+            result = engine._run_reference_single_call(
+                context=context, model_name="gemini-test", prepared_source=prepared
+            )
+        self.assertEqual(result[0]["schemaVersion"], "reference_analysis.v3")
+        self.assertEqual(client.models.generate_content.call_count, 2)
 
-    def test_korean_narrative_failure_keeps_terminal_attempt_one_behavior(self):
+    def test_korean_narrative_after_three_repairs_returns_persistable_warning_result(self):
         engine = GeminiDirectBenchmarkAnalysisEngine()
         client = Mock()
         invalid = _payload()
         invalid["videoSummary"]["flow"] = "ENGLISH-ONLY-SENTINEL"
-        client.models.generate_content.return_value = SimpleNamespace(parsed=invalid)
+        client.models.generate_content.side_effect = [
+            SimpleNamespace(parsed=invalid),
+            SimpleNamespace(parsed={"videoSummary": invalid["videoSummary"]}),
+            SimpleNamespace(parsed={"videoSummary": invalid["videoSummary"]}),
+            SimpleNamespace(parsed={"videoSummary": invalid["videoSummary"]}),
+        ]
         context = BenchmarkAnalysisEngineContext(
             project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
             benchmark_submission_id=f"reference-{REFERENCE_ANALYSIS_ID}",
@@ -472,12 +482,39 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.time.sleep"):
-            with self.assertRaises(ReferenceAnalysisGenerationError) as raised:
-                engine._run_reference_single_call(
-                    context=context, model_name="gemini-test", prepared_source=prepared
-                )
-        self.assertEqual(raised.exception.application_attempt, 1)
-        self.assertEqual(client.models.generate_content.call_count, 1)
+            result = engine._run_reference_single_call(
+                context=context, model_name="gemini-test", prepared_source=prepared
+            )
+        self.assertEqual(result[0]["videoSummary"]["flow"], "ENGLISH-ONLY-SENTINEL")
+        self.assertEqual(client.models.generate_content.call_count, 4)
+
+    def test_cross_field_v3_failures_use_one_matching_typed_replacement(self):
+        cases = []
+        transcript = _payload()
+        transcript["transcriptSegments"][0]["endSec"] = 85.0
+        cases.append((transcript, {"transcriptSegments": _payload()["transcriptSegments"]}))
+        evidence = _payload()
+        evidence["frameworkStages"][0]["videoEvidence"][0]["endSec"] = 85.0
+        cases.append((evidence, {"videoEvidence": {"stageId": "stage-1", "videoEvidence": _payload()["frameworkStages"][0]["videoEvidence"]}}))
+        stage = _payload()
+        stage["frameworkStages"][0]["startSec"] = 1.0
+        cases.append((stage, {"frameworkStages": _payload()["frameworkStages"]}))
+        context = BenchmarkAnalysisEngineContext(
+            project_id=f"reference-{REFERENCE_ANALYSIS_ID}", benchmark_submission_id=f"reference-{REFERENCE_ANALYSIS_ID}",
+            source_url="https://example.test/video", reference_analysis_id=REFERENCE_ANALYSIS_ID,
+            source_id=SOURCE_ID, reference_mode="REFERENCE_V1",
+        )
+        for invalid, repair in cases:
+            with self.subTest(repair=repair):
+                engine, client = GeminiDirectBenchmarkAnalysisEngine(), Mock()
+                client.models.generate_content.side_effect = [SimpleNamespace(parsed=invalid), SimpleNamespace(parsed=repair)]
+                with patch.object(engine, "_create_client", return_value=client), \
+                     patch.object(engine, "_close_client"), \
+                     patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
+                     patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")):
+                    result = engine._run_reference_single_call(context=context, model_name="gemini-test", prepared_source=_prepared())
+                self.assertEqual(result[0]["schemaVersion"], "reference_analysis.v3")
+                self.assertEqual(client.models.generate_content.call_count, 2)
 
     def test_non_style_validation_is_terminal_without_camera_repair_instruction(self):
         engine = GeminiDirectBenchmarkAnalysisEngine()
