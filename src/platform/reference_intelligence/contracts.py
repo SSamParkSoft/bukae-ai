@@ -189,9 +189,9 @@ def _reference_validation_boundary(function):
             if exc.diagnostic is None:
                 exc.diagnostic = ReferenceValidationDiagnostic(
                     exc.field or "reference_result",
-                    exc.rule or "contract",
-                    exc.rule or "CONTRACT",
-                    exc.actual_type or "OTHER",
+                    exc.rule or "UNLABELED_CONTRACT_BRANCH",
+                    exc.rule or "LABELED_CONTRACT_METADATA_REQUIRED",
+                    exc.actual_type or "UNSPECIFIED",
                     exc.actual_count,
                 )
             raise
@@ -716,8 +716,11 @@ def build_reference_analysis_result(
     value = _require_dict(stored_result, "reference analysis result")
     _reject_unknown_keys(value, REFERENCE_RESULT_FIELDS, "reference analysis result")
     if value.get("schemaVersion") != REFERENCE_ANALYSIS_RESULT_VERSION:
-        raise ReferenceIntelligenceContractError(
-            f"expected {REFERENCE_ANALYSIS_RESULT_VERSION}, got {value.get('schemaVersion')}"
+        raise _contract_error(
+            "reference analysis schemaVersion is invalid",
+            field="schemaVersion",
+            rule="version",
+            value=value.get("schemaVersion"),
         )
     _require_uuid(reference_analysis_id, "referenceAnalysisId")
     _require_uuid(source_id, "sourceId")
@@ -747,7 +750,7 @@ def build_reference_analysis_result(
 
     stages = value.get("frameworkStages")
     if not isinstance(stages, list) or not stages:
-        raise ReferenceIntelligenceContractError("frameworkStages must be a non-empty array")
+        raise _contract_error("frameworkStages must be a non-empty array", field="frameworkStages", rule="nonempty_array", value=stages, actual_count=len(stages) if isinstance(stages, list) else None)
     seen_stage_ids: set[str] = set()
     owned_scene_ids: list[str] = []
     normalized_stages: list[dict[str, Any]] = []
@@ -757,32 +760,32 @@ def build_reference_analysis_result(
         _reject_unknown_keys(stage, REFERENCE_STAGE_FIELDS, f"frameworkStages[{index}]")
         stage_id = _require_text(stage.get("id"), f"frameworkStages[{index}].id")
         if stage_id in seen_stage_ids:
-            raise ReferenceIntelligenceContractError("framework stage ids must be unique")
+            raise _contract_error("framework stage ids must be unique", field=f"frameworkStages[{index}].id", rule="unique", value=stage_id)
         seen_stage_ids.add(stage_id)
         start, end = _strict_range(
             stage.get("startSec"), stage.get("endSec"),
             field=f"frameworkStages[{index}]", duration_sec=canonical_duration,
         )
         if start < previous_stage_start:
-            raise ReferenceIntelligenceContractError("framework stages must be ordered")
+            raise _contract_error("framework stages must be ordered", field=f"frameworkStages[{index}].startSec", rule="ordered", value=start)
         previous_stage_start = start
         stage_scene_ids = _strict_string_list(
             stage.get("sceneIds"), f"frameworkStages[{index}].sceneIds", require_nonempty=True
         )
         if any(scene_id not in scene_ids for scene_id in stage_scene_ids):
-            raise ReferenceIntelligenceContractError("framework stage references an unknown scene")
+            raise _contract_error("framework stage references an unknown scene", field=f"frameworkStages[{index}].sceneIds", rule="known_scene_reference", value=stage_scene_ids)
         stage_indices = [scene_index[scene_id] for scene_id in stage_scene_ids]
         if stage_indices != list(range(stage_indices[0], stage_indices[-1] + 1)):
-            raise ReferenceIntelligenceContractError("framework stage sceneIds must be contiguous and ordered")
+            raise _contract_error("framework stage sceneIds must be contiguous and ordered", field=f"frameworkStages[{index}].sceneIds", rule="contiguous_ordered", value=stage_scene_ids)
         first_scene = scenes[stage_indices[0]]
         last_scene = scenes[stage_indices[-1]]
         if start != first_scene["startSec"] or end != last_scene["endSec"]:
-            raise ReferenceIntelligenceContractError("framework stage bounds must match its first and last scene")
+            raise _contract_error("framework stage bounds must match its first and last scene", field=f"frameworkStages[{index}]", rule="scene_bounds_match", value=stage)
         transcript_segment_ids = _strict_string_list(
             stage.get("transcriptSegmentIds"), f"frameworkStages[{index}].transcriptSegmentIds"
         )
         if any(segment_id not in transcript_ids for segment_id in transcript_segment_ids):
-            raise ReferenceIntelligenceContractError("framework stage references an unknown transcript segment")
+            raise _contract_error("framework stage references an unknown transcript segment", field=f"frameworkStages[{index}].transcriptSegmentIds", rule="known_transcript_reference", value=transcript_segment_ids)
         owned_scene_ids.extend(stage_scene_ids)
         normalized_stages.append({
             "id": stage_id,
@@ -797,7 +800,7 @@ def build_reference_analysis_result(
             "videoEvidence": _canonical_video_evidence(stage.get("videoEvidence"), reference_analysis_id, stage_id, start, end, canonical_duration),
         })
     if owned_scene_ids != [scene["id"] for scene in scenes]:
-        raise ReferenceIntelligenceContractError("framework stages must own every scene exactly once in source order")
+        raise _contract_error("framework stages must own every scene exactly once in source order", field="frameworkStages", rule="scene_ownership", value=owned_scene_ids, actual_count=len(owned_scene_ids))
 
     result = {
         "schemaVersion": REFERENCE_ANALYSIS_RESULT_VERSION,

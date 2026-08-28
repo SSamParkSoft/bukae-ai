@@ -369,6 +369,20 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             self.assertIsNotNone(diagnostic)
             self.assertNotIn("unsafe-sentinel", repr(diagnostic))
 
+    def test_v3_direct_contract_branches_never_report_other_fallback(self):
+        payload = _payload()
+        payload["frameworkStages"] = []
+        with self.assertRaises(ReferenceIntelligenceContractError) as raised:
+            build_reference_analysis_result(
+                payload, reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID
+            )
+        diagnostic = raised.exception.diagnostic
+        self.assertEqual(diagnostic.validation_path, "frameworkStages")
+        self.assertEqual(diagnostic.validation_rule, "nonempty_array")
+        self.assertEqual(diagnostic.expected_category, "nonempty_array")
+        self.assertEqual(diagnostic.actual_type, "ARRAY")
+        self.assertEqual(diagnostic.actual_count, 0)
+
     def test_engine_uses_one_call_per_application_attempt_and_sdk_retry_zero(self):
         engine = GeminiDirectBenchmarkAnalysisEngine()
         client = Mock()
