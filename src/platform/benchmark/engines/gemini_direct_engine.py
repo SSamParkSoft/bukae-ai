@@ -345,13 +345,36 @@ class GeminiDirectBenchmarkAnalysisEngine:
             try:
                 response = client.models.generate_content(model=model_name, contents=contents, config=config)
                 payload = self._parse_response_payload(response)
-                return (
-                    build_reference_analysis_result(
+                try:
+                    canonical = build_reference_analysis_result(
                         payload,
                         reference_analysis_id=context.reference_analysis_id,
                         source_id=context.source_id,
                         duration_sec=canonical_reference_duration_sec,
-                    ),
+                    )
+                except ReferenceIntelligenceContractError as exc:
+                    diagnostic = exc.diagnostic
+                    if not (diagnostic and diagnostic.validation_rule == "range_within_duration" and diagnostic.validation_path.startswith("transcriptSegments[")):
+                        raise
+                    correction = (
+                        build_reference_analysis_prompt(duration_sec=canonical_reference_duration_sec)
+                        + "\nCorrection required: return the complete result again; "
+                        + f"{diagnostic.validation_path} must satisfy range_within_duration."
+                    )
+                    corrected = client.models.generate_content(
+                        model=model_name,
+                        contents=types.Content(parts=[video_part, types.Part(text=correction)]),
+                        config=config,
+                    )
+                    payload = self._parse_response_payload(corrected)
+                    canonical = build_reference_analysis_result(
+                        payload,
+                        reference_analysis_id=context.reference_analysis_id,
+                        source_id=context.source_id,
+                        duration_sec=canonical_reference_duration_sec,
+                    )
+                return (
+                    canonical,
                     1,
                     canonical_reference_duration_sec,
                 )

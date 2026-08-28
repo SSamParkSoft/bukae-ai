@@ -301,8 +301,11 @@ def _strict_range(start: Any, end: Any, *, field: str, duration_sec: Decimal) ->
     start_number = _finite_decimal(start, f"{field}.startSec")
     end_number = _finite_decimal(end, f"{field}.endSec")
     if start_number < 0 or not start_number < end_number or end_number > duration_sec:
-        raise ReferenceIntelligenceContractError(
-            f"{field} must satisfy 0 <= startSec < endSec <= {duration_sec}"
+        raise _contract_error(
+            f"{field} must satisfy 0 <= startSec < endSec <= {duration_sec}",
+            field=field,
+            rule="range_within_duration",
+            value=end,
         )
     return float(start_number), float(end_number)
 

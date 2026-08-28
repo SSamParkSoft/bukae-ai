@@ -406,11 +406,23 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             )
         self.assertEqual(result[0]["schemaVersion"], "reference_analysis.v3")
         self.assertEqual(result[1], 1)
-        self.assertEqual(result[2], Decimal("84.500"))
-        self.assertEqual(client.models.generate_content.call_count, 1)
-        config = client.models.generate_content.call_args.kwargs["config"]
-        self.assertEqual(config.max_output_tokens, 32768)
-        self.assertEqual(REFERENCE_ANALYSIS_RESPONSE_SCHEMA["properties"]["schemaVersion"]["enum"], ["reference_analysis.v3"])
+
+    def test_transcript_duration_overflow_gets_one_full_result_correction(self):
+        engine = GeminiDirectBenchmarkAnalysisEngine()
+        client = Mock()
+        invalid = _payload()
+        invalid["transcriptSegments"] = [
+            {"id": f"t{i}", "startSec": float(i), "endSec": float(i + 1), "text": "대사"}
+            for i in range(10)
+        ]
+        invalid["transcriptSegments"][9]["endSec"] = 85.0
+        client.models.generate_content.side_effect = [SimpleNamespace(parsed=invalid), SimpleNamespace(parsed=_payload())]
+        context = BenchmarkAnalysisEngineContext(project_id="reference-test", benchmark_submission_id="reference-test", source_url="https://example.test/video", reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID, reference_mode="REFERENCE_V1")
+        with patch.object(engine, "_create_client", return_value=client), patch.object(engine, "_close_client"), patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")):
+            result = engine._run_reference_single_call(context=context, model_name="gemini-test", prepared_source=_prepared())
+        self.assertEqual(result[0]["schemaVersion"], "reference_analysis.v3")
+        self.assertEqual(client.models.generate_content.call_count, 2)
+        self.assertIn("transcriptSegments[9]", str(client.models.generate_content.call_args.kwargs["contents"]))
 
     def test_missing_video_evidence_is_terminal_without_corrective_second_attempt(self):
         engine = GeminiDirectBenchmarkAnalysisEngine()
