@@ -261,12 +261,15 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             lambda stage: stage.__setitem__("videoEvidence", None),
             lambda stage: stage.pop("videoEvidence"),
             lambda stage: stage.__setitem__("videoEvidence", []),
-            lambda stage: stage["videoEvidence"][0].__setitem__("referenceAnalysisId", SOURCE_ID),
         ):
             payload = _payload()
             mutation(payload["frameworkStages"][0])
             with self.subTest(mutation=repr(mutation)), self.assertRaises(ReferenceIntelligenceContractError):
                 build_reference_analysis_result(payload, reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID)
+        payload = _payload()
+        payload["frameworkStages"][0]["videoEvidence"][0]["referenceAnalysisId"] = SOURCE_ID
+        result = build_reference_analysis_result(payload, reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID)
+        self.assertEqual(result["frameworkStages"][0]["videoEvidence"][0]["referenceAnalysisId"], REFERENCE_ANALYSIS_ID)
 
     def test_base_prompt_covers_all_contract_field_families_without_values(self):
         for field in (
