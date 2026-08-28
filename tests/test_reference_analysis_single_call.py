@@ -64,7 +64,7 @@ def _payload() -> dict:
             "role": "hook", "contentSummary": "첫 장면과 해결", "sceneIds": ["scene-1", "scene-2"],
             "transcriptSegmentIds": ["t1"],
             "integratedInterpretation": "첫 장면의 관심을 사용 장면의 해결로 연결한다",
-            "videoEvidence": [{"referenceAnalysisId": REFERENCE_ANALYSIS_ID, "frameworkStageId": "stage-1", "startSec": 0.0, "endSec": 84.5, "observation": "제품 소개 뒤 사용 장면이 이어진다"}],
+            "videoEvidence": [{"startSec": 0.0, "endSec": 84.5, "observation": "제품 소개 뒤 사용 장면이 이어진다"}],
         }],
     }
 
@@ -203,13 +203,13 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         self.assertEqual(result["frameworkStages"][0]["transcriptSegmentIds"], ["t1"])
         self.assertEqual(result["videoSummary"]["threeLineSummary"], ["하나", "둘", "셋"])
 
-    def test_response_schema_requires_nonempty_linked_video_evidence(self):
+    def test_response_schema_excludes_server_owned_video_evidence_linkage(self):
         evidence = REFERENCE_ANALYSIS_RESPONSE_SCHEMA["properties"]["frameworkStages"]["items"]["properties"]["videoEvidence"]
         self.assertEqual(evidence["type"], "array")
         self.assertEqual(evidence["minItems"], 1)
         self.assertEqual(
             set(evidence["items"]["required"]),
-            {"referenceAnalysisId", "frameworkStageId", "startSec", "endSec", "observation"},
+            {"startSec", "endSec", "observation"},
         )
 
     def test_response_schema_matches_required_contract_matrix(self):
@@ -270,6 +270,12 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         payload["frameworkStages"][0]["videoEvidence"][0]["referenceAnalysisId"] = SOURCE_ID
         result = build_reference_analysis_result(payload, reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID)
         self.assertEqual(result["frameworkStages"][0]["videoEvidence"][0]["referenceAnalysisId"], REFERENCE_ANALYSIS_ID)
+        self.assertEqual(result["frameworkStages"][0]["videoEvidence"][0]["frameworkStageId"], "stage-1")
+
+    def test_first_call_prompt_does_not_request_server_owned_evidence_ids(self):
+        prompt = build_reference_analysis_prompt(duration_sec=Decimal("84.500"))
+        self.assertIn("Server-owned linkage identifiers are\nadded after generation", prompt)
+        self.assertNotIn("use the supplied reference analysis id", prompt)
 
     def test_base_prompt_covers_all_contract_field_families_without_values(self):
         for field in (
