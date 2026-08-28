@@ -58,23 +58,22 @@ audioSignals,visibleContent,narrativeFunction}. Do not omit a scene and do not
 invent a boundary that cannot be grounded in the supplied video.
 
 Then group contiguous scenes into a small number of semantic framework stages.
+Each stage has exactly {id,name,startSec,endSec,role,contentSummary,sceneIds,
+transcriptSegmentIds,integratedInterpretation,videoEvidence}.
 Every scene id must appear in exactly one stage's sceneIds, in source order; a
 stage is not created merely because a shot exists. Every transcriptSegmentIds
 reference must resolve. Stage name and contentSummary must be grounded Korean
 narrative text.
 
-The seven stage style categories are exactly camera, composition, editing,
-caption, bgm, soundEffects, and emotion. Each non-empty observation must have
-exactly {startSec,endSec,sceneIds,choice,pattern,effect,role,intensity} and must
-be grounded in its referenced scenes. Do not use keyword lists or regexes to
-infer meaning.
-
-overallStyle must have exactly the six string keys
-{summary,visualTone,editingRhythm,captionStrategy,soundStrategy,emotionalArc};
-each value must be grounded Korean narrative text. videoSummary.content,
-videoSummary.flow, and threeLineSummary must be nonblank Korean text, and
-threeLineSummary must contain exactly three lines. exportPrompt is also a
-required nonblank string at the root.
+Each framework stage must include integratedInterpretation: a grounded Korean
+explanation that integrates its concrete observations into a reusable meaning.
+Each stage must also include non-empty videoEvidence. Every evidence item has
+exactly {referenceAnalysisId,frameworkStageId,startSec,endSec,observation}; use
+the supplied reference analysis id and the enclosing stage id, keep its range
+inside that stage, and describe only what is visible in Korean. Do not emit
+style, overallStyle, exportPrompt, keyword-derived meaning, or hidden reasoning.
+videoSummary.content, videoSummary.flow, and threeLineSummary must be nonblank
+Korean text, and threeLineSummary must contain exactly three lines.
 """.strip()
 
 
@@ -117,7 +116,8 @@ _FRAMEWORK_STAGE_PROPERTIES: dict[str, Any] = {
     "contentSummary": {"type": "string"},
     "sceneIds": {"type": "array", "minItems": 1, "items": {"type": "string"}},
     "transcriptSegmentIds": {"type": "array", "items": {"type": "string"}},
-    "style": STYLE_CATEGORIES_SCHEMA,
+    "integratedInterpretation": {"type": "string"},
+    "videoEvidence": {"type": "array", "minItems": 1, "items": {"type": "object", "additionalProperties": False, "properties": {"referenceAnalysisId": {"type": "string"}, "frameworkStageId": {"type": "string"}, "startSec": {"type": "number"}, "endSec": {"type": "number"}, "observation": {"type": "string"}}, "required": ["referenceAnalysisId", "frameworkStageId", "startSec", "endSec", "observation"]}},
 }
 
 
@@ -125,7 +125,7 @@ REFERENCE_ANALYSIS_RESPONSE_SCHEMA: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
     "properties": {
-        "schemaVersion": {"type": "string", "enum": ["reference_analysis.v2"]},
+        "schemaVersion": {"type": "string", "enum": ["reference_analysis.v3"]},
         "videoSummary": {
             "type": "object",
             "additionalProperties": False,
@@ -175,16 +175,6 @@ REFERENCE_ANALYSIS_RESPONSE_SCHEMA: dict[str, Any] = {
                 "required": list(_FRAMEWORK_STAGE_PROPERTIES),
             },
         },
-        "overallStyle": {
-            "type": "object",
-            "additionalProperties": False,
-            "properties": {
-                key: {"type": "string"}
-                for key in ("summary", "visualTone", "editingRhythm", "captionStrategy", "soundStrategy", "emotionalArc")
-            },
-            "required": ["summary", "visualTone", "editingRhythm", "captionStrategy", "soundStrategy", "emotionalArc"],
-        },
-        "exportPrompt": {"type": "string"},
     },
-    "required": ["schemaVersion", "videoSummary", "transcriptSegments", "scenes", "frameworkStages", "overallStyle", "exportPrompt"],
+    "required": ["schemaVersion", "videoSummary", "transcriptSegments", "scenes", "frameworkStages"],
 }

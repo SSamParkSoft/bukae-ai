@@ -7,8 +7,8 @@
 - reference analysis payload
   - 훅, 스토리 구조, CTA, 자막 밀도, 컷 리듬, 얼굴 노출, 제품 노출 방식, fallback 상태를 담는다.
   - benchmark contract version은 `temporal.benchmark.v3`다.
-  - Reference V2 public detail uses `reference-analysis-response.v2`; its nested result is `reference_analysis.v2` with exact top-level keys `schemaVersion`, `videoSummary`, `transcriptSegments`, `scenes`, `frameworkStages`, `overallStyle`, `exportPrompt`.
-  - Each scene is exactly `id`, `startSec`, `endSec`, `subject`, `action`, `camera`, `framing`, `composition`, `captionSignals`, `audioSignals`, `visibleContent`, `narrativeFunction`; each framework stage is exactly `id`, `name`, `startSec`, `endSec`, `role`, `contentSummary`, `sceneIds`, `transcriptSegmentIds`, `style`.
+  - Reference public detail is Backend-owned; its nested current result is `reference_analysis.v3` with exact top-level keys `schemaVersion`, `videoSummary`, `transcriptSegments`, `scenes`, `frameworkStages`.
+  - Each scene is exactly `id`, `startSec`, `endSec`, `subject`, `action`, `camera`, `framing`, `composition`, `captionSignals`, `audioSignals`, `visibleContent`, `narrativeFunction`; each framework stage is exactly `id`, `name`, `startSec`, `endSec`, `role`, `contentSummary`, `sceneIds`, `transcriptSegmentIds`, `integratedInterpretation`, `videoEvidence`.
   - source video asset은 `normalized_analysis_tabs.source.video.storage_key`, `source_asset.storage_key`, `benchmark_assets.source_video.storage_key`에 저장 경로를 남긴다.
   - backend는 조회 시 storage key를 검증하고 `normalized_analysis_tabs.source.video.public_url`을 fresh signed URL로 채운다.
   - `normalized_analysis_tabs.structure.scenes[].scene_transcript`는 장면별 실제 음성/자막/화면 문구를 담는다.

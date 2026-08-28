@@ -38,7 +38,6 @@ from src.platform.reference_intelligence.contracts import (
     COMMON_REFERENCE_RESULT_VERSION,
     INDIVIDUAL_REFERENCE_RESULT_VERSION,
     PROMPT_REQUEST_VERSION,
-    build_common_reference_result,
     build_reference_analysis_result,
     build_individual_reference_result,
     build_prompt_request,
@@ -51,6 +50,7 @@ from src.platform.reference_intelligence.contracts import (
     _require_uuid,
     validate_cleanup_receipt,
 )
+from src.platform.reference_intelligence.common_insights import synthesize_common_reference_insights
 from src.platform.reference_intelligence.youtube_data_api import (
     YouTubeDataApiError,
     fetch_youtube_video_duration,
@@ -369,13 +369,13 @@ async def analyze_individual_reference(payload: dict[str, Any]) -> dict[str, Any
             duration_sec=duration_sec,
         )
         return {
-            "schemaVersion": "reference-analysis-activity-result.v2",
+            "schemaVersion": "reference-analysis-activity-result.v3",
+            "contractVersion": value.get("contractVersion"),
             "referenceAnalysisId": reference_analysis_id,
             "sourceId": source_id,
             "workflowId": value.get("workflowId"),
             "runId": value.get("runId"),
             "applicationAttempt": int(stored_result.get("applicationAttempt") or value.get("applicationAttempt") or 1),
-            "durationSec": duration_sec_to_json_number(duration_sec),
             "result": result,
             "privateThumbnail": {
                 "schemaVersion": "reference-analysis-thumbnail.v1",
@@ -395,15 +395,41 @@ async def analyze_individual_reference(payload: dict[str, Any]) -> dict[str, Any
 async def analyze_common_reference(payload: dict[str, Any]) -> dict[str, Any]:
     value = _payload(payload)
     _payload_version(value, REFERENCE_COMMON_PAYLOAD_VERSION)
-    results = value.get("individualResults") or value.get("completedIndividualResults") or []
-    if not isinstance(results, list):
-        raise ReferenceIntelligenceContractError("individualResults must be an array")
-    return build_common_reference_result(
-        results,
-        common_analysis_id=value.get("commonAnalysisId"),
-        plan=value.get("plan"),
-        generated_at=value.get("generatedAt"),
-    )
+    contract_version = value.get("contractVersion")
+    if contract_version != COMMON_REFERENCE_RESULT_VERSION:
+        raise ReferenceIntelligenceContractError("Common input contractVersion must be reference-common.v2")
+    leaves = value.get("leaves")
+    if not isinstance(leaves, list):
+        raise ReferenceIntelligenceContractError("Common input leaves must be an array")
+    completed_results: list[dict[str, Any]] = []
+    for index, leaf_value in enumerate(leaves):
+        leaf = _payload(leaf_value)
+        if set(leaf) != {"referenceAnalysisId", "sourceId", "source", "result"}:
+            raise ReferenceIntelligenceContractError("Common input leaves must use the closed V3 leaf keys")
+        source = leaf.get("source")
+        if not isinstance(source, dict) or set(source) != {"originalUrl", "platform", "durationSec", "platformVideoId"}:
+            raise ReferenceIntelligenceContractError("Common input leaf source must use the closed source keys")
+        completed_results.append({
+            "schemaVersion": "reference-analysis-activity-result.v3",
+            "contractVersion": "reference_analysis.v3",
+            "referenceAnalysisId": leaf.get("referenceAnalysisId"),
+            "sourceId": leaf.get("sourceId"),
+            "result": leaf.get("result"),
+        })
+    source_ids = [item.get("sourceId") for item in completed_results]
+    if value.get("sourceIds") != source_ids:
+        raise ReferenceIntelligenceContractError("Common input sourceIds must preserve leaf order")
+    result = await synthesize_common_reference_insights(completed_results)
+    return {
+        "schemaVersion": "common-reference-analysis-activity-result.v2",
+        "contractVersion": contract_version,
+        "commonAnalysisId": _require_uuid(value.get("commonAnalysisId"), "commonAnalysisId"),
+        "sourceIds": source_ids,
+        "workflowId": value.get("workflowId"),
+        "runId": value.get("runId"),
+        "applicationAttempt": _activity_attempt(),
+        "result": result,
+    }
 
 
 @activity.defn(name=REFERENCE_ACTIVITY_GENERATE_PROMPT)

@@ -79,7 +79,6 @@ class TemporalWorkerTest(unittest.TestCase):
                 "fetch_reference_metadata",
                 "analyze_individual_reference",
                 "analyze_common_reference",
-                "generate_reference_prompt",
             ],
         )
         self.assertEqual(worker_instance.run.await_count, 2)

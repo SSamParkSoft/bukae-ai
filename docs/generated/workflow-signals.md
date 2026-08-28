@@ -14,14 +14,13 @@
 The current activity list below supersedes historical snake_case reference activity lists.
 
 - `fetchReferenceMetadata` — `reference-metadata.v1`
-- `analyzeIndividualReference` — `reference-individual-analysis.v1`
-- `analyzeCommonReference` — `reference-common-analysis.v1`
-- `generateReferencePrompt` — `reference-prompt-generation.v1`
+- `analyzeIndividualReference` — `reference-individual-analysis.v2`
+- `analyzeCommonReference` — `reference-common-analysis.v3`
 - `delete_ai_owned_reference_work_file.v1` — `reference-work-file-delete.v1`
 
-The first four activities run on `reference-intelligence-analysis` under `ReferenceIntelligenceAiWorker`. The delete activity runs on `project-lifecycle` and is registered in `src/platform/temporal_worker.py::run_temporal_worker`.
+The first three activities run on `reference-intelligence-analysis` under `ReferenceIntelligenceAiWorker`. `generateReferencePrompt` is not registered for current V3 workflows; stale invocations receive Temporal activity-not-found behavior. The delete activity runs on `project-lifecycle` and is registered in `src/platform/temporal_worker.py::run_temporal_worker`.
 
-Reference common cardinality is Beta exactly 2 and Pro exactly 2..5. Common analysis uses saved completed individual results only. Prompt request/response uses `phase=PHASE_1..PHASE_5`, `questionNumber`, `status`, and text-only `promptText`.
+Reference Common admission is ordered 2..5 completed V3 leaves. It returns closed `reference-common.v2` insights, normally four after one selection retry, with 0..4 successful final results. Prompt request/response is legacy-only and uses `phase=PHASE_1..PHASE_5`, `questionNumber`, `status`, and text-only `promptText`.
 
 ### HISTORICAL_SUPERSEDED: AI-owned cleanup DTO
 
@@ -49,9 +48,9 @@ Successful results use `persistence_ack` after persistence acknowledgement. Fail
 ### Reference V2 runtime boundary
 
 - `fetchReferenceMetadata` requires internal `referenceAnalysisId` in `reference-metadata.v1`. Missing duration is resolved by a metadata-only direct probe; it does not create a local work directory.
-- `analyzeIndividualReference` receives the internal `analysisContext.referenceMode=REFERENCE_V1` routing label and runs in `reference-{referenceAnalysisId}/reference-{referenceAnalysisId}` runtime namespaces. It emits only nested `reference_analysis.v2`; V1 result payloads do not cross the AI boundary. YouTube Shorts, Instagram Reels, and TikTok videos up to 180 seconds may be transiently materialized locally or passed inline.
+- `analyzeIndividualReference` receives the internal `analysisContext.referenceMode=REFERENCE_V1` routing label and runs in `reference-{referenceAnalysisId}/reference-{referenceAnalysisId}` runtime namespaces. It emits only nested `reference_analysis.v3`; prior result payloads do not cross the AI boundary. YouTube Shorts, Instagram Reels, and TikTok videos up to 180 seconds may be transiently materialized locally or passed inline.
 - `REFERENCE_V1` is an internal routing label only. It skips only the complete persistent source-video and thumbnail asset-builder calls. No Supabase/public asset key, work-file path, cleanup receipt, V1 adapter, or fallback result is returned.
-- The V2 result has the exact closed keys `schemaVersion`, `videoSummary`, `transcriptSegments`, `scenes`, `frameworkStages`, `overallStyle`, and `exportPrompt`. Scene/stage/style key sets and linkage are validated before persistence.
+- The V3 result has the exact closed keys `schemaVersion`, `videoSummary`, `transcriptSegments`, `scenes`, and `frameworkStages`; each stage has `integratedInterpretation` and linked `videoEvidence`. Scene/stage/evidence key sets and linkage are validated before persistence.
 - Typed activity failures use `ApplicationError.type=REFERENCE_ANALYSIS_FAILURE` and details schema `reference-analysis-error.v1`. `METADATA_UNAVAILABLE` and `DURATION_EXCEEDED` are non-retryable; genuine `SOURCE_UNAVAILABLE` is retryable and caller-bounded to three attempts. Backend maps malformed/unknown details to `INTERNAL` and owns credit settlement.
 - Normal success/failure/cancellation cleanup is engine-`finally` cleanup. Crash fallback is the hourly `reference_source_reaper_loop` over only `benchmark_sources` and `benchmark_thumbnails`, deleting a namespace only when its newest entry mtime is `< now-86400s`; it never deletes Supabase/public assets and logs aggregate counts without raw paths.
 
