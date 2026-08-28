@@ -3,8 +3,9 @@
 ## Scope, authority, and non-goals
 
 This AI-repository-only plan implements the approved design
-[`2026-08-29-reference-validation-repair-design.md`](../specs/2026-08-29-reference-validation-repair-design.md)
-at commit `ee810253717a4f576d3e74406641e18db7e6ac90`.  It changes neither the
+[`2026-08-29-reference-validation-repair-design.md`](../specs/2026-08-29-reference-validation-repair-design.md),
+created at `ee810253717a4f576d3e74406641e18db7e6ac90` and provenance-corrected
+at `5d2237d05116fa60c95ae8cb327d81768069a51f`. It changes neither the
 AI↔Backend/Frontend contract nor Common V3, and it does not change a prompt's
 semantic analysis requirements, reports, scenes, evidence text, database,
 deployment, or another repository.
