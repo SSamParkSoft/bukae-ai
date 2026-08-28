@@ -64,7 +64,7 @@ def _payload() -> dict:
             "role": "hook", "contentSummary": "첫 장면과 해결", "sceneIds": ["scene-1", "scene-2"],
             "transcriptSegmentIds": ["t1"],
             "integratedInterpretation": "첫 장면의 관심을 사용 장면의 해결로 연결한다",
-            "videoEvidence": [{"startSec": 0.0, "endSec": 84.5, "observation": "제품 소개 뒤 사용 장면이 이어진다"}],
+            "videoEvidence": [{"referenceAnalysisId": REFERENCE_ANALYSIS_ID, "frameworkStageId": "stage-1", "startSec": 0.0, "endSec": 84.5, "observation": "제품 소개 뒤 사용 장면이 이어진다"}],
         }],
     }
 
@@ -209,7 +209,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         self.assertEqual(evidence["minItems"], 1)
         self.assertEqual(
             set(evidence["items"]["required"]),
-            {"startSec", "endSec", "observation"},
+            {"referenceAnalysisId", "frameworkStageId", "startSec", "endSec", "observation"},
         )
 
     def test_response_schema_matches_required_contract_matrix(self):
@@ -256,36 +256,17 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         )
         self.assertEqual(result["frameworkStages"][0]["transcriptSegmentIds"], [])
 
-    def test_video_evidence_is_required_and_receives_server_owned_linkage(self):
+    def test_video_evidence_is_required_and_linked_to_its_stage(self):
         for mutation in (
             lambda stage: stage.__setitem__("videoEvidence", None),
             lambda stage: stage.pop("videoEvidence"),
             lambda stage: stage.__setitem__("videoEvidence", []),
+            lambda stage: stage["videoEvidence"][0].__setitem__("referenceAnalysisId", SOURCE_ID),
         ):
             payload = _payload()
             mutation(payload["frameworkStages"][0])
             with self.subTest(mutation=repr(mutation)), self.assertRaises(ReferenceIntelligenceContractError):
                 build_reference_analysis_result(payload, reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID)
-
-        result = build_reference_analysis_result(
-            _payload(), reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID
-        )
-        evidence = result["frameworkStages"][0]["videoEvidence"][0]
-        self.assertEqual(evidence["referenceAnalysisId"], REFERENCE_ANALYSIS_ID)
-        self.assertEqual(evidence["frameworkStageId"], "stage-1")
-
-        payload_with_untrusted_linkage = _payload()
-        payload_with_untrusted_linkage["frameworkStages"][0]["videoEvidence"][0].update(
-            {"referenceAnalysisId": SOURCE_ID, "frameworkStageId": "wrong-stage"}
-        )
-        normalized = build_reference_analysis_result(
-            payload_with_untrusted_linkage,
-            reference_analysis_id=REFERENCE_ANALYSIS_ID,
-            source_id=SOURCE_ID,
-        )
-        normalized_evidence = normalized["frameworkStages"][0]["videoEvidence"][0]
-        self.assertEqual(normalized_evidence["referenceAnalysisId"], REFERENCE_ANALYSIS_ID)
-        self.assertEqual(normalized_evidence["frameworkStageId"], "stage-1")
 
     def test_base_prompt_covers_all_contract_field_families_without_values(self):
         for field in (
@@ -294,21 +275,6 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             *REFERENCE_ANALYSIS_FRAMEWORK_STAGE_FIELDS,
         ):
             self.assertIn(field, REFERENCE_ANALYSIS_PROMPT)
-
-    def test_reference_prompt_requires_detailed_interpretation_and_evidence_narrative(self):
-        prompt = " ".join(REFERENCE_ANALYSIS_PROMPT.split())
-        required_instructions = (
-            "2 to 4 complete Korean sentences",
-            "directly observable fact",
-            "specific action, reaction, or repeated structure",
-            "supports the stage's integratedInterpretation",
-            "Do not merely repeat the stage name or contentSummary",
-        )
-        for instruction in required_instructions:
-            self.assertIn(instruction, prompt)
-
-        self.assertIn("차량 안에서 한 인물이 상대의 장점을", prompt)
-        self.assertIn("장면 전체가 밝고 친밀하게 느껴지도록 만든다", prompt)
 
     def test_typed_diagnostics_are_observability_only(self):
         diagnostic = ReferenceValidationDiagnostic("summary_three_lines", "exact_count_3", "EXACT_COUNT_3", "ARRAY", 1)

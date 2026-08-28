@@ -24,6 +24,8 @@
 
 ## 작업 기본 규칙
 
+- AI↔Backend Common internal contract fixture를 변경하기 전에는 `/Users/phw/bukae-ai/tests/fixtures/reference-analysis-common-insights-20260828/`의 version, closed schema, complete fixtures, `SHA256SUMS`, final-LF `BUNDLE_DIGEST`를 cache에서 검증한다. 불일치 시 fail-stop하고 parse/normalize/fallback/repair 없이 Backend Peer와 bundle을 재동기화한 뒤에만 AI parser·serializer 변경을 진행한다.
+
 - workflow 의미를 바꾸는 작업은 `docs/architecture/workflow-lifecycle.md`를 함께 갱신한다.
 - `src/platform` 구조 기준을 바꾸면 `docs/architecture/platform-structure.md`를 함께 갱신한다.
 - backend contract가 바뀌면 `docs/architecture/ai-backend-contracts.md`와 `docs/generated/workflow-signals.md`를 함께 갱신한다.
