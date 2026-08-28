@@ -127,7 +127,7 @@ def _canonical_single_call_result(
             "role": "hook", "contentSummary": "훅과 행동", "sceneIds": ["scene-1", "scene-2"],
             "transcriptSegmentIds": ["t1"],
             "integratedInterpretation": "훅과 행동을 연결해 관심을 유지한다",
-            "videoEvidence": [{"referenceAnalysisId": analysis_id, "frameworkStageId": "stage-1", "startSec": 0.0, "endSec": duration_sec, "observation": "제품과 사용 장면이 순서대로 보인다"}],
+            "videoEvidence": [{"startSec": 0.0, "endSec": duration_sec, "observation": "제품과 사용 장면이 순서대로 보인다"}],
         }],
     }
     return build_reference_analysis_result(

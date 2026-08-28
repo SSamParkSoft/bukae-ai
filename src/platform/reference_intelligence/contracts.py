@@ -819,8 +819,6 @@ def _canonical_video_evidence(value: Any, analysis_id: str, stage_id: str, stage
     for index, raw in enumerate(value):
         item = _require_dict(raw, f"videoEvidence[{index}]")
         _reject_unknown_keys(item, ("referenceAnalysisId", "frameworkStageId", "startSec", "endSec", "observation"), f"videoEvidence[{index}]")
-        if item.get("referenceAnalysisId") != analysis_id or item.get("frameworkStageId") != stage_id:
-            raise ReferenceIntelligenceContractError("videoEvidence linkage mismatch")
         start, end = _strict_range(item.get("startSec"), item.get("endSec"), field=f"videoEvidence[{index}]", duration_sec=duration)
         if start < stage_start or end > stage_end:
             raise ReferenceIntelligenceContractError("videoEvidence range must be inside stage")

@@ -68,9 +68,9 @@ narrative text.
 Each framework stage must include integratedInterpretation: a grounded Korean
 explanation that integrates its concrete observations into a reusable meaning.
 Each stage must also include non-empty videoEvidence. Every evidence item has
-exactly {referenceAnalysisId,frameworkStageId,startSec,endSec,observation}; use
-the supplied reference analysis id and the enclosing stage id, keep its range
-inside that stage, and describe only what is visible in Korean. Do not emit
+exactly {startSec,endSec,observation}; keep its range inside the enclosing stage
+and describe only what is visible in Korean. Server-owned linkage identifiers
+are added after generation. Do not emit
 style, overallStyle, exportPrompt, keyword-derived meaning, or hidden reasoning.
 videoSummary.content, videoSummary.flow, and threeLineSummary must be nonblank
 Korean text, and threeLineSummary must contain exactly three lines.
@@ -117,7 +117,7 @@ _FRAMEWORK_STAGE_PROPERTIES: dict[str, Any] = {
     "sceneIds": {"type": "array", "minItems": 1, "items": {"type": "string"}},
     "transcriptSegmentIds": {"type": "array", "items": {"type": "string"}},
     "integratedInterpretation": {"type": "string"},
-    "videoEvidence": {"type": "array", "minItems": 1, "items": {"type": "object", "additionalProperties": False, "properties": {"referenceAnalysisId": {"type": "string"}, "frameworkStageId": {"type": "string"}, "startSec": {"type": "number"}, "endSec": {"type": "number"}, "observation": {"type": "string"}}, "required": ["referenceAnalysisId", "frameworkStageId", "startSec", "endSec", "observation"]}},
+    "videoEvidence": {"type": "array", "minItems": 1, "items": {"type": "object", "additionalProperties": False, "properties": {"startSec": {"type": "number"}, "endSec": {"type": "number"}, "observation": {"type": "string"}}, "required": ["startSec", "endSec", "observation"]}},
 }
 
 
