@@ -508,23 +508,23 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         self.assertEqual(result[0]["videoSummary"]["flow"], "ENGLISH-ONLY-SENTINEL")
         self.assertEqual(client.models.generate_content.call_count, 4)
 
-    def test_cross_field_v3_failures_use_one_matching_typed_replacement(self):
+    def test_cross_field_v3_failures_use_main_normalization_or_one_typed_replacement(self):
         cases = []
         transcript = _payload()
         transcript["transcriptSegments"][0]["endSec"] = 85.0
-        cases.append((transcript, {"transcriptSegments": _payload()["transcriptSegments"]}))
+        cases.append((transcript, {"transcriptSegments": _payload()["transcriptSegments"]}, 1))
         evidence = _payload()
         evidence["frameworkStages"][0]["videoEvidence"][0]["endSec"] = 85.0
-        cases.append((evidence, {"videoEvidence": {"stageId": "stage-1", "videoEvidence": _payload()["frameworkStages"][0]["videoEvidence"]}}))
+        cases.append((evidence, {"videoEvidence": {"stageId": "stage-1", "videoEvidence": _payload()["frameworkStages"][0]["videoEvidence"]}}, 2))
         stage = _payload()
         stage["frameworkStages"][0]["startSec"] = 1.0
-        cases.append((stage, {"frameworkStages": _payload()["frameworkStages"]}))
+        cases.append((stage, {"frameworkStages": _payload()["frameworkStages"]}, 1))
         context = BenchmarkAnalysisEngineContext(
             project_id=f"reference-{REFERENCE_ANALYSIS_ID}", benchmark_submission_id=f"reference-{REFERENCE_ANALYSIS_ID}",
             source_url="https://example.test/video", reference_analysis_id=REFERENCE_ANALYSIS_ID,
             source_id=SOURCE_ID, reference_mode="REFERENCE_V1",
         )
-        for invalid, repair in cases:
+        for invalid, repair, expected_calls in cases:
             with self.subTest(repair=repair):
                 engine, client = GeminiDirectBenchmarkAnalysisEngine(), Mock()
                 client.models.generate_content.side_effect = [SimpleNamespace(parsed=invalid), SimpleNamespace(parsed=repair)]
@@ -534,7 +534,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
                      patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")):
                     result = engine._run_reference_single_call(context=context, model_name="gemini-test", prepared_source=_prepared())
                 self.assertEqual(result[0]["schemaVersion"], "reference_analysis.v3")
-                self.assertEqual(client.models.generate_content.call_count, 2)
+                self.assertEqual(client.models.generate_content.call_count, expected_calls)
 
     def test_non_style_validation_is_terminal_without_camera_repair_instruction(self):
         engine = GeminiDirectBenchmarkAnalysisEngine()
