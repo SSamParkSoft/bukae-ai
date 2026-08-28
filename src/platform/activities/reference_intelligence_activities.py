@@ -395,12 +395,20 @@ async def analyze_individual_reference(payload: dict[str, Any]) -> dict[str, Any
 async def analyze_common_reference(payload: dict[str, Any]) -> dict[str, Any]:
     value = _payload(payload)
     _payload_version(value, REFERENCE_COMMON_PAYLOAD_VERSION)
+    required_keys = {
+        "schemaVersion", "contractVersion", "commonAnalysisId", "sourceIds", "leaves", "workflowId", "runId",
+    }
+    allowed_keys = required_keys | {"payloadVersion"}
+    if set(value) != required_keys and set(value) != allowed_keys:
+        raise ReferenceIntelligenceContractError("Common input must use the closed reference-common-analysis.v4 keys")
+    if value.get("schemaVersion") != REFERENCE_COMMON_PAYLOAD_VERSION:
+        raise ReferenceIntelligenceContractError("Common input schemaVersion must be reference-common-analysis.v4")
     contract_version = value.get("contractVersion")
-    if contract_version != COMMON_REFERENCE_RESULT_VERSION:
-        raise ReferenceIntelligenceContractError("Common input contractVersion must be reference-common.v2")
+    if contract_version != "reference-analysis-common-insights-fixtures.v2":
+        raise ReferenceIntelligenceContractError("Common input contractVersion must be reference-analysis-common-insights-fixtures.v2")
     leaves = value.get("leaves")
-    if not isinstance(leaves, list):
-        raise ReferenceIntelligenceContractError("Common input leaves must be an array")
+    if not isinstance(leaves, list) or not 2 <= len(leaves) <= 5:
+        raise ReferenceIntelligenceContractError("Common input leaves must contain two to five items")
     completed_results: list[dict[str, Any]] = []
     for index, leaf_value in enumerate(leaves):
         leaf = _payload(leaf_value)
@@ -417,11 +425,13 @@ async def analyze_common_reference(payload: dict[str, Any]) -> dict[str, Any]:
             "result": leaf.get("result"),
         })
     source_ids = [item.get("sourceId") for item in completed_results]
-    if value.get("sourceIds") != source_ids:
+    if value.get("sourceIds") != source_ids or len(set(source_ids)) != len(source_ids):
         raise ReferenceIntelligenceContractError("Common input sourceIds must preserve leaf order")
+    if not isinstance(value.get("workflowId"), str) or not value["workflowId"].strip() or not isinstance(value.get("runId"), str) or not value["runId"].strip():
+        raise ReferenceIntelligenceContractError("Common input workflowId and runId must be nonblank")
     result = await synthesize_common_reference_insights(completed_results)
     return {
-        "schemaVersion": "common-reference-analysis-activity-result.v2",
+        "schemaVersion": "common-reference-analysis-activity-result.v3",
         "contractVersion": contract_version,
         "commonAnalysisId": _require_uuid(value.get("commonAnalysisId"), "commonAnalysisId"),
         "sourceIds": source_ids,

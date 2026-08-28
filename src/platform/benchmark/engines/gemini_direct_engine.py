@@ -37,7 +37,10 @@ from src.platform.benchmark.prompts.reference_analysis_prompt import (
     REFERENCE_ANALYSIS_RESPONSE_SCHEMA,
     build_reference_analysis_prompt,
 )
-from src.platform.reference_intelligence.contracts import build_reference_analysis_result
+from src.platform.reference_intelligence.contracts import (
+    ReferenceIntelligenceContractError,
+    build_reference_analysis_result,
+)
 from src.platform.benchmark.scene_timeline_builder import (
     BenchmarkSceneTimelineError,
     finalize_benchmark_scene_timeline,
@@ -334,7 +337,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
             config = types.GenerateContentConfig(
                 max_output_tokens=int(settings.benchmark_analysis_max_output_tokens or 32768),
                 response_mime_type="application/json",
-                response_schema=REFERENCE_ANALYSIS_RESPONSE_SCHEMA,
+                response_json_schema=deepcopy(REFERENCE_ANALYSIS_RESPONSE_SCHEMA),
                 media_resolution=types.MediaResolution.MEDIA_RESOLUTION_HIGH,
                 thinking_config=types.ThinkingConfig(thinking_level="low"),
             )
@@ -353,11 +356,47 @@ class GeminiDirectBenchmarkAnalysisEngine:
                     canonical_reference_duration_sec,
                 )
             except Exception as exc:
+                if isinstance(exc, ReferenceIntelligenceContractError) and exc.diagnostic is not None:
+                    diagnostic = exc.diagnostic
+                    log_benchmark_workflow(
+                        logger,
+                        message="레퍼런스 결과 계약 검증 실패",
+                        step="reference_result_validation_failed",
+                        project_id=context.project_id,
+                        benchmark_submission_id=context.benchmark_submission_id,
+                        reference_analysis_id=context.reference_analysis_id,
+                        reference_application_attempt=1,
+                        validation_path=diagnostic.validation_path,
+                        validation_rule=diagnostic.validation_rule,
+                        expected_category=diagnostic.expected_category,
+                        actual_type=diagnostic.actual_type,
+                        actual_count=diagnostic.actual_count,
+                    )
+                if isinstance(exc, GeminiDirectAnalysisResponseError):
+                    inner_reason = "RESPONSE_VALIDATION"
+                elif isinstance(exc, (ReferenceIntelligenceContractError, ValueError)):
+                    inner_reason = "RESULT_VALIDATION"
+                elif _reference_generation_failure_code(exc) == "PROVIDER_RATE_LIMITED":
+                    inner_reason = "PROVIDER_RATE_LIMIT"
+                else:
+                    inner_reason = "GENERATION_INTERNAL"
+                stage = "VALIDATION" if isinstance(exc, (GeminiDirectAnalysisResponseError, ValueError)) else "GEMINI"
+                log_benchmark_workflow(
+                    logger,
+                    message="레퍼런스 생성 실패",
+                    step="reference_generation_failed",
+                    project_id=context.project_id,
+                    benchmark_submission_id=context.benchmark_submission_id,
+                    reference_analysis_id=context.reference_analysis_id,
+                    reference_failure_stage=stage,
+                    reference_inner_reason=inner_reason,
+                    reference_application_attempt=1,
+                )
                 code = _reference_generation_failure_code(exc)
                 raise ReferenceAnalysisGenerationError(
                     f"reference Gemini generation failed: {type(exc).__name__}",
                     code=code,
-                    stage="VALIDATION" if isinstance(exc, (GeminiDirectAnalysisResponseError, ValueError)) else "GEMINI",
+                    stage=stage,
                     application_attempt=1,
                 ) from exc
         finally:

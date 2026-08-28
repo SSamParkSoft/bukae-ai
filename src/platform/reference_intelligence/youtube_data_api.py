@@ -1,0 +1,94 @@
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+from typing import Any
+
+import requests
+
+from src.utils.settings import settings
+
+
+_VIDEOS_URL = "https://www.googleapis.com/youtube/v3/videos"
+_VIDEO_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{6,128}$")
+_DURATION_PATTERN = re.compile(
+    r"^P(?:(?P<days>\d+)D)?(?:T(?:(?P<hours>\d+)H)?(?:(?P<minutes>\d+)M)?(?:(?P<seconds>\d+(?:\.\d+)?)S)?)?$"
+)
+
+
+@dataclass(frozen=True)
+class YouTubeDataApiError(RuntimeError):
+    category: str
+    retryable: bool = False
+
+    def __str__(self) -> str:
+        return f"YouTube Data API lookup failed: {self.category}"
+
+
+def fetch_youtube_video_duration(*, video_id: str, api_key: str | None = None) -> Decimal:
+    normalized_video_id = str(video_id or "").strip()
+    if not _VIDEO_ID_PATTERN.fullmatch(normalized_video_id):
+        raise YouTubeDataApiError("INVALID_VIDEO_ID")
+
+    resolved_key = api_key if api_key is not None else settings.youtube_data_api_key
+    if not str(resolved_key or "").strip():
+        raise YouTubeDataApiError("MISSING_CREDENTIAL")
+
+    try:
+        response = requests.get(
+            _VIDEOS_URL,
+            params={
+                "part": "contentDetails",
+                "id": normalized_video_id,
+                "key": str(resolved_key).strip(),
+            },
+            timeout=float(settings.benchmark_source_duration_probe_timeout_seconds),
+        )
+    except requests.RequestException:
+        raise YouTubeDataApiError("REQUEST_FAILED", retryable=True) from None
+
+    status_code = int(response.status_code or 0)
+    if status_code in {401, 403}:
+        raise YouTubeDataApiError("FORBIDDEN")
+    if status_code == 404:
+        raise YouTubeDataApiError("VIDEO_UNAVAILABLE")
+    if status_code >= 400:
+        raise YouTubeDataApiError("REQUEST_FAILED", retryable=status_code in {408, 429} or status_code >= 500)
+
+    try:
+        payload = response.json()
+    except (TypeError, ValueError):
+        raise YouTubeDataApiError("INVALID_RESPONSE") from None
+    return _duration_from_response(payload)
+
+
+def _duration_from_response(payload: Any) -> Decimal:
+    if not isinstance(payload, dict):
+        raise YouTubeDataApiError("INVALID_RESPONSE")
+    items = payload.get("items")
+    if not isinstance(items, list) or len(items) != 1 or not isinstance(items[0], dict):
+        raise YouTubeDataApiError("VIDEO_UNAVAILABLE")
+    content_details = items[0].get("contentDetails")
+    duration = content_details.get("duration") if isinstance(content_details, dict) else None
+    if not isinstance(duration, str):
+        raise YouTubeDataApiError("INVALID_DURATION")
+    match = _DURATION_PATTERN.fullmatch(duration.strip())
+    if match is None:
+        raise YouTubeDataApiError("INVALID_DURATION")
+    try:
+        values = {
+            name: Decimal(value or "0")
+            for name, value in match.groupdict().items()
+        }
+    except InvalidOperation:
+        raise YouTubeDataApiError("INVALID_DURATION") from None
+    seconds = (
+        values["days"] * Decimal("86400")
+        + values["hours"] * Decimal("3600")
+        + values["minutes"] * Decimal("60")
+        + values["seconds"]
+    )
+    if not seconds.is_finite() or seconds <= 0:
+        raise YouTubeDataApiError("INVALID_DURATION")
+    return seconds

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import tempfile
 import unittest
 from decimal import Decimal
@@ -152,6 +153,28 @@ def _activity_result(source_id: str, analysis_id: str, editing: str) -> dict:
 
 
 class ReferenceIntelligenceContractTest(unittest.TestCase):
+    def _common_v3_insight(self, first: dict, second: dict, index: int) -> dict:
+        def evidence(envelope: dict, role: str | None = None) -> dict:
+            item = envelope["result"]["frameworkStages"][0]["videoEvidence"][0]
+            observation = item["observation"]
+            value = {
+                "evidenceRef": {
+                    "referenceAnalysisId": item["referenceAnalysisId"], "frameworkStageId": item["frameworkStageId"],
+                    "startSec": item["startSec"], "endSec": item["endSec"],
+                    "observationSha256": hashlib.sha256(observation.encode("utf-8")).hexdigest(),
+                },
+                "observation": observation,
+            }
+            if role:
+                value["structuralRole"] = role
+            return value
+        return {
+            "title": f"반복 가능한 훅 전개 {index}", "concept": f"첫 장면에서 문제와 사용 장면을 연결한다 {index}",
+            "abstraction": "초기 관찰을 행동 증거로 빠르게 전환한다", "transfer": "첫 장면과 사용 장면을 연속 배치한다",
+            "creativeRecombination": {"intent": "행동 이해를 빠르게 만든다", "elements": [evidence(first, "행동 시작"), evidence(second, "행동 확인")], "expectedEffect": "시청자가 다음 행동을 예측한다"},
+            "evidence": [evidence(first), evidence(second)],
+        }
+
     def test_canonical_duration_normalizes_json_numbers_to_scale_three(self):
         for value, expected in (
             (85, "85.000"),
@@ -195,22 +218,13 @@ class ReferenceIntelligenceContractTest(unittest.TestCase):
         self.assertEqual(result["result"]["frameworkStages"][0]["sceneIds"], ["scene-1", "scene-2"])
         self.assertIn("videoEvidence", result["result"]["frameworkStages"][0])
 
-    def test_common_v2_preserves_order_and_validates_submitted_video_evidence(self):
+    def test_common_v3_preserves_order_and_validates_submitted_video_evidence(self):
         first = _activity_result(SOURCE_1, ANALYSIS_1, "hard_cut")
         second = _activity_result(SOURCE_2, ANALYSIS_2, "dissolve")
         raw_result = {
-            "schemaVersion": "reference-common.v2",
+            "schemaVersion": "reference-common.v3",
             "sourceIds": [SOURCE_1, SOURCE_2],
-            "insights": [{
-                "title": "반복 가능한 훅 전개",
-                "concept": "첫 장면에서 문제와 사용 장면을 연결한다",
-                "abstraction": "초기 관찰을 행동 증거로 빠르게 전환한다",
-                "transfer": "다른 제품 영상에서도 첫 장면과 사용 장면을 연속 배치한다",
-                "lineage": [
-                    {"referenceAnalysisId": ANALYSIS_1, "frameworkStageId": "stage-1", "startSec": 0.0, "endSec": 10.0},
-                    {"referenceAnalysisId": ANALYSIS_2, "frameworkStageId": "stage-1", "startSec": 0.0, "endSec": 10.0},
-                ],
-            }],
+            "insights": [self._common_v3_insight(first, second, index) for index in range(3)],
         }
         result = build_common_reference_result(
             [first, second], raw_result,
@@ -218,21 +232,20 @@ class ReferenceIntelligenceContractTest(unittest.TestCase):
 
         self.assertEqual(result["schemaVersion"], COMMON_REFERENCE_RESULT_VERSION)
         self.assertEqual(result["sourceIds"], [SOURCE_1, SOURCE_2])
-        self.assertEqual(len(result["insights"]), 1)
+        self.assertEqual(len(result["insights"]), 3)
         self.assertNotIn("externalEvidence", result["insights"][0])
 
         with self.assertRaises(ReferenceIntelligenceContractError):
             build_common_reference_result([first], raw_result)
 
-    def test_common_rejects_nonmatching_or_single_source_lineage(self):
+    def test_common_rejects_unresolved_evidence(self):
         first = _activity_result(SOURCE_1, ANALYSIS_1, "hard_cut")
         second = _activity_result(SOURCE_2, ANALYSIS_2, "dissolve")
         raw_result = {
-            "schemaVersion": "reference-common.v2", "sourceIds": [SOURCE_1, SOURCE_2],
-            "insights": [{"title": "제목", "concept": "개념", "abstraction": "추상", "transfer": "전이", "lineage": [
-                {"referenceAnalysisId": ANALYSIS_1, "frameworkStageId": "stage-1", "startSec": 0.0, "endSec": 9.0},
-            ]}],
+            "schemaVersion": "reference-common.v3", "sourceIds": [SOURCE_1, SOURCE_2],
+            "insights": [self._common_v3_insight(first, second, index) for index in range(3)],
         }
+        raw_result["insights"][0]["evidence"][0]["observation"] = "unresolved"
         with self.assertRaises(ReferenceIntelligenceContractError):
             build_common_reference_result([first, second], raw_result)
 
@@ -242,13 +255,13 @@ class ReferenceIntelligenceContractTest(unittest.TestCase):
 
     def test_common_activity_requires_closed_v3_leaves(self):
         payload = {
-            "schemaVersion": "reference-common-analysis.v3",
-            "contractVersion": "reference-common.v2",
+            "schemaVersion": "reference-common-analysis.v4",
+            "contractVersion": "reference-analysis-common-insights-fixtures.v2",
             "commonAnalysisId": COMMON_ID,
             "sourceIds": [SOURCE_1],
-            "leaves": [],
+            "leaves": [], "workflowId": "workflow", "runId": "run",
         }
-        with self.assertRaisesRegex(ReferenceIntelligenceContractError, "sourceIds must preserve leaf order"):
+        with self.assertRaisesRegex(ReferenceIntelligenceContractError, "two to five"):
             asyncio.run(analyze_common_reference(payload))
 
     def test_prompt_request_and_response_use_phase_and_text_only_contract(self):

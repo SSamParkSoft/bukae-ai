@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -65,7 +66,7 @@ REFERENCE_STAGE_FIELDS = (
     "integratedInterpretation",
     "videoEvidence",
 )
-COMMON_REFERENCE_RESULT_VERSION = "reference-common.v2"
+COMMON_REFERENCE_RESULT_VERSION = "reference-common.v3"
 PROMPT_REQUEST_VERSION = "reference-prompt.request.v1"
 PROMPT_RESPONSE_VERSION = "reference-prompt.v1"
 REFERENCE_METADATA_VERSION = "reference-metadata.v1"
@@ -1015,13 +1016,13 @@ def _framework_tree(result: dict[str, Any]) -> list[dict[str, Any]]:
     return tree
 
 
-def _common_input_evidence(individual_results: list[dict[str, Any]]) -> tuple[list[str], set[tuple[str, str, Decimal, Decimal]]]:
-    """Return ordered sources and the only lineage ranges a Common result may cite."""
+def _common_input_evidence(individual_results: list[dict[str, Any]]) -> tuple[list[str], dict[tuple[str, str, Decimal, Decimal, str], str]]:
+    """Return ordered sources and the only V3 evidence tuples a Common result may cite."""
     if not 2 <= len(individual_results) <= MAX_COMMON_REFERENCE_COUNT:
         raise ReferenceIntelligenceContractError("common analysis requires between 2 and 5 completed V3 results")
     source_ids: list[str] = []
     analysis_ids: set[str] = set()
-    evidence: set[tuple[str, str, Decimal, Decimal]] = set()
+    evidence: dict[tuple[str, str, Decimal, Decimal, str], str] = {}
     for index, candidate in enumerate(individual_results):
         envelope = _require_dict(candidate, f"individualResults[{index}]")
         if envelope.get("schemaVersion") != "reference-analysis-activity-result.v3":
@@ -1055,21 +1056,31 @@ def _common_input_evidence(individual_results: list[dict[str, Any]]) -> tuple[li
                 end = _finite_decimal(item.get("endSec"), "videoEvidence.endSec")
                 if start < 0 or end < start:
                     raise ReferenceIntelligenceContractError("videoEvidence must satisfy 0 <= startSec <= endSec")
-                evidence.add((analysis_id, stage_id, start, end))
+                observation = _require_text(item.get("observation"), "videoEvidence.observation")
+                digest = hashlib.sha256(observation.encode("utf-8")).hexdigest()
+                key = (analysis_id, stage_id, start, end, digest)
+                if key in evidence:
+                    raise ReferenceIntelligenceContractError("Common input videoEvidence tuples must be unique")
+                evidence[key] = observation
     return source_ids, evidence
 
 
-def _canonical_external_evidence(value: Any, *, grounded_evidence: set[tuple[str, str, str, str]] | None) -> list[dict[str, str]] | None:
-    if value is None or value == []:
+def _canonical_external_evidence(
+    value: Any,
+    *,
+    grounded_evidence: set[tuple[str, str, str, str]] | None,
+    permitted_evidence: dict[tuple[str, str, Decimal, Decimal, str], str],
+) -> list[dict[str, Any]] | None:
+    if value is None:
         return None
     if not isinstance(value, list) or not value:
         raise ReferenceIntelligenceContractError("externalEvidence must be omitted, null, or a non-empty array")
     if grounded_evidence is None:
         raise ReferenceIntelligenceContractError("externalEvidence requires a grounded research result")
-    normalized: list[dict[str, str]] = []
+    normalized: list[dict[str, Any]] = []
     for index, item_value in enumerate(value):
         item = _require_dict(item_value, f"externalEvidence[{index}]")
-        _reject_unknown_keys(item, ("claim", "sourceTitle", "publisher", "url"), f"externalEvidence[{index}]")
+        _reject_unknown_keys(item, ("claim", "sourceTitle", "publisher", "url", "grounding"), f"externalEvidence[{index}]")
         canonical = {
             "claim": _require_text(item.get("claim"), f"externalEvidence[{index}].claim"),
             "sourceTitle": _require_text(item.get("sourceTitle"), f"externalEvidence[{index}].sourceTitle"),
@@ -1083,6 +1094,30 @@ def _canonical_external_evidence(value: Any, *, grounded_evidence: set[tuple[str
         identity = (canonical["claim"], canonical["sourceTitle"], canonical["publisher"], canonical["url"])
         if identity not in grounded_evidence:
             raise ReferenceIntelligenceContractError("externalEvidence must be returned by the grounded research call")
+        grounding = _require_dict(item.get("grounding"), f"externalEvidence[{index}].grounding")
+        _reject_unknown_keys(grounding, ("evidenceRefs", "supportingExcerpt"), f"externalEvidence[{index}].grounding")
+        references = grounding.get("evidenceRefs")
+        if not isinstance(references, list) or not 1 <= len(references) <= 4:
+            raise ReferenceIntelligenceContractError("externalEvidence.grounding.evidenceRefs must contain one to four items")
+        canonical_refs: list[dict[str, Any]] = []
+        seen_refs: set[tuple[str, str, Decimal, Decimal, str]] = set()
+        for ref_index, ref_value in enumerate(references):
+            ref = _require_dict(ref_value, f"externalEvidence[{index}].grounding.evidenceRefs[{ref_index}]")
+            _reject_unknown_keys(ref, ("referenceAnalysisId", "frameworkStageId", "startSec", "endSec", "observationSha256"), f"externalEvidence[{index}].grounding.evidenceRefs[{ref_index}]")
+            analysis_id = _require_uuid(ref.get("referenceAnalysisId"), f"externalEvidence[{index}].grounding.evidenceRefs[{ref_index}].referenceAnalysisId")
+            stage_id = _require_text(ref.get("frameworkStageId"), f"externalEvidence[{index}].grounding.evidenceRefs[{ref_index}].frameworkStageId")
+            start = _finite_decimal(ref.get("startSec"), f"externalEvidence[{index}].grounding.evidenceRefs[{ref_index}].startSec")
+            end = _finite_decimal(ref.get("endSec"), f"externalEvidence[{index}].grounding.evidenceRefs[{ref_index}].endSec")
+            digest = _require_text(ref.get("observationSha256"), f"externalEvidence[{index}].grounding.evidenceRefs[{ref_index}].observationSha256")
+            key = (analysis_id, stage_id, start, end, digest)
+            if start < 0 or end < start or key not in permitted_evidence or key in seen_refs:
+                raise ReferenceIntelligenceContractError("externalEvidence grounding must resolve to unique submitted V3 evidence")
+            seen_refs.add(key)
+            canonical_refs.append({"referenceAnalysisId": analysis_id, "frameworkStageId": stage_id, "startSec": float(start), "endSec": float(end), "observationSha256": digest})
+        canonical["grounding"] = {
+            "evidenceRefs": canonical_refs,
+            "supportingExcerpt": _require_text(grounding.get("supportingExcerpt"), f"externalEvidence[{index}].grounding.supportingExcerpt"),
+        }
         normalized.append(canonical)
     return normalized
 
@@ -1094,24 +1129,24 @@ def build_common_reference_result(
     *,
     grounded_evidence: set[tuple[str, str, str, str]] | None = None,
 ) -> dict[str, Any]:
-    """Validate the closed Common v2 result; semantic synthesis belongs to the LLM."""
+    """Validate the closed, evidence-resolvable Common v3 result."""
     results = [_require_dict(item, f"individualResults[{index}]") for index, item in enumerate(individual_results)]
-    source_ids, permitted_lineage = _common_input_evidence(results)
+    source_ids, permitted_evidence = _common_input_evidence(results)
     raw = _require_dict(raw_result, "commonResult")
     _reject_unknown_keys(raw, ("schemaVersion", "sourceIds", "insights"), "commonResult")
     if raw.get("schemaVersion") != COMMON_REFERENCE_RESULT_VERSION:
-        raise _contract_error("Common result must be reference-common.v2", field="commonResult.schemaVersion", rule="version", value=raw.get("schemaVersion"))
+        raise _contract_error("Common result must be reference-common.v3", field="commonResult.schemaVersion", rule="version", value=raw.get("schemaVersion"))
     raw_source_ids = raw.get("sourceIds")
     if raw_source_ids != source_ids:
         raise ReferenceIntelligenceContractError("Common result sourceIds must preserve submitted source order")
     insights_value = raw.get("insights")
-    if not isinstance(insights_value, list) or len(insights_value) > 4:
-        raise ReferenceIntelligenceContractError("Common result insights must be an array with at most four items")
+    if not isinstance(insights_value, list) or not 3 <= len(insights_value) <= 4:
+        raise ReferenceIntelligenceContractError("Common result insights must contain exactly 3 or 4 items")
     insights: list[dict[str, Any]] = []
     fingerprints: set[tuple[str, str]] = set()
     for index, value in enumerate(insights_value):
         insight = _require_dict(value, f"commonResult.insights[{index}]")
-        _reject_unknown_keys(insight, ("title", "concept", "abstraction", "transfer", "lineage", "externalEvidence"), f"commonResult.insights[{index}]")
+        _reject_unknown_keys(insight, ("title", "concept", "abstraction", "creativeRecombination", "transfer", "evidence", "externalEvidence"), f"commonResult.insights[{index}]")
         canonical = {
             "title": _require_text(insight.get("title"), f"commonResult.insights[{index}].title"),
             "concept": _require_text(insight.get("concept"), f"commonResult.insights[{index}].concept"),
@@ -1122,31 +1157,51 @@ def build_common_reference_result(
         if fingerprint in fingerprints:
             raise ReferenceIntelligenceContractError("Common insights must be nonduplicate")
         fingerprints.add(fingerprint)
-        lineage_value = insight.get("lineage")
-        if not isinstance(lineage_value, list) or not lineage_value:
-            raise ReferenceIntelligenceContractError("Common insight lineage must be a non-empty array")
-        lineage: list[dict[str, Any]] = []
-        seen_lineage: set[tuple[str, str, Decimal, Decimal]] = set()
-        lineage_analysis_ids: set[str] = set()
-        for lineage_index, lineage_item_value in enumerate(lineage_value):
-            lineage_item = _require_dict(lineage_item_value, f"commonResult.insights[{index}].lineage[{lineage_index}]")
-            _reject_unknown_keys(lineage_item, ("referenceAnalysisId", "frameworkStageId", "startSec", "endSec"), "Common insight lineage")
-            reference_analysis_id = _require_uuid(lineage_item.get("referenceAnalysisId"), "lineage.referenceAnalysisId")
-            framework_stage_id = _require_text(lineage_item.get("frameworkStageId"), "lineage.frameworkStageId")
-            start = _finite_decimal(lineage_item.get("startSec"), "lineage.startSec")
-            end = _finite_decimal(lineage_item.get("endSec"), "lineage.endSec")
-            key = (reference_analysis_id, framework_stage_id, start, end)
-            if start < 0 or end < start or key not in permitted_lineage:
-                raise ReferenceIntelligenceContractError("Common insight lineage must exactly match submitted videoEvidence")
-            if key in seen_lineage:
-                raise ReferenceIntelligenceContractError("Common insight lineage must not contain duplicates")
-            seen_lineage.add(key)
-            lineage_analysis_ids.add(reference_analysis_id)
-            lineage.append({"referenceAnalysisId": reference_analysis_id, "frameworkStageId": framework_stage_id, "startSec": float(start), "endSec": float(end)})
-        if len(lineage_analysis_ids) < 2:
-            raise ReferenceIntelligenceContractError("Common insight lineage must reference at least two submitted analyses")
-        canonical["lineage"] = lineage
-        external_evidence = _canonical_external_evidence(insight.get("externalEvidence"), grounded_evidence=grounded_evidence)
+        def canonical_evidence(value: Any, field: str) -> dict[str, Any]:
+            item = _require_dict(value, field)
+            _reject_unknown_keys(item, ("evidenceRef", "observation"), field)
+            ref = _require_dict(item.get("evidenceRef"), f"{field}.evidenceRef")
+            _reject_unknown_keys(ref, ("referenceAnalysisId", "frameworkStageId", "startSec", "endSec", "observationSha256"), f"{field}.evidenceRef")
+            analysis_id = _require_uuid(ref.get("referenceAnalysisId"), f"{field}.evidenceRef.referenceAnalysisId")
+            stage_id = _require_text(ref.get("frameworkStageId"), f"{field}.evidenceRef.frameworkStageId")
+            start = _finite_decimal(ref.get("startSec"), f"{field}.evidenceRef.startSec")
+            end = _finite_decimal(ref.get("endSec"), f"{field}.evidenceRef.endSec")
+            digest = _require_text(ref.get("observationSha256"), f"{field}.evidenceRef.observationSha256")
+            observation = _require_text(item.get("observation"), f"{field}.observation")
+            key = (analysis_id, stage_id, start, end, digest)
+            if not re.fullmatch(r"[0-9a-f]{64}", digest) or start < 0 or end < start or digest != hashlib.sha256(observation.encode("utf-8")).hexdigest() or permitted_evidence.get(key) != observation:
+                raise ReferenceIntelligenceContractError("Common evidence must resolve exactly to submitted V3 videoEvidence")
+            return {"evidenceRef": {"referenceAnalysisId": analysis_id, "frameworkStageId": stage_id, "startSec": float(start), "endSec": float(end), "observationSha256": digest}, "observation": observation}
+        evidence_value = insight.get("evidence")
+        if not isinstance(evidence_value, list) or not 2 <= len(evidence_value) <= 8:
+            raise ReferenceIntelligenceContractError("Common insight evidence must contain two to eight items")
+        evidence = [canonical_evidence(item, f"commonResult.insights[{index}].evidence[{item_index}]") for item_index, item in enumerate(evidence_value)]
+        if len({item["evidenceRef"]["referenceAnalysisId"] for item in evidence}) < 2:
+            raise ReferenceIntelligenceContractError("Common insight evidence must use at least two analyses")
+        canonical["evidence"] = evidence
+        recombination = _require_dict(insight.get("creativeRecombination"), f"commonResult.insights[{index}].creativeRecombination")
+        _reject_unknown_keys(recombination, ("intent", "elements", "expectedEffect"), "creativeRecombination")
+        elements = recombination.get("elements")
+        if not isinstance(elements, list) or len(elements) < 2:
+            raise ReferenceIntelligenceContractError("creativeRecombination.elements must contain at least two items")
+        canonical_elements: list[dict[str, Any]] = []
+        element_analysis_ids: set[str] = set()
+        for element_index, element_value in enumerate(elements):
+            element = _require_dict(element_value, f"creativeRecombination.elements[{element_index}]")
+            _reject_unknown_keys(element, ("evidenceRef", "observation", "structuralRole"), f"creativeRecombination.elements[{element_index}]")
+            canonical_element = canonical_evidence(
+                {"evidenceRef": element.get("evidenceRef"), "observation": element.get("observation")},
+                f"creativeRecombination.elements[{element_index}]",
+            )
+            canonical_element["structuralRole"] = _require_text(element.get("structuralRole"), f"creativeRecombination.elements[{element_index}].structuralRole")
+            canonical_elements.append(canonical_element)
+            element_analysis_ids.add(canonical_element["evidenceRef"]["referenceAnalysisId"])
+        canonical["creativeRecombination"] = {"intent": _require_text(recombination.get("intent"), "creativeRecombination.intent"), "elements": canonical_elements, "expectedEffect": _require_text(recombination.get("expectedEffect"), "creativeRecombination.expectedEffect")}
+        if len(canonical["creativeRecombination"]["elements"]) < 2:
+            raise ReferenceIntelligenceContractError("creativeRecombination.elements are invalid")
+        if len(element_analysis_ids) < 2:
+            raise ReferenceIntelligenceContractError("creativeRecombination.elements must use at least two analyses")
+        external_evidence = _canonical_external_evidence(insight.get("externalEvidence"), grounded_evidence=grounded_evidence, permitted_evidence=permitted_evidence)
         if external_evidence is not None:
             canonical["externalEvidence"] = external_evidence
         insights.append(canonical)
