@@ -52,7 +52,7 @@
 ## Reference V1 typed failures
 
 - Temporal `ApplicationError.type`는 `REFERENCE_ANALYSIS_FAILURE`다.
-- Reference V3 canonical narrative validator가 `videoSummary`, framework stage name/contentSummary, `integratedInterpretation`, 또는 `videoEvidence.observation`의 Korean narrative field를 거부하면 terminal structured diagnostic은 `validation_rule=KOREAN_NARRATIVE_REQUIRED`, `expected_category=KO_NARRATIVE`와 safe validation path만 남긴다. 원문 값, Gemini payload, URL, transcript, exception message는 남기지 않는다.
+- Parsed Reference V3 canonical validation만 닫힌 field-family replacement로 최대 세 번 보정한다. 매 병합 뒤 전체 V3 validator를 다시 실행하며, 원문 값, Gemini payload, URL, transcript, exception message는 기록하지 않는다. 세 번 뒤에도 Korean narrative quality만 남으면 safe path/rule warning을 남기고 persistable V3 result를 반환한다. 필수 key/JSON shape/primitive type/finite value/transport failure는 warning 성공으로 바꾸지 않고 terminal이다.
 - details schema는 `reference-analysis-error.v1`이며 `code`는 `METADATA_UNAVAILABLE`, `DURATION_EXCEEDED`, `SOURCE_UNAVAILABLE` 중 하나다. details에는 `referenceAnalysisId`, `sourceId`, `durationSec`, `maxDurationSec`, `retryable`이 함께 있어야 한다.
 - `METADATA_UNAVAILABLE`와 `DURATION_EXCEEDED`는 non-retryable이며 authorization 전 zero credit 경로다. Reference V1의 최대 영상 길이는 180초다.
 - 실제 provider/source 장애만 `SOURCE_UNAVAILABLE`로 분류하고 `retryable=true`, caller 최대 3회로 제한한다. Instagram Reels/TikTok의 정상적인 transient local materialization은 이 failure가 아니다.
