@@ -47,15 +47,15 @@ def _payload() -> dict:
         "scenes": [
             {
                 "id": "scene-1", "startSec": 0.0, "endSec": 1.0,
-                "subject": "제품", "action": "제품을 보여줌", "camera": "close-up",
-                "framing": "single subject", "composition": "중앙 배치",
+                "subject": "제품", "action": "제품을 보여줌", "camera": "클로즈업",
+                "framing": "단일 인물 구도", "composition": "중앙 배치",
                 "captionSignals": ["하단 자막"], "audioSignals": ["효과음"],
                 "visibleContent": "제품이 화면에 보임", "narrativeFunction": "주의를 끎",
             },
             {
                 "id": "scene-2", "startSec": 1.0, "endSec": 84.5,
-                "subject": "사용자", "action": "제품을 사용함", "camera": "medium",
-                "framing": "two shot", "composition": "전경과 배경",
+                "subject": "사용자", "action": "제품을 사용함", "camera": "미디엄 샷",
+                "framing": "두 인물 구도", "composition": "전경과 배경",
                 "captionSignals": [], "audioSignals": [],
                 "visibleContent": "사용 장면이 이어짐", "narrativeFunction": "해결을 보여줌",
             },
@@ -298,6 +298,66 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         )
         self.assertNotIn("Rewrite the invalid field as natural Korean", non_language_prompt)
 
+    def test_reference_prompt_requires_korean_scene_display_text(self):
+        prompt = build_reference_analysis_prompt(duration_sec=Decimal("84.500"))
+        normalized_prompt = " ".join(prompt.split())
+        for field in (
+            "subject", "action", "camera", "framing", "composition",
+            "audioSignals", "visibleContent", "narrativeFunction",
+        ):
+            self.assertIn(field, normalized_prompt)
+        self.assertIn("natural Korean display text", normalized_prompt)
+        self.assertIn("captionSignals", normalized_prompt)
+        self.assertIn("verbatim", normalized_prompt)
+        self.assertIn("do not translate", normalized_prompt)
+
+    def test_scene_korean_narrative_fields_reject_english_only_and_exempt_captions(self):
+        cases = [
+            (lambda scene: scene.__setitem__("subject", "ENGLISH-ONLY-SENTINEL"), "scenes[0].subject"),
+            (lambda scene: scene.__setitem__("action", "ENGLISH-ONLY-SENTINEL"), "scenes[0].action"),
+            (lambda scene: scene.__setitem__("camera", "ENGLISH-ONLY-SENTINEL"), "scenes[0].camera"),
+            (lambda scene: scene.__setitem__("framing", "ENGLISH-ONLY-SENTINEL"), "scenes[0].framing"),
+            (lambda scene: scene.__setitem__("composition", "ENGLISH-ONLY-SENTINEL"), "scenes[0].composition"),
+            (lambda scene: scene["audioSignals"].__setitem__(0, "ENGLISH-ONLY-SENTINEL"), "scenes[0].audioSignals[0]"),
+            (lambda scene: scene.__setitem__("visibleContent", "ENGLISH-ONLY-SENTINEL"), "scenes[0].visibleContent"),
+            (lambda scene: scene.__setitem__("narrativeFunction", "ENGLISH-ONLY-SENTINEL"), "scenes[0].narrativeFunction"),
+        ]
+        for mutate, expected_path in cases:
+            payload = _payload()
+            mutate(payload["scenes"][0])
+            with self.subTest(path=expected_path), self.assertRaises(ReferenceIntelligenceContractError) as raised:
+                build_reference_analysis_result(
+                    payload, reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID
+                )
+            diagnostic = raised.exception.diagnostic
+            self.assertIsNotNone(diagnostic)
+            self.assertEqual(diagnostic.validation_path, expected_path)
+            self.assertEqual(diagnostic.validation_rule, "KOREAN_NARRATIVE_REQUIRED")
+            self.assertNotIn("ENGLISH-ONLY-SENTINEL", repr(diagnostic))
+
+        payload = _payload()
+        payload["scenes"][0]["captionSignals"] = ["OBSERVED-ENGLISH-CAPTION"]
+        result = build_reference_analysis_result(
+            payload, reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID
+        )
+        self.assertEqual(result["scenes"][0]["captionSignals"], ["OBSERVED-ENGLISH-CAPTION"])
+
+    def test_korean_scene_repair_prompt_names_path_and_caption_exemption(self):
+        prompt = build_reference_analysis_repair_prompt(
+            family="scenes",
+            validation_path="scenes[0].camera",
+            validation_rule="KOREAN_NARRATIVE_REQUIRED",
+            duration_sec=Decimal("84.500"),
+        )
+        normalized_prompt = " ".join(prompt.split())
+        self.assertIn("validation path=scenes[0].camera", normalized_prompt)
+        self.assertIn("natural Korean", normalized_prompt)
+        self.assertIn("preserve their observed meaning", normalized_prompt)
+        self.assertIn("include Hangul", normalized_prompt)
+        self.assertIn("captionSignals", normalized_prompt)
+        self.assertIn("verbatim", normalized_prompt)
+        self.assertIn("do not translate", normalized_prompt)
+
     def test_base_prompt_covers_all_contract_field_families_without_values(self):
         for field in (
             *REFERENCE_ANALYSIS_VIDEO_SUMMARY_FIELDS,
@@ -497,6 +557,71 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             )
         self.assertEqual(result[0]["schemaVersion"], "reference_analysis.v3")
         self.assertEqual(client.models.generate_content.call_count, 2)
+
+    def test_korean_scene_narrative_repairs_complete_scenes_family(self):
+        engine = GeminiDirectBenchmarkAnalysisEngine()
+        client = Mock()
+        invalid = _payload()
+        invalid["scenes"][0]["camera"] = "ENGLISH-ONLY-SENTINEL"
+        client.models.generate_content.side_effect = [
+            SimpleNamespace(parsed=invalid),
+            SimpleNamespace(parsed={"scenes": _payload()["scenes"]}),
+        ]
+        context = BenchmarkAnalysisEngineContext(
+            project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
+            benchmark_submission_id=f"reference-{REFERENCE_ANALYSIS_ID}",
+            source_url="https://example.test/video",
+            reference_analysis_id=REFERENCE_ANALYSIS_ID,
+            source_id=SOURCE_ID,
+            reference_mode="REFERENCE_V1",
+        )
+        with patch.object(engine, "_create_client", return_value=client), \
+             patch.object(engine, "_close_client"), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.time.sleep"):
+            result = engine._run_reference_single_call(
+                context=context, model_name="gemini-test", prepared_source=_prepared()
+            )
+
+        self.assertEqual(result[0]["scenes"][0]["camera"], "클로즈업")
+        self.assertEqual(client.models.generate_content.call_count, 2)
+        repair_call = client.models.generate_content.call_args_list[1]
+        self.assertEqual(repair_call.kwargs["config"].response_json_schema["required"], ["scenes"])
+        repair_prompt = repair_call.kwargs["contents"].parts[1].text
+        self.assertIn("validation path=scenes[0].camera", repair_prompt)
+        self.assertIn("captionSignals", repair_prompt)
+
+    def test_korean_scene_narrative_after_three_repairs_returns_warning_result(self):
+        engine = GeminiDirectBenchmarkAnalysisEngine()
+        client = Mock()
+        invalid = _payload()
+        invalid["scenes"][0]["camera"] = "ENGLISH-ONLY-SENTINEL"
+        client.models.generate_content.side_effect = [
+            SimpleNamespace(parsed=invalid),
+            SimpleNamespace(parsed={"scenes": invalid["scenes"]}),
+            SimpleNamespace(parsed={"scenes": invalid["scenes"]}),
+            SimpleNamespace(parsed={"scenes": invalid["scenes"]}),
+        ]
+        context = BenchmarkAnalysisEngineContext(
+            project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
+            benchmark_submission_id=f"reference-{REFERENCE_ANALYSIS_ID}",
+            source_url="https://example.test/video",
+            reference_analysis_id=REFERENCE_ANALYSIS_ID,
+            source_id=SOURCE_ID,
+            reference_mode="REFERENCE_V1",
+        )
+        with patch.object(engine, "_create_client", return_value=client), \
+             patch.object(engine, "_close_client"), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.time.sleep"):
+            result = engine._run_reference_single_call(
+                context=context, model_name="gemini-test", prepared_source=_prepared()
+            )
+
+        self.assertEqual(result[0]["scenes"][0]["camera"], "ENGLISH-ONLY-SENTINEL")
+        self.assertEqual(client.models.generate_content.call_count, 4)
 
     def test_korean_narrative_after_three_repairs_returns_persistable_warning_result(self):
         engine = GeminiDirectBenchmarkAnalysisEngine()

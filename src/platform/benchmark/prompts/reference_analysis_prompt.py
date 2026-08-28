@@ -57,6 +57,11 @@ ordinary low-salience scenes. Every scene must have the exact keys
 {id,startSec,endSec,subject,action,camera,framing,composition,captionSignals,
 audioSignals,visibleContent,narrativeFunction}. Do not omit a scene and do not
 invent a boundary that cannot be grounded in the supplied video.
+For every scene, subject, action, camera, framing, composition, every
+audioSignals item, visibleContent, and narrativeFunction must be natural Korean
+display text. Proper nouns and technical tokens may remain only alongside
+Hangul. captionSignals is verbatim observed subtitle/source text: do not
+translate it or force it to Korean.
 
 Then group contiguous scenes into a small number of semantic framework stages.
 Each stage has exactly {id,name,startSec,endSec,role,contentSummary,sceneIds,
@@ -215,11 +220,18 @@ def build_reference_analysis_repair_prompt(*, family: str, validation_path: str,
     if family not in _REPAIR_FAMILIES:
         raise ValueError("unsupported reference validation repair family")
     duration = f"{duration_sec:.3f}"
-    korean_narrative_instruction = (
-        " Rewrite the invalid field as natural Korean, preserve its observed meaning, and include Hangul."
-        if validation_rule == "KOREAN_NARRATIVE_REQUIRED"
-        else ""
-    )
+    korean_narrative_instruction = ""
+    if validation_rule == "KOREAN_NARRATIVE_REQUIRED":
+        if family == "scenes":
+            korean_narrative_instruction = (
+                " Rewrite the invalid generated scene field or fields as natural Korean, preserve their "
+                "observed meaning, and include Hangul. Return the complete scenes family. Keep captionSignals "
+                "verbatim observed subtitle/source text; do not translate or rewrite captionSignals."
+            )
+        else:
+            korean_narrative_instruction = (
+                " Rewrite the invalid field as natural Korean, preserve its observed meaning, and include Hangul."
+            )
     return (
         "Return JSON only. Return exactly one replacement field family, not a complete analysis. "
         f"Family={family}; validation path={validation_path}; rule={validation_rule}; "

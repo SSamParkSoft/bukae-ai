@@ -914,15 +914,20 @@ def _canonical_scenes(value: Any, *, duration_sec: Decimal) -> list[dict[str, An
             "id": scene_id,
             "startSec": start,
             "endSec": end,
-            "subject": _require_text(scene.get("subject"), f"scenes[{index}].subject"),
-            "action": _require_text(scene.get("action"), f"scenes[{index}].action"),
-            "camera": _require_text(scene.get("camera"), f"scenes[{index}].camera"),
-            "framing": _require_text(scene.get("framing"), f"scenes[{index}].framing"),
-            "composition": _require_text(scene.get("composition"), f"scenes[{index}].composition"),
+            "subject": _require_korean_narrative(scene.get("subject"), f"scenes[{index}].subject"),
+            "action": _require_korean_narrative(scene.get("action"), f"scenes[{index}].action"),
+            "camera": _require_korean_narrative(scene.get("camera"), f"scenes[{index}].camera"),
+            "framing": _require_korean_narrative(scene.get("framing"), f"scenes[{index}].framing"),
+            "composition": _require_korean_narrative(scene.get("composition"), f"scenes[{index}].composition"),
             "captionSignals": _strict_string_list(scene.get("captionSignals"), f"scenes[{index}].captionSignals"),
-            "audioSignals": _strict_string_list(scene.get("audioSignals"), f"scenes[{index}].audioSignals"),
-            "visibleContent": _require_text(scene.get("visibleContent"), f"scenes[{index}].visibleContent"),
-            "narrativeFunction": _require_text(scene.get("narrativeFunction"), f"scenes[{index}].narrativeFunction"),
+            "audioSignals": [
+                _require_korean_narrative(item, f"scenes[{index}].audioSignals[{audio_index}]")
+                for audio_index, item in enumerate(
+                    _strict_string_list(scene.get("audioSignals"), f"scenes[{index}].audioSignals")
+                )
+            ],
+            "visibleContent": _require_korean_narrative(scene.get("visibleContent"), f"scenes[{index}].visibleContent"),
+            "narrativeFunction": _require_korean_narrative(scene.get("narrativeFunction"), f"scenes[{index}].narrativeFunction"),
         })
     if result[0]["startSec"] != 0.0:
         raise ReferenceIntelligenceContractError("scenes must start at 0")

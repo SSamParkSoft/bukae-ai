@@ -112,14 +112,14 @@ def _canonical_single_call_result(
         "scenes": [
             {
                 "id": "scene-1", "startSec": 0.0, "endSec": 5.0,
-                "subject": "제품", "action": "제품을 보여줌", "camera": "close-up",
-                "framing": "single", "composition": "중앙", "captionSignals": ["자막"],
+                "subject": "제품", "action": "제품을 보여줌", "camera": "클로즈업",
+                "framing": "단일 구도", "composition": "중앙", "captionSignals": ["자막"],
                 "audioSignals": ["음성"], "visibleContent": "제품", "narrativeFunction": "훅",
             },
             {
                 "id": "scene-2", "startSec": 5.0, "endSec": duration_sec,
-                "subject": "사용자", "action": "사용함", "camera": "medium",
-                "framing": "medium", "composition": "전경", "captionSignals": [],
+                "subject": "사용자", "action": "사용함", "camera": "미디엄 샷",
+                "framing": "중간 구도", "composition": "전경", "captionSignals": [],
                 "audioSignals": [], "visibleContent": "사용 장면", "narrativeFunction": "행동",
             },
         ],
