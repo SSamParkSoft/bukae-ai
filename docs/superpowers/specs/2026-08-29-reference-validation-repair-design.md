@@ -2,11 +2,37 @@
 
 ## Baseline
 
-The canonical individual result remains `reference_analysis.v3`. Its successful production baseline is merge commit `b2aede79ed81dfc797f99bb3855e9d012a6dc629` (2026-08-28 16:16 KST, PR #119 “normalize duration scale”). The controlling evidence is `src/platform/reference_intelligence/contracts.py`: `REFERENCE_RESULT_FIELDS`, `REFERENCE_STAGE_FIELDS`, `_canonical_transcript_segments`, `_canonical_scenes`, `_strict_range`, `_canonical_video_evidence`, and `build_reference_analysis_result`.
+The canonical individual result remains `reference_analysis.v3`. The named
+`b2aede79ed81dfc797f99bb3855e9d012a6dc629` is not a V3 baseline: its Git
+author time is 2026-08-20 18:19:52 KST, its literal is
+`reference_analysis.v2`, and it requires V2-only `overallStyle` and
+`exportPrompt`. It is excluded as provenance.
 
-At that baseline, `build_reference_analysis_result` rejects an unknown root key and requires the exact V3 root fields: `schemaVersion`, `videoSummary`, `transcriptSegments`, `scenes`, `frameworkStages`, `overallStyle`, `exportPrompt`, `referenceAnalysisId`, `sourceId`, and `analyzedAt`. It checks the V3 literal, UUIDs, canonical duration, closed nested keys, non-empty/typed arrays, finite ordered ranges, and the V3 persistence contract before returning the canonical response. This document treats that commit’s reachable behavior—not a prose approximation—as the normative rule set.
+The time-correlated V3 candidate is main merge
+`58309fa8895e81c44b48f5ac140d814b5277863c` (2026-08-28 16:14:18 KST, PR
+#123), which precedes the successful persisted V3 record reported around
+16:20 KST. It contains the closed five-key V3 root and server-owned evidence
+linkage normalization. Local Git history cannot prove that this exact SHA was
+the production image; it is a candidate, not an asserted deployment fact.
 
-This design restores those canonical validation rules exactly. It does not change the V3 response shape, prompts, reports, scenes, narrative content model, evidence text, or Common V3 contract.
+Therefore the normative baseline is the exact successful persisted
+`reference_analysis.v3` schema/fixture behavior: the closed root
+`schemaVersion`, `videoSummary`, `transcriptSegments`, `scenes`, and
+`frameworkStages`, with closed V3 stages containing
+`integratedInterpretation` and `videoEvidence`. The controlling source
+evidence is candidate `58309fa`'s
+`src/platform/reference_intelligence/contracts.py` (`REFERENCE_RESULT_FIELDS`,
+`REFERENCE_STAGE_FIELDS`, `_canonical_transcript_segments`,
+`_canonical_scenes`, `_strict_range`, `_canonical_video_evidence`, and
+`build_reference_analysis_result`) together with its
+`tests/fixtures/reference-analysis-common-insights-20260827/basic-v3-completed.json`.
+It rejects unknown keys, validates the V3 literal, caller UUIDs, canonical
+duration, closed nested keys, non-empty/typed arrays, finite ordered ranges,
+and the V3 persistence response before return. No V2 field is reintroduced.
+
+This design restores that successful V3 schema/fixture behavior. It does not
+change the V3 response shape, prompts, reports, scenes, narrative content
+model, evidence text, or Common V3 contract.
 
 ## Data flow
 
