@@ -295,6 +295,21 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         ):
             self.assertIn(field, REFERENCE_ANALYSIS_PROMPT)
 
+    def test_reference_prompt_requires_detailed_interpretation_and_evidence_narrative(self):
+        prompt = " ".join(REFERENCE_ANALYSIS_PROMPT.split())
+        required_instructions = (
+            "2 to 4 complete Korean sentences",
+            "directly observable fact",
+            "specific action, reaction, or repeated structure",
+            "supports the stage's integratedInterpretation",
+            "Do not merely repeat the stage name or contentSummary",
+        )
+        for instruction in required_instructions:
+            self.assertIn(instruction, prompt)
+
+        self.assertIn("차량 안에서 한 인물이 상대의 장점을", prompt)
+        self.assertIn("장면 전체가 밝고 친밀하게 느껴지도록 만든다", prompt)
+
     def test_typed_diagnostics_are_observability_only(self):
         diagnostic = ReferenceValidationDiagnostic("summary_three_lines", "exact_count_3", "EXACT_COUNT_3", "ARRAY", 1)
         self.assertEqual(diagnostic.validation_path, "summary_three_lines")
