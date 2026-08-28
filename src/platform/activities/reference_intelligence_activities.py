@@ -376,6 +376,7 @@ async def analyze_individual_reference(payload: dict[str, Any]) -> dict[str, Any
             "workflowId": value.get("workflowId"),
             "runId": value.get("runId"),
             "applicationAttempt": int(stored_result.get("applicationAttempt") or value.get("applicationAttempt") or 1),
+            "durationSec": duration_sec_to_json_number(duration_sec),
             "result": result,
             "privateThumbnail": {
                 "schemaVersion": "reference-analysis-thumbnail.v1",
