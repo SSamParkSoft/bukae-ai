@@ -555,6 +555,7 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
                 "workflowId",
                 "runId",
                 "applicationAttempt",
+                "durationSec",
                 "contractVersion",
                 "result",
                 "privateThumbnail",
@@ -566,6 +567,7 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["workflowId"], workflow_id)
         self.assertEqual(result["runId"], run_id)
         self.assertEqual(result["applicationAttempt"], 2)
+        self.assertEqual(result["durationSec"], 10.0)
 
     async def test_reference_runtime_context_uses_authoritative_source_id_for_all_platforms(self):
         for platform in ("YOUTUBE", "TIKTOK", "INSTAGRAM"):
