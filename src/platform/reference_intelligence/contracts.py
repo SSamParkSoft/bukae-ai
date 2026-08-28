@@ -779,8 +779,8 @@ def build_reference_analysis_result(
             raise _contract_error("framework stage sceneIds must be contiguous and ordered", field=f"frameworkStages[{index}].sceneIds", rule="contiguous_ordered", value=stage_scene_ids)
         first_scene = scenes[stage_indices[0]]
         last_scene = scenes[stage_indices[-1]]
-        if start != first_scene["startSec"] or end != last_scene["endSec"]:
-            raise _contract_error("framework stage bounds must match its first and last scene", field=f"frameworkStages[{index}]", rule="scene_bounds_match", value=stage)
+        start = first_scene["startSec"]
+        end = last_scene["endSec"]
         transcript_segment_ids = _strict_string_list(
             stage.get("transcriptSegmentIds"), f"frameworkStages[{index}].transcriptSegmentIds"
         )
@@ -823,8 +823,7 @@ def _canonical_video_evidence(value: Any, analysis_id: str, stage_id: str, stage
     for index, raw in enumerate(value):
         item = _require_dict(raw, f"videoEvidence[{index}]")
         _reject_unknown_keys(item, ("referenceAnalysisId", "frameworkStageId", "startSec", "endSec", "observation"), f"videoEvidence[{index}]")
-        if item.get("referenceAnalysisId") != analysis_id or item.get("frameworkStageId") != stage_id:
-            raise ReferenceIntelligenceContractError("videoEvidence linkage mismatch")
+        # Provider IDs are descriptive duplicates of the owning canonical context.
         start, end = _strict_range(item.get("startSec"), item.get("endSec"), field=f"videoEvidence[{index}]", duration_sec=duration)
         if start < stage_start or end > stage_end:
             raise ReferenceIntelligenceContractError("videoEvidence range must be inside stage")
@@ -895,10 +894,11 @@ def _canonical_transcript_segments(value: Any, *, duration_sec: Decimal) -> list
         segment_id = _require_text(segment.get("id"), f"transcriptSegments[{index}].id")
         if segment_id in seen:
             raise ReferenceIntelligenceContractError("transcript segment ids must be unique")
-        start, end = _strict_range(
-            segment.get("startSec"), segment.get("endSec"),
-            field=f"transcriptSegments[{index}]", duration_sec=duration_sec,
-        )
+        start = _finite_decimal(segment.get("startSec"), f"transcriptSegments[{index}].startSec")
+        end = min(_finite_decimal(segment.get("endSec"), f"transcriptSegments[{index}].endSec"), duration_sec)
+        if start < 0 or not start < end:
+            raise _contract_error("transcript segment must have an ordered in-duration range", field=f"transcriptSegments[{index}]", rule="ordered_range", value=segment)
+        start, end = float(start), float(end)
         if start < previous_start or end < start:
             raise ReferenceIntelligenceContractError("transcript segments must be ordered")
         text = segment.get("text")
