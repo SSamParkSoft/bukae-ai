@@ -16,6 +16,7 @@ from src.platform.benchmark.prompts.reference_analysis_prompt import (
     REFERENCE_ANALYSIS_PROMPT,
     REFERENCE_ANALYSIS_RESPONSE_SCHEMA,
     build_reference_analysis_prompt,
+    build_reference_analysis_repair_prompt,
 )
 from src.platform.benchmark.source_materializer import normalize_duration_sec
 from src.platform.benchmark.engines.gemini_direct_engine import duration_sec_to_json_number
@@ -276,6 +277,26 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         prompt = build_reference_analysis_prompt(duration_sec=Decimal("84.500"))
         self.assertIn("Server-owned linkage identifiers are\nadded after generation", prompt)
         self.assertNotIn("use the supplied reference analysis id", prompt)
+
+    def test_korean_narrative_repair_prompt_names_path_and_rewrite_requirement(self):
+        prompt = build_reference_analysis_repair_prompt(
+            family="videoSummary",
+            validation_path="videoSummary.content",
+            validation_rule="KOREAN_NARRATIVE_REQUIRED",
+            duration_sec=Decimal("84.500"),
+        )
+        self.assertIn("validation path=videoSummary.content", prompt)
+        self.assertIn("Rewrite the invalid field as natural Korean", prompt)
+        self.assertIn("preserve its observed meaning", prompt)
+        self.assertIn("include Hangul", prompt)
+
+        non_language_prompt = build_reference_analysis_repair_prompt(
+            family="videoSummary",
+            validation_path="videoSummary.content",
+            validation_rule="nonempty_text",
+            duration_sec=Decimal("84.500"),
+        )
+        self.assertNotIn("Rewrite the invalid field as natural Korean", non_language_prompt)
 
     def test_base_prompt_covers_all_contract_field_families_without_values(self):
         for field in (

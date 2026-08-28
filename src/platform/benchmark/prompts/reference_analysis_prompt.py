@@ -215,9 +215,15 @@ def build_reference_analysis_repair_prompt(*, family: str, validation_path: str,
     if family not in _REPAIR_FAMILIES:
         raise ValueError("unsupported reference validation repair family")
     duration = f"{duration_sec:.3f}"
+    korean_narrative_instruction = (
+        " Rewrite the invalid field as natural Korean, preserve its observed meaning, and include Hangul."
+        if validation_rule == "KOREAN_NARRATIVE_REQUIRED"
+        else ""
+    )
     return (
         "Return JSON only. Return exactly one replacement field family, not a complete analysis. "
         f"Family={family}; validation path={validation_path}; rule={validation_rule}; "
         f"authoritative duration={duration}. Preserve only observed video content. "
         "Do not include any sibling root key, unknown key, explanation, or hidden reasoning."
+        + korean_narrative_instruction
     )
