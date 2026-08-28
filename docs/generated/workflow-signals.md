@@ -15,12 +15,12 @@ The current activity list below supersedes historical snake_case reference activ
 
 - `fetchReferenceMetadata` — `reference-metadata.v1`
 - `analyzeIndividualReference` — `reference-individual-analysis.v2`
-- `analyzeCommonReference` — `reference-common-analysis.v4`
+- `analyzeCommonReference` — `reference-common-analysis.v3`
 - `delete_ai_owned_reference_work_file.v1` — `reference-work-file-delete.v1`
 
 The first three activities run on `reference-intelligence-analysis` under `ReferenceIntelligenceAiWorker`. `generateReferencePrompt` is not registered for current V3 workflows; stale invocations receive Temporal activity-not-found behavior. The delete activity runs on `project-lifecycle` and is registered in `src/platform/temporal_worker.py::run_temporal_worker`.
 
-Reference Common admission is ordered 2..5 completed V3 leaves. It returns closed `reference-common.v3` with exactly 3..4 evidence-resolvable insights; invalid output is terminal and is never padded or retried into a successful result. Prompt request/response is legacy-only and uses `phase=PHASE_1..PHASE_5`, `questionNumber`, `status`, and text-only `promptText`.
+Reference Common admission is ordered 2..5 completed V3 leaves. It returns closed `reference-common.v2` insights, normally four after one selection retry, with 0..4 successful final results. Prompt request/response is legacy-only and uses `phase=PHASE_1..PHASE_5`, `questionNumber`, `status`, and text-only `promptText`.
 
 ### HISTORICAL_SUPERSEDED: AI-owned cleanup DTO
 

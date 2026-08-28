@@ -91,6 +91,7 @@ class Settings(BaseSettings):
     google_cloud_project: str = ""
     google_cloud_location: str = "global"
     gemini_api_key: str = ""
+    youtube_data_api_key: str = ""
     gemini_model_name: str = "gemini-3.1-flash-lite"
     gemini_fast_model_name: str = "gemini-3.1-flash-lite"
     gemini_quality_model_name: str = "gemini-2.5-flash"

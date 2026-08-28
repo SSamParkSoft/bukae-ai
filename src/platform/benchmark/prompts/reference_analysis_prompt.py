@@ -43,7 +43,7 @@ STYLE_CATEGORIES_SCHEMA: dict[str, Any] = {
 
 REFERENCE_ANALYSIS_PROMPT = """
 Analyze the supplied original short-form video as a BUKAE reference.
-Return JSON only. Use only concise, observable evidence grounded in the video.
+Return JSON only. Use detailed, observable evidence grounded in the video.
 All required narrative text must be nonblank Korean text; do not invent
 techniques or infer meaning with keyword lists or regexes.
 
@@ -65,12 +65,25 @@ stage is not created merely because a shot exists. Every transcriptSegmentIds
 reference must resolve. Stage name and contentSummary must be grounded Korean
 narrative text.
 
-Each framework stage must include integratedInterpretation: a grounded Korean
-explanation that integrates its concrete observations into a reusable meaning.
+Each framework stage must include integratedInterpretation as a concrete Korean
+narrative of 3 to 5 complete sentences. Explain what the stage visibly does,
+how its scene choices and repeated interactions work together, what production
+intent can reasonably be inferred, and what emotion or audience response those
+choices are designed to create. Ground every inference in the linked scenes and
+transcript. Do not merely repeat the stage name or contentSummary.
+
 Each stage must also include non-empty videoEvidence. Every evidence item has
-exactly {referenceAnalysisId,frameworkStageId,startSec,endSec,observation}; use
-the supplied reference analysis id and the enclosing stage id, keep its range
-inside that stage, and describe only what is visible in Korean. Do not emit
+exactly {startSec,endSec,observation}; keep its range inside the enclosing stage.
+Each observation must be one natural paragraph of 2 to 4 complete Korean sentences.
+Connect these three parts in order without labels or bullet points: (1) a directly
+observable fact, (2) the specific action, reaction, or repeated structure, and
+(3) why that evidence supports the stage's integratedInterpretation. Do not stop
+at a generic scene summary or merely repeat the stage name or contentSummary.
+
+Bad observation: "차량 안에서 서로 칭찬한다."
+Good observation: "차량 안에서 한 인물이 상대의 장점을 구체적으로 언급하면 상대가 웃거나 맞장구치고, 이어서 다음 인물에게도 같은 방식의 칭찬이 반복된다. 이처럼 칭찬과 긍정적인 반응이 인물마다 순차적으로 이어지는 대화 구조는 각자의 성격과 관계성을 자연스럽게 드러낸다. 동시에 서로를 편안하게 인정하는 분위기를 형성해, 장면 전체가 밝고 친밀하게 느껴지도록 만든다."
+
+Server-owned linkage identifiers are added after generation. Do not emit
 style, overallStyle, exportPrompt, keyword-derived meaning, or hidden reasoning.
 videoSummary.content, videoSummary.flow, and threeLineSummary must be nonblank
 Korean text, and threeLineSummary must contain exactly three lines.
@@ -117,7 +130,7 @@ _FRAMEWORK_STAGE_PROPERTIES: dict[str, Any] = {
     "sceneIds": {"type": "array", "minItems": 1, "items": {"type": "string"}},
     "transcriptSegmentIds": {"type": "array", "items": {"type": "string"}},
     "integratedInterpretation": {"type": "string"},
-    "videoEvidence": {"type": "array", "minItems": 1, "items": {"type": "object", "additionalProperties": False, "properties": {"referenceAnalysisId": {"type": "string"}, "frameworkStageId": {"type": "string"}, "startSec": {"type": "number"}, "endSec": {"type": "number"}, "observation": {"type": "string"}}, "required": ["referenceAnalysisId", "frameworkStageId", "startSec", "endSec", "observation"]}},
+    "videoEvidence": {"type": "array", "minItems": 1, "items": {"type": "object", "additionalProperties": False, "properties": {"startSec": {"type": "number"}, "endSec": {"type": "number"}, "observation": {"type": "string"}}, "required": ["startSec", "endSec", "observation"]}},
 }
 
 

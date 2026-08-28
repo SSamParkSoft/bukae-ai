@@ -85,15 +85,27 @@ The SSM script acquires `/var/lock/bukae-deploy.lock` before it changes the
 worker. It does not require a per-deployment host approval file; the protected
 repository variable `AI_CD_ENABLED` is the automatic-deployment control.
 
-The deploy job checks out `${GITHUB_SHA}` before packaging the reconciliation
-wrapper and local AI helper into one multiline `AWS-RunShellScript` command.
-The wrapper starts the Temporal systemd unit without blocking, polls its active
-state together with Temporal-only readiness for 24 attempts at 5-second
-intervals, and only then invokes the local AI helper. The outer workflow alone
-captures the SSM `CommandId`, waits for `command-executed`, fetches only
-sanitized invocation fields, and fails unless the final status is `Success`.
+The deploy job checks out `${GITHUB_SHA}` and runs three ordered SSM phases:
+`Stage artifacts and reconcile Temporal through SSM`, `Deploy immutable AI
+worker through SSM`, and `Verify AI worker availability through SSM`. The first
+phase installs the checked artifacts and may reconcile only Temporal; a failed
+Temporal phase prevents the AI phase from running. The second phase invokes the
+immutable AI helper, including its existing readiness and rollback behavior.
+The third phase is read-only and proves the deployed digest, worker metrics, and
+worker registration signal. It does not claim Backend dispatch, persistence,
+Temporal activity history, or analysis lifecycle.
 
-After `docker pull`, the helper requires the pulled image RepoDigest to equal `${AI_IMAGE_REPOSITORY}@${AI_IMAGE_DIGEST}` before stopping any existing worker. This prevents a tag from selecting an unverified image.
+Each remote phase emits only the fixed-shape marker
+`REMOTE_PHASE=<phase> REMOTE_GATE=<gate> REMOTE_RESULT=<result>
+REMOTE_REASON=<reason>`. Phase, gate, result, and reason values are
+allowlisted. The runner fetches SSM `StandardOutputContent` and
+`StandardErrorContent`, prints only validated marker lines, suppresses all raw
+output and secrets, and reports sanitized status/response/elapsed fields. The
+first blocked marker is the authoritative failing gate.
+
+The helper makes one immutable-tag `docker pull`, bounded to 210 seconds. This avoids interrupting a Docker client mid-pull and still leaves time inside the outer 360-second SSM waiter for immutable verification, replacement, and the existing 120-second readiness loop. After a successful pull, it requires the pulled image RepoDigest to equal `${AI_IMAGE_REPOSITORY}@${AI_IMAGE_DIGEST}` before stopping any existing worker. This prevents a tag from selecting an unverified image and preserves the existing worker if pull or immutable-image validation fails.
+
+Before the pull, the helper atomically writes a root-only per-run fixed-schema status record. For pull, immutable-digest, existing-worker-stop, or Bash-observable unhandled post-start exit, it atomically updates that record and writes the matching allowlisted marker to its protected rollout log. The workflow exact-matches only those marker lines, then falls back to the exact status record; it never emits other helper output or registry credentials. Host or SSM process termination that prevents the Bash EXIT trap from running is not claimed as covered.
 
 For the first deployment, no existing `bukae-ai-worker` is a supported state. The helper starts the new image and, if readiness fails, removes it and writes a protected `FIRST_DEPLOY_NO_PREVIOUS_IMAGE` diagnostic; it does not invent a rollback image. For an existing worker, readiness failure restores the captured previous immutable image and environment under the same lock.
 
@@ -110,6 +122,21 @@ The repository has no independent AI drain API or reliable drain metric. Each
 automatic replacement uses bounded `docker stop --time 60`; queued Temporal
 work remains in Temporal and interrupted activity behavior follows existing
 Temporal retry semantics. Duplicate-free interruption is not claimed.
+
+## Local worker image retention
+
+Only after the immutable-image, container-state, and worker-metrics checks all
+pass, the final SSM verification retains the image used by the running
+`bukae-ai-worker` and non-force removes other locally tagged images from the
+same worker repository. A rollout or verification failure skips retention, so
+the helper's rollback behavior is unchanged. ECR, containers, volumes, and
+build cache are never selected.
+
+If Docker refuses removal because another container still references a
+noncurrent worker image, the current healthy worker remains running and the CD
+retention gate fails with an allowlisted marker. The deployment does not force
+remove an image or preserve a separate local rollback image after successful
+final verification.
 
 If startup/readiness fails, the script restores the previous immutable image under the same lock. It writes only sanitized root-protected diagnostics containing image, state, label, and Temporal-network metadata; it does not persist runtime env values or raw log payloads.
 

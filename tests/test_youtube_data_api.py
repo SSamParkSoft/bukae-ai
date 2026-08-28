@@ -1,0 +1,109 @@
+from __future__ import annotations
+
+import unittest
+from decimal import Decimal
+from unittest.mock import patch
+
+from src.platform.reference_intelligence.youtube_data_api import (
+    YouTubeDataApiError,
+    fetch_youtube_video_duration,
+)
+
+
+class _Response:
+    def __init__(self, status_code: int, payload: object) -> None:
+        self.status_code = status_code
+        self._payload = payload
+
+    def json(self):
+        if isinstance(self._payload, BaseException):
+            raise self._payload
+        return self._payload
+
+
+class YouTubeDataApiTest(unittest.TestCase):
+    def test_fetches_content_details_duration_with_override_key(self):
+        response = _Response(200, {"items": [{"contentDetails": {"duration": "PT28S"}}]})
+        with patch("src.platform.reference_intelligence.youtube_data_api.requests.get", return_value=response) as get:
+            duration = fetch_youtube_video_duration(video_id="abc123", api_key="youtube-test-key")
+
+        self.assertEqual(duration, Decimal("28"))
+        self.assertEqual(
+            get.call_args.kwargs["params"],
+            {"part": "contentDetails", "id": "abc123", "key": "youtube-test-key"},
+        )
+
+    def test_does_not_fallback_to_gemini_key(self):
+        with patch("src.platform.reference_intelligence.youtube_data_api.settings.youtube_data_api_key", ""), \
+             patch("src.platform.reference_intelligence.youtube_data_api.settings.gemini_api_key", "gemini-test-key"), \
+             patch("src.platform.reference_intelligence.youtube_data_api.requests.get") as get:
+            with self.assertRaisesRegex(YouTubeDataApiError, "MISSING_CREDENTIAL"):
+                fetch_youtube_video_duration(video_id="abc123")
+
+        get.assert_not_called()
+
+    def test_transient_response_is_fail_closed_and_retryable(self):
+        response = _Response(503, {})
+        with patch("src.platform.reference_intelligence.youtube_data_api.requests.get", return_value=response) as get:
+            with self.assertRaises(YouTubeDataApiError) as raised:
+                fetch_youtube_video_duration(video_id="abc123", api_key="test-key")
+
+        self.assertTrue(raised.exception.retryable)
+        self.assertEqual(raised.exception.category, "REQUEST_FAILED")
+        self.assertEqual(get.call_count, 1)
+
+    def test_does_not_retry_forbidden_or_leak_response_text(self):
+        response = _Response(403, {"error": {"message": "secret response"}})
+        with patch("src.platform.reference_intelligence.youtube_data_api.requests.get", return_value=response) as get:
+            with self.assertRaises(YouTubeDataApiError) as raised:
+                fetch_youtube_video_duration(video_id="abc123", api_key="test-key")
+
+        self.assertFalse(raised.exception.retryable)
+        self.assertEqual(raised.exception.category, "FORBIDDEN")
+        self.assertNotIn("secret response", str(raised.exception))
+        self.assertEqual(get.call_count, 1)
+
+    def test_invalid_json_is_non_retryable_invalid_response(self):
+        response = _Response(200, ValueError("invalid json"))
+        with patch("src.platform.reference_intelligence.youtube_data_api.requests.get", return_value=response) as get:
+            with self.assertRaises(YouTubeDataApiError) as raised:
+                fetch_youtube_video_duration(video_id="abc123", api_key="test-key")
+
+        self.assertEqual(raised.exception.category, "INVALID_RESPONSE")
+        self.assertFalse(raised.exception.retryable)
+        self.assertEqual(get.call_count, 1)
+
+    def test_rejects_empty_private_deleted_and_live_payloads(self):
+        payloads = (
+            {},
+            {"items": []},
+            {"items": [{"contentDetails": {"duration": "PT0S"}}]},
+        )
+        for payload in payloads:
+            with self.subTest(payload=payload), patch(
+                "src.platform.reference_intelligence.youtube_data_api.requests.get",
+                return_value=_Response(200, payload),
+            ):
+                with self.assertRaises(YouTubeDataApiError) as raised:
+                    fetch_youtube_video_duration(video_id="abc123", api_key="test-key")
+                self.assertIn(raised.exception.category, {"VIDEO_UNAVAILABLE", "INVALID_DURATION"})
+
+    def test_rejects_malformed_iso_duration(self):
+        response = _Response(200, {"items": [{"contentDetails": {"duration": "not-a-duration"}}]})
+        with patch("src.platform.reference_intelligence.youtube_data_api.requests.get", return_value=response):
+            with self.assertRaisesRegex(YouTubeDataApiError, "INVALID_DURATION"):
+                fetch_youtube_video_duration(video_id="abc123", api_key="test-key")
+
+    def test_parses_days_hours_minutes_and_fractional_seconds_exactly(self):
+        response = _Response(200, {"items": [{"contentDetails": {"duration": "P1DT2H3M4.125S"}}]})
+        with patch("src.platform.reference_intelligence.youtube_data_api.requests.get", return_value=response):
+            self.assertEqual(fetch_youtube_video_duration(video_id="abc123", api_key="test-key"), Decimal("93784.125"))
+
+    def test_parses_iso_duration_without_seconds(self):
+        response = _Response(200, {"items": [{"contentDetails": {"duration": "PT1M"}}]})
+        with patch("src.platform.reference_intelligence.youtube_data_api.requests.get", return_value=response):
+            self.assertEqual(fetch_youtube_video_duration(video_id="abc123", api_key="test-key"), Decimal("60"))
+
+
+if __name__ == "__main__":
+    unittest.main()

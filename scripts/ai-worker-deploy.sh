@@ -18,8 +18,12 @@ tiktok_cookie_container_path="${AI_TIKTOK_COOKIES_CONTAINER_PATH:-/run/secrets/b
 container_name="bukae-ai-worker"
 image="${AI_IMAGE_REPOSITORY}:${AI_IMAGE_TAG}"
 resolved_image="${AI_IMAGE_REPOSITORY}@${AI_IMAGE_DIGEST}"
+pull_timeout_seconds=210
+status_file="${rollback_dir}/status-${DEPLOY_RUN_ID}.json"
 
 tiktok_cookie_enabled=false
+started_status_recorded=false
+terminal_outcome_recorded=false
 
 prepare_tiktok_cookie_mount() {
   local run_env_file="$1"
@@ -56,6 +60,26 @@ verify_tiktok_cookie_readable() {
 mkdir -p "${rollback_dir}"
 chmod 700 "${rollback_dir}"
 test "$(stat -c '%u:%g:%a' "${rollback_dir}")" = '0:0:700'
+write_status() {
+  local gate="$1"
+  local reason="$2"
+  local temporary
+  case "${gate}:${reason}" in
+    started:none|image_pull:image_pull|image_digest:image_digest|existing_worker_stop:existing_worker_stop|helper_exit:unhandled_exit) ;;
+    *) return 2 ;;
+  esac
+  temporary="$(mktemp "${rollback_dir}/status-${DEPLOY_RUN_ID}.XXXXXX")"
+  printf '{"phase":"ai_rollout","gate":"%s","reason":"%s"}\n' "${gate}" "${reason}" >"${temporary}"
+  chmod 600 "${temporary}"
+  mv -f "${temporary}" "${status_file}"
+}
+
+emit_failure_marker() {
+  local gate="$1"
+  write_status "${gate}" "${gate}"
+  terminal_outcome_recorded=true
+  printf 'REMOTE_PHASE=ai_rollout REMOTE_GATE=%s REMOTE_RESULT=BLOCKED REMOTE_REASON=%s\n' "${gate}" "${gate}"
+}
 exec 9>"${lock_path}"
 flock -w 900 9
 
@@ -103,10 +127,34 @@ cleanup_files() {
   [ -z "${old_networks_file}" ] || rm -f "${old_networks_file}"
   [ -z "${startup_log}" ] || rm -f "${startup_log}"
 }
-trap cleanup_files EXIT
+on_exit() {
+  local exit_status="$?"
+  trap - EXIT
+  set +e
+  if [ "${exit_status}" -ne 0 ] && [ "${started_status_recorded}" = true ] && [ "${terminal_outcome_recorded}" != true ]; then
+    if write_status helper_exit unhandled_exit; then
+      printf 'REMOTE_PHASE=ai_rollout REMOTE_GATE=helper_exit REMOTE_RESULT=BLOCKED REMOTE_REASON=unhandled_exit\n'
+    fi
+  fi
+  cleanup_files
+  exit "${exit_status}"
+}
+trap on_exit EXIT
 
-docker pull "${image}"
-test "$(docker image inspect --format '{{.Architecture}}' "${image}")" = "amd64"
+pull_verified_image() {
+  timeout "${pull_timeout_seconds}" docker pull "${image}" >/dev/null 2>&1
+}
+
+write_status started none
+started_status_recorded=true
+if ! pull_verified_image; then
+  emit_failure_marker image_pull
+  exit 1
+fi
+if ! test "$(docker image inspect --format '{{.Architecture}}' "${image}")" = "amd64"; then
+  emit_failure_marker image_digest
+  exit 1
+fi
 canonical_repo() {
   local repo="$1"
   repo="${repo#docker.io/}"
@@ -124,7 +172,10 @@ while IFS= read -r repo_digest; do
     break
   fi
 done < <(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "${image}")
-test -n "${pulled_repo_digest}"
+if [ -z "${pulled_repo_digest}" ]; then
+  emit_failure_marker image_digest
+  exit 1
+fi
 
 run_worker_networks() {
   local run_image="$1"
@@ -137,7 +188,7 @@ run_worker_networks() {
   prepare_tiktok_cookie_mount "${run_env_file}"
   create_args=(
     create --name "${container_name}" --network "${networks[0]}" --init --read-only
-    --tmpfs /tmp/bukae-ai:rw,nosuid,nodev,size=512m --stop-timeout 60
+    --tmpfs /tmp/bukae-ai:rw,nosuid,nodev,uid=10001,gid=10001,mode=0750,size=512m --stop-timeout 60
     --restart unless-stopped --pids-limit 256 --cpus 1.0 --memory 512m --memory-swap 768m
     --log-opt max-size=50m --log-opt max-file=5 --env-file "${run_env_file}"
     --env TEMPORAL_ENABLED=true --env "TEMPORAL_TARGET_HOST=${temporal_target}"
@@ -175,7 +226,7 @@ run_worker_host() {
   prepare_tiktok_cookie_mount "${run_env_file}"
   run_args=(
     run --detach --name "${container_name}" --network host --init --read-only
-    --tmpfs /tmp/bukae-ai:rw,nosuid,nodev,size=512m --stop-timeout 60
+    --tmpfs /tmp/bukae-ai:rw,nosuid,nodev,uid=10001,gid=10001,mode=0750,size=512m --stop-timeout 60
     --restart unless-stopped --pids-limit 256 --cpus 1.0 --memory 512m --memory-swap 768m
     --log-opt max-size=50m --log-opt max-file=5 --env-file "${run_env_file}"
   )
@@ -210,8 +261,16 @@ restore_previous() {
 cleanup_new_on_abort=false
 
 if [ "${has_previous}" = true ]; then
-  docker stop --time 60 "${container_name}"
-  docker rm "${container_name}"
+  if ! docker stop --time 60 "${container_name}" >/dev/null 2>&1; then
+    emit_failure_marker existing_worker_stop
+    docker start "${container_name}" >/dev/null 2>&1 || true
+    exit 1
+  fi
+  if ! docker rm "${container_name}" >/dev/null 2>&1; then
+    emit_failure_marker existing_worker_stop
+    docker start "${container_name}" >/dev/null 2>&1 || true
+    exit 1
+  fi
 fi
 cleanup_new_on_abort=true
 run_worker_networks "${resolved_image}" "${AI_IMAGE_TAG}" "${runtime_env}" "${temporal_network}" "${egress_network}"
@@ -246,6 +305,7 @@ if [ "${ready}" != true ]; then
     write_diag failed FIRST_DEPLOY_NO_PREVIOUS_IMAGE
     docker stop --time 60 "${container_name}" || true
     docker rm "${container_name}" || true
+    terminal_outcome_recorded=true
     exit 1
   fi
 
@@ -253,8 +313,10 @@ if [ "${ready}" != true ]; then
   restore_previous
   cleanup_new_on_abort=false
   write_diag rollback RESTORED_PREVIOUS_IMAGE
+  terminal_outcome_recorded=true
   exit 1
 fi
 
 cleanup_new_on_abort=false
 write_diag success APPLIED
+terminal_outcome_recorded=true
