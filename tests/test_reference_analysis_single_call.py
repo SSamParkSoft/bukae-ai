@@ -293,6 +293,58 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         self.assertEqual(engine_generate.call_count, 2)
         self.assertEqual(token_probe["gemini_input_method"], "apify_external_uri")
         self.assertEqual(cleanup.call_count, 2)
+
+    def test_standard_external_uri_success_does_not_refresh_or_use_files_fallback(self):
+        engine = GeminiDirectBenchmarkAnalysisEngine()
+        client = Mock()
+        client.models.count_tokens.return_value = SimpleNamespace(total_tokens=123)
+        response = SimpleNamespace(text="{}", usage_metadata=SimpleNamespace())
+        initial = _prepared(external=True)
+        context = BenchmarkAnalysisEngineContext(
+            project_id="p",
+            benchmark_submission_id="s",
+            source_url="https://www.tiktok.com/@a/video/1",
+            platform_type="TIKTOK",
+        )
+        parsed = {"analysisVersion": "gemini_direct_frontend_analysis.v1", "scenes": []}
+        with patch.object(engine, "_create_client", return_value=client), \
+             patch.object(engine, "_close_client"), \
+             patch.object(engine, "_generate_benchmark_response_with_retry", return_value=response) as generate, \
+             patch.object(engine, "_parse_and_emit_benchmark_response", return_value=parsed), \
+             patch.object(engine, "_repair_analysis_payload_if_needed", return_value=parsed), \
+             patch(
+                 "src.platform.benchmark.engines.gemini_direct_engine.prepare_benchmark_source",
+             ) as prepare, \
+             patch(
+                 "src.platform.benchmark.engines.gemini_direct_engine.download_trusted_video_uri",
+             ) as download, \
+             patch(
+                 "src.platform.benchmark.engines.gemini_direct_engine.uploaded_gemini_video_file",
+             ) as upload, \
+             patch(
+                 "src.platform.benchmark.engines.gemini_direct_engine.create_benchmark_source_video_asset",
+                 return_value=None,
+             ), \
+             patch(
+                 "src.platform.benchmark.engines.gemini_direct_engine.create_benchmark_thumbnail_asset",
+                 return_value=None,
+             ), \
+             patch(
+                 "src.platform.benchmark.engines.gemini_direct_engine.cleanup_prepared_benchmark_source",
+             ), \
+             patch(
+                 "src.platform.benchmark.engines.gemini_direct_engine.cleanup_tiktok_kvs_record",
+             ) as cleanup, \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.settings.gemini_api_key", "test-key"):
+            _, token_probe = engine._analyze_sync(context=context, model_name="gemini-test", prepared_source=initial)
+
+        generate.assert_called_once()
+        prepare.assert_not_called()
+        download.assert_not_called()
+        upload.assert_not_called()
+        cleanup.assert_called_once()
+        self.assertEqual(token_probe["gemini_input_method"], "apify_external_uri")
+
     @staticmethod
     def _plain_sdk_value(value):
         if hasattr(value, "model_dump"):

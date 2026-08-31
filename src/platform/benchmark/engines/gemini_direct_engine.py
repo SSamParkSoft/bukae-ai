@@ -601,6 +601,69 @@ class GeminiDirectBenchmarkAnalysisEngine:
         )
         return response, token_result, generation_started_at, video_input.method, video_part
 
+    def _run_refreshed_external_uri_benchmark_attempt(
+        self,
+        *,
+        context: BenchmarkAnalysisEngineContext,
+        model_name: str,
+        client: Any,
+        config: Any,
+        stage_timings: list[dict[str, Any]],
+    ) -> tuple[Any, Any, Any, str, Any]:
+        refreshed_source = prepare_benchmark_source(
+            source_url=context.source_url,
+            platform_type=context.platform_type,
+            project_id=context.project_id,
+            benchmark_submission_id=context.benchmark_submission_id,
+        )
+        try:
+            refreshed_candidates = GeminiVideoInputCandidateBuilder().build(
+                source_url=context.source_url,
+                platform_type=context.platform_type,
+                prepared_source=refreshed_source,
+                source_video_asset=None,
+            )
+            try:
+                return self._run_benchmark_input_attempt(
+                    context=context,
+                    model_name=model_name,
+                    client=client,
+                    video_input=refreshed_candidates[0],
+                    config=config,
+                    stage_timings=stage_timings,
+                    wrap_generation_failure=True,
+                )
+            except _ExternalUriGenerationFailure as exc:
+                if not exc.retryable:
+                    raise exc.cause
+        finally:
+            self._cleanup_reference_external_source(refreshed_source)
+
+        with tempfile.TemporaryDirectory(prefix="benchmark-trusted-video-") as fallback_dir:
+            fallback_path = download_trusted_video_uri(
+                uri=refreshed_source.file_uri,
+                output_dir=Path(fallback_dir),
+                timeout_seconds=float(settings.apify_instagram_download_timeout_seconds or 180.0),
+                max_bytes=int(settings.benchmark_source_video_asset_max_upload_bytes or 0),
+            )
+            with uploaded_gemini_video_file(
+                client=client,
+                local_path=fallback_path,
+                mime_type=refreshed_source.mime_type or "video/mp4",
+            ) as fallback_input:
+                try:
+                    return self._run_benchmark_input_attempt(
+                        context=context,
+                        model_name=model_name,
+                        client=client,
+                        video_input=fallback_input,
+                        config=config,
+                        stage_timings=stage_timings,
+                        wrap_generation_failure=True,
+                    )
+                except _ExternalUriGenerationFailure as exc:
+                    raise exc.cause
+
     def _run_reference_single_call(
         self,
         *,
@@ -991,6 +1054,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
             parsed_payload: dict[str, Any] | None = None
 
             if prepared_source.mode == "apify_external_uri":
+                initial_attempt_succeeded = False
                 try:
                     try:
                         (
@@ -1008,6 +1072,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                             stage_timings=stage_timings,
                             wrap_generation_failure=True,
                         )
+                        initial_attempt_succeeded = True
                     except _ExternalUriGenerationFailure as exc:
                         if not exc.retryable:
                             raise exc.cause
@@ -1015,74 +1080,20 @@ class GeminiDirectBenchmarkAnalysisEngine:
                     initial_external_cleanup_done = True
                     self._cleanup_reference_external_source(prepared_source)
 
-                refreshed_source = prepare_benchmark_source(
-                    source_url=context.source_url,
-                    platform_type=context.platform_type,
-                    project_id=context.project_id,
-                    benchmark_submission_id=context.benchmark_submission_id,
-                )
-                refreshed_attempt_succeeded = False
-                try:
-                    refreshed_candidates = GeminiVideoInputCandidateBuilder().build(
-                        source_url=context.source_url,
-                        platform_type=context.platform_type,
-                        prepared_source=refreshed_source,
-                        source_video_asset=None,
+                if not initial_attempt_succeeded:
+                    (
+                        response,
+                        token_result,
+                        generation_started_at,
+                        selected_input_method,
+                        selected_video_part,
+                    ) = self._run_refreshed_external_uri_benchmark_attempt(
+                        context=context,
+                        model_name=model_name,
+                        client=client,
+                        config=config,
+                        stage_timings=stage_timings,
                     )
-                    try:
-                        (
-                            response,
-                            token_result,
-                            generation_started_at,
-                            selected_input_method,
-                            selected_video_part,
-                        ) = self._run_benchmark_input_attempt(
-                            context=context,
-                            model_name=model_name,
-                            client=client,
-                            video_input=refreshed_candidates[0],
-                            config=config,
-                            stage_timings=stage_timings,
-                            wrap_generation_failure=True,
-                        )
-                        refreshed_attempt_succeeded = True
-                    except _ExternalUriGenerationFailure as exc:
-                        if not exc.retryable:
-                            raise exc.cause
-                finally:
-                    self._cleanup_reference_external_source(refreshed_source)
-
-                if not refreshed_attempt_succeeded:
-                    with tempfile.TemporaryDirectory(prefix="benchmark-trusted-video-") as fallback_dir:
-                        fallback_path = download_trusted_video_uri(
-                            uri=refreshed_source.file_uri,
-                            output_dir=Path(fallback_dir),
-                            timeout_seconds=float(settings.apify_instagram_download_timeout_seconds or 180.0),
-                            max_bytes=int(settings.benchmark_source_video_asset_max_upload_bytes or 0),
-                        )
-                        with uploaded_gemini_video_file(
-                            client=client,
-                            local_path=fallback_path,
-                            mime_type=refreshed_source.mime_type or "video/mp4",
-                        ) as fallback_input:
-                            try:
-                                (
-                                    response,
-                                    token_result,
-                                    generation_started_at,
-                                    selected_input_method,
-                                    selected_video_part,
-                            ) = self._run_benchmark_input_attempt(
-                                context=context,
-                                model_name=model_name,
-                                client=client,
-                                video_input=fallback_input,
-                                config=config,
-                                stage_timings=stage_timings,
-                                wrap_generation_failure=True,
-                            )
-                            except _ExternalUriGenerationFailure as exc:
-                                raise exc.cause
             else:
                 for input_index, video_input in enumerate(input_candidates):
                     is_last_input = input_index >= len(input_candidates) - 1
