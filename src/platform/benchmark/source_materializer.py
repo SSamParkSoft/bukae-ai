@@ -72,6 +72,10 @@ class PreparedBenchmarkSource:
     cleanup_dir: Path | None = None
     duration_sec: float | None = None
     thumbnail_url: str = ""
+    external_uri_platform: str = ""
+    external_uri_selected_field: str = ""
+    apify_kvs_store_id: str | None = None
+    apify_kvs_record_key: str | None = None
 
 
 def prepare_benchmark_source(
@@ -117,6 +121,10 @@ def _prepare_benchmark_source_unlimited(
             file_uri=resolved.uri,
             mime_type="video/mp4",
             duration_sec=resolved.duration_seconds,
+            external_uri_platform=resolved.platform,
+            external_uri_selected_field=resolved.selected_field,
+            apify_kvs_store_id=resolved.kvs_store_id or None,
+            apify_kvs_record_key=resolved.kvs_record_key or None,
         )
 
     if not _should_materialize_local_source(source_url=normalized_url, platform_type=platform_type):

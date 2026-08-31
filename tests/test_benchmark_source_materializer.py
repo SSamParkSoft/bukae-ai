@@ -67,11 +67,13 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
         for platform, url in (("INSTAGRAM", "https://www.instagram.com/reel/demo/"), ("TIKTOK", "https://www.tiktok.com/@demo/video/1")):
             with patch("src.platform.benchmark.source_materializer.settings.social_external_uri_instagram_enabled", platform == "INSTAGRAM"), \
                  patch("src.platform.benchmark.source_materializer.settings.social_external_uri_tiktok_enabled", platform == "TIKTOK"), \
-                 patch("src.platform.benchmark.apify_social_video_uri.resolve_apify_external_video_uri", return_value=SimpleNamespace(uri="https://cdn.example/video.mp4", duration_seconds=12.0)), \
+                 patch("src.platform.benchmark.apify_social_video_uri.resolve_apify_external_video_uri", return_value=SimpleNamespace(uri="https://cdn.example/video.mp4", duration_seconds=12.0, platform=platform, selected_field="videoUrl", kvs_store_id="STORE" if platform == "TIKTOK" else "", kvs_record_key="video.mp4" if platform == "TIKTOK" else "")), \
                  patch("src.platform.benchmark.source_materializer._download_local_video_source") as download:
                 prepared = prepare_benchmark_source(source_url=url, platform_type=platform, project_id="p", benchmark_submission_id="s")
             self.assertEqual(prepared.mode, "apify_external_uri")
             self.assertIsNone(prepared.local_path)
+            self.assertEqual(prepared.external_uri_platform, platform)
+            self.assertEqual(prepared.apify_kvs_store_id, "STORE" if platform == "TIKTOK" else None)
             download.assert_not_called()
     def test_reference_duration_normalization_rounds_down_without_changing_shared_source_type(self):
         self.assertEqual(normalize_duration_sec(84.1239), Decimal("84.123"))
