@@ -90,10 +90,17 @@ Temporal은 제품 lifecycle orchestration의 필수 경계다. benchmark 분석
 - `benchmark/engines/gemini_direct_engine.py`
 - `benchmark/normalizers/gemini_frontend_analysis.py`
 - `benchmark/source_materializer.py`
+- `benchmark/apify_social_video_uri.py`
+- `benchmark/gemini_video_inputs.py`
+- `benchmark/trusted_video_download.py`
+- `benchmark/gemini_files_fallback.py`
 
 Benchmark transcript pipeline은 기존 Benchmark 호환 경계다. Reference V1은 이 pipeline을 호출하지 않고 원본 영상 단일 Gemini 호출을 사용한다.
 
 - source materialization은 `source.webm`과 `muted_ocr.webm`을 같은 benchmark submission asset 폴더에 만든다.
+- Instagram/TikTok external-URI feature flag가 활성화되면 source materializer는 로컬 작업 디렉터리 대신 trusted Apify HTTPS URI와 duration/KVS cleanup metadata를 반환한다. Instagram은 `videoUrl`, TikTok은 `videoMeta.downloadAddr` 우선 및 `mediaUrls[0]` 대체 규칙을 가진다.
+- `gemini_direct_engine.py`는 social URI에 한해 direct `FileData` 입력, retryable failure 뒤 한 번의 refreshed URI, 그 뒤 한 번의 bounded download와 serialized Gemini Files fallback을 조정한다. 일반 YouTube/local candidate retry 및 분석 parser/schema validator는 이 전환과 독립적으로 유지한다.
+- `apify_social_video_uri.py`는 TikTok KVS record handle 검증과 best-effort cleanup을, `trusted_video_download.py`는 최대 byte 제한 streaming download를, `gemini_files_fallback.py`는 upload/unlink/provider-file-delete lifecycle을 담당한다. URI와 credential은 runtime log/persistence surface에 포함하지 않는다.
 - Reference V1은 speech probe, subtitle OCR, narration prompt를 사용하지 않고 원본 영상 단일 Gemini 호출에서 unified transcript를 생성한다.
 - scene orchestration은 canonical `frameworkStages`와 `transcriptSegments`를 검증하는 경계만 담당한다.
 

@@ -15,6 +15,9 @@
   - backend가 workflow를 시작한다.
 2. 레퍼런스 영상 분석
   - 원본 영상을 Gemini 단일 멀티모달 호출로 분석하고, 결과는 closed `reference_analysis.v3`로만 인정한다. 별도 OCR/STT/나레이션 호출이나 이전 result fallback은 수행하지 않는다.
+  - 활성화된 Instagram/TikTok external-URI 경로는 Apify가 확인한 HTTPS 영상 URI를 Gemini `FileData`의 primary 입력으로 사용한다. Instagram actor는 `includeDownloadedVideo=false`와 `videoUrl`만 사용하고, TikTok actor는 `shouldDownloadVideos=true`로 실행한 뒤 `videoMeta.downloadAddr`, 없으면 `mediaUrls[0]`을 사용한다.
+  - URI 입력의 Gemini generation 실패가 retryable일 때만 원본을 한 번 새로 준비해 URI 호출을 한 번 더 한다. 두 URI 호출 모두 실패하면 bounded streaming download 뒤 직렬화된 Gemini Files upload를 한 번 수행하고, 그 결과도 같은 parser와 canonical validator로 처리한다. YouTube/local 입력, acquisition, parse, canonical validation, prompt/schema 오류는 이 URI refresh/fallback 전환 대상이 아니다.
+  - TikTok `downloadAddr`가 검증된 Apify KVS record를 가리킨 경우 각 direct URI attempt 종료 `finally`에서 best-effort 삭제한다. fallback upload는 local file을 upload 직후 제거하고 Gemini File도 `finally`에서 삭제한다. URI, KVS handle, Apify token은 로그나 결과 계약에 남기지 않는다.
   - 분석 구조가 깨지면 구조 검증 실패로 명시적 실패시키고, 의미 품질은 LLM 계약으로 다룬다.
   - parsed V3 canonical validation 실패만 닫힌 field-family replacement로 최대 세 번 보정할 수 있다. 각 보정은 전체 결과를 다시 생성하지 않고 해당 family만 병합한 뒤 전체 canonical validation을 다시 실행한다. parse/provider/source/infrastructure failure와 malformed persistence shape는 보정하지 않고 fail closed 한다.
   - V3는 scene-first result로 unified chronological transcript와 semantic stages를 반환한다. 장면은 전체 duration을 gap/overlap 없이 덮고, 각 stage는 장면 소유권을 정확히 한 번씩 선언하며 `integratedInterpretation`과 범위가 연결된 `videoEvidence`를 반환한다. source path는 persist/public 계약에 노출하지 않는다.

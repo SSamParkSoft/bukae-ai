@@ -45,9 +45,16 @@
 - `benchmark_source_too_long`
   - source: `benchmark`
   - retryable: `false`
-  - summary: `영상이 너무 깁니다. 1분 30초 이하 영상만 분석할 수 있습니다.`
-  - suggestedAction: `1분 30초 이하의 레퍼런스 영상 URL로 다시 시도해 주세요.`
-  - 기준: 레퍼런스 원본 길이가 90초를 초과하면 Gemini 분석 전에 실패 처리한다.
+  - summary: `영상이 3분을 초과했습니다. 3분 이하 영상만 분석할 수 있습니다.`
+  - suggestedAction: `3분 이하의 레퍼런스 영상 URL로 다시 시도해 주세요.`
+  - 기준: 레퍼런스 원본 길이가 180초를 초과하면 Gemini 분석 전에 실패 처리한다.
+
+## Social external URI delivery
+
+- 활성화된 Instagram/TikTok URI 입력은 Gemini `FileData`를 primary로 사용한다. 첫 URI generation failure가 retryable일 때만 source를 한 번 refresh하고, refreshed URI도 retryable failure일 때만 bounded local download와 Gemini Files fallback을 한 번 사용한다.
+- acquisition, URI 후보 구성, parse, canonical validation, prompt/schema 오류와 non-retryable provider failure는 refresh/fallback 없이 기존 benchmark/reference failure surface로 종료한다. Files fallback 자체도 저품질 성공으로 바꾸지 않으며 실패하면 명시적 failure를 반환한다.
+- TikTok KVS record는 각 direct URI attempt의 `finally`에서 best-effort cleanup한다. Files fallback은 upload 후 로컬 파일을 제거하고 provider File을 `finally`에서 삭제한다. cleanup 실패는 원래 분석 결과나 failure를 덮어쓰지 않는다.
+- URI, KVS record handle, Apify token과 provider payload는 user-facing failure, persistence payload, runtime log, 운영 알림에 포함하지 않는다.
 
 ## Reference V1 typed failures
 
