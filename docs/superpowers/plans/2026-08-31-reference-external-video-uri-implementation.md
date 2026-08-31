@@ -1,7 +1,8 @@
 # Reference external video URI implementation plan
 
-> **For implementation:** Follow every task in order. Use test-first changes,
-> preserve the current `reference_analysis.v3` result and outer activity
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox () syntax for tracking.
+
+> Preserve the current `reference_analysis.v3` result and outer activity
 > envelope, and commit each task only after its stated green command passes.
 
 ## Goal
@@ -53,8 +54,17 @@ from direct-URI calls and fixed at one.
   emitted contract.
 - `includeDownloadedVideo` is always `false` for the external-URI actor call.
   MIME is always literal `video/mp4`; never derive it from a URL suffix.
-- Platform flags default off until rollout approval. When a flag is off, local
-  social rollback must use a dedicated concurrency limit of one.
+- Platform flags are exactly `SOCIAL_EXTERNAL_URI_INSTAGRAM_ENABLED=false` and
+  `SOCIAL_EXTERNAL_URI_TIKTOK_ENABLED=false` by default. When a flag is off,
+  local social rollback must use `SOCIAL_LOCAL_ROLLBACK_CONCURRENCY=1`.
+- The repository has no TikTok Apify actor ID today. Add settings/env names
+  `APIFY_TIKTOK_ACTOR_ID` (default empty string) and
+  `APIFY_TIKTOK_TIMEOUT_SECONDS=120.0`; live smoke and deployment require an
+  approved nonempty actor ID, not a guessed actor name.
+- The pinned SDK exposes `client.files.upload(file=local_path,
+  config=types.UploadFileConfig(mime_type="video/mp4"))` and
+  `client.files.delete(name=str(uploaded_file.name))`. `upload` is unavailable
+  for a Vertex client, so Files fallback is disabled unless `VERTEX_AI_ENABLED=false`.
 - No provider retry applies to parsing, canonical validation, source acquisition
   failure, or unrelated infrastructure errors. Only a Gemini external-URI
   fetch/analysis failure triggers one Apify refresh and one retry.
