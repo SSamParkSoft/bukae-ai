@@ -67,7 +67,7 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
         for platform, url in (("INSTAGRAM", "https://www.instagram.com/reel/demo/"), ("TIKTOK", "https://www.tiktok.com/@demo/video/1")):
             with patch("src.platform.benchmark.source_materializer.settings.social_external_uri_instagram_enabled", platform == "INSTAGRAM"), \
                  patch("src.platform.benchmark.source_materializer.settings.social_external_uri_tiktok_enabled", platform == "TIKTOK"), \
-                 patch("src.platform.benchmark.apify_social_video_uri.resolve_apify_external_video_uri", return_value=SimpleNamespace(uri="https://cdn.example/video.mp4")), \
+                 patch("src.platform.benchmark.apify_social_video_uri.resolve_apify_external_video_uri", return_value=SimpleNamespace(uri="https://cdn.example/video.mp4", duration_seconds=12.0)), \
                  patch("src.platform.benchmark.source_materializer._download_local_video_source") as download:
                 prepared = prepare_benchmark_source(source_url=url, platform_type=platform, project_id="p", benchmark_submission_id="s")
             self.assertEqual(prepared.mode, "apify_external_uri")

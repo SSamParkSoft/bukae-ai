@@ -116,6 +116,7 @@ def _prepare_benchmark_source_unlimited(
             mode="apify_external_uri",
             file_uri=resolved.uri,
             mime_type="video/mp4",
+            duration_sec=resolved.duration_seconds,
         )
 
     if not _should_materialize_local_source(source_url=normalized_url, platform_type=platform_type):

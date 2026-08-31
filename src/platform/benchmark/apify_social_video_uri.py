@@ -6,6 +6,7 @@ from urllib.parse import quote, unquote, urlparse
 import requests
 
 from src.platform.benchmark.apify_instagram_source import BenchmarkSourceProviderResponseError
+from src.platform.benchmark.source_materializer import normalize_duration_sec
 from src.utils.settings import settings
 
 
@@ -16,6 +17,7 @@ class TrustedExternalVideoUri:
     selected_field: str
     kvs_store_id: str = ""
     kvs_record_key: str = ""
+    duration_seconds: float = 0.0
     mime_type: str = "video/mp4"
 
 
@@ -77,9 +79,11 @@ def resolve_apify_external_video_uri(*, platform_type: str, source_url: str) -> 
     if platform == "INSTAGRAM":
         value, field = item.get("videoUrl"), "videoUrl"
         kvs = None
+        raw_duration = item.get("videoDuration")
     else:
         meta = item.get("videoMeta") if isinstance(item.get("videoMeta"), dict) else {}
         value, field = meta.get("downloadAddr"), "videoMeta.downloadAddr"
+        raw_duration = meta.get("duration")
         kvs = parse_tiktok_kvs_download_addr(value)
         if kvs is None:
             urls = item.get("mediaUrls")
@@ -89,5 +93,12 @@ def resolve_apify_external_video_uri(*, platform_type: str, source_url: str) -> 
     parsed = urlparse(value.strip())
     if parsed.scheme != "https" or not parsed.netloc:
         raise BenchmarkSourceProviderResponseError("Apify social video URI must be HTTPS", provider="apify")
+    if isinstance(raw_duration, bool) or not isinstance(raw_duration, (int, float)):
+        raise BenchmarkSourceProviderResponseError("Apify social duration is invalid", provider="apify")
+    try:
+        duration_seconds = float(normalize_duration_sec(raw_duration))
+    except Exception as exc:
+        raise BenchmarkSourceProviderResponseError("Apify social duration is invalid", provider="apify") from exc
     return TrustedExternalVideoUri(platform=platform, uri=value.strip(), selected_field=field,
-                                   kvs_store_id=kvs[0] if kvs else "", kvs_record_key=kvs[1] if kvs else "")
+                                   kvs_store_id=kvs[0] if kvs else "", kvs_record_key=kvs[1] if kvs else "",
+                                   duration_seconds=duration_seconds)
