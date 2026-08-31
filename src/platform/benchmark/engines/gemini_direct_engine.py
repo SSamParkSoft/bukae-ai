@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import tempfile
 import time
 from copy import deepcopy
 from decimal import Decimal
 from json import JSONDecodeError
+from pathlib import Path
 from typing import Any
 
 from google import genai
@@ -22,6 +24,7 @@ from src.platform.benchmark.gemini_video_inputs import (
     GeminiVideoPartFactory,
     is_retryable_gemini_video_input_error,
 )
+from src.platform.benchmark.gemini_files_fallback import uploaded_gemini_video_file
 from src.platform.benchmark.normalizers.gemini_frontend_analysis import (
     BenchmarkSceneValidationResult,
     GeminiFrontendAnalysisNormalizationError,
@@ -63,6 +66,7 @@ from src.platform.benchmark.source_video_assets import (
     attach_source_video_asset_to_analysis_raw_payload,
     create_benchmark_source_video_asset,
 )
+from src.platform.benchmark.trusted_video_download import download_trusted_video_uri
 from src.platform.benchmark.thumbnail_assets import (
     attach_thumbnail_asset_to_analysis_raw_payload,
     create_benchmark_thumbnail_asset,
@@ -83,11 +87,27 @@ class GeminiDirectAnalysisResponseError(RuntimeError):
 class ReferenceAnalysisGenerationError(RuntimeError):
     """Typed terminal error after the Reference application retry budget."""
 
-    def __init__(self, message: str, *, code: str, stage: str, application_attempt: int) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str,
+        stage: str,
+        application_attempt: int,
+        retryable: bool = False,
+    ) -> None:
         super().__init__(message)
         self.code = code
         self.stage = stage
         self.application_attempt = application_attempt
+        self.retryable = retryable
+
+
+class _ExternalUriGenerationFailure(RuntimeError):
+    def __init__(self, cause: BaseException, *, retryable: bool) -> None:
+        super().__init__(str(cause))
+        self.cause = cause
+        self.retryable = retryable
 
 
 _BENCHMARK_ANALYSIS_REPAIR_MAX_ATTEMPTS = 1
@@ -327,6 +347,260 @@ class GeminiDirectBenchmarkAnalysisEngine:
                     pass
             await asyncio.to_thread(cleanup_prepared_benchmark_source, prepared_source)
 
+    def _run_reference_generation_attempt(
+        self,
+        *,
+        context: BenchmarkAnalysisEngineContext,
+        model_name: str,
+        client: Any,
+        video_input: GeminiVideoInputCandidate,
+        canonical_reference_duration_sec: Decimal,
+        application_attempt: int,
+    ) -> tuple[dict[str, Any], int, Decimal]:
+        video_part = GeminiVideoPartFactory().build(video_input=video_input)
+        config = types.GenerateContentConfig(
+            max_output_tokens=int(settings.benchmark_analysis_max_output_tokens or 32768),
+            response_mime_type="application/json",
+            response_json_schema=deepcopy(REFERENCE_ANALYSIS_RESPONSE_SCHEMA),
+            media_resolution=types.MediaResolution.MEDIA_RESOLUTION_HIGH,
+            thinking_config=types.ThinkingConfig(thinking_level="low"),
+        )
+        contents = types.Content(
+            parts=[
+                video_part,
+                types.Part(text=build_reference_analysis_prompt(duration_sec=canonical_reference_duration_sec)),
+            ]
+        )
+        primary_generation_failed = False
+        try:
+            try:
+                response = client.models.generate_content(model=model_name, contents=contents, config=config)
+            except Exception:
+                primary_generation_failed = True
+                raise
+            payload = self._parse_response_payload(response)
+            repair_round = 0
+            while True:
+                try:
+                    canonical = build_reference_analysis_result(
+                        payload,
+                        reference_analysis_id=context.reference_analysis_id,
+                        source_id=context.source_id,
+                        duration_sec=canonical_reference_duration_sec,
+                    )
+                    break
+                except ReferenceIntelligenceContractError as validation_error:
+                    diagnostic = validation_error.diagnostic
+                    family = reference_validation_repair_family(diagnostic)
+                    if repair_round >= _REFERENCE_VALIDATION_REPAIR_MAX_ROUNDS:
+                        if reference_validation_is_semantic(diagnostic):
+                            canonical = build_reference_analysis_result(
+                                payload,
+                                reference_analysis_id=context.reference_analysis_id,
+                                source_id=context.source_id,
+                                duration_sec=canonical_reference_duration_sec,
+                                allow_semantic_warnings=True,
+                            )
+                            log_benchmark_workflow(
+                                logger,
+                                message="레퍼런스 의미 품질 경고로 결과 반환",
+                                step="reference_result_validation_warning",
+                                project_id=context.project_id,
+                                benchmark_submission_id=context.benchmark_submission_id,
+                                reference_analysis_id=context.reference_analysis_id,
+                                validation_path=diagnostic.validation_path if diagnostic else "reference_result",
+                                validation_rule=diagnostic.validation_rule if diagnostic else "contract",
+                            )
+                            break
+                        raise
+                    if family is None:
+                        raise
+                    repair_config = types.GenerateContentConfig(
+                        max_output_tokens=int(settings.benchmark_analysis_max_output_tokens or 32768),
+                        response_mime_type="application/json",
+                        response_json_schema=build_reference_analysis_repair_schema(family),
+                        media_resolution=types.MediaResolution.MEDIA_RESOLUTION_HIGH,
+                        thinking_config=types.ThinkingConfig(thinking_level="low"),
+                    )
+                    repair_contents = types.Content(
+                        parts=[
+                            video_part,
+                            types.Part(
+                                text=build_reference_analysis_repair_prompt(
+                                    family=family,
+                                    validation_path=diagnostic.validation_path if diagnostic else "reference_result",
+                                    validation_rule=diagnostic.validation_rule if diagnostic else "contract",
+                                    duration_sec=canonical_reference_duration_sec,
+                                )
+                            ),
+                        ]
+                    )
+                    repair_response = client.models.generate_content(
+                        model=model_name,
+                        contents=repair_contents,
+                        config=repair_config,
+                    )
+                    repair = self._parse_response_payload(repair_response)
+                    payload = _merge_reference_validation_repair(payload, family=family, repair=repair)
+                    repair_round += 1
+            return canonical, application_attempt, canonical_reference_duration_sec
+        except Exception as exc:
+            if isinstance(exc, ReferenceIntelligenceContractError) and exc.diagnostic is not None:
+                diagnostic = exc.diagnostic
+                log_benchmark_workflow(
+                    logger,
+                    message="레퍼런스 결과 계약 검증 실패",
+                    step="reference_result_validation_failed",
+                    project_id=context.project_id,
+                    benchmark_submission_id=context.benchmark_submission_id,
+                    reference_analysis_id=context.reference_analysis_id,
+                    reference_application_attempt=application_attempt,
+                    validation_path=diagnostic.validation_path,
+                    validation_rule=diagnostic.validation_rule,
+                    expected_category=diagnostic.expected_category,
+                    actual_type=diagnostic.actual_type,
+                    actual_count=diagnostic.actual_count,
+                )
+            if isinstance(exc, GeminiDirectAnalysisResponseError):
+                inner_reason = "RESPONSE_VALIDATION"
+            elif isinstance(exc, (ReferenceIntelligenceContractError, ValueError)):
+                inner_reason = "RESULT_VALIDATION"
+            elif _reference_generation_failure_code(exc) == "PROVIDER_RATE_LIMITED":
+                inner_reason = "PROVIDER_RATE_LIMIT"
+            else:
+                inner_reason = "GENERATION_INTERNAL"
+            stage = "VALIDATION" if isinstance(exc, (GeminiDirectAnalysisResponseError, ValueError)) else "GEMINI"
+            log_benchmark_workflow(
+                logger,
+                message="레퍼런스 생성 실패",
+                step="reference_generation_failed",
+                project_id=context.project_id,
+                benchmark_submission_id=context.benchmark_submission_id,
+                reference_analysis_id=context.reference_analysis_id,
+                reference_failure_stage=stage,
+                reference_inner_reason=inner_reason,
+                reference_application_attempt=application_attempt,
+            )
+            code = _reference_generation_failure_code(exc)
+            raise ReferenceAnalysisGenerationError(
+                f"reference Gemini generation failed: {type(exc).__name__}",
+                code=code,
+                stage=stage,
+                application_attempt=application_attempt,
+                retryable=primary_generation_failed and self._raw_reference_error_is_retryable(exc),
+            ) from exc
+
+    @staticmethod
+    def _raw_reference_error_is_retryable(exc: BaseException) -> bool:
+        try:
+            return is_retryable_gemini_video_input_error(exc)
+        except (TypeError, ValueError):
+            return False
+
+    @staticmethod
+    def _reference_error_is_retryable(exc: BaseException) -> bool:
+        if isinstance(exc, ReferenceAnalysisGenerationError):
+            return exc.retryable
+        return GeminiDirectBenchmarkAnalysisEngine._raw_reference_error_is_retryable(exc)
+
+    @staticmethod
+    def _cleanup_reference_external_source(prepared_source: PreparedBenchmarkSource) -> None:
+        if prepared_source.apify_kvs_store_id and prepared_source.apify_kvs_record_key:
+            cleanup_tiktok_kvs_record(
+                store_id=prepared_source.apify_kvs_store_id,
+                record_key=prepared_source.apify_kvs_record_key,
+                token=str(settings.apify_token or ""),
+            )
+
+    def _run_benchmark_input_attempt(
+        self,
+        *,
+        context: BenchmarkAnalysisEngineContext,
+        model_name: str,
+        client: Any,
+        video_input: GeminiVideoInputCandidate,
+        config: Any,
+        stage_timings: list[dict[str, Any]],
+        wrap_generation_failure: bool = False,
+    ) -> tuple[Any, Any, Any, str, Any]:
+        video_part = GeminiVideoPartFactory().build(video_input=video_input)
+        contents = _build_benchmark_analysis_contents(video_part=video_part)
+        log_benchmark_workflow(
+            logger,
+            message="메인 벤치마크 분석 입력 구성",
+            step="gemini_analysis_context_apply",
+            project_id=context.project_id,
+            benchmark_submission_id=context.benchmark_submission_id,
+            content_part_count=len(getattr(contents, "parts", []) or []),
+        )
+        self._emit_progress(
+            context,
+            stage="gemini_token_count",
+            stage_label="영상 분석 입력 규모를 확인하고 있습니다.",
+            stage_index=9,
+            percent=58,
+        )
+        token_started_at = time.perf_counter()
+        token_result = self._count_tokens_with_retry(
+            client=client,
+            model_name=model_name,
+            contents=contents,
+            context=context,
+            video_input=video_input,
+        )
+        stage_timings.append(
+            _stage_timing(
+                name="gemini_count_tokens",
+                display_name="Gemini count tokens",
+                started_at=token_started_at,
+                metadata={
+                    "input_token_count": int(getattr(token_result, "total_tokens", 0) or 0),
+                    "input_method": video_input.method,
+                },
+            )
+        )
+        self._emit_progress(
+            context,
+            stage="gemini_generate_content",
+            stage_label="후킹, 전개, CTA, 연출 포인트를 분석하고 있습니다.",
+            stage_index=10,
+            percent=66,
+        )
+        generation_started_at = time.perf_counter()
+        log_benchmark_workflow(
+            logger,
+            message="Gemini 메인 벤치마크 분석 요청 실행",
+            step="gemini_analysis_request_start",
+            project_id=context.project_id,
+            benchmark_submission_id=context.benchmark_submission_id,
+            model=model_name,
+            input_method=video_input.method,
+        )
+        try:
+            response = self._generate_benchmark_response_with_retry(
+                client=client,
+                model_name=model_name,
+                contents=contents,
+                config=config,
+                context=context,
+                video_input=video_input,
+            )
+        except Exception as exc:
+            if not wrap_generation_failure:
+                raise
+            raise _ExternalUriGenerationFailure(
+                exc,
+                retryable=self._raw_reference_error_is_retryable(exc),
+            ) from exc
+        self._emit_progress(
+            context,
+            stage="gemini_response_received",
+            stage_label="Gemini 영상 분석 응답을 수신해 후처리하고 있습니다.",
+            stage_index=11,
+            percent=74,
+        )
+        return response, token_result, generation_started_at, video_input.method, video_part
+
     def _run_reference_single_call(
         self,
         *,
@@ -351,142 +625,103 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 stage="SOURCE",
                 application_attempt=1,
             ) from exc
-        candidates = GeminiVideoInputCandidateBuilder().build(
-            source_url=context.source_url,
-            platform_type=context.platform_type,
-            prepared_source=prepared_source,
-            source_video_asset=None,
-        )
-        if not candidates:
-            raise GeminiDirectAnalysisResponseError("reference source produced no Gemini input")
         client = self._create_client()
         try:
-            video_part = GeminiVideoPartFactory().build(video_input=candidates[0])
-            config = types.GenerateContentConfig(
-                max_output_tokens=int(settings.benchmark_analysis_max_output_tokens or 32768),
-                response_mime_type="application/json",
-                response_json_schema=deepcopy(REFERENCE_ANALYSIS_RESPONSE_SCHEMA),
-                media_resolution=types.MediaResolution.MEDIA_RESOLUTION_HIGH,
-                thinking_config=types.ThinkingConfig(thinking_level="low"),
-            )
-            contents = types.Content(parts=[video_part, types.Part(text=build_reference_analysis_prompt(duration_sec=canonical_reference_duration_sec))])
-            try:
-                response = client.models.generate_content(model=model_name, contents=contents, config=config)
-                payload = self._parse_response_payload(response)
-                repair_round = 0
-                while True:
-                    try:
-                        canonical = build_reference_analysis_result(
-                            payload,
-                            reference_analysis_id=context.reference_analysis_id,
-                            source_id=context.source_id,
-                            duration_sec=canonical_reference_duration_sec,
-                        )
-                        break
-                    except ReferenceIntelligenceContractError as validation_error:
-                        diagnostic = validation_error.diagnostic
-                        family = reference_validation_repair_family(diagnostic)
-                        if repair_round >= _REFERENCE_VALIDATION_REPAIR_MAX_ROUNDS:
-                            if reference_validation_is_semantic(diagnostic):
-                                canonical = build_reference_analysis_result(
-                                    payload,
-                                    reference_analysis_id=context.reference_analysis_id,
-                                    source_id=context.source_id,
-                                    duration_sec=canonical_reference_duration_sec,
-                                    allow_semantic_warnings=True,
-                                )
-                                log_benchmark_workflow(
-                                    logger,
-                                    message="레퍼런스 의미 품질 경고로 결과 반환",
-                                    step="reference_result_validation_warning",
-                                    project_id=context.project_id,
-                                    benchmark_submission_id=context.benchmark_submission_id,
-                                    reference_analysis_id=context.reference_analysis_id,
-                                    validation_path=diagnostic.validation_path if diagnostic else "reference_result",
-                                    validation_rule=diagnostic.validation_rule if diagnostic else "contract",
-                                )
-                                break
-                            raise
-                        if family is None:
-                            raise
-                        repair_config = types.GenerateContentConfig(
-                            max_output_tokens=int(settings.benchmark_analysis_max_output_tokens or 32768),
-                            response_mime_type="application/json",
-                            response_json_schema=build_reference_analysis_repair_schema(family),
-                            media_resolution=types.MediaResolution.MEDIA_RESOLUTION_HIGH,
-                            thinking_config=types.ThinkingConfig(thinking_level="low"),
-                        )
-                        repair_contents = types.Content(parts=[
-                            video_part,
-                            types.Part(text=build_reference_analysis_repair_prompt(
-                                family=family,
-                                validation_path=diagnostic.validation_path if diagnostic else "reference_result",
-                                validation_rule=diagnostic.validation_rule if diagnostic else "contract",
-                                duration_sec=canonical_reference_duration_sec,
-                            )),
-                        ])
-                        repair_response = client.models.generate_content(
-                            model=model_name, contents=repair_contents, config=repair_config,
-                        )
-                        repair = self._parse_response_payload(repair_response)
-                        payload = _merge_reference_validation_repair(payload, family=family, repair=repair)
-                        repair_round += 1
-                return (
-                    canonical,
-                    1,
-                    canonical_reference_duration_sec,
+            if prepared_source.mode != "apify_external_uri":
+                candidates = GeminiVideoInputCandidateBuilder().build(
+                    source_url=context.source_url,
+                    platform_type=context.platform_type,
+                    prepared_source=prepared_source,
+                    source_video_asset=None,
                 )
-            except Exception as exc:
-                if isinstance(exc, ReferenceIntelligenceContractError) and exc.diagnostic is not None:
-                    diagnostic = exc.diagnostic
-                    log_benchmark_workflow(
-                        logger,
-                        message="레퍼런스 결과 계약 검증 실패",
-                        step="reference_result_validation_failed",
-                        project_id=context.project_id,
-                        benchmark_submission_id=context.benchmark_submission_id,
-                        reference_analysis_id=context.reference_analysis_id,
-                        reference_application_attempt=1,
-                        validation_path=diagnostic.validation_path,
-                        validation_rule=diagnostic.validation_rule,
-                        expected_category=diagnostic.expected_category,
-                        actual_type=diagnostic.actual_type,
-                        actual_count=diagnostic.actual_count,
-                    )
-                if isinstance(exc, GeminiDirectAnalysisResponseError):
-                    inner_reason = "RESPONSE_VALIDATION"
-                elif isinstance(exc, (ReferenceIntelligenceContractError, ValueError)):
-                    inner_reason = "RESULT_VALIDATION"
-                elif _reference_generation_failure_code(exc) == "PROVIDER_RATE_LIMITED":
-                    inner_reason = "PROVIDER_RATE_LIMIT"
-                else:
-                    inner_reason = "GENERATION_INTERNAL"
-                stage = "VALIDATION" if isinstance(exc, (GeminiDirectAnalysisResponseError, ValueError)) else "GEMINI"
-                log_benchmark_workflow(
-                    logger,
-                    message="레퍼런스 생성 실패",
-                    step="reference_generation_failed",
-                    project_id=context.project_id,
-                    benchmark_submission_id=context.benchmark_submission_id,
-                    reference_analysis_id=context.reference_analysis_id,
-                    reference_failure_stage=stage,
-                    reference_inner_reason=inner_reason,
-                    reference_application_attempt=1,
-                )
-                code = _reference_generation_failure_code(exc)
-                raise ReferenceAnalysisGenerationError(
-                    f"reference Gemini generation failed: {type(exc).__name__}",
-                    code=code,
-                    stage=stage,
+                if not candidates:
+                    raise GeminiDirectAnalysisResponseError("reference source produced no Gemini input")
+                return self._run_reference_generation_attempt(
+                    context=context,
+                    model_name=model_name,
+                    client=client,
+                    video_input=candidates[0],
+                    canonical_reference_duration_sec=canonical_reference_duration_sec,
                     application_attempt=1,
-                ) from exc
-        finally:
-            if prepared_source.apify_kvs_store_id and prepared_source.apify_kvs_record_key:
-                cleanup_tiktok_kvs_record(
-                    store_id=prepared_source.apify_kvs_store_id,
-                    record_key=prepared_source.apify_kvs_record_key,
-                    token=str(settings.apify_token or ""),
                 )
+
+            try:
+                candidates = GeminiVideoInputCandidateBuilder().build(
+                    source_url=context.source_url,
+                    platform_type=context.platform_type,
+                    prepared_source=prepared_source,
+                    source_video_asset=None,
+                )
+                if not candidates:
+                    raise GeminiDirectAnalysisResponseError("reference source produced no Gemini input")
+                try:
+                    return self._run_reference_generation_attempt(
+                        context=context,
+                        model_name=model_name,
+                        client=client,
+                        video_input=candidates[0],
+                        canonical_reference_duration_sec=canonical_reference_duration_sec,
+                        application_attempt=1,
+                    )
+                except ReferenceAnalysisGenerationError as exc:
+                    if not self._reference_error_is_retryable(exc):
+                        raise
+            finally:
+                self._cleanup_reference_external_source(prepared_source)
+
+            refreshed_source = prepare_benchmark_source(
+                source_url=context.source_url,
+                platform_type=context.platform_type,
+                project_id=context.project_id,
+                benchmark_submission_id=context.benchmark_submission_id,
+            )
+            try:
+                refreshed_candidates = GeminiVideoInputCandidateBuilder().build(
+                    source_url=context.source_url,
+                    platform_type=context.platform_type,
+                    prepared_source=refreshed_source,
+                    source_video_asset=None,
+                )
+                if not refreshed_candidates:
+                    raise GeminiDirectAnalysisResponseError("refreshed reference source produced no Gemini input")
+                try:
+                    return self._run_reference_generation_attempt(
+                        context=context,
+                        model_name=model_name,
+                        client=client,
+                        video_input=refreshed_candidates[0],
+                        canonical_reference_duration_sec=canonical_reference_duration_sec,
+                        application_attempt=2,
+                    )
+                except ReferenceAnalysisGenerationError as exc:
+                    if not self._reference_error_is_retryable(exc):
+                        raise
+            finally:
+                self._cleanup_reference_external_source(refreshed_source)
+
+            with tempfile.TemporaryDirectory(prefix="reference-trusted-video-") as fallback_dir:
+                fallback_path = download_trusted_video_uri(
+                    uri=refreshed_source.file_uri,
+                    output_dir=Path(fallback_dir),
+                    timeout_seconds=float(settings.apify_instagram_download_timeout_seconds or 180.0),
+                    max_bytes=int(settings.benchmark_source_video_asset_max_upload_bytes or 0),
+                )
+                with uploaded_gemini_video_file(
+                    client=client,
+                    local_path=fallback_path,
+                    mime_type=refreshed_source.mime_type or "video/mp4",
+                ) as fallback_input:
+                    return self._run_reference_generation_attempt(
+                        context=context,
+                        model_name=model_name,
+                        client=client,
+                        video_input=fallback_input,
+                        canonical_reference_duration_sec=canonical_reference_duration_sec,
+                        application_attempt=2,
+                    )
+        finally:
+            if prepared_source.mode != "apify_external_uri":
+                self._cleanup_reference_external_source(prepared_source)
             self._close_client(client)
 
     @staticmethod
@@ -651,6 +886,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
         thumbnail_asset = None
         source_video_asset = None
         stage_timings: list[dict[str, Any]] = []
+        initial_external_cleanup_done = False
         try:
             source_started_at = time.perf_counter()
             log_benchmark_workflow(
@@ -754,94 +990,130 @@ class GeminiDirectBenchmarkAnalysisEngine:
             selected_video_part: Any | None = None
             parsed_payload: dict[str, Any] | None = None
 
-            for input_index, video_input in enumerate(input_candidates):
-                is_last_input = input_index >= len(input_candidates) - 1
+            if prepared_source.mode == "apify_external_uri":
                 try:
-                    video_part = GeminiVideoPartFactory().build(video_input=video_input)
-                    contents = _build_benchmark_analysis_contents(
-                        video_part=video_part,
-                    )
-                    log_benchmark_workflow(
-                        logger,
-                        message="메인 벤치마크 분석 입력 구성",
-                        step="gemini_analysis_context_apply",
-                        project_id=context.project_id,
-                        benchmark_submission_id=context.benchmark_submission_id,
-                        content_part_count=len(getattr(contents, "parts", []) or []),
-                    )
-                    self._emit_progress(
-                        context,
-                        stage="gemini_token_count",
-                        stage_label="영상 분석 입력 규모를 확인하고 있습니다.",
-                        stage_index=9,
-                        percent=58,
-                    )
-                    token_started_at = time.perf_counter()
-                    token_result = self._count_tokens_with_retry(
-                        client=client,
-                        model_name=model_name,
-                        contents=contents,
-                        context=context,
-                        video_input=video_input,
-                    )
-                    stage_timings.append(
-                        _stage_timing(
-                            name="gemini_count_tokens",
-                            display_name="Gemini count tokens",
-                            started_at=token_started_at,
-                            metadata={
-                                "input_token_count": int(getattr(token_result, "total_tokens", 0) or 0),
-                                "input_method": video_input.method,
-                            },
+                    try:
+                        (
+                            response,
+                            token_result,
+                            generation_started_at,
+                            selected_input_method,
+                            selected_video_part,
+                        ) = self._run_benchmark_input_attempt(
+                            context=context,
+                            model_name=model_name,
+                            client=client,
+                            video_input=input_candidates[0],
+                            config=config,
+                            stage_timings=stage_timings,
+                            wrap_generation_failure=True,
                         )
+                    except _ExternalUriGenerationFailure as exc:
+                        if not exc.retryable:
+                            raise exc.cause
+                finally:
+                    initial_external_cleanup_done = True
+                    self._cleanup_reference_external_source(prepared_source)
+
+                refreshed_source = prepare_benchmark_source(
+                    source_url=context.source_url,
+                    platform_type=context.platform_type,
+                    project_id=context.project_id,
+                    benchmark_submission_id=context.benchmark_submission_id,
+                )
+                refreshed_attempt_succeeded = False
+                try:
+                    refreshed_candidates = GeminiVideoInputCandidateBuilder().build(
+                        source_url=context.source_url,
+                        platform_type=context.platform_type,
+                        prepared_source=refreshed_source,
+                        source_video_asset=None,
                     )
-                    self._emit_progress(
-                        context,
-                        stage="gemini_generate_content",
-                        stage_label="후킹, 전개, CTA, 연출 포인트를 분석하고 있습니다.",
-                        stage_index=10,
-                        percent=66,
-                    )
-                    generation_started_at = time.perf_counter()
-                    log_benchmark_workflow(
-                        logger,
-                        message="Gemini 메인 벤치마크 분석 요청 실행",
-                        step="gemini_analysis_request_start",
-                        project_id=context.project_id,
-                        benchmark_submission_id=context.benchmark_submission_id,
-                        model=model_name,
-                        input_method=video_input.method,
-                    )
-                    response = self._generate_benchmark_response_with_retry(
-                        client=client,
-                        model_name=model_name,
-                        contents=contents,
-                        config=config,
-                        context=context,
-                        video_input=video_input,
-                    )
-                    self._emit_progress(
-                        context,
-                        stage="gemini_response_received",
-                        stage_label="영상 분석 응답을 수신해 후처리하고 있습니다.",
-                        stage_index=11,
-                        percent=74,
-                    )
-                    selected_input_method = video_input.method
-                    selected_video_part = video_part
-                    break
-                except Exception as exc:
-                    if is_last_input or not is_retryable_gemini_video_input_error(exc):
-                        raise
-                    logger.warning(
-                        "[GeminiDirectBenchmarkAnalysisEngine] Gemini 영상 입력 경로 실패, 다음 후보로 전환 "
-                        f"project_id={context.project_id} "
-                        f"benchmark_submission_id={context.benchmark_submission_id} "
-                        f"input_method={video_input.method} "
-                        f"next_input_method={input_candidates[input_index + 1].method} "
-                        f"type={type(exc).__name__} detail={exc}"
-                    )
-                    continue
+                    try:
+                        (
+                            response,
+                            token_result,
+                            generation_started_at,
+                            selected_input_method,
+                            selected_video_part,
+                        ) = self._run_benchmark_input_attempt(
+                            context=context,
+                            model_name=model_name,
+                            client=client,
+                            video_input=refreshed_candidates[0],
+                            config=config,
+                            stage_timings=stage_timings,
+                            wrap_generation_failure=True,
+                        )
+                        refreshed_attempt_succeeded = True
+                    except _ExternalUriGenerationFailure as exc:
+                        if not exc.retryable:
+                            raise exc.cause
+                finally:
+                    self._cleanup_reference_external_source(refreshed_source)
+
+                if not refreshed_attempt_succeeded:
+                    with tempfile.TemporaryDirectory(prefix="benchmark-trusted-video-") as fallback_dir:
+                        fallback_path = download_trusted_video_uri(
+                            uri=refreshed_source.file_uri,
+                            output_dir=Path(fallback_dir),
+                            timeout_seconds=float(settings.apify_instagram_download_timeout_seconds or 180.0),
+                            max_bytes=int(settings.benchmark_source_video_asset_max_upload_bytes or 0),
+                        )
+                        with uploaded_gemini_video_file(
+                            client=client,
+                            local_path=fallback_path,
+                            mime_type=refreshed_source.mime_type or "video/mp4",
+                        ) as fallback_input:
+                            try:
+                                (
+                                    response,
+                                    token_result,
+                                    generation_started_at,
+                                    selected_input_method,
+                                    selected_video_part,
+                            ) = self._run_benchmark_input_attempt(
+                                context=context,
+                                model_name=model_name,
+                                client=client,
+                                video_input=fallback_input,
+                                config=config,
+                                stage_timings=stage_timings,
+                                wrap_generation_failure=True,
+                            )
+                            except _ExternalUriGenerationFailure as exc:
+                                raise exc.cause
+            else:
+                for input_index, video_input in enumerate(input_candidates):
+                    is_last_input = input_index >= len(input_candidates) - 1
+                    try:
+                        (
+                            response,
+                            token_result,
+                            generation_started_at,
+                            selected_input_method,
+                            selected_video_part,
+                        ) = self._run_benchmark_input_attempt(
+                            context=context,
+                            model_name=model_name,
+                            client=client,
+                            video_input=video_input,
+                            config=config,
+                            stage_timings=stage_timings,
+                        )
+                        break
+                    except Exception as exc:
+                        if is_last_input or not is_retryable_gemini_video_input_error(exc):
+                            raise
+                        logger.warning(
+                            "[GeminiDirectBenchmarkAnalysisEngine] Gemini 영상 입력 경로 실패, 다음 후보로 전환 "
+                            f"project_id={context.project_id} "
+                            f"benchmark_submission_id={context.benchmark_submission_id} "
+                            f"input_method={video_input.method} "
+                            f"next_input_method={input_candidates[input_index + 1].method} "
+                            f"type={type(exc).__name__} detail={exc}"
+                        )
+                        continue
 
             if response is None or token_result is None:
                 raise RuntimeError("Gemini benchmark analysis did not produce a response")
@@ -925,6 +1197,12 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 )
             )
         finally:
+            if (
+                prepared_source is not None
+                and prepared_source.mode == "apify_external_uri"
+                and not initial_external_cleanup_done
+            ):
+                self._cleanup_reference_external_source(prepared_source)
             if cleanup_source and prepared_source is not None:
                 cleanup_prepared_benchmark_source(prepared_source)
             self._close_client(client)
