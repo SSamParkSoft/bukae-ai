@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from decimal import Decimal
 from copy import deepcopy
 from typing import Any
@@ -189,7 +190,11 @@ REFERENCE_ANALYSIS_RESPONSE_SCHEMA: dict[str, Any] = {
 _REPAIR_FAMILIES = frozenset({"videoSummary", "transcriptSegments", "scenes", "frameworkStages", "videoEvidence"})
 
 
-def build_reference_analysis_repair_schema(family: str) -> dict[str, Any]:
+def build_reference_analysis_repair_schema(
+    family: str,
+    *,
+    allowed_scene_ids: list[str] | None = None,
+) -> dict[str, Any]:
     """Closed schema for one replacement family; it cannot return a V3 root."""
     if family not in _REPAIR_FAMILIES:
         raise ValueError("unsupported reference validation repair family")
@@ -201,6 +206,8 @@ def build_reference_analysis_repair_schema(family: str) -> dict[str, Any]:
         value = deepcopy(REFERENCE_ANALYSIS_RESPONSE_SCHEMA["properties"]["scenes"])
     elif family == "frameworkStages":
         value = deepcopy(REFERENCE_ANALYSIS_RESPONSE_SCHEMA["properties"]["frameworkStages"])
+        if allowed_scene_ids:
+            value["items"]["properties"]["sceneIds"]["items"]["enum"] = list(allowed_scene_ids)
     else:
         value = {
             "type": "object", "additionalProperties": False,
@@ -216,7 +223,14 @@ def build_reference_analysis_repair_schema(family: str) -> dict[str, Any]:
     }
 
 
-def build_reference_analysis_repair_prompt(*, family: str, validation_path: str, validation_rule: str, duration_sec: Decimal) -> str:
+def build_reference_analysis_repair_prompt(
+    *,
+    family: str,
+    validation_path: str,
+    validation_rule: str,
+    duration_sec: Decimal,
+    allowed_scene_ids: list[str] | None = None,
+) -> str:
     if family not in _REPAIR_FAMILIES:
         raise ValueError("unsupported reference validation repair family")
     duration = f"{duration_sec:.3f}"
@@ -232,10 +246,18 @@ def build_reference_analysis_repair_prompt(*, family: str, validation_path: str,
             korean_narrative_instruction = (
                 " Rewrite the invalid field as natural Korean, preserve its observed meaning, and include Hangul."
             )
+    allowed_scene_ids_instruction = ""
+    if family == "frameworkStages" and allowed_scene_ids:
+        allowed_scene_ids_instruction = (
+            " Return complete frameworkStages and use only these existing scene IDs for sceneIds: "
+            + json.dumps(list(allowed_scene_ids), ensure_ascii=False, separators=(",", ":"))
+            + "."
+        )
     return (
         "Return JSON only. Return exactly one replacement field family, not a complete analysis. "
         f"Family={family}; validation path={validation_path}; rule={validation_rule}; "
         f"authoritative duration={duration}. Preserve only observed video content. "
         "Do not include any sibling root key, unknown key, explanation, or hidden reasoning."
+        + allowed_scene_ids_instruction
         + korean_narrative_instruction
     )

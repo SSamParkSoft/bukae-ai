@@ -126,6 +126,25 @@ def _reference_generation_failure_code(exc: BaseException) -> str:
     return "PROVIDER_RATE_LIMITED" if status_code == 429 or "429" in str(exc or "") else "INTERNAL"
 
 
+def _reference_repair_allowed_scene_ids(payload: dict[str, Any], *, family: str) -> list[str] | None:
+    if family != "frameworkStages":
+        return None
+    scenes = payload.get("scenes")
+    if not isinstance(scenes, list):
+        return None
+    scene_ids: list[str] = []
+    seen: set[str] = set()
+    for scene in scenes:
+        if not isinstance(scene, dict):
+            return None
+        scene_id = scene.get("id")
+        if not isinstance(scene_id, str) or not scene_id.strip() or scene_id in seen:
+            return None
+        seen.add(scene_id)
+        scene_ids.append(scene_id)
+    return scene_ids or None
+
+
 def _merge_reference_validation_repair(payload: dict[str, Any], *, family: str, repair: dict[str, Any]) -> dict[str, Any]:
     """Return a new V3 payload after a single closed replacement family."""
     if set(repair) != {family}:
@@ -415,10 +434,14 @@ class GeminiDirectBenchmarkAnalysisEngine:
                         raise
                     if family is None:
                         raise
+                    allowed_scene_ids = _reference_repair_allowed_scene_ids(payload, family=family)
                     repair_config = types.GenerateContentConfig(
                         max_output_tokens=int(settings.benchmark_analysis_max_output_tokens or 32768),
                         response_mime_type="application/json",
-                        response_json_schema=build_reference_analysis_repair_schema(family),
+                        response_json_schema=build_reference_analysis_repair_schema(
+                            family,
+                            allowed_scene_ids=allowed_scene_ids,
+                        ),
                         media_resolution=types.MediaResolution.MEDIA_RESOLUTION_HIGH,
                         thinking_config=types.ThinkingConfig(thinking_level="low"),
                     )
@@ -431,6 +454,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                                     validation_path=diagnostic.validation_path if diagnostic else "reference_result",
                                     validation_rule=diagnostic.validation_rule if diagnostic else "contract",
                                     duration_sec=canonical_reference_duration_sec,
+                                    allowed_scene_ids=allowed_scene_ids,
                                 )
                             ),
                         ]

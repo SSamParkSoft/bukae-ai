@@ -820,6 +820,72 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         self.assertEqual(result[0]["schemaVersion"], "reference_analysis.v3")
         self.assertEqual(client.models.generate_content.call_count, 2)
 
+    def test_known_scene_reference_repair_uses_existing_scene_id_allowlist(self):
+        engine = GeminiDirectBenchmarkAnalysisEngine()
+        client = Mock()
+        invalid = _payload()
+        invalid["frameworkStages"][0]["sceneIds"] = ["unknown-scene"]
+        client.models.generate_content.side_effect = [
+            SimpleNamespace(parsed=invalid),
+            SimpleNamespace(parsed={"frameworkStages": _payload()["frameworkStages"]}),
+        ]
+        context = BenchmarkAnalysisEngineContext(
+            project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
+            benchmark_submission_id=f"reference-{REFERENCE_ANALYSIS_ID}",
+            source_url="https://example.test/video",
+            reference_analysis_id=REFERENCE_ANALYSIS_ID,
+            source_id=SOURCE_ID,
+            reference_mode="REFERENCE_V1",
+        )
+        with patch.object(engine, "_create_client", return_value=client), \
+             patch.object(engine, "_close_client"), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")):
+            result = engine._run_reference_single_call(
+                context=context, model_name="gemini-test", prepared_source=_prepared()
+            )
+
+        self.assertEqual(result[0]["schemaVersion"], "reference_analysis.v3")
+        self.assertEqual(client.models.generate_content.call_count, 2)
+        repair_call = client.models.generate_content.call_args_list[1]
+        schema = repair_call.kwargs["config"].response_json_schema
+        self.assertEqual(
+            schema["properties"]["frameworkStages"]["items"]["properties"]["sceneIds"]["items"]["enum"],
+            ["scene-1", "scene-2"],
+        )
+        self.assertIn('["scene-1","scene-2"]', repair_call.kwargs["contents"].parts[1].text)
+
+    def test_known_scene_reference_remains_terminal_after_three_invalid_repairs(self):
+        engine = GeminiDirectBenchmarkAnalysisEngine()
+        client = Mock()
+        invalid = _payload()
+        invalid["frameworkStages"][0]["sceneIds"] = ["unknown-scene"]
+        client.models.generate_content.side_effect = [
+            SimpleNamespace(parsed=invalid),
+            SimpleNamespace(parsed={"frameworkStages": invalid["frameworkStages"]}),
+            SimpleNamespace(parsed={"frameworkStages": invalid["frameworkStages"]}),
+            SimpleNamespace(parsed={"frameworkStages": invalid["frameworkStages"]}),
+        ]
+        context = BenchmarkAnalysisEngineContext(
+            project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
+            benchmark_submission_id=f"reference-{REFERENCE_ANALYSIS_ID}",
+            source_url="https://example.test/video",
+            reference_analysis_id=REFERENCE_ANALYSIS_ID,
+            source_id=SOURCE_ID,
+            reference_mode="REFERENCE_V1",
+        )
+        with patch.object(engine, "_create_client", return_value=client), \
+             patch.object(engine, "_close_client"), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")):
+            with self.assertRaises(ReferenceAnalysisGenerationError) as raised:
+                engine._run_reference_single_call(
+                    context=context, model_name="gemini-test", prepared_source=_prepared()
+                )
+
+        self.assertEqual(raised.exception.application_attempt, 1)
+        self.assertEqual(client.models.generate_content.call_count, 4)
+
     def test_korean_scene_narrative_repairs_complete_scenes_family(self):
         engine = GeminiDirectBenchmarkAnalysisEngine()
         client = Mock()
