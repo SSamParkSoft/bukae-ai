@@ -783,29 +783,29 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 except ReferenceAnalysisGenerationError as exc:
                     if not self._reference_error_is_retryable(exc):
                         raise
+
+                with tempfile.TemporaryDirectory(prefix="reference-trusted-video-") as fallback_dir:
+                    fallback_path = download_trusted_video_uri(
+                        uri=refreshed_source.file_uri,
+                        output_dir=Path(fallback_dir),
+                        timeout_seconds=float(settings.apify_instagram_download_timeout_seconds or 180.0),
+                        max_bytes=int(settings.benchmark_source_video_asset_max_upload_bytes or 0),
+                    )
+                    with uploaded_gemini_video_file(
+                        client=client,
+                        local_path=fallback_path,
+                        mime_type=refreshed_source.mime_type or "video/mp4",
+                    ) as fallback_input:
+                        return self._run_reference_generation_attempt(
+                            context=context,
+                            model_name=model_name,
+                            client=client,
+                            video_input=fallback_input,
+                            canonical_reference_duration_sec=canonical_reference_duration_sec,
+                            application_attempt=2,
+                        )
             finally:
                 self._cleanup_reference_external_source(refreshed_source)
-
-            with tempfile.TemporaryDirectory(prefix="reference-trusted-video-") as fallback_dir:
-                fallback_path = download_trusted_video_uri(
-                    uri=refreshed_source.file_uri,
-                    output_dir=Path(fallback_dir),
-                    timeout_seconds=float(settings.apify_instagram_download_timeout_seconds or 180.0),
-                    max_bytes=int(settings.benchmark_source_video_asset_max_upload_bytes or 0),
-                )
-                with uploaded_gemini_video_file(
-                    client=client,
-                    local_path=fallback_path,
-                    mime_type=refreshed_source.mime_type or "video/mp4",
-                ) as fallback_input:
-                    return self._run_reference_generation_attempt(
-                        context=context,
-                        model_name=model_name,
-                        client=client,
-                        video_input=fallback_input,
-                        canonical_reference_duration_sec=canonical_reference_duration_sec,
-                        application_attempt=2,
-                    )
         finally:
             if prepared_source.mode != "apify_external_uri":
                 self._cleanup_reference_external_source(prepared_source)

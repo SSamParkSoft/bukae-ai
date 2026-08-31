@@ -19,7 +19,7 @@ from src.platform.benchmark.prompts.reference_analysis_prompt import (
     build_reference_analysis_prompt,
     build_reference_analysis_repair_prompt,
 )
-from src.platform.benchmark.source_materializer import normalize_duration_sec
+from src.platform.benchmark.source_materializer import BenchmarkSourceDownloaderError, normalize_duration_sec
 from src.platform.benchmark.engines.gemini_direct_engine import duration_sec_to_json_number
 from src.platform.benchmark.gemini_video_inputs import GeminiVideoInputCandidate
 from src.platform.reference_intelligence.contracts import (
@@ -165,6 +165,15 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             apify_kvs_record_key="refreshed.mp4",
         )
         fallback_path = Path("/tmp/trusted-fallback.mp4")
+        events = []
+
+        def download_before_cleanup(**kwargs):
+            events.append(("download", kwargs["uri"]))
+            return fallback_path
+
+        def record_cleanup(**kwargs):
+            events.append(("cleanup", kwargs["store_id"]))
+
         with patch.object(engine, "_create_client", return_value=client), \
              patch.object(engine, "_close_client"), \
              patch(
@@ -173,7 +182,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
              ), \
              patch(
                  "src.platform.benchmark.engines.gemini_direct_engine.download_trusted_video_uri",
-                 return_value=fallback_path,
+                 side_effect=download_before_cleanup,
              ) as download, \
              patch(
                  "src.platform.benchmark.engines.gemini_direct_engine.uploaded_gemini_video_file",
@@ -187,6 +196,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
              ) as upload, \
              patch(
                  "src.platform.benchmark.engines.gemini_direct_engine.cleanup_tiktok_kvs_record",
+                 side_effect=record_cleanup,
              ) as cleanup:
             result = engine._run_reference_single_call(
                 context=self._external_context(),
@@ -204,6 +214,70 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             mime_type="video/mp4",
         )
         self.assertEqual(cleanup.call_count, 2)
+        self.assertEqual(
+            events,
+            [
+                ("cleanup", "STORE"),
+                ("download", refreshed.file_uri),
+                ("cleanup", "REFRESHED_STORE"),
+            ],
+        )
+
+    def test_external_uri_download_failure_still_cleans_refreshed_kvs_after_download(self):
+        engine = GeminiDirectBenchmarkAnalysisEngine()
+        client = Mock()
+        client.models.generate_content.side_effect = [
+            RuntimeError("file URI timed out"),
+            RuntimeError("file URI unavailable"),
+        ]
+        initial = _prepared(external=True)
+        refreshed = SimpleNamespace(
+            mode="apify_external_uri",
+            local_path=None,
+            file_uri="https://cdn.example/refreshed.mp4",
+            mime_type="video/mp4",
+            duration_sec=84.5,
+            apify_kvs_store_id="REFRESHED_STORE",
+            apify_kvs_record_key="refreshed.mp4",
+        )
+        events = []
+
+        def failed_download(**kwargs):
+            events.append(("download", kwargs["uri"]))
+            raise BenchmarkSourceDownloaderError("trusted video download failed", provider="apify")
+
+        def record_cleanup(**kwargs):
+            events.append(("cleanup", kwargs["store_id"]))
+
+        with patch.object(engine, "_create_client", return_value=client), \
+             patch.object(engine, "_close_client"), \
+             patch(
+                 "src.platform.benchmark.engines.gemini_direct_engine.prepare_benchmark_source",
+                 return_value=refreshed,
+             ), \
+             patch(
+                 "src.platform.benchmark.engines.gemini_direct_engine.download_trusted_video_uri",
+                 side_effect=failed_download,
+             ), \
+             patch(
+                 "src.platform.benchmark.engines.gemini_direct_engine.cleanup_tiktok_kvs_record",
+                 side_effect=record_cleanup,
+             ):
+            with self.assertRaisesRegex(BenchmarkSourceDownloaderError, "trusted video download failed"):
+                engine._run_reference_single_call(
+                    context=self._external_context(),
+                    model_name="gemini-test",
+                    prepared_source=initial,
+                )
+
+        self.assertEqual(
+            events,
+            [
+                ("cleanup", "STORE"),
+                ("download", refreshed.file_uri),
+                ("cleanup", "REFRESHED_STORE"),
+            ],
+        )
 
     def test_external_uri_non_retryable_failure_does_not_refresh_or_fallback(self):
         engine = GeminiDirectBenchmarkAnalysisEngine()
