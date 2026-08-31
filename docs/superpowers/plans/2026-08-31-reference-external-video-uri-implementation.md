@@ -212,10 +212,10 @@ git diff --check
 \`\`\`
 
 - [ ] Expected final local result: every command PASS; no Common contract artifact changes.
-- [ ] Confirm live prerequisites: one enabled social flag, \`APIFY_TOKEN\`, approved redacted sample URL, and deployment-account confirmation of unnamed Apify KVS retention. \`APIFY_TIKTOK_ACTOR_ID\` defaults to the locked Clockworks ID. At startup, reject enabled social external-URI flags only if \`VERTEX_AI_ENABLED=true\`; an omitted value uses the Developer API default.
+- [ ] Confirm live prerequisites: one enabled social flag, \`APIFY_TOKEN\`, and an approved redacted sample URL. \`APIFY_TIKTOK_ACTOR_ID\` defaults to the locked Clockworks ID. At startup, reject enabled social external-URI flags only if \`VERTEX_AI_ENABLED=true\`; an omitted value uses the Developer API default.
 - [ ] Run live smoke separately from unit tests: three direct requests show no temp \`source.mp4\`, no \`Path.read_bytes\`, safe cgroup memory, unchanged canonical result; stubbed URI fetch failure shows one refresh, one fallback, unlink, and provider delete.
 - [ ] Commit docs: \`git add docs/architecture/workflow-lifecycle.md docs/architecture/platform-structure.md docs/product/failure-surfaces.md && git commit -m "docs(ai): document external video URI lifecycle"\`.
 
-## Coverage and deployment prerequisite
+## Coverage and operational check
 
-Tasks 1–2 implement trusted fields, flags, URI routing, and rollback. Task 3 implements FileData and cleanup. Task 4 implements bounded refresh/fallback and safe logs. Task 5 covers lifecycle documentation, canonical regression, concurrency, and live smoke. TikTok tests additionally verify exact Clockworks input, Apify KVS URI parsing, cleanup success/failure, and URL non-logging. Vertex mode is a conditional safety check, not the current implementation blocker. The remaining deployment prerequisite is confirmation of unnamed Apify KVS retention policy; actor ID is locked by default.
+Tasks 1–2 implement trusted fields, flags, URI routing, and rollback. Task 3 implements FileData and cleanup. Task 4 implements bounded refresh/fallback and safe logs. Task 5 covers lifecycle documentation, canonical regression, concurrency, and live smoke. TikTok tests additionally verify exact Clockworks input, Apify KVS URI parsing, cleanup success/failure, and URL non-logging. Vertex mode is a conditional safety check, not the current implementation blocker. Observe the account retention policy for unnamed Apify KVS stores (official default: seven days), but do not block feature enable: normal lifecycle cleanup deletes the record and retention is only the cleanup-failure safety net. No remaining blocker exists.
