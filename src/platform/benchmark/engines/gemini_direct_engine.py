@@ -58,6 +58,7 @@ from src.platform.benchmark.source_materializer import (
     normalize_duration_sec,
     prepare_benchmark_source,
 )
+from src.platform.benchmark.apify_social_video_uri import cleanup_tiktok_kvs_record
 from src.platform.benchmark.source_video_assets import (
     attach_source_video_asset_to_analysis_raw_payload,
     create_benchmark_source_video_asset,
@@ -480,6 +481,12 @@ class GeminiDirectBenchmarkAnalysisEngine:
                     application_attempt=1,
                 ) from exc
         finally:
+            if prepared_source.apify_kvs_store_id and prepared_source.apify_kvs_record_key:
+                cleanup_tiktok_kvs_record(
+                    store_id=prepared_source.apify_kvs_store_id,
+                    record_key=prepared_source.apify_kvs_record_key,
+                    token=str(settings.apify_token or ""),
+                )
             self._close_client(client)
 
     @staticmethod

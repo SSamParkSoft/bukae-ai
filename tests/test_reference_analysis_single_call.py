@@ -35,8 +35,8 @@ REFERENCE_ANALYSIS_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 SOURCE_ID = "11111111-1111-4111-8111-111111111111"
 
 
-def _prepared() -> SimpleNamespace:
-    return SimpleNamespace(local_path=Path("/tmp/reference.mp4"), file_uri="", mime_type="video/mp4", duration_sec=84.5)
+def _prepared(*, external: bool = False) -> SimpleNamespace:
+    return SimpleNamespace(mode="apify_external_uri" if external else "downloaded-video", local_path=None if external else Path("/tmp/reference.mp4"), file_uri="https://cdn.example/v.mp4" if external else "", mime_type="video/mp4", duration_sec=84.5, apify_kvs_store_id="STORE" if external else None, apify_kvs_record_key="video.mp4" if external else None)
 
 
 def _payload() -> dict:
@@ -83,6 +83,15 @@ def build_reference_analysis_result(payload, *, reference_analysis_id, source_id
 
 
 class ReferenceAnalysisContractTest(unittest.TestCase):
+    def test_direct_social_uri_success_cleans_kvs_record(self):
+        engine = GeminiDirectBenchmarkAnalysisEngine()
+        client = Mock()
+        client.models.generate_content.return_value = SimpleNamespace(text=__import__("json").dumps(_payload()))
+        context = BenchmarkAnalysisEngineContext(project_id="p", benchmark_submission_id="s", source_url="https://www.tiktok.com/@a/video/1", platform_type="TIKTOK", reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID, reference_mode="REFERENCE_V1")
+        with patch.object(engine, "_create_client", return_value=client), patch.object(engine, "_close_client"), patch("src.platform.benchmark.engines.gemini_direct_engine.cleanup_tiktok_kvs_record") as cleanup:
+            result = engine._run_reference_single_call(context=context, model_name="gemini-test", prepared_source=_prepared(external=True))
+        self.assertEqual(result[0]["schemaVersion"], "reference_analysis.v3")
+        cleanup.assert_called_once()
     @staticmethod
     def _plain_sdk_value(value):
         if hasattr(value, "model_dump"):
