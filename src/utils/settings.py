@@ -81,6 +81,7 @@ class Settings(BaseSettings):
     apify_tiktok_timeout_seconds: float = 120.0
     apify_kvs_cleanup_timeout_seconds: float = 15.0
     social_local_rollback_concurrency: int = 1
+    gemini_files_fallback_concurrency: int = 1
     workflow_lock_ttl_seconds: int = 900
     instagram_cookies_file: str = ""
     instagram_cookies_max_age_hours: float = 0.0
