@@ -105,6 +105,19 @@ def _prepare_benchmark_source_unlimited(
         raise BenchmarkSourceMaterializationError("benchmark source_url is empty")
     _validate_single_content_url(normalized_url, platform_type=platform_type)
 
+    if _social_external_uri_enabled(source_url=normalized_url, platform_type=platform_type):
+        from src.platform.benchmark.apify_social_video_uri import resolve_apify_external_video_uri
+
+        resolved = resolve_apify_external_video_uri(
+            platform_type=_social_platform(source_url=normalized_url, platform_type=platform_type),
+            source_url=normalized_url,
+        )
+        return PreparedBenchmarkSource(
+            mode="apify_external_uri",
+            file_uri=resolved.uri,
+            mime_type="video/mp4",
+        )
+
     if not _should_materialize_local_source(source_url=normalized_url, platform_type=platform_type):
         if _is_youtube_source(source_url=normalized_url, platform_type=platform_type) and duration_sec is not None:
             canonical_duration_sec = _normalize_youtube_duration(duration_sec)
@@ -297,6 +310,22 @@ def _download_local_video_source(
     project_id: str = "",
     benchmark_submission_id: str = "",
 ) -> None:
+    if _is_social_source(source_url=source_url, platform_type=platform_type):
+        with thread_concurrency_limit("social.local_rollback", settings.social_local_rollback_concurrency):
+            return _download_local_video_source_unlimited(
+                source_url=source_url, platform_type=platform_type, output_dir=output_dir,
+                project_id=project_id, benchmark_submission_id=benchmark_submission_id,
+            )
+    return _download_local_video_source_unlimited(
+        source_url=source_url, platform_type=platform_type, output_dir=output_dir,
+        project_id=project_id, benchmark_submission_id=benchmark_submission_id,
+    )
+
+
+def _download_local_video_source_unlimited(
+    *, source_url: str, platform_type: str, output_dir: Path,
+    project_id: str = "", benchmark_submission_id: str = "",
+) -> None:
     if _is_instagram_source(source_url=source_url, platform_type=platform_type):
         policy = _instagram_source_provider_policy()
         if "apify" in policy:
@@ -438,6 +467,27 @@ def _is_instagram_source(*, source_url: str, platform_type: str) -> bool:
     platform = str(platform_type or "").strip().upper()
     host = urlparse(str(source_url or "").strip()).netloc.lower()
     return platform == "INSTAGRAM" or "instagram.com" in host
+
+
+def _social_platform(*, source_url: str, platform_type: str) -> str:
+    platform = str(platform_type or "").strip().upper()
+    host = urlparse(str(source_url or "").strip()).netloc.lower()
+    if platform == "INSTAGRAM" or "instagram.com" in host:
+        return "INSTAGRAM"
+    if platform == "TIKTOK" or "tiktok.com" in host:
+        return "TIKTOK"
+    return ""
+
+
+def _is_social_source(*, source_url: str, platform_type: str) -> bool:
+    return bool(_social_platform(source_url=source_url, platform_type=platform_type))
+
+
+def _social_external_uri_enabled(*, source_url: str, platform_type: str) -> bool:
+    platform = _social_platform(source_url=source_url, platform_type=platform_type)
+    return (platform == "INSTAGRAM" and bool(settings.social_external_uri_instagram_enabled)) or (
+        platform == "TIKTOK" and bool(settings.social_external_uri_tiktok_enabled)
+    )
 
 
 def _classify_provider_failure(*, provider: str, stderr: str, returncode: int) -> BenchmarkSourceDownloaderError:
