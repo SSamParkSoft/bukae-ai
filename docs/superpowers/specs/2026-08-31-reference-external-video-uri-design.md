@@ -60,10 +60,28 @@ source-field name, but must not log the complete signed URL.
 | Instagram | Apify `videoUrl` | none | explicit `video/mp4` |
 | TikTok | `videoMeta.downloadAddr` | `mediaUrls[0]` | explicit `video/mp4` |
 
+TikTok uses the Apify-maintained Clockworks actor `GdWCkxBtKWOsKjdch`
+(`clockworks/tiktok-scraper`) with the existing Apify token. Its exact input is
+`postURLs` containing one source URL, `resultsPerPage: 1`,
+`scrapeRelatedVideos: false`, `shouldDownloadVideos: true`,
+`shouldDownloadCovers: false`, `shouldDownloadSlideshowImages: false`,
+`shouldDownloadAvatars: false`, `shouldDownloadMusicCovers: false`,
+`downloadSubtitlesOptions: "NEVER_DOWNLOAD_SUBTITLES"`,
+`commentsPerPost: 0`, `topLevelCommentsPerPost: 0`,
+`maxRepliesPerComment: 0`, and `videoKvStoreIdOrName: null`. Search, hashtag,
+and profile inputs are omitted. `shouldDownloadVideos: true` creates the MP4 in
+Apify's unnamed run Key-Value Store, not EC2; it is therefore not an EC2 tmpfs
+or Python-memory download.
+
 Do not infer the MIME type from a URI extension. Reject a missing, non-string,
 blank, non-HTTPS, or untrusted-field value before Gemini invocation. A URL from
 the original user request, a redirect discovered outside the approved response,
-or any arbitrary URL is not eligible.
+or any arbitrary URL is not eligible. For TikTok `downloadAddr`, parse and
+allowlist the trusted Apify KVS store ID and record key without logging the URL.
+After direct success, refresh failure, or Files fallback success/failure, delete
+that record best-effort. Cleanup failure is observable without the URL; unnamed
+KVS retention is the last safety net and its period must be confirmed from the
+deployment account policy rather than assumed in code.
 
 ## Gemini input and failure policy
 
