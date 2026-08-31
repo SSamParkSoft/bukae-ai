@@ -64,14 +64,13 @@ def resolve_apify_external_video_uri(*, platform_type: str, source_url: str) -> 
                    "shouldDownloadCovers": False, "shouldDownloadSlideshowImages": False,
                    "shouldDownloadAvatars": False, "shouldDownloadMusicCovers": False,
                    "downloadSubtitlesOptions": "NEVER_DOWNLOAD_SUBTITLES", "commentsPerPost": 0,
-                   "topLevelCommentsPerPost": 0, "maxRepliesPerComment": 0,
-                   "videoKvStoreIdOrName": None}
+                   "topLevelCommentsPerPost": 0, "maxRepliesPerComment": 0}
         timeout = float(settings.apify_tiktok_timeout_seconds)
     else:
         raise BenchmarkSourceProviderResponseError("unsupported social platform", provider="apify")
     endpoint = "https://api.apify.com/v2/acts/%s/run-sync-get-dataset-items" % actor_id.replace("/", "~")
     try:
-        response = requests.post(endpoint, params={"token": token, "maxItems": "1", "clean": "true"}, json=payload, headers={"Content-Type": "application/json"}, timeout=timeout)
+        response = requests.post(endpoint, params={"maxItems": "1", "clean": "true"}, json=payload, headers={"Content-Type": "application/json", "Authorization": "Bearer " + token}, timeout=timeout)
         response.raise_for_status()
         item = response.json()[0]
     except (requests.RequestException, ValueError, IndexError, TypeError) as exc:

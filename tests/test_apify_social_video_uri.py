@@ -17,6 +17,11 @@ class TikTokKvsUriTest(unittest.TestCase):
             selected = resolve_apify_external_video_uri(platform_type="INSTAGRAM", source_url="https://www.instagram.com/reel/x")
         self.assertEqual(selected.selected_field, "videoUrl")
         self.assertFalse(post.call_args.kwargs["json"]["includeDownloadedVideo"])
+        self.assertEqual(post.call_args.kwargs["params"], {"maxItems": "1", "clean": "true"})
+        self.assertEqual(
+            post.call_args.kwargs["headers"],
+            {"Content-Type": "application/json", "Authorization": "Bearer token"},
+        )
 
     def test_tiktok_prefers_kvs_download_addr(self):
         class Response:
@@ -26,6 +31,12 @@ class TikTokKvsUriTest(unittest.TestCase):
             selected = resolve_apify_external_video_uri(platform_type="TIKTOK", source_url="https://www.tiktok.com/@a/video/1")
         self.assertEqual((selected.selected_field, selected.kvs_store_id), ("videoMeta.downloadAddr", "STORE1"))
         self.assertTrue(post.call_args.kwargs["json"]["shouldDownloadVideos"])
+        self.assertNotIn("videoKvStoreIdOrName", post.call_args.kwargs["json"])
+        self.assertEqual(post.call_args.kwargs["params"], {"maxItems": "1", "clean": "true"})
+        self.assertEqual(
+            post.call_args.kwargs["headers"],
+            {"Content-Type": "application/json", "Authorization": "Bearer token"},
+        )
     def test_accepts_exact_kvs_mp4_path(self):
         self.assertEqual(
             parse_tiktok_kvs_download_addr(
