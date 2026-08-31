@@ -33,7 +33,7 @@ part = types.Part(file_data=types.FileData(
 - \`APIFY_TIKTOK_ACTOR_ID\` has no current repository value; deployment injects an approved nonempty value. \`APIFY_TIKTOK_TIMEOUT_SECONDS=120.0\`, \`GEMINI_FILES_FALLBACK_CONCURRENCY=1\`, and \`SOCIAL_LOCAL_ROLLBACK_CONCURRENCY=1\`.
 - Instagram uses only Apify \`videoUrl\`; TikTok uses \`videoMeta.downloadAddr\` then \`mediaUrls[0]\`; values must be nonblank HTTPS strings with a netloc; MIME is literal \`video/mp4\`.
 - Instagram actor request has \`includeDownloadedVideo=false\`. URI/cookies/headers/provider payload are never logged.
-- Files upload in google-genai 2.6.0 is Developer-client-only. Fallback live smoke requires \`VERTEX_AI_ENABLED=false\`; otherwise leave platform flags false.
+- The current default path is Gemini Developer API because \`vertex_ai_enabled=False\`. Files upload in google-genai 2.6.0 is Developer-client-only; add startup validation that fail-stops the social external-URI flags only when \`VERTEX_AI_ENABLED=true\`.
 - No Common fixture/output schema changes. Local rollback is limited to one. Acquisition, parse, canonical-validation, and unrelated infrastructure errors do not refresh URI.
 
 ## File map
@@ -211,10 +211,10 @@ git diff --check
 \`\`\`
 
 - [ ] Expected final local result: every command PASS; no Common contract artifact changes.
-- [ ] Confirm live prerequisites: one enabled social flag, \`APIFY_TOKEN\`, nonempty \`APIFY_TIKTOK_ACTOR_ID\` for TikTok, approved redacted sample URL, Gemini Developer client, and \`VERTEX_AI_ENABLED=false\`.
+- [ ] Confirm live prerequisites: one enabled social flag, \`APIFY_TOKEN\`, approved redacted sample URL, and nonempty \`APIFY_TIKTOK_ACTOR_ID\` for TikTok. At startup, reject enabled social external-URI flags only if \`VERTEX_AI_ENABLED=true\`; an omitted value uses the Developer API default.
 - [ ] Run live smoke separately from unit tests: three direct requests show no temp \`source.mp4\`, no \`Path.read_bytes\`, safe cgroup memory, unchanged canonical result; stubbed URI fetch failure shows one refresh, one fallback, unlink, and provider delete.
 - [ ] Commit docs: \`git add docs/architecture/workflow-lifecycle.md docs/architecture/platform-structure.md docs/product/failure-surfaces.md && git commit -m "docs(ai): document external video URI lifecycle"\`.
 
-## Coverage and blocker
+## Coverage and deployment prerequisite
 
-Tasks 1–2 implement trusted fields, flags, URI routing, and rollback. Task 3 implements FileData and cleanup. Task 4 implements bounded refresh/fallback and safe logs. Task 5 covers lifecycle documentation, canonical regression, concurrency, and live smoke. Local tests need only mocks. Live smoke needs approved credentials and actor ID. Vertex mode is the only blocker for the requested Files fallback because google-genai 2.6.0 rejects Files upload for Vertex clients.
+Tasks 1–2 implement trusted fields, flags, URI routing, and rollback. Task 3 implements FileData and cleanup. Task 4 implements bounded refresh/fallback and safe logs. Task 5 covers lifecycle documentation, canonical regression, concurrency, and live smoke. Local tests need only mocks. Vertex mode is a conditional safety check, not the current implementation blocker: when explicitly enabled, startup fail-stops the social flags because google-genai 2.6.0 rejects Files upload for Vertex clients. The remaining deployment prerequisite is an approved nonempty \`APIFY_TIKTOK_ACTOR_ID\` for TikTok live smoke and rollout.
