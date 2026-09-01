@@ -26,7 +26,6 @@ _NORMAL_INSIGHT_COUNT = 4
 def _evidence_ref_schema() -> dict[str, Any]:
     return {
         "type": "object",
-        "additionalProperties": False,
         "properties": {
             "referenceAnalysisId": {"type": "string"},
             "frameworkStageId": {"type": "string"},
@@ -47,7 +46,7 @@ def _evidence_schema(*, structural_role: bool = False) -> dict[str, Any]:
     if structural_role:
         properties["structuralRole"] = {"type": "string"}
         required.append("structuralRole")
-    return {"type": "object", "additionalProperties": False, "properties": properties, "required": required}
+    return {"type": "object", "properties": properties, "required": required}
 
 
 def _insight_schema(*, include_external_evidence: bool) -> dict[str, Any]:
@@ -57,7 +56,7 @@ def _insight_schema(*, include_external_evidence: bool) -> dict[str, Any]:
         "abstraction": {"type": "string"},
         "transfer": {"type": "string"},
         "creativeRecombination": {
-            "type": "object", "additionalProperties": False,
+            "type": "object",
             "properties": {
                 "intent": {"type": "string"},
                 "elements": {"type": "array", "items": _evidence_schema(structural_role=True)},
@@ -73,13 +72,13 @@ def _insight_schema(*, include_external_evidence: bool) -> dict[str, Any]:
             "nullable": True,
             "items": {
                 "type": "object",
-                "additionalProperties": False, "properties": {
+                "properties": {
                     "claim": {"type": "string"},
                     "sourceTitle": {"type": "string"},
                     "publisher": {"type": "string"},
                     "url": {"type": "string"},
                     "grounding": {
-                        "type": "object", "additionalProperties": False,
+                        "type": "object",
                         "properties": {
                             "evidenceRefs": {"type": "array", "items": _evidence_ref_schema()},
                             "supportingExcerpt": {"type": "string"},
@@ -90,11 +89,11 @@ def _insight_schema(*, include_external_evidence: bool) -> dict[str, Any]:
                 "required": ["claim", "sourceTitle", "publisher", "url", "grounding"],
             },
         }
-    return {"type": "object", "additionalProperties": False, "properties": properties, "required": ["title", "concept", "abstraction", "creativeRecombination", "transfer", "evidence"]}
+    return {"type": "object", "properties": properties, "required": ["title", "concept", "abstraction", "creativeRecombination", "transfer", "evidence"]}
 
 
 _CANDIDATE_SCHEMA = {
-    "type": "object", "additionalProperties": False,
+    "type": "object",
     "properties": {
         "candidates": {"type": "array", "items": _insight_schema(include_external_evidence=False)},
         "researchRequest": {"type": "string", "nullable": True},
@@ -103,19 +102,19 @@ _CANDIDATE_SCHEMA = {
 }
 
 _SELECTION_SCHEMA = {
-    "type": "object", "additionalProperties": False,
+    "type": "object",
     "properties": {"insights": {"type": "array", "items": _insight_schema(include_external_evidence=True)}},
     "required": ["insights"],
 }
 
 _RESEARCH_SCHEMA = {
-    "type": "object", "additionalProperties": False,
+    "type": "object",
     "properties": {
         "externalEvidence": {
             "type": "array",
             "items": {
                 "type": "object",
-                "additionalProperties": False, "properties": {
+                "properties": {
                     "claim": {"type": "string"},
                     "sourceTitle": {"type": "string"},
                     "publisher": {"type": "string"},

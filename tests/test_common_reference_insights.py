@@ -5,12 +5,14 @@ import json
 import unittest
 from copy import deepcopy
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from google.genai import models, types
+from google.genai import _common, models, types
 
 from src.platform.reference_intelligence.common_insights import (
     _CANDIDATE_SCHEMA,
+    _RESEARCH_SCHEMA,
     _SELECTION_SCHEMA,
     synthesize_common_reference_insights,
 )
@@ -24,6 +26,41 @@ SOURCE_1 = "11111111-1111-4111-8111-111111111111"
 SOURCE_2 = "22222222-2222-4222-8222-222222222222"
 ANALYSIS_1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 ANALYSIS_2 = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+
+
+def _mldev_wire_payload(schema: dict) -> dict:
+    parameters = types._GenerateContentParameters(
+        model="gemini-3.5-flash-lite",
+        contents="offline schema regression",
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=deepcopy(schema),
+        ),
+    )
+    payload = models._GenerateContentParameters_to_mldev(
+        SimpleNamespace(vertexai=False), parameters, None, parameters
+    )
+    payload.pop("_url", None)
+    return _common.convert_to_dict(payload)
+
+
+def _schema_keyword_paths(value: object, *, path: str = "$") -> list[str]:
+    if isinstance(value, dict):
+        paths = [
+            f"{path}.{key}"
+            for key in value
+            if key in {"additionalProperties", "additional_properties"}
+        ]
+        for key, item in value.items():
+            paths.extend(_schema_keyword_paths(item, path=f"{path}.{key}"))
+        return paths
+    if isinstance(value, list):
+        return [
+            child_path
+            for index, item in enumerate(value)
+            for child_path in _schema_keyword_paths(item, path=f"{path}[{index}]")
+        ]
+    return []
 
 
 def _completed(source_id: str, analysis_id: str, *, end_sec: float = 5.0) -> dict:
@@ -77,34 +114,25 @@ def _insight(index: int) -> dict:
 
 
 class CommonReferenceInsightsTest(unittest.IsolatedAsyncioTestCase):
-    def test_candidate_schema_converts_through_google_genai_request_serializer(self):
-        wire = models._GenerateContentConfig_to_mldev(
-            None,
-            types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=deepcopy(_CANDIDATE_SCHEMA),
-            ),
-        )
+    def test_common_response_schemas_have_no_additional_properties_in_complete_mldev_payload(self):
+        payloads = {
+            "candidate": _mldev_wire_payload(_CANDIDATE_SCHEMA),
+            "selection": _mldev_wire_payload(_SELECTION_SCHEMA),
+            "research": _mldev_wire_payload(_RESEARCH_SCHEMA),
+        }
 
-        research_request = wire["responseSchema"].properties["researchRequest"]
-        self.assertEqual(research_request.type, types.Type.STRING)
-        self.assertTrue(research_request.nullable)
+        for name, payload in payloads.items():
+            with self.subTest(schema=name):
+                schema = payload["generationConfig"]["responseSchema"]
+                self.assertEqual(_schema_keyword_paths(schema), [])
 
-    def test_selection_schema_converts_through_google_genai_request_serializer(self):
-        wire = models._GenerateContentConfig_to_mldev(
-            None,
-            types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=deepcopy(_SELECTION_SCHEMA),
-            ),
-        )
-
-        external_evidence = wire["responseSchema"].properties["insights"].items.properties[
-            "externalEvidence"
-        ]
-        self.assertEqual(external_evidence.type, types.Type.ARRAY)
-        self.assertTrue(external_evidence.nullable)
-        self.assertIsNotNone(external_evidence.items)
+        research_request = payloads["candidate"]["generationConfig"]["responseSchema"]["properties"]["researchRequest"]
+        self.assertEqual(research_request["type"], "STRING")
+        self.assertTrue(research_request["nullable"])
+        external_evidence = payloads["selection"]["generationConfig"]["responseSchema"]["properties"]["insights"]["items"]["properties"]["externalEvidence"]
+        self.assertEqual(external_evidence["type"], "ARRAY")
+        self.assertTrue(external_evidence["nullable"])
+        self.assertIn("items", external_evidence)
 
     def test_canonical_v3_fixture_manifest_and_completed_common_shape(self):
         fixture_dir = Path(__file__).parent / "fixtures" / "reference-analysis-common-insights-20260828"
@@ -162,5 +190,9 @@ class CommonReferenceInsightsTest(unittest.IsolatedAsyncioTestCase):
             build_common_reference_result([_completed(SOURCE_1, ANALYSIS_1), _completed(SOURCE_2, ANALYSIS_2)], raw)
         raw = {"schemaVersion": "reference-common.v3", "sourceIds": [SOURCE_1, SOURCE_2], "insights": [_insight(index) for index in range(3)]}
         raw["insights"][0]["externalEvidence"] = []
+        with self.assertRaises(ReferenceIntelligenceContractError):
+            build_common_reference_result([_completed(SOURCE_1, ANALYSIS_1), _completed(SOURCE_2, ANALYSIS_2)], raw)
+        raw = {"schemaVersion": "reference-common.v3", "sourceIds": [SOURCE_1, SOURCE_2], "insights": [_insight(index) for index in range(3)]}
+        raw["insights"][0]["unexpected"] = "must remain rejected canonically"
         with self.assertRaises(ReferenceIntelligenceContractError):
             build_common_reference_result([_completed(SOURCE_1, ANALYSIS_1), _completed(SOURCE_2, ANALYSIS_2)], raw)
