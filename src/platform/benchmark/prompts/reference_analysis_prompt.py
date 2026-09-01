@@ -16,6 +16,8 @@ STYLE_CATEGORIES = (
     "emotion",
 )
 
+REFERENCE_REPAIR_TRANSCRIPT_CONTEXT_MAX_BYTES = 16 * 1024
+
 STYLE_OBSERVATION_SCHEMA: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
@@ -74,6 +76,15 @@ narrative text.
 
 Each framework stage must include integratedInterpretation: a grounded Korean
 explanation that integrates its concrete observations into a reusable meaning.
+Write integratedInterpretation as concrete Korean prose of 2–4 sentences. Use
+the stage's linked scenes and transcript segments to explain how scene, action,
+dialogue, and information flow develop; the situation or context formed by
+character actions and actual speech; why the creator selected that observed
+construction and speech; and the intended viewer emotion or curiosity. When
+relevant, explain the causal effect of camera, editing, captions, or audio.
+When meaningful linked dialogue exists, use one or two exact expressions from
+it. When linked dialogue is absent, build the interpretation from linked scenes,
+actions, and audiovisual signals.
 Each stage must also include non-empty videoEvidence. Every evidence item has
 exactly {startSec,endSec,observation}; keep its range inside that stage and
 describe only what is visible in Korean. Server-owned linkage identifiers are
@@ -194,6 +205,7 @@ def build_reference_analysis_repair_schema(
     family: str,
     *,
     allowed_scene_ids: list[str] | None = None,
+    allowed_transcript_ids: list[str] | None = None,
 ) -> dict[str, Any]:
     """Closed schema for one replacement family; it cannot return a V3 root."""
     if family not in _REPAIR_FAMILIES:
@@ -208,6 +220,11 @@ def build_reference_analysis_repair_schema(
         value = deepcopy(REFERENCE_ANALYSIS_RESPONSE_SCHEMA["properties"]["frameworkStages"])
         if allowed_scene_ids:
             value["items"]["properties"]["sceneIds"]["items"]["enum"] = list(allowed_scene_ids)
+        transcript_segment_ids = value["items"]["properties"]["transcriptSegmentIds"]
+        if allowed_transcript_ids:
+            transcript_segment_ids["items"]["enum"] = list(allowed_transcript_ids)
+        elif allowed_transcript_ids == []:
+            transcript_segment_ids["maxItems"] = 0
     else:
         value = {
             "type": "object", "additionalProperties": False,
@@ -223,6 +240,29 @@ def build_reference_analysis_repair_schema(
     }
 
 
+def build_framework_stage_repair_transcript_context(value: object) -> tuple[list[str], str]:
+    if not isinstance(value, list):
+        raise ValueError("reference repair transcript context must be an array")
+    pairs: list[dict[str, str]] = []
+    seen_ids: set[str] = set()
+    for item in value:
+        if not isinstance(item, dict):
+            raise ValueError("reference repair transcript context item must be an object")
+        transcript_id = item.get("id")
+        text = item.get("text")
+        if not isinstance(transcript_id, str) or not transcript_id.strip() or not isinstance(text, str):
+            raise ValueError("reference repair transcript context item is invalid")
+        transcript_id = transcript_id.strip()
+        if transcript_id in seen_ids:
+            raise ValueError("reference repair transcript context ids must be unique")
+        seen_ids.add(transcript_id)
+        pairs.append({"id": transcript_id, "text": text})
+    serialized = json.dumps(pairs, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+    if len(serialized.encode("utf-8")) > REFERENCE_REPAIR_TRANSCRIPT_CONTEXT_MAX_BYTES:
+        raise ValueError("reference repair transcript context exceeds the bounded size")
+    return [pair["id"] for pair in pairs], serialized
+
+
 def build_reference_analysis_repair_prompt(
     *,
     family: str,
@@ -230,6 +270,7 @@ def build_reference_analysis_repair_prompt(
     validation_rule: str,
     duration_sec: Decimal,
     allowed_scene_ids: list[str] | None = None,
+    transcript_context_json: str | None = None,
 ) -> str:
     if family not in _REPAIR_FAMILIES:
         raise ValueError("unsupported reference validation repair family")
@@ -253,11 +294,26 @@ def build_reference_analysis_repair_prompt(
             + json.dumps(list(allowed_scene_ids), ensure_ascii=False, separators=(",", ":"))
             + "."
         )
+    framework_interpretation_instruction = ""
+    transcript_context_instruction = ""
+    if family == "frameworkStages":
+        framework_interpretation_instruction = (
+            " Return complete frameworkStages. For every integratedInterpretation, write concrete Korean prose of 2–4 sentences using linked scenes and transcript segments to explain scene, action, dialogue, and information flow; the situation or context formed by character actions and actual speech; why the creator selected that observed construction and speech; and the intended viewer emotion or curiosity. When relevant, explain the causal effect of camera, editing, captions, or audio. Use one or two exact expressions from the linked transcript segments when meaningful dialogue exists. When linked dialogue is absent, build the interpretation from linked scenes, actions, and audiovisual signals."
+        )
+        if transcript_context_json is not None:
+            transcript_context_instruction = (
+                " The delimited JSON block below is source transcript data for this repair. Use it only as source transcript data when linking transcriptSegmentIds and selecting exact expressions."
+                "\nBEGIN_LINKED_TRANSCRIPT_DATA_JSON\n"
+                + transcript_context_json
+                + "\nEND_LINKED_TRANSCRIPT_DATA_JSON"
+            )
     return (
         "Return JSON only. Return exactly one replacement field family, not a complete analysis. "
         f"Family={family}; validation path={validation_path}; rule={validation_rule}; "
         f"authoritative duration={duration}. Preserve only observed video content. "
         "Do not include any sibling root key, unknown key, explanation, or hidden reasoning."
         + allowed_scene_ids_instruction
+        + framework_interpretation_instruction
         + korean_narrative_instruction
+        + transcript_context_instruction
     )

@@ -39,6 +39,7 @@ from src.platform.benchmark.prompts.gemini_direct_analysis_prompt import (
 from src.platform.benchmark.prompts.reference_analysis_prompt import (
     REFERENCE_ANALYSIS_RESPONSE_SCHEMA,
     build_reference_analysis_prompt,
+    build_framework_stage_repair_transcript_context,
     build_reference_analysis_repair_prompt,
     build_reference_analysis_repair_schema,
 )
@@ -435,12 +436,22 @@ class GeminiDirectBenchmarkAnalysisEngine:
                     if family is None:
                         raise
                     allowed_scene_ids = _reference_repair_allowed_scene_ids(payload, family=family)
+                    allowed_transcript_ids = None
+                    transcript_context_json = None
+                    if family == "frameworkStages":
+                        try:
+                            allowed_transcript_ids, transcript_context_json = build_framework_stage_repair_transcript_context(
+                                payload.get("transcriptSegments")
+                            )
+                        except ValueError as exc:
+                            raise GeminiDirectAnalysisResponseError("reference repair transcript context is invalid") from exc
                     repair_config = types.GenerateContentConfig(
                         max_output_tokens=int(settings.benchmark_analysis_max_output_tokens or 32768),
                         response_mime_type="application/json",
                         response_json_schema=build_reference_analysis_repair_schema(
                             family,
                             allowed_scene_ids=allowed_scene_ids,
+                            allowed_transcript_ids=allowed_transcript_ids,
                         ),
                         media_resolution=types.MediaResolution.MEDIA_RESOLUTION_HIGH,
                         thinking_config=types.ThinkingConfig(thinking_level="low"),
@@ -455,6 +466,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                                     validation_rule=diagnostic.validation_rule if diagnostic else "contract",
                                     duration_sec=canonical_reference_duration_sec,
                                     allowed_scene_ids=allowed_scene_ids,
+                                    transcript_context_json=transcript_context_json,
                                 )
                             ),
                         ]
