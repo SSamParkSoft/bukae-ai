@@ -1125,6 +1125,25 @@ def _common_input_evidence(individual_results: list[dict[str, Any]]) -> tuple[li
     return source_ids, evidence
 
 
+def build_common_evidence_catalog(individual_results: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Assign stable in-memory IDs to the only V3 evidence a Common result may cite."""
+    _, permitted_evidence = _common_input_evidence(individual_results)
+    catalog: dict[str, dict[str, Any]] = {}
+    for index, ((analysis_id, stage_id, start, end, digest), observation) in enumerate(permitted_evidence.items(), start=1):
+        evidence_id = f"ev-{index:03d}"
+        catalog[evidence_id] = {
+            "evidenceRef": {
+                "referenceAnalysisId": analysis_id,
+                "frameworkStageId": stage_id,
+                "startSec": float(start),
+                "endSec": float(end),
+                "observationSha256": digest,
+            },
+            "observation": observation,
+        }
+    return catalog
+
+
 def _canonical_external_evidence(
     value: Any,
     *,

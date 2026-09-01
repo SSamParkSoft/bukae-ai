@@ -11,9 +11,9 @@ from unittest.mock import AsyncMock
 from google.genai import _common, models, types
 
 from src.platform.reference_intelligence.common_insights import (
-    _CANDIDATE_SCHEMA,
+    _candidate_schema,
     _RESEARCH_SCHEMA,
-    _SELECTION_SCHEMA,
+    _selection_schema,
     synthesize_common_reference_insights,
 )
 from src.platform.reference_intelligence.contracts import (
@@ -113,11 +113,33 @@ def _insight(index: int) -> dict:
     }
 
 
+def _model_evidence(evidence_id: str, *, role: str | None = None) -> dict:
+    value = {"evidenceId": evidence_id}
+    if role is not None:
+        value["structuralRole"] = role
+    return value
+
+
+def _model_insight(index: int, *, external_evidence: list[dict] | None = None) -> dict:
+    value = {
+        "title": f"인사이트 {index}", "concept": f"개념 {index}", "abstraction": f"추상 구조 {index}", "transfer": f"제작 적용 {index}",
+        "creativeRecombination": {
+            "intent": "행동을 빠르게 이해시킨다",
+            "elements": [_model_evidence("ev-001", role="행동 시작 장치"), _model_evidence("ev-002", role="효과 확인 장치")],
+            "expectedEffect": "첫 시청에서 다음 행동을 기대하게 한다",
+        },
+        "evidence": [_model_evidence("ev-001"), _model_evidence("ev-002")],
+    }
+    if external_evidence is not None:
+        value["externalEvidence"] = external_evidence
+    return value
+
+
 class CommonReferenceInsightsTest(unittest.IsolatedAsyncioTestCase):
     def test_common_response_schemas_have_no_additional_properties_in_complete_mldev_payload(self):
         payloads = {
-            "candidate": _mldev_wire_payload(_CANDIDATE_SCHEMA),
-            "selection": _mldev_wire_payload(_SELECTION_SCHEMA),
+            "candidate": _mldev_wire_payload(_candidate_schema(["ev-001", "ev-002"])),
+            "selection": _mldev_wire_payload(_selection_schema(["ev-001", "ev-002"])),
             "research": _mldev_wire_payload(_RESEARCH_SCHEMA),
         }
 
@@ -133,6 +155,11 @@ class CommonReferenceInsightsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(external_evidence["type"], "ARRAY")
         self.assertTrue(external_evidence["nullable"])
         self.assertIn("items", external_evidence)
+        candidate_evidence_id = payloads["candidate"]["generationConfig"]["responseSchema"]["properties"]["candidates"]["items"]["properties"]["evidence"]["items"]["properties"]["evidenceId"]
+        self.assertEqual(candidate_evidence_id["enum"], ["ev-001", "ev-002"])
+        external_evidence_ids = external_evidence["items"]["properties"]["grounding"]["properties"]["evidenceIds"]["items"]
+        self.assertEqual(external_evidence_ids["enum"], ["ev-001", "ev-002"])
+        self.assertNotIn("evidenceRef", json.dumps(payloads["selection"]["generationConfig"]["responseSchema"]))
 
     def test_canonical_v3_fixture_manifest_and_completed_common_shape(self):
         fixture_dir = Path(__file__).parent / "fixtures" / "reference-analysis-common-insights-20260828"
@@ -148,8 +175,8 @@ class CommonReferenceInsightsTest(unittest.IsolatedAsyncioTestCase):
     async def test_generates_four_grounded_v3_insights_and_uses_full_context(self):
         client = type("Client", (), {})()
         client.generate_json_structured_async = AsyncMock(side_effect=[
-            {"candidates": [_insight(index) for index in range(6)], "researchRequest": None},
-            {"insights": [_insight(index) for index in range(4)]},
+            {"candidates": [_model_insight(index) for index in range(6)], "researchRequest": None},
+            {"insights": [_model_insight(index) for index in range(4)]},
         ])
         client.generate_grounded_json_structured_async = AsyncMock()
         result = await synthesize_common_reference_insights([_completed(SOURCE_1, ANALYSIS_1), _completed(SOURCE_2, ANALYSIS_2)], client=client)
@@ -158,13 +185,16 @@ class CommonReferenceInsightsTest(unittest.IsolatedAsyncioTestCase):
         prompt = client.generate_json_structured_async.await_args_list[0].kwargs["prompt"]
         self.assertIn("transcriptSegments", prompt)
         self.assertIn("scenes", prompt)
+        self.assertIn("ev-001", prompt)
+        self.assertNotIn("observationSha256", prompt)
+        self.assertEqual(result["insights"][0]["evidence"][0], _evidence(ANALYSIS_1))
         self.assertEqual(client.generate_json_structured_async.await_count, 2)
 
     async def test_invalid_cardinality_is_terminal_without_padding_or_retry(self):
         client = type("Client", (), {})()
         client.generate_json_structured_async = AsyncMock(side_effect=[
-            {"candidates": [_insight(index) for index in range(6)], "researchRequest": None},
-            {"insights": [_insight(0)]},
+            {"candidates": [_model_insight(index) for index in range(6)], "researchRequest": None},
+            {"insights": [_model_insight(0)]},
         ])
         client.generate_grounded_json_structured_async = AsyncMock()
         with self.assertRaises(ReferenceIntelligenceContractError):
@@ -172,16 +202,79 @@ class CommonReferenceInsightsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(client.generate_json_structured_async.await_count, 2)
 
     async def test_research_failure_or_ungrounded_external_evidence_is_omitted(self):
-        candidate = _insight(0)
-        candidate["externalEvidence"] = [{"claim": "근거", "sourceTitle": "출처", "publisher": "발행", "url": "http://invalid.example"}]
+        candidate = _model_insight(0)
+        candidate["externalEvidence"] = [{
+            "claim": "근거", "sourceTitle": "출처", "publisher": "발행", "url": "http://invalid.example",
+            "grounding": {"evidenceIds": ["ev-001"], "supportingExcerpt": "근거 문장"},
+        }]
         client = type("Client", (), {})()
         client.generate_json_structured_async = AsyncMock(side_effect=[
-            {"candidates": [_insight(index) for index in range(6)], "researchRequest": "외부 근거"},
-            {"insights": [candidate, _insight(1), _insight(2), _insight(3)]},
+            {"candidates": [_model_insight(index) for index in range(6)], "researchRequest": "외부 근거"},
+            {"insights": [candidate, _model_insight(1), _model_insight(2), _model_insight(3)]},
         ])
         client.generate_grounded_json_structured_async = AsyncMock(side_effect=RuntimeError("research unavailable"))
         result = await synthesize_common_reference_insights([_completed(SOURCE_1, ANALYSIS_1), _completed(SOURCE_2, ANALYSIS_2)], client=client)
         self.assertNotIn("externalEvidence", result["insights"][0])
+
+    async def test_three_identical_id_only_attempts_restore_canonical_evidence(self):
+        inputs = [_completed(SOURCE_1, ANALYSIS_1), _completed(SOURCE_2, ANALYSIS_2)]
+        for attempt in range(3):
+            with self.subTest(attempt=attempt):
+                client = type("Client", (), {})()
+                client.generate_json_structured_async = AsyncMock(side_effect=[
+                    {"candidates": [_model_insight(index) for index in range(6)], "researchRequest": None},
+                    {"insights": [_model_insight(index) for index in range(4)]},
+                ])
+                client.generate_grounded_json_structured_async = AsyncMock()
+                result = await synthesize_common_reference_insights(inputs, client=client)
+                self.assertEqual(result["insights"][0]["evidence"], [_evidence(ANALYSIS_1), _evidence(ANALYSIS_2)])
+
+    async def test_rejects_unknown_evidence_ids_for_candidate_selection_and_external_grounding(self):
+        inputs = [_completed(SOURCE_1, ANALYSIS_1), _completed(SOURCE_2, ANALYSIS_2)]
+        invalid_candidate = _model_insight(0)
+        invalid_candidate["evidence"][0]["evidenceId"] = "ev-999"
+        client = type("Client", (), {})()
+        client.generate_json_structured_async = AsyncMock(return_value={"candidates": [invalid_candidate] * 6, "researchRequest": None})
+        client.generate_grounded_json_structured_async = AsyncMock()
+        with self.assertRaisesRegex(ReferenceIntelligenceContractError, "unknown Common evidence ID"):
+            await synthesize_common_reference_insights(inputs, client=client)
+
+        invalid_selection = _model_insight(0)
+        invalid_selection["creativeRecombination"]["elements"][0]["evidenceId"] = "ev-999"
+        client.generate_json_structured_async = AsyncMock(side_effect=[
+            {"candidates": [_model_insight(index) for index in range(6)], "researchRequest": None},
+            {"insights": [invalid_selection, _model_insight(1), _model_insight(2), _model_insight(3)]},
+        ])
+        with self.assertRaisesRegex(ReferenceIntelligenceContractError, "unknown Common evidence ID"):
+            await synthesize_common_reference_insights(inputs, client=client)
+
+        invalid_external = _model_insight(0, external_evidence=[{
+            "claim": "근거", "sourceTitle": "출처", "publisher": "발행", "url": "https://example.com",
+            "grounding": {"evidenceIds": ["ev-999"], "supportingExcerpt": "근거 문장"},
+        }])
+        client.generate_json_structured_async = AsyncMock(side_effect=[
+            {"candidates": [_model_insight(index) for index in range(6)], "researchRequest": None},
+            {"insights": [invalid_external, _model_insight(1), _model_insight(2), _model_insight(3)]},
+        ])
+        with self.assertRaisesRegex(ReferenceIntelligenceContractError, "unknown Common evidence ID"):
+            await synthesize_common_reference_insights(inputs, client=client)
+
+    async def test_restores_external_grounding_from_the_same_evidence_catalog(self):
+        external = {
+            "claim": "근거", "sourceTitle": "출처", "publisher": "발행", "url": "https://example.com",
+            "grounding": {"evidenceIds": ["ev-001", "ev-002"], "supportingExcerpt": "근거 문장"},
+        }
+        client = type("Client", (), {})()
+        client.generate_json_structured_async = AsyncMock(side_effect=[
+            {"candidates": [_model_insight(index) for index in range(6)], "researchRequest": "외부 근거"},
+            {"insights": [_model_insight(0, external_evidence=[external]), _model_insight(1), _model_insight(2), _model_insight(3)]},
+        ])
+        client.generate_grounded_json_structured_async = AsyncMock(return_value={"externalEvidence": [
+            {"claim": "근거", "sourceTitle": "출처", "publisher": "발행", "url": "https://example.com"},
+        ]})
+        result = await synthesize_common_reference_insights([_completed(SOURCE_1, ANALYSIS_1), _completed(SOURCE_2, ANALYSIS_2)], client=client)
+        refs = result["insights"][0]["externalEvidence"][0]["grounding"]["evidenceRefs"]
+        self.assertEqual(refs, [_evidence(ANALYSIS_1)["evidenceRef"], _evidence(ANALYSIS_2)["evidenceRef"]])
 
     def test_rejects_unresolvable_evidence_and_empty_external_array(self):
         raw = {"schemaVersion": "reference-common.v3", "sourceIds": [SOURCE_1, SOURCE_2], "insights": [_insight(index) for index in range(3)]}
