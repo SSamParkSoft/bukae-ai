@@ -3,10 +3,17 @@ from __future__ import annotations
 import hashlib
 import json
 import unittest
+from copy import deepcopy
 from pathlib import Path
 from unittest.mock import AsyncMock
 
-from src.platform.reference_intelligence.common_insights import synthesize_common_reference_insights
+from google.genai import models, types
+
+from src.platform.reference_intelligence.common_insights import (
+    _CANDIDATE_SCHEMA,
+    _SELECTION_SCHEMA,
+    synthesize_common_reference_insights,
+)
 from src.platform.reference_intelligence.contracts import (
     ReferenceIntelligenceContractError,
     build_common_reference_result,
@@ -70,6 +77,35 @@ def _insight(index: int) -> dict:
 
 
 class CommonReferenceInsightsTest(unittest.IsolatedAsyncioTestCase):
+    def test_candidate_schema_converts_through_google_genai_request_serializer(self):
+        wire = models._GenerateContentConfig_to_mldev(
+            None,
+            types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=deepcopy(_CANDIDATE_SCHEMA),
+            ),
+        )
+
+        research_request = wire["responseSchema"].properties["researchRequest"]
+        self.assertEqual(research_request.type, types.Type.STRING)
+        self.assertTrue(research_request.nullable)
+
+    def test_selection_schema_converts_through_google_genai_request_serializer(self):
+        wire = models._GenerateContentConfig_to_mldev(
+            None,
+            types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=deepcopy(_SELECTION_SCHEMA),
+            ),
+        )
+
+        external_evidence = wire["responseSchema"].properties["insights"].items.properties[
+            "externalEvidence"
+        ]
+        self.assertEqual(external_evidence.type, types.Type.ARRAY)
+        self.assertTrue(external_evidence.nullable)
+        self.assertIsNotNone(external_evidence.items)
+
     def test_canonical_v3_fixture_manifest_and_completed_common_shape(self):
         fixture_dir = Path(__file__).parent / "fixtures" / "reference-analysis-common-insights-20260828"
         expected_digest = (fixture_dir / "BUNDLE_DIGEST").read_text(encoding="utf-8").strip()

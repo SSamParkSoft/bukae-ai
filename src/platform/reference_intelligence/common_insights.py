@@ -69,7 +69,8 @@ def _insight_schema(*, include_external_evidence: bool) -> dict[str, Any]:
     }
     if include_external_evidence:
         properties["externalEvidence"] = {
-            "type": ["array", "null"],
+            "type": "array",
+            "nullable": True,
             "items": {
                 "type": "object",
                 "additionalProperties": False, "properties": {
@@ -96,7 +97,7 @@ _CANDIDATE_SCHEMA = {
     "type": "object", "additionalProperties": False,
     "properties": {
         "candidates": {"type": "array", "items": _insight_schema(include_external_evidence=False)},
-        "researchRequest": {"type": ["string", "null"]},
+        "researchRequest": {"type": "string", "nullable": True},
     },
     "required": ["candidates", "researchRequest"],
 }
