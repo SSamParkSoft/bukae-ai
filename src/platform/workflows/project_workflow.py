@@ -48,7 +48,7 @@ with workflow.unsafe.imports_passed_through():
         SubmitPlanningMessageSignalInput,
     )
     from src.platform.workflows.models import ProjectWorkflowRuntimeState, QueuedWorkflowEvent
-    from src.platform.workflows.failure_classification import classify_project_failure
+    from src.platform.workflows.failure_classification import classify_project_failure, generation_timeout_error
     from src.platform.workflows.failure_persistence_ack import validate_failure_persistence_ack
     from src.platform.workflows.persistence_payloads import (
         build_benchmark_analysis_persistence_payload,
@@ -74,6 +74,10 @@ PLANNING_NON_RETRYABLE_ACTIVITY_ERRORS = (
     "FastPt1TextClassificationError",
     "SlotReadinessEvaluationError",
 )
+GENERATION_SCHEDULE_TO_START_TIMEOUT = timedelta(minutes=10)
+GENERATION_START_TO_CLOSE_TIMEOUT = timedelta(minutes=5)
+GENERATION_SCHEDULE_TO_CLOSE_TIMEOUT = timedelta(minutes=15)
+GENERATION_MAXIMUM_ATTEMPTS = 3
 
 
 @workflow.defn(name=PROJECT_WORKFLOW_NAME)
@@ -772,6 +776,20 @@ class ProjectWorkflow:
         return result
 
     async def _execute_ai_activity(self, activity_name: str, activity_fn: Any, payload: dict[str, Any]) -> Any:
+        is_generation = activity_name == "handle_generation_request"
+        activity_options: dict[str, Any] = {
+            "start_to_close_timeout": (
+                GENERATION_START_TO_CLOSE_TIMEOUT if is_generation else self._activity_timeout
+            ),
+            "retry_policy": self._ai_activity_retry_policy(activity_name),
+        }
+        if is_generation:
+            activity_options.update(
+                {
+                    "schedule_to_start_timeout": GENERATION_SCHEDULE_TO_START_TIMEOUT,
+                    "schedule_to_close_timeout": GENERATION_SCHEDULE_TO_CLOSE_TIMEOUT,
+                }
+            )
         workflow.logger.info(
             "Project workflow AI activity dispatch",
             extra={
@@ -780,7 +798,13 @@ class ProjectWorkflow:
                 "run_id": workflow.info().run_id,
                 "activity_name": activity_name,
                 "task_queue": settings.temporal_project_task_queue,
-                "timeout_seconds": settings.temporal_activity_start_to_close_seconds,
+                "timeout_seconds": activity_options["start_to_close_timeout"].total_seconds(),
+                "schedule_to_start_timeout_seconds": (
+                    activity_options["schedule_to_start_timeout"].total_seconds() if is_generation else None
+                ),
+                "schedule_to_close_timeout_seconds": (
+                    activity_options["schedule_to_close_timeout"].total_seconds() if is_generation else None
+                ),
                 "payload_keys": sorted(payload.keys()),
             },
         )
@@ -788,11 +812,11 @@ class ProjectWorkflow:
             result = await workflow.execute_activity(
                 activity_fn,
                 payload,
-                start_to_close_timeout=self._activity_timeout,
-                retry_policy=self._ai_activity_retry_policy(activity_name),
+                **activity_options,
             )
         except Exception as exc:
-            failure = classify_project_failure(exc)
+            surfaced_exc = generation_timeout_error(exc) if is_generation else exc
+            failure = classify_project_failure(surfaced_exc)
             workflow.logger.error(
                 "Project workflow AI activity 실패",
                 extra=build_failure_logging_extra(
@@ -803,6 +827,8 @@ class ProjectWorkflow:
                     failure=failure,
                 ),
             )
+            if surfaced_exc is not exc:
+                raise surfaced_exc from exc
             raise
         workflow.logger.info(
             "Project workflow AI activity 완료",
@@ -843,6 +869,19 @@ class ProjectWorkflow:
     def _ai_activity_retry_policy(self, activity_name: str) -> RetryPolicy:
         if activity_name == "handle_benchmark_submission":
             return RetryPolicy(maximum_attempts=1)
+        if activity_name == "handle_generation_request":
+            spec = build_retry_policy_spec(
+                initial_interval_seconds=settings.temporal_activity_retry_initial_interval_seconds,
+                maximum_interval_seconds=30,
+                maximum_attempts=GENERATION_MAXIMUM_ATTEMPTS,
+            )
+            return RetryPolicy(
+                initial_interval=timedelta(seconds=spec["initial_interval_seconds"]),
+                backoff_coefficient=spec["backoff_coefficient"],
+                maximum_interval=timedelta(seconds=spec["maximum_interval_seconds"]),
+                maximum_attempts=spec["maximum_attempts"],
+                non_retryable_error_types=PLANNING_NON_RETRYABLE_ACTIVITY_ERRORS,
+            )
         return self._activity_retry_policy
 
     @property

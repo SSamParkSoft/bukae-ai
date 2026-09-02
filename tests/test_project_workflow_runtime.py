@@ -86,6 +86,7 @@ def _install_temporalio_stubs() -> None:
 
 _install_temporalio_stubs()
 project_workflow = importlib.import_module("src.platform.workflows.project_workflow")
+from src.platform.workflows.failure_classification import GenerationProcessingTimeoutError
 
 
 class ProjectWorkflowRuntimeTest(unittest.TestCase):
@@ -208,6 +209,82 @@ class ProjectWorkflowRuntimeTest(unittest.TestCase):
         self.assertEqual(extra["failure_category"], "timeout")
         self.assertTrue(extra["retryable"])
         self.assertEqual(extra["exception_type"], "RuntimeError")
+
+    def test_generation_activity_uses_frozen_temporal_timeouts_and_three_attempts(self):
+        asyncio.run(
+            self.workflow._execute_ai_activity(
+                "handle_generation_request",
+                object(),
+                {"projectId": "project-1"},
+            )
+        )
+
+        kwargs = project_workflow.workflow.execute_activity.await_args.kwargs
+        self.assertEqual(kwargs["schedule_to_start_timeout"], timedelta(minutes=10))
+        self.assertEqual(kwargs["start_to_close_timeout"], timedelta(minutes=5))
+        self.assertEqual(kwargs["schedule_to_close_timeout"], timedelta(minutes=15))
+        self.assertEqual(kwargs["retry_policy"].maximum_attempts, 3)
+
+    def test_generation_temporal_timeouts_are_wrapped_to_terminal_categories(self):
+        class TimeoutError(RuntimeError):
+            def __init__(self, timeout_name):
+                super().__init__(timeout_name)
+                self.type = SimpleNamespace(name=timeout_name)
+
+        cases = (
+            ("SCHEDULE_TO_START", "generation_queue_timeout"),
+            ("START_TO_CLOSE", "generation_processing_timeout"),
+            ("SCHEDULE_TO_CLOSE", "generation_deadline_timeout"),
+        )
+        for timeout_name, category in cases:
+            with self.subTest(timeout_name=timeout_name):
+                project_workflow.workflow.execute_activity = AsyncMock(side_effect=TimeoutError(timeout_name))
+                project_workflow.workflow.logger = Mock()
+
+                with self.assertRaisesRegex(RuntimeError, timeout_name):
+                    asyncio.run(
+                        self.workflow._execute_ai_activity(
+                            "handle_generation_request",
+                            object(),
+                            {"projectId": "project-1"},
+                        )
+                    )
+
+                extra = project_workflow.workflow.logger.error.call_args.kwargs["extra"]
+                self.assertEqual(extra["failure_category"], category)
+                self.assertFalse(extra["retryable"])
+
+    def test_generation_timeout_records_failure_once_and_skips_success_path(self):
+        self.workflow._state.current_step = "GENERATION"
+        self.workflow._execute_persistence_activity = AsyncMock(
+            return_value={
+                "status": "APPLIED",
+                "projectId": "project-1",
+                "projectStatus": "FAILED",
+            }
+        )
+        queued_event = project_workflow.QueuedWorkflowEvent(
+            project_workflow.SIGNAL_REQUEST_GENERATION,
+            {
+                "projectId": "project-1",
+                "generationRequestId": "gen-1",
+                "briefVersionId": "brief-1",
+                "generationMode": "GUIDE",
+            },
+        )
+
+        with patch.object(
+            project_workflow,
+            "handle_generation_request_step",
+            AsyncMock(side_effect=GenerationProcessingTimeoutError("START_TO_CLOSE")),
+        ), self.assertRaises(GenerationProcessingTimeoutError):
+            asyncio.run(self.workflow._apply_event(queued_event))
+
+        self.workflow._execute_persistence_activity.assert_awaited_once()
+        activity_name, payload = self.workflow._execute_persistence_activity.await_args.args
+        self.assertEqual(activity_name, project_workflow.ACTIVITY_RECORD_PROJECT_FAILURE)
+        self.assertEqual(payload["payload"]["failureCategory"], "generation_processing_timeout")
+        self.assertEqual(payload["generationRequestId"], "gen-1")
 
     def test_optional_persistence_activity_logs_and_suppresses_failure(self):
         project_workflow.workflow.execute_activity = AsyncMock(
