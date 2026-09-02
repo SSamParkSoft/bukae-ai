@@ -3,13 +3,48 @@ from __future__ import annotations
 from typing import Any
 
 
+class GenerationQueueTimeoutError(RuntimeError):
+    """The generation activity did not start before its Temporal queue deadline."""
+
+
+class GenerationProcessingTimeoutError(RuntimeError):
+    """A started generation activity exhausted its Temporal attempt timeout."""
+
+
+class GenerationDeadlineTimeoutError(RuntimeError):
+    """Generation exhausted its absolute Temporal schedule-to-close deadline."""
+
+
+def generation_timeout_error(exc: BaseException) -> BaseException:
+    """Return a typed generation timeout only for a Temporal timeout in *exc*'s chain."""
+
+    timeout_name = _temporal_timeout_name(exc)
+    error_type = {
+        "SCHEDULE_TO_START": GenerationQueueTimeoutError,
+        "START_TO_CLOSE": GenerationProcessingTimeoutError,
+        "SCHEDULE_TO_CLOSE": GenerationDeadlineTimeoutError,
+    }.get(timeout_name)
+    if error_type is None:
+        return exc
+    return error_type(f"generation Temporal timeout: {timeout_name}")
+
+
 def classify_project_failure(exc: BaseException) -> dict[str, Any]:
     exception_type = type(exc).__name__
     message = str(exc or "").strip()
     chain_text = _exception_chain_text(exc)
     lowered = chain_text.lower()
 
-    if _chain_contains_type(exc, "BenchmarkSourceDurationExceededError") or _contains_any(
+    if _chain_contains_type(exc, "GenerationQueueTimeoutError"):
+        category = "generation_queue_timeout"
+        retryable = False
+    elif _chain_contains_type(exc, "GenerationProcessingTimeoutError"):
+        category = "generation_processing_timeout"
+        retryable = False
+    elif _chain_contains_type(exc, "GenerationDeadlineTimeoutError"):
+        category = "generation_deadline_timeout"
+        retryable = False
+    elif _chain_contains_type(exc, "BenchmarkSourceDurationExceededError") or _contains_any(
         lowered,
         (
             "benchmark_source_too_long",
@@ -296,6 +331,17 @@ def _exception_chain_text(exc: BaseException) -> str:
         message = str(item or "").strip()
         parts.append(" ".join(part for part in (item_type, temporal_type, message) if part))
     return " ".join(parts)
+
+
+def _temporal_timeout_name(exc: BaseException) -> str:
+    for item in _exception_chain(exc):
+        if type(item).__name__ != "TimeoutError":
+            continue
+        timeout_type = getattr(item, "type", None)
+        name = str(getattr(timeout_type, "name", "") or "").strip()
+        if name in {"SCHEDULE_TO_START", "START_TO_CLOSE", "SCHEDULE_TO_CLOSE"}:
+            return name
+    return ""
 
 
 def _chain_contains_type(exc: BaseException, expected_type: str) -> bool:

@@ -143,6 +143,24 @@ class ProjectWorkflowStepsTest(unittest.TestCase):
         self.assertEqual(state.current_step, "RESULT")
         persist_generation_result.assert_awaited_once_with({"guide": {"title": "초안"}})
 
+    def test_handle_generation_request_step_does_not_persist_after_activity_timeout(self):
+        state = SimpleNamespace(status="BRIEF_APPROVED", current_step="GENERATION")
+        fetch_generation_context = AsyncMock(return_value={"projectId": "project-1", "generationRequestId": "gen-1"})
+        run_generation = AsyncMock(side_effect=RuntimeError("generation Temporal timeout: START_TO_CLOSE"))
+        persist_generation_result = AsyncMock()
+
+        with self.assertRaisesRegex(RuntimeError, "START_TO_CLOSE"):
+            asyncio.run(
+                handle_generation_request_step(
+                    state=state,
+                    fetch_generation_context=fetch_generation_context,
+                    run_generation=run_generation,
+                    persist_generation_result=persist_generation_result,
+                )
+            )
+
+        persist_generation_result.assert_not_awaited()
+
     def test_brief_approval_step_only_updates_state_and_delegates_once(self):
         state = SimpleNamespace(status="CREATED", current_step="PROJECT_CREATED")
         brief_approval = AsyncMock()

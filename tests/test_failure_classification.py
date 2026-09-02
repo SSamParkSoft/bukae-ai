@@ -21,7 +21,12 @@ from src.platform.benchmark.apify_instagram_source import (
 from src.platform.benchmark.source_video_assets import BenchmarkSourceVideoAssetTooLargeError
 from src.platform.planning.pt1_question_engine import FastPt1QuestionGenerationError
 from src.platform.generation.generation_llm_guide import GenerationGuideLLMError
-from src.platform.workflows.failure_classification import classify_project_failure
+from src.platform.workflows.failure_classification import (
+    GenerationDeadlineTimeoutError,
+    GenerationProcessingTimeoutError,
+    GenerationQueueTimeoutError,
+    classify_project_failure,
+)
 from src.platform.workflows.workflow_steps import PlanningPersistenceResultError
 
 
@@ -38,6 +43,19 @@ class FailureClassificationTest(unittest.TestCase):
 
         self.assertEqual(result["failureCategory"], "timeout")
         self.assertTrue(result["retryable"])
+
+    def test_classifies_generation_temporal_timeout_categories_as_non_retryable(self):
+        cases = (
+            (GenerationQueueTimeoutError("SCHEDULE_TO_START"), "generation_queue_timeout"),
+            (GenerationProcessingTimeoutError("START_TO_CLOSE"), "generation_processing_timeout"),
+            (GenerationDeadlineTimeoutError("SCHEDULE_TO_CLOSE"), "generation_deadline_timeout"),
+        )
+
+        for error, category in cases:
+            with self.subTest(category=category):
+                result = classify_project_failure(error)
+                self.assertEqual(result["failureCategory"], category)
+                self.assertFalse(result["retryable"])
 
     def test_classifies_connectivity_errors_as_retryable(self):
         result = classify_project_failure(ConnectionError("connection refused by Temporal server"))
