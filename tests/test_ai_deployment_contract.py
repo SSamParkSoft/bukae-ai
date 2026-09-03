@@ -78,6 +78,51 @@ class AiDeploymentContractTest(unittest.TestCase):
         for rejected in ("*", "ALL", "/bin/sh", "/usr/bin/test", "bukae-deploy-ai", "/etc/bukae-temporal"):
             self.assertNotIn(rejected, actual)
 
+    def test_postgres_client_prerequisite_is_two_literal_sudoers_forms_only(self):
+        sudoers = SUDOERS.read_text(encoding="utf-8")
+        expected = {
+            "/usr/bin/apt-get update",
+            "/usr/bin/apt-get install -y --no-install-recommends postgresql-client-16",
+        }
+        bootstrap_line = next(
+            line
+            for line in sudoers.splitlines()
+            if line.startswith("Cmnd_Alias BUKAE_POSTGRES_CLIENT_BOOTSTRAP = ")
+        )
+        actual = set(bootstrap_line.split(" = ", 1)[1].split(", "))
+        self.assertEqual(actual, expected)
+        for rejected in (
+            "*",
+            "ALL",
+            "/bin/sh",
+            "/usr/bin/psql",
+            "postgresql-client-15",
+            "apt-get remove",
+        ):
+            self.assertNotIn(rejected, actual)
+
+    def test_workflow_installs_postgres_client_without_connecting_or_rolling_out(self):
+        start = self.workflow.index("- name: Install PostgreSQL client for stale gate")
+        end = self.workflow.index("- name: Validate runtime input presence")
+        prerequisite = self.workflow[start:end]
+        self.assertLess(start, end)
+        self.assertIn("sudo /usr/bin/apt-get update", prerequisite)
+        self.assertIn(
+            "sudo /usr/bin/apt-get install -y --no-install-recommends postgresql-client-16",
+            prerequisite,
+        )
+        self.assertIn("/usr/bin/psql --version", prerequisite)
+        for forbidden in (
+            "sudo /usr/bin/psql",
+            "postgresql://",
+            "docker",
+            "bukae-deploy-ai",
+            "curl",
+            "temporal",
+            "supabase",
+        ):
+            self.assertNotIn(forbidden, prerequisite.lower())
+
 FAKE_DOCKER = r"""#!/usr/bin/env python3
 import json
 import os
