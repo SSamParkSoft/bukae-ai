@@ -46,7 +46,7 @@ jobs:
   publish:
     name: Publish immutable AI image
     needs: ci
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
       digest: ${{ steps.build.outputs.digest }}
@@ -73,7 +73,7 @@ jobs:
   deploy:
     name: Deploy AI worker on protected runner
     needs: publish
-    if: ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') && vars.AI_CD_ENABLED == 'true'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AI_CD_ENABLED == 'true' && vars.AI_CUTOVER_ENABLED == 'true'
     environment: {name: ai-production}
     runs-on: [self-hosted, Linux, X64, bukae-production-deploy]
     steps:
@@ -81,6 +81,24 @@ jobs:
         with:
           ref: ${{ github.sha }}
           fetch-depth: 1
+      - name: Install AI-owned shared runtime assets
+        run: |
+          set -euo pipefail
+          sudo install -d -o root -g root -m 700 /etc/bukae-temporal /etc/bukae-temporal/config /etc/bukae-temporal/scripts /etc/bukae-temporal/secrets /var/lib/bukae-temporal
+          sudo install -d -o root -g root -m 755 /usr/local/lib/bukae/monitoring
+          sudo install -o root -g root -m 644 ops/production/compose.yaml /etc/bukae-temporal/compose.yaml
+          sudo install -o root -g root -m 644 ops/production/temporal-static-config.yaml /etc/bukae-temporal/config/production.yaml
+          sudo install -o root -g root -m 644 ops/production/dynamic.yaml /etc/bukae-temporal/config/dynamic.yaml
+          sudo install -o root -g root -m 644 ops/production/role-grant-contract.sql /etc/bukae-temporal/role-grant-contract.sql
+          sudo install -o root -g root -m 700 ops/production/scripts/role-bootstrap.sh /usr/local/sbin/bukae-temporal-role-bootstrap
+          sudo install -o root -g root -m 700 ops/production/scripts/schema-bootstrap.sh /etc/bukae-temporal/scripts/schema-bootstrap.sh
+          sudo install -o root -g root -m 700 ops/production/scripts/namespace-ready.sh /usr/local/sbin/bukae-temporal-namespace-ready
+          sudo install -o root -g root -m 700 ops/production/scripts/readiness.sh /usr/local/sbin/bukae-temporal-readiness
+          sudo install -o root -g root -m 700 ops/production/scripts/temporal-only-readiness.sh /usr/local/sbin/bukae-temporal-only-readiness
+          sudo install -o root -g root -m 644 ops/production/systemd/bukae-temporal-stack.service /etc/systemd/system/bukae-temporal-stack.service
+          sudo install -o root -g root -m 440 ops/production/sudoers/bukae-deploy-runner /etc/sudoers.d/bukae-deploy-runner
+          sudo install -o root -g root -m 750 scripts/ai-worker-deploy.sh /usr/local/sbin/bukae-deploy-ai
+          sudo systemctl daemon-reload
       - name: Deploy immutable AI image locally
         env:
           AI_IMAGE_REPOSITORY: ${{ env.IMAGE_REPOSITORY }}

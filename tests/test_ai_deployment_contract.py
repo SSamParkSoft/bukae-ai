@@ -25,6 +25,8 @@ class AiDeploymentContractTest(unittest.TestCase):
         self.assertIn("runs-on: [self-hosted, Linux, X64, bukae-production-deploy]", self.workflow)
         self.assertNotIn("aws ssm", self.workflow)
         self.assertNotIn("AWS_ROLE_ARN", self.workflow)
+        self.assertIn("vars.AI_CUTOVER_ENABLED == 'true'", self.workflow)
+        self.assertNotIn("workflow_dispatch')", self.workflow)
 
     def test_root_helper_runtime_contract(self):
         for value in ("/usr/local/sbin/bukae-deploy-ai", "sudo --preserve-env=", "SUPABASE_URL", "BUKAE_API_INTERNAL_TOKEN"):
@@ -36,14 +38,19 @@ class AiDeploymentContractTest(unittest.TestCase):
 
     def test_layout_runner_and_sudoers_contract(self):
         layout = INSTALL.read_text(encoding="utf-8")
-        self.assertIn("install_pinned_root_script()", layout)
-        for name in ("BUKAE_AI_DEPLOY_SCRIPT_SOURCE", "BUKAE_BACKEND_DEPLOY_SCRIPT_SOURCE", "BUKAE_BACKEND_MONITORING_SMOKE_CHECK_SOURCE"):
-            self.assertIn(name, layout)
-        self.assertIn("/usr/local/lib/bukae/monitoring/smoke-check.sh", layout)
-        self.assertIn("sha256sum", layout)
-        self.assertIn("stat -c '%u:%g:%a'", layout)
+        self.assertIn("/etc/bukae-temporal/compose.yaml", layout)
+        for forbidden in ("bukae-github-runner.service", "BUKAE_BACKEND", "bukae-deploy-api", "smoke-check.sh", "docker ", "systemctl "):
+            self.assertNotIn(forbidden, layout)
         self.assertIn("User=bukae-deploy", RUNNER_SERVICE.read_text(encoding="utf-8"))
         self.assertIn("/usr/local/sbin/bukae-deploy-ai", SUDOERS.read_text(encoding="utf-8"))
+        self.assertIn("BUKAE_AI_SELF_BOOTSTRAP", SUDOERS.read_text(encoding="utf-8"))
+
+    def test_workflow_installs_only_ai_owned_assets_before_cutover(self):
+        self.assertIn("Install AI-owned shared runtime assets", self.workflow)
+        for required in ("sudo install", "scripts/ai-worker-deploy.sh", "sudo systemctl daemon-reload"):
+            self.assertIn(required, self.workflow)
+        for forbidden in ("bukae-backend", "build_api_ssm_parameters.sh", "smoke-check.sh", "bukae-github-runner.service", "docker compose up"):
+            self.assertNotIn(forbidden, self.workflow)
 
 FAKE_DOCKER = r"""#!/usr/bin/env python3
 import json
