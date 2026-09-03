@@ -22,6 +22,9 @@ class AiDeploymentContractTest(unittest.TestCase):
     def test_hosted_ci_unique_cache_and_local_deploy(self):
         self.assertIn("runs-on: ubuntu-latest", self.workflow)
         self.assertIn("cache-to: type=gha,mode=max,scope=bukae-ai-worker", self.workflow)
+        self.assertIn("if: github.event_name != 'push' || github.ref != 'refs/heads/main'", self.workflow)
+        publish = self.workflow[self.workflow.index("  publish:\n"):self.workflow.index("  deploy:\n")]
+        self.assertNotIn("needs: ci", publish)
         self.assertIn("runs-on: [self-hosted, Linux, X64, bukae-production-deploy]", self.workflow)
         self.assertNotIn("aws ssm", self.workflow)
         self.assertNotIn("AWS_ROLE_ARN", self.workflow)
