@@ -35,7 +35,13 @@ class AiDeploymentContractTest(unittest.TestCase):
         self.assertNotIn("tiktok_cookie", self.deploy_script)
 
     def test_layout_runner_and_sudoers_contract(self):
-        self.assertIn("BUKAE_AI_DEPLOY_SCRIPT_SOURCE", INSTALL.read_text(encoding="utf-8"))
+        layout = INSTALL.read_text(encoding="utf-8")
+        self.assertIn("install_pinned_root_script()", layout)
+        for name in ("BUKAE_AI_DEPLOY_SCRIPT_SOURCE", "BUKAE_BACKEND_DEPLOY_SCRIPT_SOURCE", "BUKAE_BACKEND_MONITORING_SMOKE_CHECK_SOURCE"):
+            self.assertIn(name, layout)
+        self.assertIn("/usr/local/lib/bukae/monitoring/smoke-check.sh", layout)
+        self.assertIn("sha256sum", layout)
+        self.assertIn("stat -c '%u:%g:%a'", layout)
         self.assertIn("User=bukae-deploy", RUNNER_SERVICE.read_text(encoding="utf-8"))
         self.assertIn("/usr/local/sbin/bukae-deploy-ai", SUDOERS.read_text(encoding="utf-8"))
 

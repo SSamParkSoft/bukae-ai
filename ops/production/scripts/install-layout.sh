@@ -25,9 +25,26 @@ install -o root -g root -m 700 "$source_dir/scripts/namespace-ready.sh" /usr/loc
 install -o root -g root -m 700 "$source_dir/scripts/readiness.sh" /usr/local/sbin/bukae-temporal-readiness
 install -o root -g root -m 700 "$source_dir/scripts/temporal-only-readiness.sh" /usr/local/sbin/bukae-temporal-only-readiness
 install -o root -g root -m 644 "$source_dir/systemd/bukae-temporal-stack.service" /etc/systemd/system/bukae-temporal-stack.service
-if [[ -n "${BUKAE_AI_DEPLOY_SCRIPT_SOURCE:-}" ]]; then
-  [[ -f "${BUKAE_AI_DEPLOY_SCRIPT_SOURCE}" ]] || { printf 'INSTALL=BLOCKED:ai_deploy_script_missing\n' >&2; exit 1; }
-  install -o root -g root -m 750 "${BUKAE_AI_DEPLOY_SCRIPT_SOURCE}" /usr/local/sbin/bukae-deploy-ai
+install_pinned_root_script() {
+  local source="$1" expected_sha256="$2" destination="$3" mode="$4"
+  [[ -f "${source}" ]] || return 1
+  [[ "$(sha256sum "${source}" | awk '{print $1}')" == "${expected_sha256}" ]] || return 1
+  install -o root -g root -m "${mode}" "${source}" "${destination}"
+  [[ "$(stat -c '%u:%g:%a' "${destination}")" == "0:0:${mode}" ]] || return 1
+  [[ "$(sha256sum "${destination}" | awk '{print $1}')" == "${expected_sha256}" ]]
+}
+
+if [[ -n "${BUKAE_AI_DEPLOY_SCRIPT_SOURCE:-}" || -n "${BUKAE_BACKEND_DEPLOY_SCRIPT_SOURCE:-}" || -n "${BUKAE_BACKEND_MONITORING_SMOKE_CHECK_SOURCE:-}" ]]; then
+  : "${BUKAE_AI_DEPLOY_SCRIPT_SOURCE:?}"
+  : "${BUKAE_AI_DEPLOY_SCRIPT_SHA256:?}"
+  : "${BUKAE_BACKEND_DEPLOY_SCRIPT_SOURCE:?}"
+  : "${BUKAE_BACKEND_DEPLOY_SCRIPT_SHA256:?}"
+  : "${BUKAE_BACKEND_MONITORING_SMOKE_CHECK_SOURCE:?}"
+  : "${BUKAE_BACKEND_MONITORING_SMOKE_CHECK_SHA256:?}"
+  install -d -o root -g root -m 755 /usr/local/lib/bukae/monitoring
+  install_pinned_root_script "${BUKAE_AI_DEPLOY_SCRIPT_SOURCE}" "${BUKAE_AI_DEPLOY_SCRIPT_SHA256}" /usr/local/sbin/bukae-deploy-ai 750
+  install_pinned_root_script "${BUKAE_BACKEND_DEPLOY_SCRIPT_SOURCE}" "${BUKAE_BACKEND_DEPLOY_SCRIPT_SHA256}" /usr/local/sbin/bukae-deploy-api 750
+  install_pinned_root_script "${BUKAE_BACKEND_MONITORING_SMOKE_CHECK_SOURCE}" "${BUKAE_BACKEND_MONITORING_SMOKE_CHECK_SHA256}" /usr/local/lib/bukae/monitoring/smoke-check.sh 750
   install -o root -g root -m 440 "$source_dir/sudoers/bukae-deploy-runner" /etc/sudoers.d/bukae-deploy-runner
   visudo -cf /etc/sudoers.d/bukae-deploy-runner >/dev/null
   install -o root -g root -m 644 "$source_dir/systemd/bukae-github-runner.service" /etc/systemd/system/bukae-github-runner.service
