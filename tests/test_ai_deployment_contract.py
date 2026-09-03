@@ -368,6 +368,9 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
         create = next(command for command in state["commands"] if command[:1] == ["create"])
         self.assertIn("--env-file", create)
         self.assertIn("TEMPORAL_TARGET_HOST=temporal:7233", create)
+        self.assertIn("METRICS_ENABLED=true", create)
+        self.assertIn("METRICS_HOST=127.0.0.1", create)
+        self.assertIn("METRICS_PORT=9808", create)
         self.assertGreater(
             create.index("TEMPORAL_TARGET_HOST=temporal:7233"),
             create.index("--env-file"),

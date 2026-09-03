@@ -15,6 +15,8 @@ rollback_dir="${AI_DEPLOY_ROLLBACK_DIR:-/var/lib/bukae-ai-worker/rollback}"
 temporal_network="${AI_TEMPORAL_NETWORK:-bukae-temporal-net}"
 egress_network="${AI_EGRESS_NETWORK:-bukae-ai-egress}"
 temporal_target="${AI_TEMPORAL_TARGET_HOST:-temporal:7233}"
+metrics_host="127.0.0.1"
+metrics_port="9808"
 container_name="bukae-ai-worker"
 image="${AI_IMAGE_REPOSITORY}:${AI_IMAGE_TAG}"
 resolved_image="${AI_IMAGE_REPOSITORY}@${AI_IMAGE_DIGEST}"
@@ -195,6 +197,7 @@ run_worker_networks() {
     --log-opt max-size=50m --log-opt max-file=5 --env-file "${run_env_file}"
     --env TEMPORAL_ENABLED=true --env "TEMPORAL_TARGET_HOST=${temporal_target}"
     --env TEMPORAL_NAMESPACE=default --env TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASK_POLLS=2
+    --env METRICS_ENABLED=true --env "METRICS_HOST=${metrics_host}" --env "METRICS_PORT=${metrics_port}"
   )
   create_args+=(
     --label com.bukae.service=bukae-ai-worker --label com.bukae.owner=ai
@@ -223,6 +226,7 @@ run_worker_host() {
     --tmpfs /tmp/bukae-ai:rw,nosuid,nodev,uid=10001,gid=10001,mode=0750,size=512m --stop-timeout 60
     --restart unless-stopped --pids-limit 256 --cpus 1.0 --memory 512m --memory-swap 768m
     --log-opt max-size=50m --log-opt max-file=5 --env-file "${run_env_file}"
+    --env METRICS_ENABLED=true --env "METRICS_HOST=${metrics_host}" --env "METRICS_PORT=${metrics_port}"
   )
   run_args+=(
     --label com.bukae.service=bukae-ai-worker --label com.bukae.owner=ai
