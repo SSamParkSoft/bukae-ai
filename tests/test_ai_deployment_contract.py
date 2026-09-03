@@ -30,12 +30,30 @@ class AiDeploymentContractTest(unittest.TestCase):
         self.assertNotIn("workflow_dispatch')", self.workflow)
 
     def test_root_helper_runtime_contract(self):
-        for value in ("/usr/local/sbin/bukae-deploy-ai", "sudo --preserve-env=", "SUPABASE_URL", "BUKAE_API_INTERNAL_TOKEN"):
+        for value in (
+            "/usr/local/sbin/bukae-deploy-ai",
+            "sudo --preserve-env=",
+            "SUPABASE_URL",
+            "BUKAE_API_INTERNAL_TOKEN",
+            "DOCKER_USERNAME",
+            "DOCKERHUB_TOKEN",
+        ):
             self.assertIn(value, self.workflow)
         self.assertIn('lock_path="${AI_DEPLOY_LOCK_PATH:-/run/lock/bukae-production-deploy.lock}"'.replace("@", "$"), self.deploy_script)
         self.assertIn("render_runtime_env()", self.deploy_script)
         self.assertIn("chown root:root", self.deploy_script)
         self.assertNotIn("tiktok_cookie", self.deploy_script)
+
+    def test_deploy_uses_ephemeral_docker_hub_auth_without_token_logging(self):
+        self.assertIn("configure_docker_hub_auth()", self.deploy_script)
+        self.assertIn('mktemp -d "${rollback_dir}/docker-config.XXXXXX"', self.deploy_script)
+        self.assertIn('docker login --username "${DOCKER_USERNAME}" --password-stdin', self.deploy_script)
+        self.assertIn("unset DOCKERHUB_TOKEN", self.deploy_script)
+        self.assertIn('rm -rf "${docker_config}"', self.deploy_script)
+        self.assertNotIn('echo "${DOCKERHUB_TOKEN}"', self.deploy_script)
+        self.assertNotIn('printf \'%s\\n\' "${DOCKERHUB_TOKEN}"', self.deploy_script)
+        sudoers = SUDOERS.read_text(encoding="utf-8")
+        self.assertIn("DOCKER_USERNAME DOCKERHUB_TOKEN", sudoers)
 
     def test_layout_runner_and_sudoers_contract(self):
         layout = INSTALL.read_text(encoding="utf-8")
@@ -112,7 +130,9 @@ def save():
     with open(state_path, "w", encoding="utf-8") as handle:
         json.dump(state, handle)
 
-if args and args[0] == "ps":
+if args and args[0] == "login":
+    pass
+elif args and args[0] == "ps":
     if state["container_present"]:
         print("fake-container-id")
 elif args and args[0] == "network":
@@ -302,6 +322,8 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
                     "YOUTUBE_DATA_API_KEY": "fixture",
                     "APIFY_TOKEN": "fixture",
                     "BUKAE_API_INTERNAL_TOKEN": "fixture",
+                    "DOCKER_USERNAME": "fixture-user",
+                    "DOCKERHUB_TOKEN": "fixture-token",
                 }
             )
             if cookie_host is not None:
@@ -362,6 +384,15 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
             diagnostics["status-fixture-run.json"],
             '{"phase":"ai_rollout","gate":"image_pull","reason":"image_pull"}\n',
         )
+
+    def test_ephemeral_docker_login_precedes_pull(self):
+        result, state, _ = self._run_helper(existing=False, new_ready=True)
+        self.assertEqual(result.returncode, 0)
+        login_index = next(index for index, command in enumerate(state["commands"]) if command[:1] == ["login"])
+        pull_index = next(index for index, command in enumerate(state["commands"]) if command[:1] == ["pull"])
+        self.assertLess(login_index, pull_index)
+        login = state["commands"][login_index]
+        self.assertEqual(login, ["login", "--username", "fixture-user", "--password-stdin"])
 
     def test_unhandled_post_start_exit_records_only_helper_exit(self):
         result, state, diagnostics = self._run_helper(
