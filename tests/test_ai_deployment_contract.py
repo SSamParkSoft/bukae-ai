@@ -53,6 +53,20 @@ class AiDeploymentContractTest(unittest.TestCase):
         for forbidden in ("bukae-backend", "build_api_ssm_parameters.sh", "smoke-check.sh", "bukae-github-runner.service", "docker compose up"):
             self.assertNotIn(forbidden, self.workflow)
 
+    def test_backend_asset_verify_sudoers_is_finite_and_read_only(self):
+        sudoers = SUDOERS.read_text(encoding="utf-8")
+        expected = {
+            "/usr/bin/stat -c %u\\:%g\\:%a /usr/local/sbin/bukae-deploy-api",
+            "/usr/bin/stat -c %u\\:%g\\:%a /usr/local/lib/bukae/monitoring/smoke-check.sh",
+            "/usr/bin/sha256sum /usr/local/sbin/bukae-deploy-api",
+            "/usr/bin/sha256sum /usr/local/lib/bukae/monitoring/smoke-check.sh",
+        }
+        verify_line = next(line for line in sudoers.splitlines() if line.startswith("Cmnd_Alias BUKAE_BACKEND_ASSET_VERIFY = "))
+        actual = set(verify_line.split(" = ", 1)[1].split(", "))
+        self.assertEqual(actual, expected)
+        for rejected in ("*", "ALL", "/bin/sh", "/usr/bin/test", "bukae-deploy-ai", "/etc/bukae-temporal"):
+            self.assertNotIn(rejected, actual)
+
 FAKE_DOCKER = r"""#!/usr/bin/env python3
 import json
 import os
