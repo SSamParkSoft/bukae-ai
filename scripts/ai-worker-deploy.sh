@@ -6,6 +6,8 @@ umask 077
 : "${AI_IMAGE_TAG:?AI_IMAGE_TAG is required}"
 : "${AI_IMAGE_DIGEST:?AI_IMAGE_DIGEST is required}"
 : "${DEPLOY_RUN_ID:?DEPLOY_RUN_ID is required}"
+: "${DOCKER_USERNAME:?DOCKER_USERNAME is required}"
+: "${DOCKERHUB_TOKEN:?DOCKERHUB_TOKEN is required}"
 
 lock_path="${AI_DEPLOY_LOCK_PATH:-/run/lock/bukae-production-deploy.lock}"
 runtime_env="${AI_DEPLOY_RUNTIME_ENV:-/etc/bukae-ai-worker/runtime.env}"
@@ -86,6 +88,7 @@ old_oom=""
 old_network_mode=""
 old_env_file=""
 old_networks_file=""
+docker_config=""
 if [ -n "${old_container_id}" ]; then
   has_previous=true
   old_image_id="$(docker inspect --format '{{.Image}}' "${container_name}")"
@@ -110,6 +113,7 @@ cleanup_files() {
   [ -z "${old_env_file}" ] || rm -f "${old_env_file}"
   [ -z "${old_networks_file}" ] || rm -f "${old_networks_file}"
   [ -z "${startup_log}" ] || rm -f "${startup_log}"
+  [ -z "${docker_config}" ] || rm -rf "${docker_config}"
 }
 on_exit() {
   local exit_status="$?"
@@ -129,8 +133,23 @@ pull_verified_image() {
   timeout "${pull_timeout_seconds}" docker pull "${image}" >/dev/null 2>&1
 }
 
+configure_docker_hub_auth() {
+  docker_config="$(mktemp -d "${rollback_dir}/docker-config.XXXXXX")"
+  chmod 700 "${docker_config}"
+  export DOCKER_CONFIG="${docker_config}"
+  if ! printf '%s' "${DOCKERHUB_TOKEN}" | docker login --username "${DOCKER_USERNAME}" --password-stdin >/dev/null 2>&1; then
+    unset DOCKERHUB_TOKEN
+    return 1
+  fi
+  unset DOCKERHUB_TOKEN
+}
+
 write_status started none
 started_status_recorded=true
+if ! configure_docker_hub_auth; then
+  emit_failure_marker image_pull
+  exit 1
+fi
 if ! pull_verified_image; then
   emit_failure_marker image_pull
   exit 1
