@@ -8,6 +8,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 WORKFLOW = REPO / ".github" / "workflows" / "deploy-ai-worker.yml"
+BOOTSTRAP_STAGE_WORKFLOW = REPO / ".github" / "workflows" / "stage-ai-bootstrap.yml"
 DEPLOY_SCRIPT = REPO / "scripts" / "ai-worker-deploy.sh"
 INSTALL = REPO / "ops" / "production" / "scripts" / "install-layout.sh"
 RUNNER_SERVICE = REPO / "ops" / "production" / "systemd" / "bukae-github-runner.service"
@@ -44,6 +45,19 @@ class AiDeploymentContractTest(unittest.TestCase):
         self.assertIn("stat -c '%u:%g:%a'", layout)
         self.assertIn("User=bukae-deploy", RUNNER_SERVICE.read_text(encoding="utf-8"))
         self.assertIn("/usr/local/sbin/bukae-deploy-ai", SUDOERS.read_text(encoding="utf-8"))
+
+    def test_bootstrap_stage_is_pinned_and_non_deploying(self):
+        workflow = BOOTSTRAP_STAGE_WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("workflow_dispatch:", workflow)
+        self.assertIn("refs/heads/codex/stale-timeout-grafana-design-20260902", workflow)
+        self.assertIn("runs-on: [self-hosted, Linux, X64, bukae-production-deploy]", workflow)
+        self.assertIn("ref: fbeacdf1049f19aefee877c09a341571b596497b", workflow)
+        self.assertIn("persist-credentials: false", workflow)
+        self.assertIn("STAGE_ROOT: /home/ubuntu/bukae-bootstrap/ai-fbeacdf", workflow)
+        self.assertIn("SHA256SUMS", workflow)
+        self.assertIn("BOOTSTRAP_STAGE=PASS", workflow)
+        for forbidden in ("sudo ", "docker ", "docker-compose", "install-layout.sh", "bukae-deploy-ai", "aws ", "ssh "):
+            self.assertNotIn(forbidden, workflow)
 
 FAKE_DOCKER = r"""#!/usr/bin/env python3
 import json

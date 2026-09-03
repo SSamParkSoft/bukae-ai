@@ -1,0 +1,54 @@
+name: Stage pinned AI bootstrap sources
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bukae-bootstrap-stage
+  cancel-in-progress: false
+
+jobs:
+  stage:
+    name: Stage AI bootstrap sources only
+    if: github.ref == 'refs/heads/codex/stale-timeout-grafana-design-20260902'
+    runs-on: [self-hosted, Linux, X64, bukae-production-deploy]
+    steps:
+      - name: Checkout approved AI source without retained credentials
+        uses: actions/checkout@v4
+        with:
+          ref: fbeacdf1049f19aefee877c09a341571b596497b
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Stage root-readable pinned layout inputs
+        env:
+          STAGE_ROOT: /home/ubuntu/bukae-bootstrap/ai-fbeacdf
+        run: |
+          set -euo pipefail
+          [[ "$(id -un)" == "ubuntu" ]]
+          [[ "$(git rev-parse HEAD)" == "fbeacdf1049f19aefee877c09a341571b596497b" ]]
+          work_root="$(mktemp -d)"
+          trap 'rm -rf "$work_root"' EXIT
+          install -d -m 0750 "$work_root/ops" "$work_root/scripts"
+          cp -a --no-preserve=mode ops/production "$work_root/ops/production"
+          find "$work_root/ops/production" -type d -exec chmod 0750 {} +
+          find "$work_root/ops/production" -type f -exec chmod 0640 {} +
+          install -m 0640 scripts/ai-worker-deploy.sh "$work_root/scripts/ai-worker-deploy.sh"
+          (
+            cd "$work_root"
+            find ops/production scripts/ai-worker-deploy.sh -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+          )
+          chmod 0640 "$work_root/SHA256SUMS"
+          manifest_sha256="$(sha256sum "$work_root/SHA256SUMS" | awk '{print $1}')"
+          install -d -m 0750 /home/ubuntu/bukae-bootstrap
+          rm -rf "$STAGE_ROOT.next"
+          install -d -m 0750 "$STAGE_ROOT.next"
+          cp -a "$work_root/." "$STAGE_ROOT.next/"
+          rm -rf "$STAGE_ROOT"
+          mv "$STAGE_ROOT.next" "$STAGE_ROOT"
+          [[ "$(stat -c '%a' "$STAGE_ROOT")" == 750 ]]
+          [[ "$(find "$STAGE_ROOT" -type f ! -perm 0640 -print -quit)" == "" ]]
+          [[ "$(sha256sum "$STAGE_ROOT/SHA256SUMS" | awk '{print $1}')" == "$manifest_sha256" ]]
+          printf 'BOOTSTRAP_STAGE=PASS\nSTAGE_ROOT=%s\nSOURCE_SHA=fbeacdf1049f19aefee877c09a341571b596497b\nMANIFEST_SHA256=%s\nNEXT=browser_install_docker_then_run_staged_layout\n' "$STAGE_ROOT" "$manifest_sha256"
