@@ -25,7 +25,8 @@ class AiDeploymentContractTest(unittest.TestCase):
         self.assertIn("runs-on: [self-hosted, Linux, X64, bukae-production-deploy]", self.workflow)
         self.assertNotIn("aws ssm", self.workflow)
         self.assertNotIn("AWS_ROLE_ARN", self.workflow)
-        self.assertIn("vars.AI_CUTOVER_ENABLED == 'true'", self.workflow)
+        self.assertIn("if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AI_CD_ENABLED == 'true'", self.workflow)
+        self.assertIn("- name: Deploy immutable AI image locally\n        if: vars.AI_CUTOVER_ENABLED == 'true'", self.workflow)
         self.assertNotIn("workflow_dispatch')", self.workflow)
 
     def test_root_helper_runtime_contract(self):
