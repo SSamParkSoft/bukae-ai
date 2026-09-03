@@ -99,6 +99,12 @@ jobs:
           sudo install -o root -g root -m 440 ops/production/sudoers/bukae-deploy-runner /etc/sudoers.d/bukae-deploy-runner
           sudo install -o root -g root -m 750 scripts/ai-worker-deploy.sh /usr/local/sbin/bukae-deploy-ai
           sudo systemctl daemon-reload
+      - name: Install PostgreSQL client for stale gate
+        run: |
+          set -euo pipefail
+          sudo /usr/bin/apt-get update
+          sudo /usr/bin/apt-get install -y --no-install-recommends postgresql-client-16
+          /usr/bin/psql --version
       - name: Validate runtime input presence
         env:
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
