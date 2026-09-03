@@ -76,7 +76,7 @@ class AiDeploymentContractTest(unittest.TestCase):
 
     def test_prestop_runtime_validation_is_names_only_and_precedes_rollout(self):
         start = self.workflow.index("- name: Validate runtime input presence")
-        end = self.workflow.index("- name: Deploy immutable AI image locally")
+        end = self.workflow.index("- name: Prepare non-secret runtime configuration")
         validation = self.workflow[start:end]
         self.assertLess(start, end)
         for required in ("SUPABASE_URL", "BUKAE_API_INTERNAL_BASE_URL", "SUPABASE_KEY", "GEMINI_API_KEY", "YOUTUBE_DATA_API_KEY", "APIFY_TOKEN", "BUKAE_API_INTERNAL_TOKEN"):
@@ -84,6 +84,12 @@ class AiDeploymentContractTest(unittest.TestCase):
         self.assertIn('[[ -n "${!required_name:-}" ]] || exit 1', validation)
         for forbidden in ("sudo", "bukae-deploy-ai", "docker", "container", "temporal", "printf", "echo"):
             self.assertNotIn(forbidden, validation.lower())
+
+    def test_non_secret_runtime_variables_use_a_file_not_json(self):
+        self.assertIn("AI_RUNTIME_VARIABLES_FILE", self.workflow)
+        self.assertNotIn("RUNTIME_VARIABLES_JSON", self.workflow)
+        self.assertNotIn("json.loads", self.deploy_script)
+        self.assertIn('while IFS= read -r line', self.deploy_script)
 
     def test_backend_asset_verify_sudoers_is_finite_and_read_only(self):
         sudoers = SUDOERS.read_text(encoding="utf-8")
