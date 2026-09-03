@@ -99,6 +99,20 @@ jobs:
           sudo install -o root -g root -m 440 ops/production/sudoers/bukae-deploy-runner /etc/sudoers.d/bukae-deploy-runner
           sudo install -o root -g root -m 750 scripts/ai-worker-deploy.sh /usr/local/sbin/bukae-deploy-ai
           sudo systemctl daemon-reload
+      - name: Validate runtime input presence
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          BUKAE_API_INTERNAL_BASE_URL: ${{ vars.BUKAE_API_INTERNAL_BASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          YOUTUBE_DATA_API_KEY: ${{ secrets.YOUTUBE_DATA_API_KEY }}
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+          BUKAE_API_INTERNAL_TOKEN: ${{ secrets.BUKAE_API_INTERNAL_TOKEN }}
+        run: |
+          set -euo pipefail
+          for required_name in SUPABASE_URL BUKAE_API_INTERNAL_BASE_URL SUPABASE_KEY GEMINI_API_KEY YOUTUBE_DATA_API_KEY APIFY_TOKEN BUKAE_API_INTERNAL_TOKEN; do
+            [[ -n "${!required_name:-}" ]] || exit 1
+          done
       - name: Deploy immutable AI image locally
         if: vars.AI_CUTOVER_ENABLED == 'true'
         env:
