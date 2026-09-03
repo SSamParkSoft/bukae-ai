@@ -174,8 +174,9 @@ class ProductionArtifactContractTest(unittest.TestCase):
         self.assertIn("vars.AI_CD_ENABLED == 'true'", self.workflow)
         self.assertIn("ref: ${{ github.sha }}", self.workflow)
         self.assertIn("needs.publish.outputs.digest", self.workflow)
-        self.assertIn("AWS-RunShellScript", self.workflow)
-        self.assertIn("StatusDetails:StatusDetails", self.workflow)
+        self.assertIn("runs-on: [self-hosted, Linux, X64, bukae-production-deploy]", self.workflow)
+        self.assertIn("/usr/local/sbin/bukae-deploy-ai", self.workflow)
+        self.assertNotIn("AWS-RunShellScript", self.workflow)
         self.assertNotIn("AI_CD_ENABLED: true", self.workflow)
 
 

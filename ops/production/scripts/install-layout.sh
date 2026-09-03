@@ -25,4 +25,11 @@ install -o root -g root -m 700 "$source_dir/scripts/namespace-ready.sh" /usr/loc
 install -o root -g root -m 700 "$source_dir/scripts/readiness.sh" /usr/local/sbin/bukae-temporal-readiness
 install -o root -g root -m 700 "$source_dir/scripts/temporal-only-readiness.sh" /usr/local/sbin/bukae-temporal-only-readiness
 install -o root -g root -m 644 "$source_dir/systemd/bukae-temporal-stack.service" /etc/systemd/system/bukae-temporal-stack.service
+if [[ -n "${BUKAE_AI_DEPLOY_SCRIPT_SOURCE:-}" ]]; then
+  [[ -f "${BUKAE_AI_DEPLOY_SCRIPT_SOURCE}" ]] || { printf 'INSTALL=BLOCKED:ai_deploy_script_missing\n' >&2; exit 1; }
+  install -o root -g root -m 750 "${BUKAE_AI_DEPLOY_SCRIPT_SOURCE}" /usr/local/sbin/bukae-deploy-ai
+  install -o root -g root -m 440 "$source_dir/sudoers/bukae-deploy-runner" /etc/sudoers.d/bukae-deploy-runner
+  visudo -cf /etc/sudoers.d/bukae-deploy-runner >/dev/null
+  install -o root -g root -m 644 "$source_dir/systemd/bukae-github-runner.service" /etc/systemd/system/bukae-github-runner.service
+fi
 printf 'INSTALL=PASS START_NOT_PERFORMED\n'
