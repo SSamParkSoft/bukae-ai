@@ -154,9 +154,13 @@ def reference_validation_repair_family(
     diagnostic: ReferenceValidationDiagnostic | None,
 ) -> str | None:
     """Return the one safe replacement family, never a generic retry class."""
-    if diagnostic is None or diagnostic.validation_rule in _STRUCTURAL_VALIDATION_RULES:
+    if diagnostic is None:
         return None
     path = diagnostic.validation_path
+    if path.startswith("videoEvidence") or ".videoEvidence" in path:
+        return "videoEvidence"
+    if diagnostic.validation_rule in _STRUCTURAL_VALIDATION_RULES:
+        return None
     if path.startswith("videoSummary"):
         return "videoSummary"
     if path.startswith("transcriptSegments"):
@@ -165,8 +169,6 @@ def reference_validation_repair_family(
         return "scenes"
     if path.startswith("frameworkStages"):
         return "frameworkStages"
-    if path.startswith("videoEvidence"):
-        return "videoEvidence"
     return None
 
 
@@ -328,20 +330,16 @@ def _finite_decimal(value: Any, field: str) -> Decimal:
 
 def require_canonical_duration_sec(value: Any) -> Decimal:
     if value is None or isinstance(value, (bool, str)):
-        raise ReferenceIntelligenceContractError(
-            "durationSec must be a JSON number"
-        )
+        raise _contract_error("durationSec must be a JSON number", field="durationSec", rule="finite_number", value=value)
     duration = _finite_decimal(value, "durationSec")
     if duration <= 0 or duration > Decimal("180.000"):
-        raise ReferenceIntelligenceContractError("durationSec must be a positive canonical scale-three value <= 180.000")
+        raise _contract_error("durationSec must be a positive canonical scale-three value <= 180.000", field="durationSec", rule="canonical_duration", value=value)
     try:
         canonical_duration = duration.quantize(Decimal("0.001"))
     except InvalidOperation as exc:
-        raise ReferenceIntelligenceContractError(
-            "durationSec must be a positive canonical scale-three value <= 180.000"
-        ) from exc
+        raise _contract_error("durationSec must be a positive canonical scale-three value <= 180.000", field="durationSec", rule="canonical_duration", value=value) from exc
     if canonical_duration != duration:
-        raise ReferenceIntelligenceContractError("durationSec must be a positive canonical scale-three value <= 180.000")
+        raise _contract_error("durationSec must be a positive canonical scale-three value <= 180.000", field="durationSec", rule="canonical_duration", value=value)
     return canonical_duration
 
 
@@ -365,7 +363,7 @@ def _canonical_bytes(payload: dict[str, Any]) -> int:
 def _assert_size(payload: dict[str, Any], limit: int, label: str) -> dict[str, Any]:
     size = _canonical_bytes(payload)
     if size > limit:
-        raise ReferenceIntelligenceContractError(f"{label} exceeds {limit} canonical UTF-8 bytes: {size}")
+        raise _contract_error(f"{label} exceeds {limit} canonical UTF-8 bytes: {size}", field="reference_result", rule="max_bytes", value=payload, actual_count=size)
     return payload
 
 
@@ -849,7 +847,7 @@ def build_reference_analysis_result(
             "sceneIds": stage_scene_ids,
             "transcriptSegmentIds": transcript_segment_ids,
             "integratedInterpretation": _require_korean_narrative(stage.get("integratedInterpretation"), f"frameworkStages[{index}].integratedInterpretation"),
-            "videoEvidence": _canonical_video_evidence(stage.get("videoEvidence"), reference_analysis_id, stage_id, start, end, canonical_duration),
+            "videoEvidence": _canonical_video_evidence(stage.get("videoEvidence"), f"frameworkStages[{index}].videoEvidence", reference_analysis_id, stage_id, start, end, canonical_duration),
         })
     if owned_scene_ids != [scene["id"] for scene in scenes]:
         raise _contract_error("framework stages must own every scene exactly once in source order", field="frameworkStages", rule="scene_ownership", value=owned_scene_ids, actual_count=len(owned_scene_ids))
@@ -868,35 +866,36 @@ def build_reference_analysis_result(
     return _assert_size(result, REFERENCE_RESULT_MAX_BYTES, "ReferenceAnalysisResult")
 
 
-def _canonical_video_evidence(value: Any, analysis_id: str, stage_id: str, stage_start: Decimal, stage_end: Decimal, duration: Decimal) -> list[dict[str, Any]]:
+def _canonical_video_evidence(value: Any, field: str, analysis_id: str, stage_id: str, stage_start: Decimal, stage_end: Decimal, duration: Decimal) -> list[dict[str, Any]]:
     if not isinstance(value, list) or not value:
-        raise ReferenceIntelligenceContractError("videoEvidence must be a non-empty array")
+        raise _contract_error("videoEvidence must be a non-empty array", field=field, rule="nonempty_array", value=value, actual_count=len(value) if isinstance(value, list) else None)
     result = []
     for index, raw in enumerate(value):
-        item = _require_dict(raw, f"videoEvidence[{index}]")
-        _reject_unknown_keys(item, ("referenceAnalysisId", "frameworkStageId", "startSec", "endSec", "observation"), f"videoEvidence[{index}]")
+        item_field = f"{field}[{index}]"
+        item = _require_dict(raw, item_field)
+        _reject_unknown_keys(item, ("referenceAnalysisId", "frameworkStageId", "startSec", "endSec", "observation"), item_field)
         # Provider IDs are descriptive duplicates of the owning canonical context.
-        start, end = _strict_range(item.get("startSec"), item.get("endSec"), field=f"videoEvidence[{index}]", duration_sec=duration)
+        start, end = _strict_range(item.get("startSec"), item.get("endSec"), field=item_field, duration_sec=duration)
         if start < stage_start or end > stage_end:
-            raise ReferenceIntelligenceContractError("videoEvidence range must be inside stage")
-        result.append({"referenceAnalysisId": analysis_id, "frameworkStageId": stage_id, "startSec": start, "endSec": end, "observation": _require_korean_narrative(item.get("observation"), f"videoEvidence[{index}].observation")})
+            raise _contract_error("videoEvidence range must be inside stage", field=item_field, rule="within_stage", value={"startSec": item.get("startSec"), "endSec": item.get("endSec")})
+        result.append({"referenceAnalysisId": analysis_id, "frameworkStageId": stage_id, "startSec": start, "endSec": end, "observation": _require_korean_narrative(item.get("observation"), f"{item_field}.observation")})
     return result
 
 
 def _strict_string_list(value: Any, field: str, *, require_nonempty: bool = False) -> list[str]:
     if not isinstance(value, list):
-        raise ReferenceIntelligenceContractError(f"{field} must be an array")
+        raise _contract_error(f"{field} must be an array", field=field, rule="array", value=value)
     result: list[str] = []
     for index, item in enumerate(value):
         if not isinstance(item, str) or (require_nonempty and not item.strip()):
-            raise ReferenceIntelligenceContractError(f"{field}[{index}] must be a non-empty string")
+            raise _contract_error(f"{field}[{index}] must be a non-empty string", field=f"{field}[{index}]", rule="nonempty_text", value=item)
         result.append(item.strip())
     return result
 
 
 def _canonical_scenes(value: Any, *, duration_sec: Decimal) -> list[dict[str, Any]]:
     if not isinstance(value, list) or not value:
-        raise ReferenceIntelligenceContractError("scenes must be a non-empty array")
+        raise _contract_error("scenes must be a non-empty array", field="scenes", rule="nonempty_array", value=value, actual_count=len(value) if isinstance(value, list) else None)
     result: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
     for index, raw_scene in enumerate(value):
@@ -904,7 +903,7 @@ def _canonical_scenes(value: Any, *, duration_sec: Decimal) -> list[dict[str, An
         _reject_unknown_keys(scene, REFERENCE_SCENE_FIELDS, f"scenes[{index}]")
         scene_id = _require_text(scene.get("id"), f"scenes[{index}].id")
         if scene_id in seen_ids:
-            raise ReferenceIntelligenceContractError("scene ids must be unique")
+            raise _contract_error("scene ids must be unique", field=f"scenes[{index}].id", rule="unique", value=scene_id)
         seen_ids.add(scene_id)
         start, end = _strict_range(
             scene.get("startSec"), scene.get("endSec"),
@@ -930,18 +929,18 @@ def _canonical_scenes(value: Any, *, duration_sec: Decimal) -> list[dict[str, An
             "narrativeFunction": _require_korean_narrative(scene.get("narrativeFunction"), f"scenes[{index}].narrativeFunction"),
         })
     if result[0]["startSec"] != 0.0:
-        raise ReferenceIntelligenceContractError("scenes must start at 0")
+        raise _contract_error("scenes must start at 0", field="scenes[0].startSec", rule="starts_at_zero", value=result[0]["startSec"])
     if result[-1]["endSec"] != float(duration_sec):
-        raise ReferenceIntelligenceContractError("scenes must end at durationSec")
+        raise _contract_error("scenes must end at durationSec", field=f"scenes[{len(result) - 1}].endSec", rule="ends_at_duration", value=result[-1]["endSec"])
     for index in range(len(result) - 1):
         if result[index]["endSec"] != result[index + 1]["startSec"]:
-            raise ReferenceIntelligenceContractError("scenes must be contiguous with no gaps or overlaps")
+            raise _contract_error("scenes must be contiguous with no gaps or overlaps", field=f"scenes[{index + 1}].startSec", rule="contiguous", value=result[index + 1]["startSec"])
     return result
 
 
 def _canonical_transcript_segments(value: Any, *, duration_sec: Decimal) -> list[dict[str, Any]]:
     if not isinstance(value, list):
-        raise ReferenceIntelligenceContractError("transcriptSegments must be an array")
+        raise _contract_error("transcriptSegments must be an array", field="transcriptSegments", rule="array", value=value)
     result: list[dict[str, Any]] = []
     seen: set[str] = set()
     previous_start = -1.0
@@ -950,17 +949,17 @@ def _canonical_transcript_segments(value: Any, *, duration_sec: Decimal) -> list
         _reject_unknown_keys(segment, ("id", "startSec", "endSec", "text"), f"transcriptSegments[{index}]")
         segment_id = _require_text(segment.get("id"), f"transcriptSegments[{index}].id")
         if segment_id in seen:
-            raise ReferenceIntelligenceContractError("transcript segment ids must be unique")
+            raise _contract_error("transcript segment ids must be unique", field=f"transcriptSegments[{index}].id", rule="unique", value=segment_id)
         start = _finite_decimal(segment.get("startSec"), f"transcriptSegments[{index}].startSec")
         end = min(_finite_decimal(segment.get("endSec"), f"transcriptSegments[{index}].endSec"), duration_sec)
         if start < 0 or not start < end:
             raise _contract_error("transcript segment must have an ordered in-duration range", field=f"transcriptSegments[{index}]", rule="ordered_range", value=segment)
         start, end = float(start), float(end)
         if start < previous_start or end < start:
-            raise ReferenceIntelligenceContractError("transcript segments must be ordered")
+            raise _contract_error("transcript segments must be ordered", field=f"transcriptSegments[{index}].startSec", rule="ordered", value=start)
         text = segment.get("text")
         if not isinstance(text, str):
-            raise ReferenceIntelligenceContractError(f"transcriptSegments[{index}].text must be a string")
+            raise _contract_error(f"transcriptSegments[{index}].text must be a string", field=f"transcriptSegments[{index}].text", rule="nonempty_text", value=text)
         seen.add(segment_id)
         previous_start = start
         result.append({"id": segment_id, "startSec": start, "endSec": end, "text": text})
