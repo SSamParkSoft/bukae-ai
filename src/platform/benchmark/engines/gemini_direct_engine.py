@@ -84,6 +84,17 @@ from src.utils.settings import settings
 class GeminiDirectAnalysisResponseError(RuntimeError):
     """Raised when Gemini direct benchmark analysis returns unusable JSON."""
 
+    def __init__(
+        self,
+        message: str,
+        *,
+        retryable: bool = False,
+        provider_diagnostics: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.retryable = retryable
+        self.provider_diagnostics = provider_diagnostics or {}
+
 
 class ReferenceAnalysisGenerationError(RuntimeError):
     """Typed terminal error after the Reference application retry budget."""
@@ -113,6 +124,7 @@ class _ExternalUriGenerationFailure(RuntimeError):
 
 _BENCHMARK_ANALYSIS_REPAIR_MAX_ATTEMPTS = 1
 _REFERENCE_VALIDATION_REPAIR_MAX_ROUNDS = 3
+_REFERENCE_EMPTY_RESPONSE_MAX_ATTEMPTS = 3
 
 
 def _reference_generation_status_code(exc: BaseException) -> int:
@@ -394,11 +406,18 @@ class GeminiDirectBenchmarkAnalysisEngine:
         primary_generation_failed = False
         try:
             try:
-                response = client.models.generate_content(model=model_name, contents=contents, config=config)
+                payload = self._generate_reference_payload_with_empty_response_retry(
+                    client=client,
+                    model_name=model_name,
+                    contents=contents,
+                    config=config,
+                    context=context,
+                    application_attempt=application_attempt,
+                    phase="primary",
+                )
             except Exception:
                 primary_generation_failed = True
                 raise
-            payload = self._parse_response_payload(response)
             repair_round = 0
             while True:
                 try:
@@ -471,12 +490,15 @@ class GeminiDirectBenchmarkAnalysisEngine:
                             ),
                         ]
                     )
-                    repair_response = client.models.generate_content(
-                        model=model_name,
+                    repair = self._generate_reference_payload_with_empty_response_retry(
+                        client=client,
+                        model_name=model_name,
                         contents=repair_contents,
                         config=repair_config,
+                        context=context,
+                        application_attempt=application_attempt,
+                        phase="repair",
                     )
-                    repair = self._parse_response_payload(repair_response)
                     payload = _merge_reference_validation_repair(payload, family=family, repair=repair)
                     repair_round += 1
             return canonical, application_attempt, canonical_reference_duration_sec
@@ -525,6 +547,57 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 application_attempt=application_attempt,
                 retryable=primary_generation_failed and self._raw_reference_error_is_retryable(exc),
             ) from exc
+
+    @staticmethod
+    def _generate_reference_payload_with_empty_response_retry(
+        *,
+        client: Any,
+        model_name: str,
+        contents: Any,
+        config: Any,
+        context: BenchmarkAnalysisEngineContext,
+        application_attempt: int,
+        phase: str,
+    ) -> dict[str, Any]:
+        retry_delay_seconds = max(0.0, float(settings.benchmark_analysis_generate_retry_delay_seconds or 0.0))
+        for response_attempt in range(1, _REFERENCE_EMPTY_RESPONSE_MAX_ATTEMPTS + 1):
+            response = client.models.generate_content(model=model_name, contents=contents, config=config)
+            try:
+                return GeminiDirectBenchmarkAnalysisEngine._parse_response_payload(response)
+            except GeminiDirectAnalysisResponseError as exc:
+                if not exc.retryable:
+                    raise
+                log_benchmark_workflow(
+                    logger,
+                    message="레퍼런스 Gemini 빈 응답",
+                    step="reference_empty_response",
+                    project_id=context.project_id,
+                    benchmark_submission_id=context.benchmark_submission_id,
+                    reference_analysis_id=context.reference_analysis_id,
+                    reference_application_attempt=application_attempt,
+                    reference_generation_phase=phase,
+                    reference_empty_response_attempt=response_attempt,
+                    reference_empty_response_max_attempts=_REFERENCE_EMPTY_RESPONSE_MAX_ATTEMPTS,
+                    **exc.provider_diagnostics,
+                )
+                if response_attempt >= _REFERENCE_EMPTY_RESPONSE_MAX_ATTEMPTS:
+                    raise
+                log_benchmark_workflow(
+                    logger,
+                    message="레퍼런스 Gemini 빈 응답 재시도",
+                    step="reference_empty_response_retry",
+                    project_id=context.project_id,
+                    benchmark_submission_id=context.benchmark_submission_id,
+                    reference_analysis_id=context.reference_analysis_id,
+                    reference_application_attempt=application_attempt,
+                    reference_generation_phase=phase,
+                    reference_empty_response_attempt=response_attempt,
+                    reference_empty_response_max_attempts=_REFERENCE_EMPTY_RESPONSE_MAX_ATTEMPTS,
+                    retry_delay_seconds=retry_delay_seconds,
+                )
+                if retry_delay_seconds > 0:
+                    time.sleep(retry_delay_seconds)
+        raise RuntimeError("reference empty response retry loop exited unexpectedly")
 
     @staticmethod
     def _raw_reference_error_is_retryable(exc: BaseException) -> bool:
@@ -1591,7 +1664,11 @@ class GeminiDirectBenchmarkAnalysisEngine:
     def _parse_response_text(text: str, *, response: Any | None = None) -> dict[str, Any]:
         normalized = str(text or "").strip()
         if not normalized:
-            raise GeminiDirectAnalysisResponseError("Gemini direct benchmark analysis returned an empty response")
+            raise GeminiDirectAnalysisResponseError(
+                "Gemini direct benchmark analysis returned an empty response",
+                retryable=True,
+                provider_diagnostics=_empty_response_provider_diagnostics(response),
+            )
         try:
             return json.loads(normalized)
         except JSONDecodeError as exc:
@@ -1640,6 +1717,48 @@ def _finish_reason(response: Any | None) -> str:
     first_candidate = candidates[0]
     finish_reason = getattr(first_candidate, "finish_reason", "") or ""
     return str(getattr(finish_reason, "name", finish_reason) or "")
+
+
+def _empty_response_provider_diagnostics(response: Any | None) -> dict[str, Any]:
+    candidates = getattr(response, "candidates", None) or []
+    first_candidate = candidates[0] if candidates else None
+    return {
+        "gemini_finish_reason": _finish_reason(response),
+        "gemini_prompt_feedback": _prompt_feedback_payload(getattr(response, "prompt_feedback", None)),
+        "gemini_safety_ratings": _safety_ratings_payload(
+            getattr(first_candidate, "safety_ratings", None) if first_candidate is not None else None
+        ),
+    }
+
+
+def _prompt_feedback_payload(feedback: Any | None) -> dict[str, Any]:
+    if feedback is None:
+        return {}
+    return {
+        "block_reason": _sdk_enum_name(getattr(feedback, "block_reason", None)),
+        "block_reason_message": str(getattr(feedback, "block_reason_message", "") or ""),
+        "safety_ratings": _safety_ratings_payload(getattr(feedback, "safety_ratings", None)),
+    }
+
+
+def _safety_ratings_payload(ratings: Any) -> list[dict[str, Any]]:
+    if not isinstance(ratings, (list, tuple)):
+        return []
+    return [
+        {
+            "category": _sdk_enum_name(getattr(rating, "category", None)),
+            "probability": _sdk_enum_name(getattr(rating, "probability", None)),
+            "probability_score": getattr(rating, "probability_score", None),
+            "severity": _sdk_enum_name(getattr(rating, "severity", None)),
+            "severity_score": getattr(rating, "severity_score", None),
+            "blocked": getattr(rating, "blocked", None),
+        }
+        for rating in ratings
+    ]
+
+
+def _sdk_enum_name(value: Any) -> str:
+    return str(getattr(value, "name", value) or "")
 
 
 def _build_benchmark_analysis_contents(
