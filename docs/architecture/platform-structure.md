@@ -104,6 +104,13 @@ Benchmark transcript pipeline은 기존 Benchmark 호환 경계다. Reference V1
 - Reference V1은 speech probe, subtitle OCR, narration prompt를 사용하지 않고 원본 영상 단일 Gemini 호출에서 unified transcript를 생성한다.
 - scene orchestration은 canonical `frameworkStages`와 `transcriptSegments`를 검증하는 경계만 담당한다.
 
+### `platform/reference_ideation` — 2026-09-07
+
+- `reference_ideation/runtime.py`: 두 핵심 요약에서 네 기획을 생성하는 프롬프트·검증·LLM 호출 조합. 기존 `reference_intelligence/ideation.py`의 내용 그대로 이동했다.
+- `reference_ideation/activities.py`: `analyzeReferenceIdeation` 전용 Temporal 진입점. 기존 activity envelope와 attempt helper를 유지한다.
+- 일반분석 실행과 과거 Common 결과 validator/read-only prompt 변환은 `reference_intelligence`/`activities/reference_intelligence_activities.py`에 보존한다. Common 신규 생성 activity와 전용 generator는 제거하며, 기획 생성은 일반분석 실행 함수를 호출하지 않는다.
+- 활성 activity는 `analyzeReferenceIdeation`으로 한정하고, `reference-intelligence-analysis` queue와 일반분석 등록은 유지한다. 과거 Common 실행을 되살리는 등록·entrypoint·문서는 남기지 않는다.
+
 ### `platform/planning`
 
 - `planning/planning_llm_engine.py`

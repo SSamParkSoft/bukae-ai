@@ -28,8 +28,11 @@ terminal_outcome_recorded=false
 
 render_runtime_env() {
   local required_name temporary runtime_dir runtime_variables_file
-  for required_name in SUPABASE_URL BUKAE_API_INTERNAL_BASE_URL SUPABASE_KEY GEMINI_API_KEY YOUTUBE_DATA_API_KEY APIFY_TOKEN BUKAE_API_INTERNAL_TOKEN; do
+  for required_name in SUPABASE_URL BUKAE_API_INTERNAL_BASE_URL SUPABASE_KEY GEMINI_API_KEY OPENAI_API_KEY REFERENCE_IDEATION_MODEL REFERENCE_IDEATION_REASONING_EFFORT YOUTUBE_DATA_API_KEY APIFY_TOKEN BUKAE_API_INTERNAL_TOKEN; do
     [ -n "${!required_name:-}" ] || return 1
+  done
+  for required_name in OPENAI_API_KEY REFERENCE_IDEATION_MODEL REFERENCE_IDEATION_REASONING_EFFORT; do
+    case "${!required_name}" in *$'\n'*|*$'\r'*) return 1 ;; esac
   done
   runtime_dir="$(dirname "${runtime_env}")"
   install -d -o root -g root -m 700 "${runtime_dir}"
@@ -40,6 +43,9 @@ render_runtime_env() {
     printf 'BUKAE_API_INTERNAL_BASE_URL=%s\n' "${BUKAE_API_INTERNAL_BASE_URL}"
     printf 'SUPABASE_KEY=%s\n' "${SUPABASE_KEY}"
     printf 'GEMINI_API_KEY=%s\n' "${GEMINI_API_KEY}"
+    printf 'OPENAI_API_KEY=%s\n' "${OPENAI_API_KEY}"
+    printf 'REFERENCE_IDEATION_MODEL=%s\n' "${REFERENCE_IDEATION_MODEL}"
+    printf 'REFERENCE_IDEATION_REASONING_EFFORT=%s\n' "${REFERENCE_IDEATION_REASONING_EFFORT}"
     printf 'YOUTUBE_DATA_API_KEY=%s\n' "${YOUTUBE_DATA_API_KEY}"
     printf 'APIFY_TOKEN=%s\n' "${APIFY_TOKEN}"
     printf 'BUKAE_API_INTERNAL_TOKEN=%s\n' "${BUKAE_API_INTERNAL_TOKEN}"

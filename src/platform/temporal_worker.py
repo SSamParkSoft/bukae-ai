@@ -23,12 +23,12 @@ from src.platform.activities.planning_activities import (
 )
 from src.platform.activities.reference_intelligence_activities import (
     REFERENCE_INTELLIGENCE_TASK_QUEUE,
-    analyze_common_reference,
     analyze_individual_reference,
     fetch_reference_metadata,
     delete_ai_owned_reference_work_file,
 )
 from src.platform.benchmark.benchmark_runtime import prewarm_analysis_runtime
+from src.platform.reference_ideation.activities import analyze_reference_ideation
 from src.platform.benchmark.source_auth_health import (
     emit_source_auth_health_logs,
     source_auth_health_loop,
@@ -96,7 +96,7 @@ def build_reference_intelligence_worker(client: Client) -> Worker:
         activities=[
             fetch_reference_metadata,
             analyze_individual_reference,
-            analyze_common_reference,
+            analyze_reference_ideation,
         ],
         max_concurrent_activities=positive_limit_or_none(settings.temporal_max_concurrent_activities),
         max_concurrent_activity_task_polls=positive_limit_or_none(settings.temporal_max_concurrent_activity_task_polls),
@@ -146,7 +146,7 @@ async def _run_registered_workers(client: Client) -> None:
         [
             "fetchReferenceMetadata",
             "analyzeIndividualReference",
-            "analyzeCommonReference",
+            "analyzeReferenceIdeation",
         ],
     )
 

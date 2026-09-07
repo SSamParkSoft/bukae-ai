@@ -22,6 +22,8 @@
   - parsed V3 canonical validation 실패만 닫힌 field-family replacement로 최대 세 번 보정할 수 있다. 각 보정은 전체 결과를 다시 생성하지 않고 해당 family만 병합한 뒤 전체 canonical validation을 다시 실행한다. parse/provider/source/infrastructure failure와 malformed persistence shape는 보정하지 않고 fail closed 한다.
   - V3는 scene-first result로 unified chronological transcript와 semantic stages를 반환한다. 장면은 전체 duration을 gap/overlap 없이 덮고, 각 stage는 장면 소유권을 정확히 한 번씩 선언하며 `integratedInterpretation`과 범위가 연결된 `videoEvidence`를 반환한다. source path는 persist/public 계약에 노출하지 않는다.
   - 기존 Benchmark transcript pipeline은 레거시 호환 경계로만 유지되고 V2 reference 경로에서 호출되지 않는다.
+  - 일반분석은 계속 활성화되지만 구버전 Common 생성 activity는 retired 상태로 더 이상 예약·실행하지 않는다. 과거 Common 결과의 read-only 해석 경로는 보존한다.
+  - 두 완료 `videoSummary`를 사용하는 신규 reference ideation은 별도 `analyzeReferenceIdeation` activity에서 실행한다.
   - scene timeline은 Gemini가 정한 의미 경계를 AI finalizer가 연속 구간으로 닫는다. 전체 coverage/order/gap/overlap/finite와 구조화 필드 정합성은 fatal이며, 품질 신호는 성공 fallback으로 복구하지 않는다.
 3. 초기 제약조건 반영
   - 카테고리, 길이, 촬영 제약, 플랫폼을 저장한다.

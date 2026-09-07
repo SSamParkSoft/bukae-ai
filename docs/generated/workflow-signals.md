@@ -15,12 +15,14 @@ The current activity list below supersedes historical snake_case reference activ
 
 - `fetchReferenceMetadata` — `reference-metadata.v1`
 - `analyzeIndividualReference` — `reference-individual-analysis.v2`
-- `analyzeCommonReference` — `reference-common-analysis.v4`
+- `analyzeReferenceIdeation` — `reference-ideation-input.v1`
 - `delete_ai_owned_reference_work_file.v1` — `reference-work-file-delete.v1`
 
-The first three activities run on `reference-intelligence-analysis` under `ReferenceIntelligenceAiWorker`. `generateReferencePrompt` is not registered for current V3 workflows; stale invocations receive Temporal activity-not-found behavior. The delete activity runs on `project-lifecycle` and is registered in `src/platform/temporal_worker.py::run_temporal_worker`.
+The three active analysis activities run on `reference-intelligence-analysis` under `ReferenceIntelligenceAiWorker`. The former `analyzeCommonReference` generation activity is retired and is not registered. `generateReferencePrompt` is not registered for current V3 workflows; stale invocations receive Temporal activity-not-found behavior. The delete activity runs on `project-lifecycle` and is registered in `src/platform/temporal_worker.py::run_temporal_worker`.
 
-Reference Common admission is ordered 2..5 completed V3 leaves. It returns closed `reference-common.v3` with exactly 3..4 evidence-resolvable insights; invalid output is terminal and is never padded or retried into a successful result. Prompt request/response is legacy-only and uses `phase=PHASE_1..PHASE_5`, `questionNumber`, `status`, and text-only `promptText`.
+Historical Common results remain readable through the closed `reference-common.v3` validator; no new Common admission or generation is scheduled. Prompt request/response is legacy-only and uses `phase=PHASE_1..PHASE_5`, `questionNumber`, `status`, and text-only `promptText`.
+
+Reference ideation admission is exactly two ordered completed `videoSummary` values (`content`, `flow`, and three `threeLineSummary` strings). `analyzeReferenceIdeation` calls GPT-5.6 Sol with strict Structured Outputs and no web tools, then binds the two topic/style source roles system-side. It returns `reference-ideation.v1` with four ideas in the fixed 2+1+1 type order; empty provider responses have three total attempts, Korean narrative repair has three rounds, and structural/provider failures are terminal.
 
 ### HISTORICAL_SUPERSEDED: AI-owned cleanup DTO
 

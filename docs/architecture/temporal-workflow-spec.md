@@ -34,6 +34,8 @@
 - lifecycle queue: `project-lifecycle`
 - persistence queue: `project-persistence`
 
+Reference intelligence activities use the dedicated `reference-intelligence-analysis` queue. The active AI activities are metadata, individual analysis, and `analyzeReferenceIdeation`; the former Common generation activity is retired. `analyzeReferenceIdeation` consumes exactly two ordered completed `videoSummary` records and emits the closed `reference-ideation-activity-result.v1` envelope. Its model call is summary-only, strict Structured Outputs, no web tools; source role metadata is bound by the activity after model validation. Historical Common result parsing/read-only prompt conversion remains separate from active activity registration.
+
 ## 5. Workflow start input
 
 ```json

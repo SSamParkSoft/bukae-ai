@@ -12,6 +12,16 @@ Status: Active guideline
 
 현재 active prompt bundle과 legacy 제거 기준은 `quality/prompt-registry.md`를 함께 본다.
 
+## Reference ideation v1: 아이디어 제안과 상세 제작의 구분
+
+2026-09-07 사용자 합의. `src/platform/reference_ideation/runtime.py`의 신규 ideation 결과는 두 레퍼런스의 연결에서 발견되는 의외성과 새로운 기획 가능성을 보여주는 아이디어 제안이다. 촬영 기획서나 완성 대본이 아니다. 기존 PT2/최종 촬영가이드의 상세 제작 기준을 이 경로에 그대로 적용하지 않는다.
+
+- 주제×표현2개, 공통 프레임워크의 새 소재 적용1개, 공통 원리의 새 포맷 창안1개와 기존 JSON 계약을 유지한다.
+- `direction`은 발상을 한 문장으로 제시하고, `hookExample`은 영상 첫 대사 한 문장만 쓴다. 장면·소품·진행자 동작 묘사를 후킹에 붙이지 않는다.
+- 설명은 새로운 연결과 도출 논리가 이해되는 만큼 작성한다. 예시는 대표 사례이며 촬영 순서·화면 배치·라운드별 상세 계획까지 요구하지 않는다.
+- 원문에서 확인한 사실과 새 제안은 구분한다. 문장 수·창의성 등 의미 품질은 LLM 지시와 실제 결과 검토로 다루며 Python 정규식 분류를 추가하지 않는다.
+- prompt 회귀는 지시 유지 여부를 확인할 뿐, 실제 모델 출력 품질 개선의 증거는 아니다. 유료 호출 결과 평가는 별도로 수행한다.
+
 ## 참고 출처
 
 ### OpenAI Prompt Engineering Best Practices

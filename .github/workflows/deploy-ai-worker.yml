@@ -25,8 +25,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: {python-version: "3.11", cache: pip}
-      - run: python -m pip install --upgrade pip && python -m pip install -r requirements.txt
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-test.txt
+      - run: python -m pip install --upgrade pip && python -m pip install -r requirements.txt -r requirements-test.txt
       - run: python scripts/check_agent_docs.py
       - run: python scripts/check_runtime_contracts.py
       - run: python -m unittest discover -s tests
@@ -105,13 +110,19 @@ jobs:
           BUKAE_API_INTERNAL_BASE_URL: ${{ vars.BUKAE_API_INTERNAL_BASE_URL }}
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          REFERENCE_IDEATION_MODEL: ${{ vars.REFERENCE_IDEATION_MODEL }}
+          REFERENCE_IDEATION_REASONING_EFFORT: ${{ vars.REFERENCE_IDEATION_REASONING_EFFORT }}
           YOUTUBE_DATA_API_KEY: ${{ secrets.YOUTUBE_DATA_API_KEY }}
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
           BUKAE_API_INTERNAL_TOKEN: ${{ secrets.BUKAE_API_INTERNAL_TOKEN }}
         run: |
           set -euo pipefail
-          for required_name in SUPABASE_URL BUKAE_API_INTERNAL_BASE_URL SUPABASE_KEY GEMINI_API_KEY YOUTUBE_DATA_API_KEY APIFY_TOKEN BUKAE_API_INTERNAL_TOKEN; do
+          for required_name in SUPABASE_URL BUKAE_API_INTERNAL_BASE_URL SUPABASE_KEY GEMINI_API_KEY OPENAI_API_KEY REFERENCE_IDEATION_MODEL REFERENCE_IDEATION_REASONING_EFFORT YOUTUBE_DATA_API_KEY APIFY_TOKEN BUKAE_API_INTERNAL_TOKEN; do
             [[ -n "${!required_name:-}" ]] || exit 1
+          done
+          for name in OPENAI_API_KEY REFERENCE_IDEATION_MODEL REFERENCE_IDEATION_REASONING_EFFORT; do
+            case "${!name}" in *$'\n'*|*$'\r'*) exit 1 ;; esac
           done
       - name: Prepare non-secret runtime configuration
         id: runtime_variables
@@ -187,6 +198,9 @@ jobs:
           BUKAE_API_INTERNAL_BASE_URL: ${{ vars.BUKAE_API_INTERNAL_BASE_URL }}
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          REFERENCE_IDEATION_MODEL: ${{ vars.REFERENCE_IDEATION_MODEL }}
+          REFERENCE_IDEATION_REASONING_EFFORT: ${{ vars.REFERENCE_IDEATION_REASONING_EFFORT }}
           YOUTUBE_DATA_API_KEY: ${{ secrets.YOUTUBE_DATA_API_KEY }}
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
           BUKAE_API_INTERNAL_TOKEN: ${{ secrets.BUKAE_API_INTERNAL_TOKEN }}
@@ -195,4 +209,4 @@ jobs:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           set -euo pipefail
-          sudo --preserve-env=AI_IMAGE_REPOSITORY,AI_IMAGE_TAG,AI_IMAGE_DIGEST,DEPLOY_RUN_ID,SUPABASE_URL,BUKAE_API_INTERNAL_BASE_URL,SUPABASE_KEY,GEMINI_API_KEY,YOUTUBE_DATA_API_KEY,APIFY_TOKEN,BUKAE_API_INTERNAL_TOKEN,AI_RUNTIME_VARIABLES_FILE,DOCKER_USERNAME,DOCKERHUB_TOKEN /usr/local/sbin/bukae-deploy-ai
+          sudo --preserve-env=AI_IMAGE_REPOSITORY,AI_IMAGE_TAG,AI_IMAGE_DIGEST,DEPLOY_RUN_ID,SUPABASE_URL,BUKAE_API_INTERNAL_BASE_URL,SUPABASE_KEY,GEMINI_API_KEY,OPENAI_API_KEY,REFERENCE_IDEATION_MODEL,REFERENCE_IDEATION_REASONING_EFFORT,YOUTUBE_DATA_API_KEY,APIFY_TOKEN,BUKAE_API_INTERNAL_TOKEN,AI_RUNTIME_VARIABLES_FILE,DOCKER_USERNAME,DOCKERHUB_TOKEN /usr/local/sbin/bukae-deploy-ai
