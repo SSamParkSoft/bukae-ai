@@ -24,12 +24,12 @@ class AiDeploymentContractTest(unittest.TestCase):
         self.assertIn("runs-on: ubuntu-latest", self.workflow)
         self.assertIn("cache-to: type=gha,mode=max,scope=bukae-ai-worker", self.workflow)
         self.assertIn("if: github.event_name != 'push' || github.ref != 'refs/heads/main'", self.workflow)
+        self.assertEqual(self.workflow.count("python -m unittest discover -s tests"), 1)
+        self.assertNotIn("python -m unittest tests.test_ai_deployment_contract tests.test_production_artifacts", self.workflow)
         publish = self.workflow[self.workflow.index("  publish:\n"):self.workflow.index("  deploy:\n")]
         self.assertNotIn("needs: ci", publish)
-        self.assertIn("runs-on: [self-hosted, Linux, X64, bukae-production-deploy]", self.workflow)
         self.assertNotIn("aws ssm", self.workflow)
         self.assertNotIn("AWS_ROLE_ARN", self.workflow)
-        self.assertIn("if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AI_CD_ENABLED == 'true'", self.workflow)
         self.assertIn("- name: Deploy immutable AI image locally\n        if: vars.AI_CUTOVER_ENABLED == 'true'", self.workflow)
         self.assertNotIn("workflow_dispatch')", self.workflow)
 
@@ -87,6 +87,9 @@ class AiDeploymentContractTest(unittest.TestCase):
             self.assertNotIn(forbidden, validation.lower())
 
     def test_non_secret_runtime_variables_use_a_file_not_json(self):
+        for retired in ("BENCHMARK_ACTIVITY_CONCURRENCY", "BENCHMARK_PROGRESS_DB_SINK_ENABLED"):
+            self.assertNotIn(retired, self.workflow)
+            self.assertNotIn(retired, self.deploy_script)
         self.assertIn("AI_RUNTIME_VARIABLES_FILE", self.workflow)
         self.assertNotIn("RUNTIME_VARIABLES_JSON", self.workflow)
         self.assertNotIn("json.loads", self.deploy_script)

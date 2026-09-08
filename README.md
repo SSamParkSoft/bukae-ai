@@ -1,6 +1,6 @@
 # BUKAE AI
 
-`bukae-ai`는 `ProjectWorkflow`를 중심으로 benchmark 분석, PT1 fast 질문 생성, PT2 대화형 planning, guide/script generation을 실행하는 Python AI worker 저장소다.
+`bukae-ai`는 일반 레퍼런스 분석, reference ideation, 레퍼런스 템플릿 준비와 guide/script generation을 실행하는 Python AI worker 저장소다. 옛 프로젝트 benchmark·PT1/PT2 질문·brief 승인/수정 실행은 제거했다.
 
 루트 문서는 진입점만 유지한다. 상세 아키텍처, 제품 플로우, 운영 가이드, 완료/보류 계획은 `docs/` 아래 canonical 문서를 기준으로 본다.
 
@@ -24,9 +24,9 @@
 - `src/platform`
   - Temporal worker, workflow, activity, runtime orchestration
 - `src/platform/benchmark`
-  - Gemini direct benchmark 분석 runtime
+  - 일반분석이 공유하는 Gemini direct 분석 runtime
 - `src/platform/planning`
-  - PT1 질문 생성, PT2 planning LLM runtime, slot readiness
+  - template finalize가 재사용하는 planner와 slot readiness (질문 엔진은 제거)
 - `src/platform/generation`
   - guide/script generation runtime
 - `src/domain`
@@ -116,4 +116,4 @@ Python 테스트:
 ./venv/bin/python scripts/check_runtime_contracts.py
 ```
 
-변경 범위에 따라 관련 unit test를 추가로 실행한다. GPU 없는 로컬 환경에서는 fixture 기반 테스트와 `fixture://...` benchmark를 사용한다.
+변경 범위에 따라 관련 unit test를 추가로 실행한다. 로컬에서는 provider 호출을 mock한 회귀 테스트를 사용한다. `fixture://...` project benchmark 실행은 제거됐다. 배포 전에는 폐기 경로의 진행 중 Temporal history를 확인해야 하며, 이 변경은 과거 실행 history의 replay 호환을 보장하지 않는다.

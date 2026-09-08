@@ -4,7 +4,6 @@ from json import JSONDecodeError
 from src.platform.benchmark.engines.gemini_direct_engine import (
     GeminiDirectAnalysisResponseError,
 )
-from src.platform.benchmark.normalizers.gemini_frontend_analysis import GeminiFrontendAnalysisNormalizationError
 from src.platform.benchmark.source_materializer import (
     BenchmarkSourceAuthenticationError,
     BenchmarkSourceDownloadTimeoutError,
@@ -18,9 +17,8 @@ from src.platform.benchmark.apify_instagram_source import (
     BenchmarkSourceProviderBillingError,
     BenchmarkSourceProviderResponseError,
 )
-from src.platform.benchmark.source_video_assets import BenchmarkSourceVideoAssetTooLargeError
-from src.platform.planning.pt1_question_engine import FastPt1QuestionGenerationError
 from src.platform.generation.generation_llm_guide import GenerationGuideLLMError
+from src.platform.planning.slot_readiness import SlotReadinessEvaluationError
 from src.platform.workflows.failure_classification import (
     GenerationDeadlineTimeoutError,
     GenerationProcessingTimeoutError,
@@ -62,18 +60,6 @@ class FailureClassificationTest(unittest.TestCase):
 
         self.assertEqual(result["failureCategory"], "connectivity")
         self.assertTrue(result["retryable"])
-
-    def test_classifies_benchmark_quality_errors_as_non_retryable(self):
-        class BenchmarkAnalysisQualityError(RuntimeError):
-            pass
-
-        result = classify_project_failure(
-            BenchmarkAnalysisQualityError("benchmark analysis quality gate failed: scene_summary fallback")
-        )
-
-        self.assertEqual(result["failureCategory"], "benchmark_quality_failed")
-        self.assertFalse(result["retryable"])
-        self.assertEqual(result["summary"], "분석 생성에 실패했습니다. 다시 시도해 주세요.")
 
     def test_classifies_benchmark_source_duration_as_non_retryable_user_message(self):
         result = classify_project_failure(
@@ -128,15 +114,6 @@ class FailureClassificationTest(unittest.TestCase):
         self.assertEqual(result["failureCategory"], "benchmark_source_probe_timeout")
         self.assertTrue(result["retryable"])
 
-    def test_classifies_benchmark_source_video_asset_too_large_as_non_retryable(self):
-        result = classify_project_failure(
-            BenchmarkSourceVideoAssetTooLargeError("benchmark_source_video_asset_too_large: proxy_bytes=60000000")
-        )
-
-        self.assertEqual(result["failureCategory"], "benchmark_source_video_asset_too_large")
-        self.assertFalse(result["retryable"])
-        self.assertEqual(result["summary"], "레퍼런스 영상 저장용 파일이 너무 큽니다. 더 짧은 영상으로 다시 시도해 주세요.")
-
     def test_classifies_benchmark_source_provider_billing_as_non_retryable(self):
         result = classify_project_failure(
             BenchmarkSourceProviderBillingError("Apify billing or payment authorization is required")
@@ -161,21 +138,18 @@ class FailureClassificationTest(unittest.TestCase):
         self.assertEqual(result["failureCategory"], "benchmark_source_provider_response_invalid")
         self.assertTrue(result["retryable"])
 
-    def test_classifies_fast_pt1_question_generation_error_as_retryable_pt1_failure(self):
-        result = classify_project_failure(
-            FastPt1QuestionGenerationError("PT1 question generation omitted target slots after retry: cta_goal")
-        )
-
-        self.assertEqual(result["failureCategory"], "planning_pt1_failed")
-        self.assertTrue(result["retryable"])
-        self.assertEqual(result["summary"], "PT1 질문 생성 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.")
-
     def test_classifies_planning_persistence_contract_error_as_retryable(self):
         result = classify_project_failure(
             PlanningPersistenceResultError("planning persistence response must include applied=true or ignored=true")
         )
 
         self.assertEqual(result["failureCategory"], "planning_persistence_contract_failed")
+        self.assertTrue(result["retryable"])
+
+    def test_classifies_slot_readiness_error_as_retryable_planning_failure(self):
+        result = classify_project_failure(SlotReadinessEvaluationError("planning LLM is not available for slot readiness evaluation"))
+
+        self.assertEqual(result["failureCategory"], "planning_pt1_failed")
         self.assertTrue(result["retryable"])
 
     def test_classifies_generation_guide_contract_error_as_retryable_generation_failure(self):
@@ -254,12 +228,6 @@ class FailureClassificationTest(unittest.TestCase):
 
     def test_classifies_gemini_direct_response_error_as_retryable_llm_structured_failure(self):
         result = classify_project_failure(GeminiDirectAnalysisResponseError("Gemini direct benchmark analysis returned invalid JSON"))
-
-        self.assertEqual(result["failureCategory"], "llm_structured_output_failed")
-        self.assertTrue(result["retryable"])
-
-    def test_classifies_gemini_frontend_normalization_error_as_retryable_llm_structured_failure(self):
-        result = classify_project_failure(GeminiFrontendAnalysisNormalizationError("structure.ctaStrategy is required"))
 
         self.assertEqual(result["failureCategory"], "llm_structured_output_failed")
         self.assertTrue(result["retryable"])

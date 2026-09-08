@@ -1,7 +1,9 @@
 # Prompt Registry
 
-Status: current default runtime 기준
-Last updated: 2026-05-12
+> 2026-09-08 우선 기준: PT1 fast/text-classifier/repair 및 PT2 rewrite prompt 26개는 삭제됐다. category registry에는 readiness 목적만 남는다. readiness9/heavy planner9/generation/template prompt와 일반분석 Reference prompt는 보존한다. 아래 옛 benchmark/question 목록은 과거 기록이며 활성 목록이 아니다.
+
+Status: 2026-09-08 retirement override; older inventory below is historical
+Last updated: 2026-09-08
 
 이 문서는 `src/agent/prompts` 하위 용도별 prompt bundle과 benchmark direct prompt의 운영 상태를 정리한다.
 상태 기준은 코드 참조 여부가 아니라 기본 설정으로 실제 실행되는지 여부다.
@@ -32,7 +34,7 @@ Last updated: 2026-05-12
 | `src/platform/benchmark/prompts/gemini_direct_analysis_prompt.py` | active-direct | `BENCHMARK_ANALYSIS_ENGINE=gemini_direct` | Gemini video input 기반 프론트 표시용 benchmark 분석 |
 | `src/platform/benchmark/prompts/reference_analysis_prompt.py` | active-reference | reference analysis Gemini direct generation | V3 프레임워크별 상세 통합 해석과 관찰·행동 구조·해석 연결 근거 생성 |
 
-## Product Promotion PT1/PT2
+## Historical Product Promotion PT1/PT2 (retired)
 
 | Prompt | Status | Runtime condition | Purpose |
 | --- | --- | --- | --- |
@@ -42,9 +44,9 @@ Last updated: 2026-05-12
 | `planning/categories/product_promotion/product_promotion_pt1_missing_slot_repair_prompt.yaml` | active-default | PRODUCT_PROMOTION PT1 fast question omitted one or more target slots | 누락된 PT1 target slot 질문만 LLM으로 재생성 |
 | `planning/categories/product_promotion/product_promotion_pt2_micro_question_rewrite_prompt.yaml` | active-default | PT2 detail gap question rewrite when gap exists | PT2 단일 follow-up 질문 문장 보정 |
 
-## Category PT1/PT2
+## Historical Category PT1/PT2 (retired)
 
-All eight category variants resolve the same planning prompt purposes:
+Before retirement, all eight category variants resolved these purposes; only `slot_readiness_evaluator` remains:
 
 - `pt1_text_field_classifier`
 - `slot_readiness_evaluator`

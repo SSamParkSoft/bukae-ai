@@ -2,7 +2,9 @@
 
 Owner: `bukae-ai`
 Role: 프롬프트 작성/리뷰 기준 문서
-Status: Active guideline
+Status: Active for retained readiness/planner/generation; historical for retired PT1/PT2
+
+> 2026-09-08: PT1/PT2 질문 엔진·prompt는 제거됐다. 이 문서의 질문 생성/selector 관련 절은 과거 품질 기록이며 현재 실행 지침이 아니다. readiness, template planner와 generation에 대한 지침은 유지한다.
 
 ## 목적
 
@@ -237,8 +239,6 @@ good:
 같이 봐야 할 코드:
 
 - `src/platform/planning/slot_readiness.py`
-- `src/platform/planning/pt2_question_selector.py`
-- `src/platform/planning/pt2_detail_gap_engine.py`
 - `src/platform/runtime_entrypoints.py`
 
 프롬프트는 표현과 판단 보조를 담당하고, 종료 조건과 반복 억제는 selector/runtime에서 보장한다.

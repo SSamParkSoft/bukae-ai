@@ -14,9 +14,6 @@ SIGNAL_APPROVE_BRIEF = "approveBrief"
 SIGNAL_REQUEST_BRIEF_REVISION = "requestBriefRevision"
 SIGNAL_REQUEST_REFERENCE_TEMPLATE_PREPARATION = "requestReferenceTemplatePreparation"
 SIGNAL_REQUEST_GENERATION = "requestGeneration"
-ACTIVITY_FETCH_BENCHMARK_CONTEXT = "fetchBenchmarkContext"
-ACTIVITY_PERSIST_BENCHMARK_ANALYSIS = "persistBenchmarkAnalysis"
-ACTIVITY_UPDATE_BENCHMARK_PROGRESS = "updateBenchmarkProgress"
 ACTIVITY_FETCH_PLANNING_CONTEXT = "fetchPlanningContext"
 ACTIVITY_PERSIST_PLANNING_RESULT = "persistPlanningResult"
 ACTIVITY_FETCH_GENERATION_CONTEXT = "fetchGenerationContext"
@@ -53,14 +50,6 @@ class ProjectWorkflowStartInput(WorkflowPayloadModel):
     memo: str | None = None
 
 
-class SubmitBenchmarkSignalInput(WorkflowPayloadModel):
-    project_id: str = Field(alias="projectId")
-    benchmark_submission_id: str = Field(alias="benchmarkSubmissionId")
-    source_url: str = Field(alias="sourceUrl")
-    normalized_source_url: str = Field(alias="normalizedSourceUrl")
-    platform_type: str = Field(alias="platformType")
-
-
 class SubmitIntakeSignalInput(WorkflowPayloadModel):
     project_id: str = Field(alias="projectId")
     intake_submission_id: str = Field(alias="intakeSubmissionId")
@@ -75,20 +64,6 @@ class SubmitPlanningMessageSignalInput(WorkflowPayloadModel):
     message_type: str = Field(alias="messageType")
     message: str
     payload: dict[str, Any] = Field(default_factory=dict)
-
-
-class ApproveBriefSignalInput(WorkflowPayloadModel):
-    project_id: str = Field(alias="projectId")
-    brief_version_id: str = Field(alias="briefVersionId")
-    approved_by_user_id: str = Field(alias="approvedByUserId")
-
-
-class RequestBriefRevisionSignalInput(WorkflowPayloadModel):
-    project_id: str = Field(alias="projectId")
-    planning_session_id: str | None = Field(default=None, alias="planningSessionId")
-    attempt_id: str | None = Field(default=None, alias="attemptId")
-    brief_version_id: str = Field(alias="briefVersionId")
-    revision_note: str = Field(alias="revisionNote")
 
 
 class RequestGenerationSignalInput(WorkflowPayloadModel):

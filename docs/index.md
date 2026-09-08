@@ -1,5 +1,7 @@
 # Docs Index
 
+2026-09-08: 현재 실행 경계는 `architecture/temporal-workflow-spec.md`와 `generated/workflow-signals.md`가 기준이다. 아래 링크 중 폐기 표시가 있는 PT1/PT2·project benchmark·brief 문서는 역사 참고용이며 현재 구현 지시가 아니다.
+
 ## Architecture
 
 - `architecture/system-overview.md`

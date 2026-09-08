@@ -3,17 +3,6 @@ from __future__ import annotations
 from typing import Any
 
 
-def build_benchmark_analysis_persistence_payload(
-    project_id: str,
-    benchmark_result: dict[str, Any],
-) -> dict[str, Any]:
-    return _build_result_persistence_payload(
-        project_id=project_id,
-        result=benchmark_result,
-        benchmark_submission_id=benchmark_result.get("benchmarkSubmissionId"),
-    )
-
-
 def build_planning_result_persistence_payload(
     project_id: str,
     planning_result: dict[str, Any],
@@ -62,16 +51,12 @@ def build_project_failure_persistence_payload(
     operation_name: str,
     failure: dict[str, Any],
     current_step: str,
-    benchmark_submission_id: str | None = None,
     planning_session_id: str | None = None,
     attempt_id: str | None = None,
     generation_request_id: str | None = None,
     reference_template_preparation_id: str | None = None,
 ) -> dict[str, Any]:
     source = _source_from_signal(signal_name, operation_name, current_step)
-    normalized_benchmark_submission_id = str(benchmark_submission_id or "").strip()
-    if source == "benchmark" and not normalized_benchmark_submission_id:
-        raise ValueError("benchmarkSubmissionId is required for benchmark failure persistence")
     payload = {
         "projectId": project_id,
         "payload": {
@@ -88,9 +73,6 @@ def build_project_failure_persistence_payload(
             "errorMessage": _string_value(failure.get("summary"), "프로젝트 처리 중 오류가 발생했습니다."),
         },
     }
-    if normalized_benchmark_submission_id:
-        payload["benchmarkSubmissionId"] = normalized_benchmark_submission_id
-        payload["payload"]["benchmarkSubmissionId"] = normalized_benchmark_submission_id
     if planning_session_id:
         payload["planningSessionId"] = planning_session_id
         payload["payload"]["planningSessionId"] = planning_session_id
@@ -110,7 +92,6 @@ def _build_result_persistence_payload(
     *,
     project_id: str,
     result: dict[str, Any],
-    benchmark_submission_id: str | None = None,
     planning_session_id: str | None = None,
     generation_request_id: str | None = None,
 ) -> dict[str, Any]:
@@ -126,8 +107,6 @@ def _build_result_persistence_payload(
             "rootEvaluationTracePath": "evaluationTrace",
         },
     }
-    if benchmark_submission_id:
-        payload["benchmarkSubmissionId"] = benchmark_submission_id
     if planning_session_id:
         payload["planningSessionId"] = planning_session_id
     if generation_request_id:
@@ -146,18 +125,17 @@ def _source_from_signal(signal_name: str, operation_name: str, current_step: str
     token = " ".join([signal_name, operation_name, current_step]).lower()
     if "reference_template_preparation" in token or "reference template preparation" in token:
         return "reference_template_preparation"
-    if "generation" in token or "brief_approval" in token:
+    if "generation" in token:
         return "generation"
     if (
         "handle_intake_submission" in token
         or "handle_planning_message" in token
-        or "handle_brief_revision_request" in token
         or "planning" in token
     ):
         return "planning"
     if "intake" in token:
         return "intake"
-    if "reference" in token or "category" in token or "benchmark" in token:
+    if "reference" in token or "category" in token:
         return "benchmark"
     if "persist" in token:
         return "persistence"
@@ -181,7 +159,7 @@ def _suggested_action(failure: dict[str, Any]) -> str:
     if category == "BENCHMARK_SOURCE_DOWNLOAD_FAILED":
         return "레퍼런스 URL이 공개 상태인지 확인하고, 반복되면 downloader provider 상태를 점검해 주세요."
     if category == "PLANNING_PT1_FAILED":
-        return "잠시 후 다시 시도해 주세요. 반복되면 벤치마크 분석부터 다시 진행해 주세요."
+        return "잠시 후 다시 시도해 주세요. 반복되면 입력 조건과 기획 준비도 평가를 확인해 주세요."
     if category.startswith("LLM_") or "CONTRACT" in category:
         return "다시 시도해 주세요. 반복되면 입력 조건이나 프롬프트 계약을 점검해야 합니다."
     if "AUTH" in category or "PERMISSION" in category:

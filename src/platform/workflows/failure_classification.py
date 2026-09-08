@@ -139,16 +139,6 @@ def classify_project_failure(exc: BaseException) -> dict[str, Any]:
     ):
         category = "benchmark_source_probe_timeout"
         retryable = True
-    elif _chain_contains_type(exc, "BenchmarkSourceVideoAssetTooLargeError") or _contains_any(
-        lowered,
-        (
-            "benchmark_source_video_asset_too_large",
-            "payload too large",
-            "object exceeded the maximum allowed size",
-        ),
-    ):
-        category = "benchmark_source_video_asset_too_large"
-        retryable = False
     elif _chain_contains_type(exc, "BenchmarkSourceProviderBillingError") or _contains_any(
         lowered,
         (
@@ -192,12 +182,6 @@ def classify_project_failure(exc: BaseException) -> dict[str, Any]:
     ):
         category = "benchmark_source_download_failed"
         retryable = True
-    elif _chain_contains_type(exc, "BenchmarkAnalysisQualityError") or _contains_any(
-        lowered,
-        ("benchmark analysis quality gate failed", "benchmark quality gate failed"),
-    ):
-        category = "benchmark_quality_failed"
-        retryable = False
     elif _contains_any(lowered, ("no prompt registered", "prompt registered for category_variant")):
         category = "llm_contract_failed"
         retryable = False
@@ -213,22 +197,9 @@ def classify_project_failure(exc: BaseException) -> dict[str, Any]:
     ):
         category = "generation_guide_contract_failed"
         retryable = True
-    elif _chain_contains_any_type(
-        exc,
-        {
-            "FastPt1QuestionGenerationError",
-            "FastPt1TextClassificationError",
-            "SlotReadinessEvaluationError",
-        },
-    ) or _contains_any(
+    elif _chain_contains_type(exc, "SlotReadinessEvaluationError") or _contains_any(
         lowered,
-        (
-            "pt1 question generation failed",
-            "pt1 text classification failed",
-            "slot readiness llm evaluation failed",
-            "planning llm is not available for pt1",
-            "omitted target slots after retry",
-        ),
+        ("slot readiness llm evaluation failed", "planning llm is not available for slot readiness"),
     ):
         category = "planning_pt1_failed"
         retryable = True
@@ -269,7 +240,6 @@ def classify_project_failure(exc: BaseException) -> dict[str, Any]:
         {
             "JSONDecodeError",
             "GeminiDirectAnalysisResponseError",
-            "GeminiFrontendAnalysisNormalizationError",
         },
     ) or _contains_any(
         lowered,
@@ -277,7 +247,6 @@ def classify_project_failure(exc: BaseException) -> dict[str, Any]:
             "json decode",
             "jsondecodeerror",
             "gemini direct benchmark analysis",
-            "geminifrontendanalysisnormalizationerror",
             "structured output",
             "response_mime_type",
             "response_json_schema",
@@ -367,8 +336,6 @@ def _build_summary(category: str, exception_type: str, message: str) -> str:
         return "레퍼런스 영상 원본 다운로드 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요."
     if category == "benchmark_source_probe_timeout":
         return "레퍼런스 영상 길이 확인 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요."
-    if category == "benchmark_source_video_asset_too_large":
-        return "레퍼런스 영상 저장용 파일이 너무 큽니다. 더 짧은 영상으로 다시 시도해 주세요."
     if category == "benchmark_source_provider_billing_required":
         return "Instagram 영상 수집 제공자 결제 또는 사용 한도 설정이 필요합니다."
     if category == "benchmark_source_provider_auth_failed":
@@ -378,7 +345,7 @@ def _build_summary(category: str, exception_type: str, message: str) -> str:
     if category == "benchmark_source_download_failed":
         return "레퍼런스 영상 원본을 가져오지 못했습니다. URL 공개 상태와 플랫폼 접근 상태를 확인해 주세요."
     if category == "planning_pt1_failed":
-        return "PT1 질문 생성 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
+        return "기획 준비도 평가 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
     if category == "planning_persistence_contract_failed":
         return "기획 결과 저장 확인 중 오류가 발생했습니다. 다시 시도해 주세요."
     if category == "generation_guide_contract_failed":

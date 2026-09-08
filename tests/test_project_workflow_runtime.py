@@ -111,83 +111,10 @@ class ProjectWorkflowRuntimeTest(unittest.TestCase):
         self.assertEqual(activity_policy.maximum_interval, timedelta(seconds=30))
         self.assertEqual(activity_policy.maximum_attempts, 5)
         self.assertEqual(activity_policy.backoff_coefficient, 2.0)
-        self.assertIn("FastPt1QuestionGenerationError", activity_policy.non_retryable_error_types)
-        self.assertIn("FastPt1TextClassificationError", activity_policy.non_retryable_error_types)
         self.assertIn("SlotReadinessEvaluationError", activity_policy.non_retryable_error_types)
         self.assertEqual(persistence_policy.initial_interval, timedelta(seconds=2))
         self.assertEqual(persistence_policy.maximum_interval, timedelta(seconds=10))
         self.assertEqual(persistence_policy.maximum_attempts, 4)
-
-    def test_enqueue_planning_slot_answer_ignores_duplicate_pending_signal(self):
-        payload = {
-            "projectId": "project-1",
-            "planningSessionId": "session-1",
-            "messageType": "slot_answer",
-            "payload": {
-                "answer_source": "planning_pt1",
-                "question_id": "q_target_audience",
-                "slot_key": "target_audience",
-                "selected_option_id": "a",
-                "selected_option_value": "맞벌이 부부",
-            },
-        }
-
-        self.workflow._enqueue_signal(project_workflow.SIGNAL_SUBMIT_PLANNING_MESSAGE, payload)
-        self.workflow._enqueue_signal(project_workflow.SIGNAL_SUBMIT_PLANNING_MESSAGE, payload)
-
-        self.assertEqual(len(self.workflow._pending_events), 1)
-
-    def test_coalesce_planning_slot_answers_processes_latest_event_once(self):
-        first = project_workflow.QueuedWorkflowEvent(
-            project_workflow.SIGNAL_SUBMIT_PLANNING_MESSAGE,
-            {
-                "projectId": "project-1",
-                "planningSessionId": "session-1",
-                "messageType": "slot_answer",
-                "payload": {
-                    "answer_source": "planning_pt1",
-                    "question_id": "q_core_subject",
-                    "slot_key": "core_subject",
-                    "field_values": {"product_name": "에리카로봇청소기", "key_features": "자동세척"},
-                },
-            },
-        )
-        second = project_workflow.QueuedWorkflowEvent(
-            project_workflow.SIGNAL_SUBMIT_PLANNING_MESSAGE,
-            {
-                "projectId": "project-1",
-                "planningSessionId": "session-1",
-                "messageType": "slot_answer",
-                "payload": {
-                    "answer_source": "planning_pt1",
-                    "question_id": "q_target_audience",
-                    "slot_key": "target_audience",
-                    "selected_option_id": "a",
-                    "selected_option_value": "청소 시간이 부족한 맞벌이 부부",
-                },
-            },
-        )
-        third = project_workflow.QueuedWorkflowEvent(
-            project_workflow.SIGNAL_SUBMIT_PLANNING_MESSAGE,
-            {
-                "projectId": "project-1",
-                "planningSessionId": "session-1",
-                "messageType": "slot_answer",
-                "payload": {
-                    "answer_source": "planning_pt1",
-                    "question_id": "q_cta_goal",
-                    "slot_key": "cta_goal",
-                    "selected_option_id": "b",
-                    "selected_option_value": "특가 구매",
-                },
-            },
-        )
-        self.workflow._pending_events = [second, third]
-
-        selected = self.workflow._coalesce_planning_slot_answer_events(first)
-
-        self.assertIs(selected, third)
-        self.assertEqual(self.workflow._pending_events, [])
 
     def test_execute_ai_activity_logs_failure_classification(self):
         project_workflow.workflow.execute_activity = AsyncMock(
@@ -209,6 +136,15 @@ class ProjectWorkflowRuntimeTest(unittest.TestCase):
         self.assertEqual(extra["failure_category"], "timeout")
         self.assertTrue(extra["retryable"])
         self.assertEqual(extra["exception_type"], "RuntimeError")
+
+    def test_retired_signals_are_rejected_without_queueing_or_activity(self):
+        self.workflow.submit_benchmark({"projectId": "project-1"})
+        self.workflow.approve_brief({"projectId": "project-1"})
+        self.workflow.request_brief_revision({"projectId": "project-1"})
+
+        self.assertEqual(self.workflow._pending_events, [])
+        self.assertEqual(self.workflow._state.last_rejected_signal_name, "requestBriefRevision")
+        self.assertIn("no activity dispatched", self.workflow._state.last_rejected_signal_reason)
 
     def test_generation_activity_uses_frozen_temporal_timeouts_and_three_attempts(self):
         asyncio.run(
@@ -286,24 +222,6 @@ class ProjectWorkflowRuntimeTest(unittest.TestCase):
         self.assertEqual(payload["payload"]["failureCategory"], "generation_processing_timeout")
         self.assertEqual(payload["generationRequestId"], "gen-1")
 
-    def test_optional_persistence_activity_logs_and_suppresses_failure(self):
-        project_workflow.workflow.execute_activity = AsyncMock(
-            side_effect=RuntimeError("progress update failed")
-        )
-
-        result = asyncio.run(
-            self.workflow._execute_optional_persistence_activity(
-                "updateBenchmarkProgress",
-                {"projectId": "project-1", "benchmarkSubmissionId": "benchmark-1"},
-            )
-        )
-
-        self.assertIsNone(result)
-        project_workflow.workflow.logger.warning.assert_called_once()
-        extra = project_workflow.workflow.logger.warning.call_args.kwargs["extra"]
-        self.assertEqual(extra["activity_name"], "updateBenchmarkProgress")
-        self.assertEqual(extra["exception_type"], "RuntimeError")
-
     def test_apply_event_records_failure_context_for_signal_pipeline(self):
         self.workflow._state.current_step = "INTAKE_FORM"
         self.workflow._execute_persistence_activity = AsyncMock(
@@ -373,83 +291,6 @@ class ProjectWorkflowRuntimeTest(unittest.TestCase):
         self.assertEqual(failure_payload["attemptId"], attempt_id)
         self.assertEqual(failure_payload["payload"]["attemptId"], attempt_id)
         self.assertEqual(self.workflow._state.last_failure_category, "llm_timeout")
-
-    def test_retryable_benchmark_failure_requires_committed_ack_before_workflow_continues(self):
-        self.workflow._state.current_step = "BENCHMARK_ANALYSIS"
-        submission_id = "submission-1"
-        queued_event = project_workflow.QueuedWorkflowEvent(
-            project_workflow.SIGNAL_SUBMIT_BENCHMARK,
-            {
-                "projectId": "project-1",
-                "benchmarkSubmissionId": submission_id,
-                "sourceUrl": "https://example.test/video",
-                "normalizedSourceUrl": "https://example.test/video",
-                "platformType": "YOUTUBE",
-            },
-        )
-
-        async def persistence_side_effect(activity_name, payload):
-            if activity_name == project_workflow.ACTIVITY_FETCH_BENCHMARK_CONTEXT:
-                return {"projectId": "project-1"}
-            if activity_name == project_workflow.ACTIVITY_RECORD_PROJECT_FAILURE:
-                self.assertEqual(payload["benchmarkSubmissionId"], submission_id)
-                self.assertEqual(payload["payload"]["benchmarkSubmissionId"], submission_id)
-                return {
-                    "status": "APPLIED",
-                    "projectId": "project-1",
-                    "benchmarkSubmissionId": submission_id,
-                    "projectStatus": "FAILED",
-                    "submissionStatus": "FAILED",
-                    "creditStatus": "RELEASED",
-                    "releasedAmount": 400,
-                }
-            raise AssertionError(f"unexpected persistence activity: {activity_name}")
-
-        self.workflow._execute_persistence_activity = AsyncMock(side_effect=persistence_side_effect)
-        self.workflow._execute_ai_activity = AsyncMock(
-            side_effect=RuntimeError("Gemini model timed out while analyzing benchmark")
-        )
-
-        asyncio.run(self.workflow._apply_event(queued_event))
-
-        failure_payload = self.workflow._execute_persistence_activity.await_args.args[1]
-        self.assertEqual(failure_payload["benchmarkSubmissionId"], submission_id)
-        self.assertEqual(self.workflow._state.last_failure_category, "llm_timeout")
-
-    def test_benchmark_failure_does_not_continue_on_unverified_ack(self):
-        self.workflow._state.current_step = "BENCHMARK_ANALYSIS"
-        queued_event = project_workflow.QueuedWorkflowEvent(
-            project_workflow.SIGNAL_SUBMIT_BENCHMARK,
-            {
-                "projectId": "project-1",
-                "benchmarkSubmissionId": "submission-1",
-                "sourceUrl": "https://example.test/video",
-                "normalizedSourceUrl": "https://example.test/video",
-                "platformType": "YOUTUBE",
-            },
-        )
-
-        async def persistence_side_effect(activity_name, payload):
-            if activity_name == project_workflow.ACTIVITY_FETCH_BENCHMARK_CONTEXT:
-                return {"projectId": "project-1"}
-            if activity_name == project_workflow.ACTIVITY_RECORD_PROJECT_FAILURE:
-                return {
-                    "status": "APPLIED",
-                    "projectId": "project-1",
-                    "benchmarkSubmissionId": "submission-1",
-                    "projectStatus": "ANALYZING",
-                    "submissionStatus": "ANALYZING",
-                    "creditStatus": "RESERVED",
-                }
-            raise AssertionError(f"unexpected persistence activity: {activity_name}")
-
-        self.workflow._execute_persistence_activity = AsyncMock(side_effect=persistence_side_effect)
-        self.workflow._execute_ai_activity = AsyncMock(
-            side_effect=RuntimeError("Gemini model timed out while analyzing benchmark")
-        )
-
-        with self.assertRaisesRegex(RuntimeError, "timed out while analyzing benchmark"):
-            asyncio.run(self.workflow._apply_event(queued_event))
 
     def test_submit_intake_persists_planning_result_with_workflow_attempt_id(self):
         self.workflow._state.current_step = "INTAKE_FORM"

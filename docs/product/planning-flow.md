@@ -1,5 +1,9 @@
 # Planning Flow
 
+> 2026-09-08: 아래 PT1/PT2 사용자 흐름은 역사적 설명이며 실행 경로는 폐기됐다. 현재는 reference-template finalize가 기존 planner/readiness를 재사용한다. 현재 동작은 `docs/architecture/workflow-lifecycle.md`와 `docs/generated/workflow-signals.md`를 따른다.
+
+## Historical flow (not executable)
+
 ## 목적
 
 planning은 `fixed input 정리 -> pt.1 fast question -> pt.2 detail gap -> finalize_planning -> generation request` 흐름이다.

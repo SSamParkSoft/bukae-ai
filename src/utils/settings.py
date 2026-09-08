@@ -37,7 +37,6 @@ class Settings(BaseSettings):
     temporal_max_concurrent_activity_task_polls: int = 4
     temporal_max_concurrent_workflow_task_polls: int = 4
     bukae_worker_thread_pool_max_workers: int = 10
-    benchmark_activity_concurrency: int = 10
     generation_activity_concurrency: int = 2
     planning_activity_concurrency: int = 6
     source_materialization_concurrency: int = 2
@@ -46,10 +45,8 @@ class Settings(BaseSettings):
     gemini_quality_concurrency: int = 3
     gemini_review_concurrency: int = 1
     gemini_default_concurrency: int = 3
-    benchmark_progress_db_sink_enabled: bool = False
     bukae_api_internal_base_url: str = ""
     bukae_api_internal_token: str = ""
-    benchmark_progress_db_sink_timeout_seconds: float = 2.0
     benchmark_analysis_engine: str = "gemini_direct"
     benchmark_analysis_model_name: str = "gemini-3.5-flash-lite"
     benchmark_analysis_max_output_tokens: int = 32768
@@ -121,8 +118,6 @@ class Settings(BaseSettings):
     slot_readiness_max_output_tokens: int = 8192
     slot_readiness_timeout_seconds: float = 90.0
     slot_readiness_retry_max_attempts: int = 2
-    fast_pt1_question_timeout_seconds: float = 60.0
-    fast_pt1_text_classification_timeout_seconds: float = 30.0
     generation_llm_guide_enabled: bool = False
     generation_guide_model_name: str = "gemini-3.1-flash-lite"
     generation_variant_max_count: int = 4

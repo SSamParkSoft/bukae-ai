@@ -6,37 +6,12 @@ from unittest.mock import AsyncMock
 from src.platform.workflows.workflow_steps import (
     PlanningPersistenceResultError,
     apply_planning_state_transition,
-    handle_brief_approval_step,
     handle_generation_request_step,
     handle_planning_step,
-    handle_submit_benchmark_step,
 )
 
 
 class ProjectWorkflowStepsTest(unittest.TestCase):
-    def test_handle_submit_benchmark_step_updates_state_and_executes_pipeline(self):
-        state = SimpleNamespace(status="CREATED", current_step="PROJECT_CREATED")
-        fetch_benchmark_context = AsyncMock(return_value={"projectId": "project-1"})
-        run_benchmark = AsyncMock(return_value={"benchmarkProfile": {"videoType": "상품홍보"}})
-        persist_benchmark_result = AsyncMock()
-
-        asyncio.run(
-            handle_submit_benchmark_step(
-                state=state,
-                project_id="project-1",
-                benchmark_submission_id="benchmark-1",
-                fetch_benchmark_context=fetch_benchmark_context,
-                run_benchmark=run_benchmark,
-                persist_benchmark_result=persist_benchmark_result,
-            )
-        )
-
-        self.assertEqual(state.status, "INTAKE_READY")
-        self.assertEqual(state.current_step, "INTAKE_FORM")
-        fetch_benchmark_context.assert_awaited_once()
-        run_benchmark.assert_awaited_once_with({"projectId": "project-1"})
-        persist_benchmark_result.assert_awaited_once_with({"benchmarkProfile": {"videoType": "상품홍보"}})
-
     def test_handle_planning_step_applies_finalize_ready_transition(self):
         state = SimpleNamespace(status="INTAKE_READY", current_step="INTAKE_FORM")
         fetch_planning_context = AsyncMock(return_value={"projectId": "project-1"})
@@ -160,16 +135,6 @@ class ProjectWorkflowStepsTest(unittest.TestCase):
             )
 
         persist_generation_result.assert_not_awaited()
-
-    def test_brief_approval_step_only_updates_state_and_delegates_once(self):
-        state = SimpleNamespace(status="CREATED", current_step="PROJECT_CREATED")
-        brief_approval = AsyncMock()
-
-        asyncio.run(handle_brief_approval_step(state=state, approve_brief=brief_approval))
-        self.assertEqual(state.status, "BRIEF_APPROVED")
-        self.assertEqual(state.current_step, "GENERATION")
-
-        brief_approval.assert_awaited_once()
 
     def test_apply_planning_state_transition_falls_back_to_planning(self):
         state = SimpleNamespace(status="PLANNING_READY", current_step="PLANNING")

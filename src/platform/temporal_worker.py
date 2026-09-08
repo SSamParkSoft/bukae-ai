@@ -8,16 +8,11 @@ from concurrent.futures import ThreadPoolExecutor
 from temporalio.client import Client
 from temporalio.worker import Worker
 
-from src.platform.activities.benchmark_activities import (
-    handle_benchmark_submission,
-)
 from src.platform.activities.generation_activities import (
-    handle_brief_approval,
     handle_generation_request,
     handle_reference_template_preparation,
 )
 from src.platform.activities.planning_activities import (
-    handle_brief_revision_request,
     handle_intake_submission,
     handle_planning_message,
 )
@@ -27,7 +22,6 @@ from src.platform.activities.reference_intelligence_activities import (
     fetch_reference_metadata,
     delete_ai_owned_reference_work_file,
 )
-from src.platform.benchmark.benchmark_runtime import prewarm_analysis_runtime
 from src.platform.reference_ideation.activities import analyze_reference_ideation
 from src.platform.benchmark.source_auth_health import (
     emit_source_auth_health_logs,
@@ -111,11 +105,8 @@ async def _run_registered_workers(client: Client) -> None:
         task_queue=settings.temporal_project_task_queue,
         workflows=[ProjectWorkflow],
         activities=[
-            handle_benchmark_submission,
             handle_intake_submission,
             handle_planning_message,
-            handle_brief_approval,
-            handle_brief_revision_request,
             handle_generation_request,
             handle_reference_template_preparation,
             delete_ai_owned_reference_work_file,
@@ -130,11 +121,8 @@ async def _run_registered_workers(client: Client) -> None:
         settings.temporal_project_task_queue,
         ["ProjectWorkflow"],
         [
-            "handle_benchmark_submission",
             "handle_intake_submission",
             "handle_planning_message",
-            "handle_brief_approval",
-            "handle_brief_revision_request",
             "handle_generation_request",
         ],
         settings.temporal_project_persistence_task_queue,
@@ -187,19 +175,6 @@ async def _run_temporal_worker_supervisor(client_connect=None) -> None:
                 "Temporal client 연결 완료: namespace=%s",
                 settings.temporal_namespace,
             )
-
-            try:
-                prewarm_result = prewarm_analysis_runtime()
-                logger.info(
-                    "Temporal worker startup analysis prewarm 상태: prewarmed=%s reason=%s",
-                    prewarm_result.get("prewarmed"),
-                    prewarm_result.get("reason", "ready"),
-                )
-            except Exception as exc:
-                logger.warning(
-                    "Temporal worker startup analysis prewarm 실패; lazy warmup으로 계속 진행: exception_type=%s",
-                    type(exc).__name__,
-                )
 
             stable_started_at = asyncio.get_running_loop().time()
             await _run_registered_workers(client)

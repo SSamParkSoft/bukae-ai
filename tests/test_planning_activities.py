@@ -14,6 +14,35 @@ except ModuleNotFoundError:
     "temporalio dependency is not installed in the local test environment",
 )
 class PlanningActivitiesTest(unittest.TestCase):
+    def test_non_template_intake_is_rejected_before_planner(self):
+        context = {
+            "projectId": "project-1",
+            "planningSessionId": "planning-1",
+            "selectedCreationMode": "ordinary",
+            "messages": [],
+        }
+
+        with patch("src.platform.activities.planning_activities.build_planning_result_async", new=AsyncMock()) as planner:
+            with self.assertRaisesRegex(ValueError, "non-template planning intake is retired"):
+                asyncio.run(handle_intake_submission(context))
+
+        planner.assert_not_awaited()
+
+    def test_non_template_message_is_rejected_before_planner(self):
+        context = {
+            "projectId": "project-1",
+            "planningSessionId": "planning-1",
+            "selectedCreationMode": "ordinary",
+            "workflowSignalPayload": {"messageType": "free_text", "message": "일반 질문"},
+            "messages": [],
+        }
+
+        with patch("src.platform.activities.planning_activities.build_planning_result_async", new=AsyncMock()) as planner:
+            with self.assertRaisesRegex(ValueError, "non-template planning messages are retired"):
+                asyncio.run(handle_planning_message(context))
+
+        planner.assert_not_awaited()
+
     def test_reference_template_intake_does_not_generate_product_promotion_questions(self):
         context = {
             "projectId": "project-1",
@@ -22,13 +51,8 @@ class PlanningActivitiesTest(unittest.TestCase):
             "messages": [],
         }
 
-        with patch(
-            "src.platform.activities.planning_activities.build_fast_pt1_question_result",
-            new=AsyncMock(),
-        ) as pt1_mock:
-            result = asyncio.run(handle_intake_submission(context))
+        result = asyncio.run(handle_intake_submission(context))
 
-        pt1_mock.assert_not_awaited()
         self.assertEqual(result["planningMode"], "reference_template_intake")
         self.assertEqual(result["planningStatus"], "WAITING_FOR_USER")
         self.assertFalse(result["readyForApproval"])
@@ -62,10 +86,7 @@ class PlanningActivitiesTest(unittest.TestCase):
         with patch(
             "src.platform.activities.planning_activities.build_planning_result_async",
             new=AsyncMock(return_value=final_result),
-        ) as finalize_mock, patch(
-            "src.platform.activities.planning_activities.build_planning_detail_result_async",
-            new=AsyncMock(),
-        ) as detail_mock:
+        ) as finalize_mock:
             result = asyncio.run(handle_planning_message(context))
 
         finalize_mock.assert_awaited_once_with(
@@ -73,7 +94,6 @@ class PlanningActivitiesTest(unittest.TestCase):
             planning_mode="finalize",
             force_ready=True,
         )
-        detail_mock.assert_not_awaited()
         self.assertEqual(result["planningMode"], "finalize")
         self.assertEqual(result["planningStatus"], "READY_FOR_APPROVAL")
         self.assertTrue(result["readyForApproval"])
