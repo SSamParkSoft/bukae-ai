@@ -1,5 +1,7 @@
 # System Overview
 
+> 2026-09-08 폐기 경계: 아래 인터뷰·PT1/PT2·project benchmark·brief 실행 설명은 과거 기록이며 현재 구현/검증 지시가 아니다. 현재 실행 계약은 `docs/architecture/temporal-workflow-spec.md`와 `docs/generated/workflow-signals.md`를 따른다. 유지하는 generation/template 및 과거 데이터의 읽기 계약까지 폐기한 것은 아니다.
+
 ## 목적
 
 `bukae-ai`는 크리에이터를 위한 인터뷰형 숏폼 기획 에이전트의 실행 저장소다. 레퍼런스 영상의 멀티모달 분석 결과, 사용자의 고정 입력, 대화형 인터뷰 응답을 결합해 기획안과 씬별 산출물을 만든다.

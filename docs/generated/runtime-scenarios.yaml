@@ -1,161 +1,68 @@
+# Current scenarios. Legacy benchmark/PT1/PT2 execution is retired.
 scenarios:
   - id: reference-analysis-happy-path
-    source: benchmark
-    mode: fixture
+    source: reference
+    mode: mocked_activity
     input:
-      benchmark_url: fixture://product-hook-proof-fastcut
+      activity: analyzeIndividualReference
+      reference_mode: REFERENCE_V1
     expect:
-      workflow_step: BENCHMARK
-      persistence: reference_analysis_saved
+      schema_version: reference_analysis.v3
       ui_surface: analysis
 
-  - id: intake-produces-product-promotion-pt1-questions
-    source: planning
-    mode: fixture
+  - id: reference-ideation-happy-path
+    source: reference_ideation
+    mode: mocked_activity
     input:
-      prerequisite:
-        - benchmark_complete
-        - intake_submitted
-      fixed_inputs:
-        category: PRODUCT_PROMOTION
-        categoryVariant: product-promo
-        faceExposurePlan: string
-        targetDurationSec: number
-        shootPlanned: boolean
-        shootEnvironment: string
-        coreMaterial: string
+      activity: analyzeReferenceIdeation
+      source_count: 2
     expect:
-      workflow_step: PLANNING
-      persistence: planning_saved
-      ui_surface: pt1_questions
-      source_type: fast_pt1_questions
-      category_variant: product_promotion
-      surface_fields:
-        - clarifyingQuestions
-        - canonicalSlotState
-        - planningSurface
-        - categoryProfile
-      question_contract:
-        evidence_grounded: true
-        option_first: true
-        direct_input_allowed: true
-        question_cards_policy: all_current_missing_slots
+      schema_version: reference-ideation.v1
+      idea_count: 4
 
-  - id: pt1-slot-answer-light-merge
-    source: planning
+  - id: reference-template-preparation
+    source: generation
     mode: signal
     input:
-      prerequisite:
-        - pt1_questions_rendered
       signal:
-        name: submitPlanningMessage
-        payload_shape:
-          projectId: uuid
-          planningSessionId: uuid
-          messageType: slot_answer
-          message: string
-          payload:
-            answer_source: planning_pt1
-            question_id: string
-            slot_key: string
-            selected_option_value: string
+        name: requestReferenceTemplatePreparation
     expect:
-      workflow_step: PLANNING
-      persistence: planning_saved
-      ui_surface: pt1_questions
-      heavy_planning_triggered: false
-      slot_answer_absorbed: true
+      persistence: reference_template_preparation_saved
 
-  - id: missing-shoot-environment-supporting-follow-up
+  - id: reference-template-finalize
     source: planning
-    mode: fixture
+    mode: mocked_activity
     input:
-      prerequisite:
-        - intake_submitted
-      fixed_inputs:
-        category: PRODUCT_PROMOTION
-        shootPlanned: true
-        shootEnvironment: ""
+      selectedCreationMode: reference_template
+      messageType: reference_template_slot_values
     expect:
-      workflow_step: PLANNING
       persistence: planning_saved
-      ui_surface: pt1_questions
-      missing_supporting_slots:
-        - production_constraints
-      conditional_missing_slots:
-        - shoot_environment
+      planning_status: READY_FOR_APPROVAL
+      question_engine_called: false
 
-  - id: product-promotion-priority-order
-    source: planning
-    mode: fixture
-    input:
-      prerequisite:
-        - intake_submitted
-      fixed_inputs:
-        category: PRODUCT_PROMOTION
-        categoryVariant: product-promo
-    expect:
-      workflow_step: PLANNING
-      persistence: planning_saved
-      ui_surface: pt1_questions
-      priority_slots:
-        - core_subject
-        - target_audience
-        - hook_point
-        - story_direction
-        - core_message
-        - target_reaction
-        - proof_source
-        - cta_goal
-        - production_constraints
-
-  - id: planning-refresh-as-message
-    source: planning
+  - id: retired-project-signals
+    source: workflow
     mode: signal
     input:
-      prerequisite:
-        - planning_question_rendered
-      signal:
-        name: submitPlanningMessage
-        payload_shape:
-          projectId: uuid
-          planningSessionId: uuid
-          messageType: refresh_request
-          message: string
+      retired_signals: [submitBenchmark, approveBrief, requestBriefRevision]
     expect:
-      workflow_step: PLANNING
-      persistence: planning_saved
-      ui_surface: chat
+      rejected: true
+      ai_activity_called: false
 
-  - id: pt1-ready-to-finalize-without-pt2
+  - id: retired-question-request
     source: planning
-    mode: fixture
+    mode: mocked_activity
     input:
-      prerequisite:
-        - core_subject_answered
-        - hook_point_answered
-        - story_direction_answered
-        - core_message_answered
-        - target_reaction_answered
-        - cta_goal_answered
-        - planning_readiness_can_generate_filming_guide
+      messageType: slot_answer
     expect:
-      workflow_step: PLANNING
-      persistence: planning_saved
-      ui_surface: pt1_questions
-      clarifying_questions_empty: true
-      ready_to_finalize: true
-      ready_for_approval: false
-      readiness_basis:
-        - planning_readiness.can_generate_filming_guide
-        - planning_readiness.blocking_slots_empty
+      rejected: true
+      question_engine_called: false
 
   - id: generation-approved-plan-happy-path
     source: generation
     mode: signal
     input:
-      prerequisite:
-        - brief_approved
+      prerequisite: [brief_approved]
       signal:
         name: requestGeneration
         payload_shape:
@@ -168,14 +75,3 @@ scenarios:
       workflow_step: GENERATION
       persistence: generation_saved
       ui_surface: guide
-
-  - id: ocr-fallback-analysis
-    source: benchmark
-    mode: failure
-    input:
-      injected_error: ocr_unavailable
-    expect:
-      failure_surface: benchmark
-      retryable: true
-      ui_surface: analysis
-      fallback_mode: visual_audio

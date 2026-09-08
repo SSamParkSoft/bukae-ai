@@ -1,33 +1,18 @@
 # Agent Test Runtime
 
-`agent-test`는 backend 정적 페이지이지만, 이 저장소는 그 흐름을 위한 AI activity와 failure surface를 제공한다.
-
-## 문서 목적
-
-- 하네스가 `agent-test` 화면에서 어떤 AI 런타임 계약을 검증해야 하는지 정리한다.
-
 ## 검증 대상
 
-- 분석 결과가 projection surface로 전달되는지
-- 슬롯 인터뷰 질문과 꼬리질문이 생성되는지
-- 기획안 승인 후 산출물 생성으로 자연스럽게 넘어가는지
-- 단계별 failure source가 일관되게 분류되는지
+- 일반 레퍼런스 분석의 closed V3 결과, source acquisition/cleanup, validation repair.
+- reference ideation의 입력 두 요약, 구조화 출력, 실패 계약.
+- 레퍼런스 템플릿 준비와 template intake/finalize.
+- 기획안 승인 후 산출물 생성에 사용되는 기존 generation 계약 (옛 approveBrief 실행과 별개).
+- 공용 failure source, persistence acknowledgement, timeout/cancel 처리.
+- 폐기된 benchmark/brief 신호와 non-template 질문 요청이 AI activity를 실행하지 않는지.
 
-## 확인 포인트
+## 보존 경계
 
-- benchmark fixture와 실제 URL 모두 처리 가능한가
-- 고정 입력 이후 슬롯 인터뷰 질문이 자연스럽게 이어지는가
-- 기획 방향 제안과 기획안 버전이 안정적으로 생성되는가
-- generation 결과가 Scene별 preview와 QA surface를 채우는가
-- failure source가 benchmark / intake / planning / generation으로 올바르게 분류되는가
+template finalize는 기존 planner와 readiness를 재사용한다. test_pt1_question_engine.py의 남은 테스트는 readiness 검증이며 PT1 질문 실행은 아니다. 혼합 파일을 이름만 보고 제거하지 않는다.
 
-## planning runtime 관측 포인트
+## 로컬 검증
 
-- PT1 질문 생성은 LLM 기반 fast question engine이 수행한다.
-- LLM 응답이 target slot 일부를 누락하면 누락 slot만 LLM에 재요청한다.
-  - 재시도 후에도 누락되면 질문 템플릿으로 보강하지 않고 activity 실패로 남긴다.
-  - LLM 호출 실패, timeout, 텍스트 분류 실패도 대체 질문으로 덮지 않고 activity 실패로 남긴다.
-- PT2 사용자 답변은 `question_text`, `raw_answer`, `slot_key`, `question_id`를 포함해야 한다.
-- AI runtime은 PT2 질문/답변 묶음을 `pt2_context_evidence`로 보존해 LLM readiness evaluator에 전달한다.
-- selector는 LLM evaluator가 score=2 usable 이상으로 판정한 PT2 답변 슬롯을 반복 질문하지 않는다.
-- 답변 점수와 충분성 평가는 frontend/backend rule이 아니라 AI worker의 LLM readiness evaluator가 수행한다.
+`python -m unittest discover -s tests`는 provider를 mock한 테스트를 실행한다. 옛 fixture benchmark→PT1→PT2 smoke는 폐기했다. 실제 유료 provider 호출 및 운영 Temporal history/cutover 검증은 별도 승인·환경에서 수행한다.

@@ -21,12 +21,10 @@ from src.platform.benchmark.source_materializer import (
     _probe_direct_video_metadata,
 )
 from src.platform.contracts import (
-    REFERENCE_ACTIVITY_ANALYZE_COMMON,
     REFERENCE_ACTIVITY_ANALYZE_INDIVIDUAL,
     REFERENCE_ACTIVITY_DELETE_WORK_FILE,
     REFERENCE_ACTIVITY_FETCH_METADATA,
     REFERENCE_ACTIVITY_GENERATE_PROMPT,
-    REFERENCE_COMMON_PAYLOAD_VERSION,
     REFERENCE_INDIVIDUAL_PAYLOAD_VERSION,
     REFERENCE_INTELLIGENCE_TASK_QUEUE,
     REFERENCE_METADATA_PAYLOAD_VERSION,
@@ -50,7 +48,6 @@ from src.platform.reference_intelligence.contracts import (
     _require_uuid,
     validate_cleanup_receipt,
 )
-from src.platform.reference_intelligence.common_insights import synthesize_common_reference_insights
 from src.platform.reference_intelligence.youtube_data_api import (
     YouTubeDataApiError,
     fetch_youtube_video_duration,
@@ -392,57 +389,6 @@ async def analyze_individual_reference(payload: dict[str, Any]) -> dict[str, Any
     )
 
 
-@activity.defn(name=REFERENCE_ACTIVITY_ANALYZE_COMMON)
-async def analyze_common_reference(payload: dict[str, Any]) -> dict[str, Any]:
-    value = _payload(payload)
-    _payload_version(value, REFERENCE_COMMON_PAYLOAD_VERSION)
-    required_keys = {
-        "schemaVersion", "contractVersion", "commonAnalysisId", "sourceIds", "leaves", "workflowId", "runId",
-    }
-    allowed_keys = required_keys | {"payloadVersion"}
-    if set(value) != required_keys and set(value) != allowed_keys:
-        raise ReferenceIntelligenceContractError("Common input must use the closed reference-common-analysis.v4 keys")
-    if value.get("schemaVersion") != REFERENCE_COMMON_PAYLOAD_VERSION:
-        raise ReferenceIntelligenceContractError("Common input schemaVersion must be reference-common-analysis.v4")
-    contract_version = value.get("contractVersion")
-    if contract_version != "reference-analysis-common-insights-fixtures.v2":
-        raise ReferenceIntelligenceContractError("Common input contractVersion must be reference-analysis-common-insights-fixtures.v2")
-    leaves = value.get("leaves")
-    if not isinstance(leaves, list) or not 2 <= len(leaves) <= 5:
-        raise ReferenceIntelligenceContractError("Common input leaves must contain two to five items")
-    completed_results: list[dict[str, Any]] = []
-    for index, leaf_value in enumerate(leaves):
-        leaf = _payload(leaf_value)
-        if set(leaf) != {"referenceAnalysisId", "sourceId", "source", "result"}:
-            raise ReferenceIntelligenceContractError("Common input leaves must use the closed V3 leaf keys")
-        source = leaf.get("source")
-        if not isinstance(source, dict) or set(source) != {"originalUrl", "platform", "durationSec", "platformVideoId"}:
-            raise ReferenceIntelligenceContractError("Common input leaf source must use the closed source keys")
-        completed_results.append({
-            "schemaVersion": "reference-analysis-activity-result.v3",
-            "contractVersion": "reference_analysis.v3",
-            "referenceAnalysisId": leaf.get("referenceAnalysisId"),
-            "sourceId": leaf.get("sourceId"),
-            "result": leaf.get("result"),
-        })
-    source_ids = [item.get("sourceId") for item in completed_results]
-    if value.get("sourceIds") != source_ids or len(set(source_ids)) != len(source_ids):
-        raise ReferenceIntelligenceContractError("Common input sourceIds must preserve leaf order")
-    if not isinstance(value.get("workflowId"), str) or not value["workflowId"].strip() or not isinstance(value.get("runId"), str) or not value["runId"].strip():
-        raise ReferenceIntelligenceContractError("Common input workflowId and runId must be nonblank")
-    result = await synthesize_common_reference_insights(completed_results)
-    return {
-        "schemaVersion": "common-reference-analysis-activity-result.v3",
-        "contractVersion": contract_version,
-        "commonAnalysisId": _require_uuid(value.get("commonAnalysisId"), "commonAnalysisId"),
-        "sourceIds": source_ids,
-        "workflowId": value.get("workflowId"),
-        "runId": value.get("runId"),
-        "applicationAttempt": _activity_attempt(),
-        "result": result,
-    }
-
-
 @activity.defn(name=REFERENCE_ACTIVITY_GENERATE_PROMPT)
 async def generate_reference_prompt(payload: dict[str, Any]) -> dict[str, Any]:
     value = _payload(payload)
@@ -553,7 +499,6 @@ async def delete_ai_owned_reference_work_file(payload: dict[str, Any]) -> dict[s
 __all__ = [
     "fetch_reference_metadata",
     "analyze_individual_reference",
-    "analyze_common_reference",
     "generate_reference_prompt",
     "delete_ai_owned_reference_work_file",
     "REFERENCE_INTELLIGENCE_TASK_QUEUE",

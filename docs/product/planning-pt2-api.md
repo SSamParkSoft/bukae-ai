@@ -1,5 +1,7 @@
 # PT2 Planning API Contract
 
+> 2026-09-08 폐기 경계: 아래 인터뷰·PT1/PT2·project benchmark·brief 실행 설명은 과거 기록이며 현재 구현/검증 지시가 아니다. 현재 실행 계약은 `docs/architecture/temporal-workflow-spec.md`와 `docs/generated/workflow-signals.md`를 따른다. 유지하는 generation/template 및 과거 데이터의 읽기 계약까지 폐기한 것은 아니다.
+
 이 문서는 frontend가 `AI 기획 pt.2`와 최종 기획안 생성을 연결할 때 쓰는 API 계약이다.
 
 ## 1. 범위

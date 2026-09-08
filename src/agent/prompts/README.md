@@ -7,7 +7,8 @@ Prompt files are grouped by runtime stage and ownership. `GeminiClient.load_prom
 - `planning/categories/<category_slug>/`
   - Category-specific planning prompts.
   - Use this when wording, required context, slot evaluation, or follow-up behavior depends on a product category.
-  - Example: `planning/categories/product_promotion/product_promotion_pt1_fast_question_prompt.yaml`.
+  - Example: `planning/categories/product_promotion/product_promotion_slot_readiness_evaluator_prompt.yaml`.
+  - PT1/PT2 question-generation prompts were retired; category registry now resolves readiness only.
 
 - `planning/shared/`
   - Planning prompts that are intentionally category-agnostic.

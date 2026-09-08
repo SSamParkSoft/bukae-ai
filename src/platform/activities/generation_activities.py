@@ -40,24 +40,6 @@ def _script_preview(result: dict[str, Any]) -> tuple[int, str]:
 
 
 @activity.defn
-@track_temporal_activity("brief_approval")
-async def handle_brief_approval(payload: dict[str, Any]) -> dict[str, Any]:
-    activity.logger.info(
-        (
-            "brief approval signal 수신: "
-            f"project_id={payload.get('projectId')} brief_version_id={payload.get('briefVersionId')} "
-            f"approved_by_user_id={payload.get('approvedByUserId')}"
-        ),
-        extra={
-            "project_id": payload.get("projectId"),
-            "brief_version_id": payload.get("briefVersionId"),
-            "approved_by_user_id": payload.get("approvedByUserId"),
-        },
-    )
-    return {"accepted": True, "signal": "approveBrief"}
-
-
-@activity.defn
 @track_temporal_activity("generation")
 async def handle_generation_request(context: dict[str, Any]) -> dict[str, Any]:
     started_at = perf_counter()

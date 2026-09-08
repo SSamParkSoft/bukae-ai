@@ -8,23 +8,6 @@ class PlanningPersistenceResultError(RuntimeError):
     pass
 
 
-async def handle_submit_benchmark_step(
-    *,
-    state: Any,
-    project_id: str,
-    benchmark_submission_id: str,
-    fetch_benchmark_context: Callable[[], Awaitable[dict[str, Any]]],
-    run_benchmark: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]],
-    persist_benchmark_result: Callable[[dict[str, Any]], Awaitable[Any]],
-) -> None:
-    state.status = "BENCHMARK_ANALYZING"
-    state.current_step = "BENCHMARK_ANALYSIS"
-    benchmark_context = await fetch_benchmark_context()
-    benchmark_result = await run_benchmark(benchmark_context)
-    await persist_benchmark_result(benchmark_result)
-    state.status = "INTAKE_READY"
-    state.current_step = "INTAKE_FORM"
-
 async def handle_planning_step(
     *,
     state: Any,
@@ -42,16 +25,6 @@ async def handle_planning_step(
     if not _planning_persistence_applied(state, persistence_result):
         return
     apply_planning_state(state, planning_result)
-
-
-async def handle_brief_approval_step(
-    *,
-    state: Any,
-    approve_brief: Callable[[], Awaitable[Any]],
-) -> None:
-    state.status = "BRIEF_APPROVED"
-    state.current_step = "GENERATION"
-    await approve_brief()
 
 
 async def handle_generation_request_step(

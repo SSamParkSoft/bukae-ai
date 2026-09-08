@@ -12,7 +12,6 @@ from unittest.mock import AsyncMock, patch
 from temporalio.exceptions import ApplicationError
 
 from src.platform.activities.reference_intelligence_activities import (
-    analyze_common_reference,
     analyze_individual_reference,
     delete_ai_owned_reference_work_file,
     fetch_reference_metadata,
@@ -39,7 +38,6 @@ SOURCE_1 = "11111111-1111-4111-8111-111111111111"
 SOURCE_2 = "22222222-2222-4222-8222-222222222222"
 ANALYSIS_1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 ANALYSIS_2 = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
-COMMON_ID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 PROMPT_ID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 
 
@@ -252,17 +250,6 @@ class ReferenceIntelligenceContractTest(unittest.TestCase):
     def test_v3_prompt_helper_is_local_fail_closed(self):
         with self.assertRaisesRegex(ReferenceIntelligenceContractError, "REFERENCE_PROMPT_UNSUPPORTED"):
             generate_reference_prompt_text(_canonical_single_call_result(), phase="PHASE_1", question_number=1)
-
-    def test_common_activity_requires_closed_v3_leaves(self):
-        payload = {
-            "schemaVersion": "reference-common-analysis.v4",
-            "contractVersion": "reference-analysis-common-insights-fixtures.v2",
-            "commonAnalysisId": COMMON_ID,
-            "sourceIds": [SOURCE_1],
-            "leaves": [], "workflowId": "workflow", "runId": "run",
-        }
-        with self.assertRaisesRegex(ReferenceIntelligenceContractError, "two to five"):
-            asyncio.run(analyze_common_reference(payload))
 
     def test_prompt_request_and_response_use_phase_and_text_only_contract(self):
         request = build_prompt_request(

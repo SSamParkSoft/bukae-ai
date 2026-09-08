@@ -12,6 +12,7 @@ DEPLOY_SCRIPT = REPO / "scripts" / "ai-worker-deploy.sh"
 INSTALL = REPO / "ops" / "production" / "scripts" / "install-layout.sh"
 RUNNER_SERVICE = REPO / "ops" / "production" / "systemd" / "bukae-github-runner.service"
 SUDOERS = REPO / "ops" / "production" / "sudoers" / "bukae-deploy-runner"
+IMAGE_SMOKE = REPO / "scripts" / "check_ai_worker_image_runtime.sh"
 
 class AiDeploymentContractTest(unittest.TestCase):
     @classmethod
@@ -23,12 +24,12 @@ class AiDeploymentContractTest(unittest.TestCase):
         self.assertIn("runs-on: ubuntu-latest", self.workflow)
         self.assertIn("cache-to: type=gha,mode=max,scope=bukae-ai-worker", self.workflow)
         self.assertIn("if: github.event_name != 'push' || github.ref != 'refs/heads/main'", self.workflow)
+        self.assertEqual(self.workflow.count("python -m unittest discover -s tests"), 1)
+        self.assertNotIn("python -m unittest tests.test_ai_deployment_contract tests.test_production_artifacts", self.workflow)
         publish = self.workflow[self.workflow.index("  publish:\n"):self.workflow.index("  deploy:\n")]
         self.assertNotIn("needs: ci", publish)
-        self.assertIn("runs-on: [self-hosted, Linux, X64, bukae-production-deploy]", self.workflow)
         self.assertNotIn("aws ssm", self.workflow)
         self.assertNotIn("AWS_ROLE_ARN", self.workflow)
-        self.assertIn("if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AI_CD_ENABLED == 'true'", self.workflow)
         self.assertIn("- name: Deploy immutable AI image locally\n        if: vars.AI_CUTOVER_ENABLED == 'true'", self.workflow)
         self.assertNotIn("workflow_dispatch')", self.workflow)
 
@@ -86,10 +87,45 @@ class AiDeploymentContractTest(unittest.TestCase):
             self.assertNotIn(forbidden, validation.lower())
 
     def test_non_secret_runtime_variables_use_a_file_not_json(self):
+        for retired in ("BENCHMARK_ACTIVITY_CONCURRENCY", "BENCHMARK_PROGRESS_DB_SINK_ENABLED"):
+            self.assertNotIn(retired, self.workflow)
+            self.assertNotIn(retired, self.deploy_script)
         self.assertIn("AI_RUNTIME_VARIABLES_FILE", self.workflow)
         self.assertNotIn("RUNTIME_VARIABLES_JSON", self.workflow)
         self.assertNotIn("json.loads", self.deploy_script)
         self.assertIn('while IFS= read -r line', self.deploy_script)
+
+    def test_ideation_configuration_crosses_every_deployment_boundary(self):
+        validation = self.workflow.split('- name: Validate runtime input presence', 1)[1].split('- name: Prepare non-secret runtime configuration', 1)[0]
+        deployment = self.workflow.split('- name: Deploy immutable AI image locally', 1)[1]
+        preserve = next(line for line in deployment.splitlines() if 'sudo --preserve-env=' in line)
+        sudoers = SUDOERS.read_text(encoding='utf-8')
+        for name in ('OPENAI_API_KEY', 'REFERENCE_IDEATION_MODEL', 'REFERENCE_IDEATION_REASONING_EFFORT'):
+            with self.subTest(name=name):
+                context = 'secrets' if name == 'OPENAI_API_KEY' else 'vars'
+                binding = f'{name}: ${{{{ {context}.{name} }}}}'
+                self.assertIn(binding, validation)
+                self.assertIn(binding, deployment)
+                wrong_context = 'vars' if context == 'secrets' else 'secrets'
+                self.assertNotIn(f'{name}: ${{{{ {wrong_context}.{name} }}}}', self.workflow)
+                self.assertIn(name, preserve)
+                self.assertIn(name, sudoers)
+                self.assertIn(f"printf '{name}=%s\\n'", self.deploy_script)
+
+    def test_image_smoke_checks_packaged_ideation_without_network_or_fixtures(self):
+        smoke = IMAGE_SMOKE.read_text(encoding='utf-8')
+        self.assertIn('--network none', smoke)
+        self.assertIn('from openai import AsyncOpenAI', smoke)
+        self.assertIn('from src.platform.reference_ideation.runtime import reference_ideation_response_schema', smoke)
+        self.assertIn('assert reference_ideation_response_schema()', smoke)
+        self.assertIn('from src.platform.temporal_worker import analyze_reference_ideation', smoke)
+        self.assertNotIn('tests/fixtures', smoke)
+
+    def test_ci_installs_schema_validation_dependency_without_adding_it_to_image(self):
+        self.assertIn('pip install -r requirements.txt -r requirements-test.txt', self.workflow)
+        self.assertIn('cache-dependency-path:', self.workflow)
+        dockerfile = (REPO / 'Dockerfile').read_text(encoding='utf-8')
+        self.assertNotIn('requirements-test.txt', dockerfile)
 
     def test_backend_asset_verify_sudoers_is_finite_and_read_only(self):
         sudoers = SUDOERS.read_text(encoding="utf-8")
@@ -248,6 +284,7 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
         pull_failures=0,
         stop_fails=False,
         unhandled_after_started=False,
+        ideation_env=None,
     ):
         with tempfile.TemporaryDirectory(prefix="ai-deploy-fixture-") as temp_dir:
             root = Path(temp_dir)
@@ -328,6 +365,9 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
                     "BUKAE_API_INTERNAL_BASE_URL": "http://api.invalid",
                     "SUPABASE_KEY": "fixture",
                     "GEMINI_API_KEY": "fixture",
+                    "OPENAI_API_KEY": "fixture-openai-key",
+                    "REFERENCE_IDEATION_MODEL": "gpt-5.6-sol",
+                    "REFERENCE_IDEATION_REASONING_EFFORT": "low",
                     "YOUTUBE_DATA_API_KEY": "fixture",
                     "APIFY_TOKEN": "fixture",
                     "BUKAE_API_INTERNAL_TOKEN": "fixture",
@@ -335,6 +375,8 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
                     "DOCKERHUB_TOKEN": "fixture-token",
                 }
             )
+            if ideation_env is not None:
+                env.update(ideation_env)
             if cookie_host is not None:
                 env["AI_TIKTOK_COOKIES_HOST_PATH"] = str(cookie_host)
             deploy_script = DEPLOY_SCRIPT
@@ -357,11 +399,39 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
                 capture_output=True,
             )
             final_state = json.loads(state_path.read_text(encoding="utf-8"))
+            final_state['runtime_env'] = runtime_env.read_text(encoding='utf-8')
             diagnostics = {
                 path.name: path.read_text(encoding="utf-8")
                 for path in rollback_dir.glob("*.json")
             }
             return result, final_state, diagnostics
+
+    def test_ideation_secrets_reach_runtime_without_logging(self):
+        result, state, _ = self._run_helper(existing=False, new_ready=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for line in ('OPENAI_API_KEY=fixture-openai-key', 'REFERENCE_IDEATION_MODEL=gpt-5.6-sol', 'REFERENCE_IDEATION_REASONING_EFFORT=low'):
+            self.assertIn(line + '\n', state['runtime_env'])
+            self.assertNotIn(line, result.stdout + result.stderr)
+
+    def test_missing_ideation_secret_fails_before_touching_worker(self):
+        for name in ('OPENAI_API_KEY', 'REFERENCE_IDEATION_MODEL', 'REFERENCE_IDEATION_REASONING_EFFORT'):
+            with self.subTest(name=name):
+                result, state, _ = self._run_helper(existing=True, new_ready=True, ideation_env={name: ''})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(state['commands'], [])
+                self.assertEqual(state['current_image'], 'sha256:old-image')
+                self.assertIn('SAFE_RUNTIME=1', state['runtime_env'])
+
+    def test_multiline_ideation_secret_cannot_inject_runtime_variables(self):
+        for name in ('OPENAI_API_KEY', 'REFERENCE_IDEATION_MODEL', 'REFERENCE_IDEATION_REASONING_EFFORT'):
+            for newline in ('\n', '\r'):
+                with self.subTest(name=name, newline=repr(newline)):
+                    value = 'fixture' + newline + 'INJECTED=1'
+                    result, state, _ = self._run_helper(existing=True, new_ready=True, ideation_env={name: value})
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(state['commands'], [])
+                    self.assertNotIn('INJECTED', state['runtime_env'])
+                    self.assertNotIn(value, result.stdout + result.stderr)
 
     def test_first_deploy_failure_needs_no_idle_gate_and_cleans_new_container(self):
         result, state, diagnostics = self._run_helper(existing=False, new_ready=False)

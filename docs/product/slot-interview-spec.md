@@ -1,5 +1,7 @@
 # Slot Interview Spec
 
+> 2026-09-08 폐기 경계: 아래 인터뷰·PT1/PT2·project benchmark·brief 실행 설명은 과거 기록이며 현재 구현/검증 지시가 아니다. 현재 실행 계약은 `docs/architecture/temporal-workflow-spec.md`와 `docs/generated/workflow-signals.md`를 따른다. 유지하는 generation/template 및 과거 데이터의 읽기 계약까지 폐기한 것은 아니다.
+
 ## 목적
 
 대화형 기획 보조는 챗봇이 아니라 필수 기획 슬롯을 채우는 인터뷰다. 질문은 레퍼런스 영상 분석 근거를 바탕으로 생성해야 한다.

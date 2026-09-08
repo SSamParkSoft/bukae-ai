@@ -1,5 +1,7 @@
 # Fixed Input Schema
 
+> 2026-09-08 폐기 경계: 아래 PT1/PT2 질문·project benchmark·brief revision 실행 설명과 관련 운영 점검은 과거 기록이다. 해당 실행 코드는 제거됐으며 현재 기능/작업 지시로 사용하지 않는다. 현재 계약은 `docs/architecture/temporal-workflow-spec.md`와 `docs/generated/workflow-signals.md`를 따른다. 일반분석·ideation·generation/template 및 과거 결과의 읽기 계약은 별도로 유지한다.
+
 ## 목적
 
 고정 입력은 대화형 planning 전에 반드시 잠가야 하는 초기 제약조건이다. 이 값들은 질문 우선순위, category별 질문 템플릿, 산출물 현실성을 결정한다.

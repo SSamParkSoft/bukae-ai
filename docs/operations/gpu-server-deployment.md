@@ -1,5 +1,29 @@
 # BUKAE AI GPU 서버 배포/운영 가이드
 
+## Reference ideation v1 배포 — 2026-09-07
+
+신규 `reference-ideation.v1` 배포는 `.github/workflows/deploy-ai-worker.yml`의 protected self-hosted runner와 `scripts/ai-worker-deploy.sh`만 사용한다. 아래 옛 GPU/SSH 운영 설명은 이 신규 배포 절차가 아니다. 에이전트가 SSH·scp·원격 git pull을 실행하지 않는다.
+
+GitHub Actions `ai-production` environment에 사용자가 다음 설정을 준비한다. 기존 일반 분석 Gemini 설정은 유지한다.
+
+| 이름 | 구분 | 값/역할 |
+| --- | --- | --- |
+| `OPENAI_API_KEY` | Secret | OpenAI API 키. 로그·문서에 값을 기록하지 않는다. |
+| `REFERENCE_IDEATION_MODEL` | Variable | `gpt-5.6-sol` |
+| `REFERENCE_IDEATION_REASONING_EFFORT` | Variable | `low` |
+
+세 값은 workflow env → sudo preserve/env_keep → root helper → root 소유 `0600` runtime.env → worker env-file로 전달된다. API 키는 `secrets.*`, 모델·reasoning은 `vars.*`에서 읽는다. 기존 non-secret vars 파일로 중복 전달하지 않는다. 누락/여러 줄 값은 worker 교체 전에 실패한다. 새 이미지 배포부터 세 설정이 필수이므로 backend admission을 끈 상태에서도 먼저 준비해야 한다.
+
+배포 순서:
+
+1. AI/Backend 계약·테스트·빌드 확인, 위 Secret/Variables 준비. 로컬 fake-client 통과는 실제 모델 권한·품질 확인과 다르다.
+2. Backend가 제공하는 additive `contract_version` CHECK handoff SQL을 별도 승인 후 적용한다. 이전 행과 immutable trigger는 유지한다.
+3. 승인된 GitHub Actions로 AI를 먼저 배포해 `analyzeReferenceIdeation` 등록/worker readiness를 확인한다. 이미지 검증은 provider 인증 성공을 보장하지 않는다.
+4. Backend를 배포하고 준비 확인 후 `APP_TEMPORAL_REFERENCE_IDEATION_ENABLED=true`를 주입한다. 기본값 false이며 기존 일반분석 경로와 독립이다. 구버전 Common 생성 activity는 이미 제거되어 이 gate로 되살아나지 않는다.
+5. 인증된 새 create/get/history의 실제 완료 및 기존 v3 응답 격리를 확인한 뒤 프론트 구현을 시작한다. 테스트 요청도 실제 분석 생성이므로 승인된 소스만 사용한다.
+
+장애 시 새 admission gate를 끄고 기존 CI/CD의 이미지 rollback 절차를 따른다. 진행 중 새 activity가 있으면 구 worker로 되돌리기 전에 drain/실패 처리를 확인한다. 신규 행 생성 후 CHECK를 과거 버전으로 무조건 되돌리거나 데이터를 삭제하지 않는다. 실제 운영 배포·Secrets 설정·SQL 적용 여부는 별도 작업 증거로 기록한다.
+
 ## 1. 문서 기준
 
 - 기준일: `2026-03-27`
@@ -82,10 +106,8 @@ ssh -N \
 GPU 서버의 worker env:
 
 ```env
-BENCHMARK_PROGRESS_DB_SINK_ENABLED=true
 BUKAE_API_INTERNAL_BASE_URL=http://127.0.0.1:8080
 BUKAE_API_INTERNAL_TOKEN=<APP_INTERNAL_WORKER_PROGRESS_TOKEN과 동일>
-BENCHMARK_PROGRESS_DB_SINK_TIMEOUT_SECONDS=2.0
 ```
 
 API 컨테이너 env:

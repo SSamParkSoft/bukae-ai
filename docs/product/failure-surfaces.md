@@ -1,53 +1,18 @@
 # Failure Surfaces
 
-## source -> 사용자 의미
+## 유지 source와 의미
 
-- `benchmark`, `reference`, `category`
-  - URL 입력 및 멀티모달 분석 단계 surface
-- `intake`
-  - 고정 입력 수집 단계 surface
-- `planning`
-  - 대화형 기획 보조와 꼬리질문 단계 surface
-- `generation`
-  - 산출물 생성 및 검수 단계 surface
+- reference: 일반 레퍼런스 분석과 typed source failure.
+- intake/planning: reference-template 입력과 finalize. 옛 질문 엔진은 실행하지 않는다.
+- generation: guide/script/template 산출물 생성과 검수.
 
-## 구조 복구 규칙
+## 구조와 실패 정책
 
-- LLM 분석/기획/생성 결과가 필수 구조를 만족하지 못하면 저품질 대체 문구로 성공 처리하지 않는다.
-- 구조 복구는 JSON shape, 필수 필드, failure source, retryability 정리에 한정한다.
-- CTA, 영상 구조, 바이럴 포인트, PT1/PT2 질문, 최종 기획안, 촬영가이드 같은 의미 판단은 LLM schema/evaluator가 담당한다.
-- LLM 재시도 후에도 의미 산출물이 부족하면 해당 단계 failure surface를 반환한다.
+LLM 구조/계약 실패를 저품질 대체 문구로 성공 처리하지 않는다. 공용 timeout/cancel/retry 및 Backend persistence acknowledgement를 유지한다. generationRequestId/preparationId/planning attemptId의 정합성을 보존한다.
 
-## UX 규칙
+옛 project benchmark, PT1/PT2, brief 승인/수정 실행은 제거했다. 해당 요청은 거부되며 새 AI 작업을 예약하지 않는다. SlotReadinessEvaluationError와 PlanningPersistenceResultError는 retained template finalize가 사용하므로 보존한다. 과거에 planning_pt1_failed로 분류하던 readiness 오류의 category 문자열은 이번 정리에서 임의 변경하지 않는다.
 
-- retryable failure는 같은 단계에서 다시 시도할 수 있어야 한다.
-- non-retryable failure는 이유와 필요한 조치가 명확해야 한다.
-- 로그, persistence payload, frontend banner가 같은 source/category를 사용해야 한다.
-- PT1 질문 생성은 intake 제출 직후 실행되더라도 실패 source를 `planning`으로 기록한다.
-- retryable LLM failure는 workflow를 즉시 fail-close하지 않고 다음 retry signal을 받을 수 있어야 한다.
-- benchmark failure는 queued signal의 정확한 `benchmarkSubmissionId`를 root와 nested persistence payload에
-  포함해야 한다. Backend acknowledgement가 `FAILED` projection과 credit settlement를 확인하기 전에는
-  failure persistence 성공으로 표시하지 않는다. 잘못된 ack는 재시도 가능한 persistence 경로로 남긴다.
-
-## Retry 계약
-
-- planning retry는 backend의 `POST /api/v1/projects/{projectId}/planning/retry`가 최신 intake context를 재사용한다.
-- generation retry는 backend의 `POST /api/v1/projects/{projectId}/generations`가 새 generation request를 만든다.
-- AI worker는 retryable failure를 저품질 fallback 성공으로 바꾸지 않는다.
-- planning retry signal은 Spring이 발급한 `normalizedPayload.__retryAttemptId`를 포함한다.
-- AI worker는 planning result/failure persistence payload에 `attemptId`를 그대로 전달한다.
-- Spring은 `attemptId`가 현재 planning active attempt와 다르면 stale callback으로 무시한다.
-- generation은 `generationRequestId`가 attempt fence이며, Spring이 현재 active request가 아닌 완료/실패 callback을 무시한다.
-- prompt/schema 계약 오류는 `llm_contract_failed` 또는 stage별 contract category로 분류해 운영자가 원인을 추적할 수 있게 한다.
-
-## benchmark source 제한
-
-- `benchmark_source_too_long`
-  - source: `benchmark`
-  - retryable: `false`
-  - summary: `영상이 3분을 초과했습니다. 3분 이하 영상만 분석할 수 있습니다.`
-  - suggestedAction: `3분 이하의 레퍼런스 영상 URL로 다시 시도해 주세요.`
-  - 기준: 레퍼런스 원본 길이가 180초를 초과하면 Gemini 분석 전에 실패 처리한다.
+Reference source acquisition에서 사용하는 benchmark 이름의 예외는 이름만으로 제거하지 않는다. maximum duration 180초 및 typed source 오류 계약도 그대로다. 옛 benchmark submission callback/credit acknowledgement 실행은 제거하며 Backend DB/정산 로직은 바꾸지 않는다.
 
 ## Social external URI delivery
 

@@ -78,7 +78,7 @@ class TemporalWorkerTest(unittest.TestCase):
             [
                 "fetch_reference_metadata",
                 "analyze_individual_reference",
-                "analyze_common_reference",
+                "analyze_reference_ideation",
             ],
         )
         self.assertEqual(worker_instance.run.await_count, 2)
@@ -111,7 +111,6 @@ class TemporalWorkerTest(unittest.TestCase):
         loop_mock.time.side_effect = [0, 31, 0, 31]
 
         with patch.object(temporal_worker, "_run_registered_workers", new=run_mock), \
-             patch.object(temporal_worker, "prewarm_analysis_runtime", return_value={}), \
              patch.object(temporal_worker.asyncio, "get_running_loop", return_value=loop_mock), \
              patch.object(temporal_worker.asyncio, "sleep", new=sleep_mock):
             with self.assertRaises(asyncio.CancelledError):

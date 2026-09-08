@@ -171,7 +171,7 @@ class ProductionArtifactContractTest(unittest.TestCase):
                 self.assertNotRegex(line, r'\b(chown|chmod)\b.*\bpgdata\b')
 
     def test_workflow_keeps_provenance_and_false_default_gate(self):
-        self.assertIn("vars.AI_CD_ENABLED == 'true'", self.workflow)
+        self.assertIn("if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AI_CD_ENABLED == 'true'", self.workflow)
         self.assertIn("ref: ${{ github.sha }}", self.workflow)
         self.assertIn("needs.publish.outputs.digest", self.workflow)
         self.assertIn("runs-on: [self-hosted, Linux, X64, bukae-production-deploy]", self.workflow)

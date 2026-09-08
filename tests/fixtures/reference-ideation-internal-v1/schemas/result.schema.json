@@ -1,0 +1,227 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "reference-ideation-result.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "const": "reference-ideation.v1"
+    },
+    "ideas": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": {
+        "$ref": "#/$defs/idea"
+      }
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "ideas"
+  ],
+  "$defs": {
+    "idea": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/transfer"
+        },
+        {
+          "$ref": "#/$defs/framework"
+        },
+        {
+          "$ref": "#/$defs/format"
+        }
+      ]
+    },
+    "transfer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "TOPIC_STYLE_TRANSFER"
+        },
+        "topicSourceId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "styleSourceId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "direction": {
+          "type": "string",
+          "minLength": 1
+        },
+        "explanation": {
+          "type": "string",
+          "minLength": 1
+        },
+        "productionExample": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hookExample": {
+          "type": "string",
+          "minLength": 1
+        },
+        "derivationSummary": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "type",
+        "topicSourceId",
+        "styleSourceId",
+        "title",
+        "direction",
+        "explanation",
+        "productionExample",
+        "hookExample",
+        "derivationSummary"
+      ]
+    },
+    "framework": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "FRAMEWORK_APPLICATION"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "direction": {
+          "type": "string",
+          "minLength": 1
+        },
+        "frameworkExplanation": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceApplications": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "a": {
+              "type": "string",
+              "minLength": 1
+            },
+            "b": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "a",
+            "b"
+          ]
+        },
+        "expansionExplanation": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expansionExample": {
+          "type": "string",
+          "minLength": 1
+        },
+        "contentExample": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "title": {
+              "type": "string",
+              "minLength": 1
+            },
+            "developmentExplanation": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "title",
+            "developmentExplanation"
+          ]
+        },
+        "derivationSummary": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "type",
+        "title",
+        "direction",
+        "frameworkExplanation",
+        "sourceApplications",
+        "expansionExplanation",
+        "expansionExample",
+        "contentExample",
+        "derivationSummary"
+      ]
+    },
+    "format": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "FORMAT_CREATION"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "direction": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourcePrincipleExplanation": {
+          "type": "string",
+          "minLength": 1
+        },
+        "newFormatExplanation": {
+          "type": "string",
+          "minLength": 1
+        },
+        "applicationExamples": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "sharedDevelopmentExplanation": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hookExample": {
+          "type": "string",
+          "minLength": 1
+        },
+        "derivationSummary": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "type",
+        "title",
+        "direction",
+        "sourcePrincipleExplanation",
+        "newFormatExplanation",
+        "applicationExamples",
+        "sharedDevelopmentExplanation",
+        "hookExample",
+        "derivationSummary"
+      ]
+    }
+  }
+}

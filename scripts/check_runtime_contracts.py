@@ -10,41 +10,35 @@ REPO = Path(__file__).resolve().parent.parent
 CONTRACTS_PATH = REPO / "src/platform/contracts.py"
 
 EXPECTED_SIGNALS = {
-    "submitBenchmark",
     "submitIntake",
     "submitPlanningMessage",
-    "approveBrief",
-    "requestBriefRevision",
     "requestGeneration",
+    "requestReferenceTemplatePreparation",
 }
 
 EXPECTED_ACTIVITIES = {
-    "fetchBenchmarkContext",
-    "persistBenchmarkAnalysis",
     "fetchPlanningContext",
     "persistPlanningResult",
     "fetchGenerationContext",
     "persistGenerationResult",
+    "fetchReferenceTemplatePreparationContext",
+    "persistReferenceTemplatePreparationResult",
     "recordProjectFailure",
 }
 
 EXPECTED_CONTRACT_SNIPPETS = {
     'alias="projectId"',
     'alias="userId"',
-    'alias="benchmarkSubmissionId"',
-    'alias="sourceUrl"',
-    'alias="normalizedSourceUrl"',
-    'alias="platformType"',
     'alias="intakeSubmissionId"',
     'alias="normalizedPayload"',
     'alias="planningSessionId"',
     'alias="messageType"',
     'alias="briefVersionId"',
-    'alias="approvedByUserId"',
-    'alias="revisionNote"',
     'alias="generationRequestId"',
     'alias="generationMode"',
     'alias="variantCount"',
+    'alias="preparationId"',
+    'alias="referenceTemplateSlotValues"',
 }
 
 EXPECTED_DOC_SNIPPETS = {
@@ -57,7 +51,7 @@ EXPECTED_DOC_SNIPPETS = {
         "generation_strategy_context.revision_hints",
     },
     "docs/generated/workflow-signals.md": {
-        "refresh_request",
+        "reference_template_slot_values",
         "faceExposurePlan",
         "targetDurationSec",
         "uploadPlatforms",
@@ -71,7 +65,7 @@ EXPECTED_DOC_SNIPPETS = {
         "revision_hints",
     },
     "docs/architecture/agent-test-runtime.md": {
-        "슬롯 인터뷰 질문",
+        "레퍼런스 템플릿",
         "기획안 승인 후 산출물 생성",
         "failure source",
     },

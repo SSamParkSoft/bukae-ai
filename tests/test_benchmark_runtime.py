@@ -1,29 +1,18 @@
 import asyncio
 import unittest
 from decimal import Decimal
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import patch
 
-from src.platform.benchmark.benchmark_runtime import (
-    _build_benchmark_result_payload,
-    build_benchmark_analysis_async,
-)
+from src.platform.benchmark.benchmark_runtime import build_benchmark_analysis_async
 from src.platform.benchmark.engines.base import BenchmarkAnalysisEngineResult
 
 
 class BenchmarkRuntimeTest(unittest.TestCase):
-    def test_reference_engine_result_forwards_private_thumbnail_key_only_for_reference(self):
+    def test_reference_engine_result_preserves_reference_payload_only(self):
         reference_result = BenchmarkAnalysisEngineResult(
-            analysis_version="test.v1",
-            video_type_guess="short",
-            hook_summary="hook",
-            edit_pace="fast",
-            subtitle_style_summary="subtitle",
-            narration_style_summary="narration",
-            persuasion_structure_summary="structure",
-            target_audience_guess="audience",
             reference_thumbnail_storage_key="users/user/projects/reference/thumbnail.jpg",
             reference_duration_sec=Decimal("84.123"),
-            is_reference_result=True,
+            reference_analysis_result={"videoSummary": {"content": "ok"}},
         )
 
         reference_payload = reference_result.to_runtime_payload()
@@ -32,228 +21,61 @@ class BenchmarkRuntimeTest(unittest.TestCase):
             "users/user/projects/reference/thumbnail.jpg",
         )
 
-        ordinary_payload = BenchmarkAnalysisEngineResult(
-            analysis_version="test.v1",
-            video_type_guess="short",
-            hook_summary="hook",
-            edit_pace="fast",
-            subtitle_style_summary="subtitle",
-            narration_style_summary="narration",
-            persuasion_structure_summary="structure",
-            target_audience_guess="audience",
-        ).to_runtime_payload()
-        self.assertNotIn("thumbnailStorageKey", ordinary_payload)
+        self.assertEqual(set(reference_payload), {"durationSec", "thumbnailStorageKey", "applicationAttempt", "referenceAnalysis"})
+        self.assertEqual(reference_payload["durationSec"], 84.123)
+        self.assertEqual(reference_payload["applicationAttempt"], 1)
+        self.assertEqual(reference_payload["referenceAnalysis"], {"videoSummary": {"content": "ok"}})
 
-    def test_gemini_direct_engine_is_the_only_runtime_path(self):
-        class FakeEngineResult:
+    def test_obsolete_project_context_fails_closed_before_engine_resolution(self):
+        with patch("src.platform.benchmark.benchmark_runtime.resolve_benchmark_analysis_engine") as resolve:
+            with self.assertRaisesRegex(ValueError, "only supports REFERENCE_V1"):
+                asyncio.run(
+                    build_benchmark_analysis_async(
+                        {
+                            "projectId": "project-1",
+                            "benchmarkSubmissionId": "submission-1",
+                            "sourceUrl": "https://example.test/video",
+                        }
+                    )
+                )
+
+        resolve.assert_not_called()
+
+    def test_reference_context_keeps_source_url_fallback_and_uuid_normalization(self):
+        class FakeResult:
             def to_runtime_payload(self):
-                return {
-                    "analysisVersion": "gemini_direct_frontend_analysis.v1",
-                    "videoTypeGuess": "레시피 숏폼",
-                    "hookSummary": "완성샷 훅",
-                    "editPace": "fast",
-                    "subtitleStyleSummary": "중앙 자막",
-                    "narrationStyleSummary": "voiceover",
-                    "persuasionStructureSummary": "hook > demo > payoff",
-                    "targetAudienceGuess": "간편 레시피 관심자",
-                    "adaptableElements": ["완성샷 먼저"],
-                    "doNotCopyElements": ["브랜드 로고"],
-                    "benchmarkProfile": {"profile_summary": "Gemini direct profile"},
-                    "benchmarkDna": {"hook_model": "visual_first"},
-                    "riskReport": {"do_not_copy": ["verbatim"]},
-                    "analysisRawPayload": {"normalized_analysis_tabs": {"structure": {"scenes": []}}},
-                }
+                return {"referenceAnalysis": {"videoSummary": {"content": "ok"}}}
 
-        analyze_mock = AsyncMock(return_value=FakeEngineResult())
-        fake_engine = Mock()
-        fake_engine.analyze = analyze_mock
+        class FakeEngine:
+            def __init__(self):
+                self.context = None
 
-        with patch("src.platform.benchmark.benchmark_runtime.is_fixture_benchmark_request", return_value=False), \
-             patch("src.platform.benchmark.benchmark_runtime.resolve_benchmark_analysis_engine", return_value=fake_engine):
+            async def analyze(self, context):
+                self.context = context
+                return FakeResult()
+
+        engine = FakeEngine()
+        with patch(
+            "src.platform.benchmark.benchmark_runtime.resolve_benchmark_analysis_engine",
+            return_value=engine,
+        ):
             result = asyncio.run(
                 build_benchmark_analysis_async(
                     {
-                        "projectId": "project-1",
-                        "benchmarkSubmissionId": "submission-1",
-                        "sourceUrl": "https://www.youtube.com/shorts/demo",
-                        "platformType": "YOUTUBE",
-                        "source": {"durationSec": 84.512},
+                        "referenceMode": "REFERENCE_V1",
+                        "referenceAnalysisId": " AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA ",
+                        "sourceUrl": " https://example.test/video ",
+                        "normalizedSourceUrl": "   ",
                     }
                 )
             )
 
-        analyze_mock.assert_awaited_once()
-        self.assertEqual(analyze_mock.call_args.args[0].source_duration_sec, 84.512)
-        self.assertEqual(result["analysisVersion"], "gemini_direct_frontend_analysis.v1")
-        self.assertEqual(result["benchmarkProfile"]["profile_summary"], "Gemini direct profile")
-        self.assertEqual(result["benchmarkDna"]["hook_model"], "visual_first")
-        self.assertEqual(result["analysisRawPayload"]["benchmark_stage_timings"][-1]["name"], "benchmark_analysis_total")
-        self.assertIn("evaluationTrace", result)
-
-    def test_build_benchmark_analysis_emits_progress_events(self):
-        class FakeEngineResult:
-            def to_runtime_payload(self):
-                return {
-                    "analysisVersion": "gemini_direct_frontend_analysis.v1",
-                    "videoTypeGuess": "상품홍보",
-                    "hookSummary": "훅",
-                    "editPace": "fast",
-                    "subtitleStyleSummary": "자막",
-                    "narrationStyleSummary": "내레이션",
-                    "persuasionStructureSummary": "구조",
-                    "targetAudienceGuess": "타겟",
-                    "adaptableElements": [],
-                    "doNotCopyElements": [],
-                    "benchmarkProfile": {},
-                    "benchmarkDna": {},
-                    "riskReport": {},
-                    "analysisRawPayload": {"normalized_analysis_tabs": {"structure": {"scenes": []}}},
-                }
-
-        events = []
-
-        async def progress_callback(progress):
-            events.append(progress)
-
-        fake_engine = Mock()
-        fake_engine.analyze = AsyncMock(return_value=FakeEngineResult())
-
-        with patch("src.platform.benchmark.benchmark_runtime.is_fixture_benchmark_request", return_value=False), \
-             patch("src.platform.benchmark.benchmark_runtime.resolve_benchmark_analysis_engine", return_value=fake_engine):
-            asyncio.run(
-                build_benchmark_analysis_async(
-                    {
-                        "projectId": "project-1",
-                        "benchmarkSubmissionId": "submission-1",
-                        "sourceUrl": "https://www.youtube.com/shorts/demo",
-                    },
-                    progress_callback=progress_callback,
-                )
-            )
-
-        self.assertEqual([event["stage"] for event in events], ["source_preparing", "completed"])
-        self.assertEqual(events[-1]["percent"], 100)
-
-    def test_build_benchmark_analysis_forwards_engine_progress_events(self):
-        class FakeEngineResult:
-            def to_runtime_payload(self):
-                return {
-                    "analysisVersion": "gemini_direct_frontend_analysis.v1",
-                    "videoTypeGuess": "상품홍보",
-                    "hookSummary": "훅",
-                    "editPace": "fast",
-                    "subtitleStyleSummary": "자막",
-                    "narrationStyleSummary": "내레이션",
-                    "persuasionStructureSummary": "구조",
-                    "targetAudienceGuess": "타겟",
-                    "adaptableElements": [],
-                    "doNotCopyElements": [],
-                    "benchmarkProfile": {},
-                    "benchmarkDna": {},
-                    "riskReport": {},
-                    "analysisRawPayload": {
-                        "normalized_analysis_tabs": {"structure": {"scenes": []}},
-                        "token_probe": {
-                            "stage_timings": [
-                                {
-                                    "name": "gemini_generate_content",
-                                    "display_name": "Gemini generate content",
-                                    "status": "success",
-                                    "latency_ms": 123.0,
-                                    "phase": "benchmark",
-                                    "capability": "video_analysis",
-                                    "comparison_axis": "direct_multimodal",
-                                    "comparison_lane": "gemini",
-                                    "required": True,
-                                }
-                            ]
-                        },
-                    },
-                }
-
-        events = []
-
-        async def progress_callback(progress):
-            events.append(progress)
-
-        async def fake_analyze(context):
-            await asyncio.to_thread(
-                context.progress_callback,
-                {
-                    "stage": "gemini_generate_content",
-                    "stageLabel": "후킹, 전개, CTA, 연출 포인트를 분석하고 있습니다.",
-                    "stageIndex": 6,
-                    "stageTotal": 9,
-                    "percent": 70,
-                    "status": "RUNNING",
-                },
-            )
-            return FakeEngineResult()
-
-        fake_engine = Mock()
-        fake_engine.analyze = AsyncMock(side_effect=fake_analyze)
-
-        with patch("src.platform.benchmark.benchmark_runtime.is_fixture_benchmark_request", return_value=False), \
-             patch("src.platform.benchmark.benchmark_runtime.resolve_benchmark_analysis_engine", return_value=fake_engine):
-            result = asyncio.run(
-                build_benchmark_analysis_async(
-                    {
-                        "projectId": "project-1",
-                        "benchmarkSubmissionId": "submission-1",
-                        "sourceUrl": "https://www.youtube.com/shorts/demo",
-                    },
-                    progress_callback=progress_callback,
-                )
-            )
-
+        self.assertEqual(engine.context.source_url, "https://example.test/video")
         self.assertEqual(
-            [event["stage"] for event in events],
-            ["source_preparing", "gemini_generate_content", "completed"],
+            engine.context.reference_analysis_id,
+            "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA",
         )
-        self.assertEqual(events[1]["percent"], 70)
-        self.assertEqual(
-            [timing["name"] for timing in result["analysisRawPayload"]["benchmark_stage_timings"]],
-            ["gemini_generate_content", "benchmark_analysis_total"],
-        )
-
-    def test_build_benchmark_result_payload_preserves_claim_risk_level(self):
-        result = _build_benchmark_result_payload(
-            {
-                "analysis_version": "2026.04",
-                "video_type_guess": "PRODUCT_PROMOTION",
-                "hook_summary": "문제 제기형 훅",
-                "edit_pace": "fast",
-                "subtitle_style_summary": "키워드 자막",
-                "narration_style_summary": "voiceover",
-                "persuasion_structure_summary": "problem-solution-proof",
-                "target_audience_guess": "1인가구",
-                "adaptable_elements": ["hook"],
-                "do_not_copy_elements": ["verbatim copy"],
-                "benchmark_profile": {"profile_summary": "빠른 템포"},
-                "benchmark_dna": {"hook_model": "problem_first"},
-                "risk_report": {"claim_risk_level": "high", "risk_items": ["과장 claim"]},
-                "analysis_raw_payload": {"benchmark_breakdown": {"scenes": []}},
-            }
-        )
-
-        self.assertEqual(result["riskReport"]["claim_risk_level"], "high")
-
-    def test_fixture_source_still_works_for_evaluation_harness(self):
-        result = asyncio.run(
-            build_benchmark_analysis_async(
-                {
-                    "projectId": "fixture-project",
-                    "benchmarkSubmissionId": "fixture-submission",
-                    "sourceUrl": "fixture://product-hook-proof-fastcut",
-                    "normalizedSourceUrl": "fixture://product-hook-proof-fastcut",
-                    "platformType": "FIXTURE",
-                }
-            )
-        )
-
-        self.assertEqual(result["analysisRawPayload"]["fixture_metadata"]["fixture_id"], "product-hook-proof-fastcut")
-        self.assertIn("evaluationTrace", result)
-
+        self.assertEqual(result["referenceAnalysis"]["videoSummary"]["content"], "ok")
 
 if __name__ == "__main__":
     unittest.main()

@@ -15,5 +15,7 @@ docker run --rm --network none --read-only \
   deno --version | head -n 1 | grep -Eq "^deno 2.4.0( |$)"
   test "$(yt-dlp --version)" = "2026.07.04"
   python -c "import importlib.metadata as m, yt_dlp_ejs; assert m.version(\"yt-dlp-ejs\") == \"0.8.0\""
+  python -c "from openai import AsyncOpenAI; from src.platform.reference_ideation.runtime import reference_ideation_response_schema; assert reference_ideation_response_schema()"
+  python -c "from src.platform.temporal_worker import analyze_reference_ideation; assert callable(analyze_reference_ideation)"
   yt-dlp --js-runtimes deno --version >/dev/null
 '

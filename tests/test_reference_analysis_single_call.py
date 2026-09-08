@@ -317,111 +317,6 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             token="",
         )
 
-    def test_standard_external_uri_refresh_reuses_existing_parser_path(self):
-        engine = GeminiDirectBenchmarkAnalysisEngine()
-        client = Mock()
-        client.models.count_tokens.return_value = SimpleNamespace(total_tokens=123)
-        response = SimpleNamespace(text="{}", usage_metadata=SimpleNamespace())
-        engine_generate = Mock(side_effect=[RuntimeError("file URI timed out"), response])
-        initial = _prepared(external=True)
-        refreshed = SimpleNamespace(
-            mode="apify_external_uri",
-            local_path=None,
-            file_uri="https://cdn.example/refreshed.mp4",
-            mime_type="video/mp4",
-            duration_sec=84.5,
-            apify_kvs_store_id="REFRESHED_STORE",
-            apify_kvs_record_key="refreshed.mp4",
-        )
-        context = BenchmarkAnalysisEngineContext(
-            project_id="p",
-            benchmark_submission_id="s",
-            source_url="https://www.tiktok.com/@a/video/1",
-            platform_type="TIKTOK",
-        )
-        parsed = {"analysisVersion": "gemini_direct_frontend_analysis.v1", "scenes": []}
-        with patch.object(engine, "_create_client", return_value=client), \
-             patch.object(engine, "_close_client"), \
-             patch.object(engine, "_generate_benchmark_response_with_retry", engine_generate), \
-             patch.object(engine, "_parse_and_emit_benchmark_response", return_value=parsed), \
-             patch.object(engine, "_repair_analysis_payload_if_needed", return_value=parsed), \
-             patch(
-                 "src.platform.benchmark.engines.gemini_direct_engine.prepare_benchmark_source",
-                 return_value=refreshed,
-             ) as prepare, \
-             patch(
-                 "src.platform.benchmark.engines.gemini_direct_engine.create_benchmark_source_video_asset",
-                 return_value=None,
-             ), \
-             patch(
-                 "src.platform.benchmark.engines.gemini_direct_engine.create_benchmark_thumbnail_asset",
-                 return_value=None,
-             ), \
-             patch(
-                 "src.platform.benchmark.engines.gemini_direct_engine.cleanup_prepared_benchmark_source",
-             ), \
-             patch(
-                 "src.platform.benchmark.engines.gemini_direct_engine.cleanup_tiktok_kvs_record",
-             ) as cleanup, \
-             patch("src.platform.benchmark.engines.gemini_direct_engine.settings.gemini_api_key", "test-key"):
-            _, token_probe = engine._analyze_sync(context=context, model_name="gemini-test", prepared_source=initial)
-
-        prepare.assert_called_once()
-        self.assertEqual(engine_generate.call_count, 2)
-        self.assertEqual(token_probe["gemini_input_method"], "apify_external_uri")
-        self.assertEqual(cleanup.call_count, 2)
-
-    def test_standard_external_uri_success_does_not_refresh_or_use_files_fallback(self):
-        engine = GeminiDirectBenchmarkAnalysisEngine()
-        client = Mock()
-        client.models.count_tokens.return_value = SimpleNamespace(total_tokens=123)
-        response = SimpleNamespace(text="{}", usage_metadata=SimpleNamespace())
-        initial = _prepared(external=True)
-        context = BenchmarkAnalysisEngineContext(
-            project_id="p",
-            benchmark_submission_id="s",
-            source_url="https://www.tiktok.com/@a/video/1",
-            platform_type="TIKTOK",
-        )
-        parsed = {"analysisVersion": "gemini_direct_frontend_analysis.v1", "scenes": []}
-        with patch.object(engine, "_create_client", return_value=client), \
-             patch.object(engine, "_close_client"), \
-             patch.object(engine, "_generate_benchmark_response_with_retry", return_value=response) as generate, \
-             patch.object(engine, "_parse_and_emit_benchmark_response", return_value=parsed), \
-             patch.object(engine, "_repair_analysis_payload_if_needed", return_value=parsed), \
-             patch(
-                 "src.platform.benchmark.engines.gemini_direct_engine.prepare_benchmark_source",
-             ) as prepare, \
-             patch(
-                 "src.platform.benchmark.engines.gemini_direct_engine.download_trusted_video_uri",
-             ) as download, \
-             patch(
-                 "src.platform.benchmark.engines.gemini_direct_engine.uploaded_gemini_video_file",
-             ) as upload, \
-             patch(
-                 "src.platform.benchmark.engines.gemini_direct_engine.create_benchmark_source_video_asset",
-                 return_value=None,
-             ), \
-             patch(
-                 "src.platform.benchmark.engines.gemini_direct_engine.create_benchmark_thumbnail_asset",
-                 return_value=None,
-             ), \
-             patch(
-                 "src.platform.benchmark.engines.gemini_direct_engine.cleanup_prepared_benchmark_source",
-             ), \
-             patch(
-                 "src.platform.benchmark.engines.gemini_direct_engine.cleanup_tiktok_kvs_record",
-             ) as cleanup, \
-             patch("src.platform.benchmark.engines.gemini_direct_engine.settings.gemini_api_key", "test-key"):
-            _, token_probe = engine._analyze_sync(context=context, model_name="gemini-test", prepared_source=initial)
-
-        generate.assert_called_once()
-        prepare.assert_not_called()
-        download.assert_not_called()
-        upload.assert_not_called()
-        cleanup.assert_called_once()
-        self.assertEqual(token_probe["gemini_input_method"], "apify_external_uri")
-
     @staticmethod
     def _plain_sdk_value(value):
         if hasattr(value, "model_dump"):
@@ -865,6 +760,18 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         invalid_evidence = _payload()
         invalid_evidence["frameworkStages"][0]["videoEvidence"][0]["observation"] = "unsafe-sentinel"
         cases.append((invalid_evidence, "unsafe-sentinel"))
+        missing_evidence = _payload()
+        missing_evidence["frameworkStages"][0]["videoEvidence"] = []
+        cases.append((missing_evidence, "missing-evidence"))
+        duplicate_scene = _payload()
+        duplicate_scene["scenes"][1]["id"] = "scene-1"
+        cases.append((duplicate_scene, "duplicate-scene"))
+        duplicate_transcript = _payload()
+        duplicate_transcript["transcriptSegments"] = [
+            _payload()["transcriptSegments"][0],
+            _payload()["transcriptSegments"][0],
+        ]
+        cases.append((duplicate_transcript, "duplicate-transcript"))
         oversized = _payload()
         oversized["videoSummary"]["content"] = "가" * 300000
         cases.append((oversized, "oversized"))
@@ -873,6 +780,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
                 build_reference_analysis_result(payload, reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID)
             diagnostic = raised.exception.diagnostic
             self.assertIsNotNone(diagnostic)
+            self.assertNotEqual(diagnostic.validation_rule, "UNLABELED_CONTRACT_BRANCH")
             self.assertNotIn("unsafe-sentinel", repr(diagnostic))
 
     def test_v3_direct_contract_branches_never_report_other_fallback(self):
@@ -918,12 +826,92 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         self.assertEqual(config.max_output_tokens, 32768)
         self.assertEqual(REFERENCE_ANALYSIS_RESPONSE_SCHEMA["properties"]["schemaVersion"]["enum"], ["reference_analysis.v3"])
 
-    def test_missing_video_evidence_is_terminal_without_corrective_second_attempt(self):
+    def test_empty_reference_response_retries_then_succeeds_with_provider_diagnostics(self):
+        engine = GeminiDirectBenchmarkAnalysisEngine()
+        client = Mock()
+        client.models.generate_content.side_effect = [
+            SimpleNamespace(
+                text="",
+                candidates=[SimpleNamespace(
+                    finish_reason="SAFETY",
+                    safety_ratings=[SimpleNamespace(category="HARM_CATEGORY_DANGEROUS_CONTENT", probability="LOW", blocked=False)],
+                )],
+                prompt_feedback=SimpleNamespace(
+                    block_reason="BLOCKED_REASON_UNSPECIFIED",
+                    safety_ratings=[SimpleNamespace(category="HARM_CATEGORY_HARASSMENT", probability="NEGLIGIBLE", blocked=False)],
+                ),
+            ),
+            SimpleNamespace(parsed=_payload()),
+        ]
+        context = BenchmarkAnalysisEngineContext(
+            project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
+            benchmark_submission_id=f"reference-{REFERENCE_ANALYSIS_ID}",
+            source_url="https://example.test/video",
+            reference_analysis_id=REFERENCE_ANALYSIS_ID,
+            source_id=SOURCE_ID,
+            reference_mode="REFERENCE_V1",
+        )
+        with patch.object(engine, "_create_client", return_value=client), \
+             patch.object(engine, "_close_client"), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.log_benchmark_workflow") as log_event, \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.time.sleep"):
+            result = engine._run_reference_single_call(context=context, model_name="gemini-test", prepared_source=_prepared())
+
+        self.assertEqual(result[0]["schemaVersion"], "reference_analysis.v3")
+        self.assertEqual(client.models.generate_content.call_count, 2)
+        empty = next(call.kwargs for call in log_event.call_args_list if call.kwargs["step"] == "reference_empty_response")
+        self.assertEqual(empty["gemini_finish_reason"], "SAFETY")
+        self.assertEqual(empty["gemini_prompt_feedback"]["block_reason"], "BLOCKED_REASON_UNSPECIFIED")
+        self.assertEqual(empty["gemini_safety_ratings"][0]["category"], "HARM_CATEGORY_DANGEROUS_CONTENT")
+        retry = next(call.kwargs for call in log_event.call_args_list if call.kwargs["step"] == "reference_empty_response_retry")
+        self.assertEqual(retry["reference_empty_response_attempt"], 1)
+        self.assertEqual(retry["reference_empty_response_max_attempts"], 3)
+
+    def test_empty_reference_response_stops_after_three_total_attempts(self):
+        engine = GeminiDirectBenchmarkAnalysisEngine()
+        client = Mock()
+        client.models.generate_content.return_value = SimpleNamespace(text="")
+        context = BenchmarkAnalysisEngineContext(
+            project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
+            benchmark_submission_id=f"reference-{REFERENCE_ANALYSIS_ID}",
+            source_url="https://example.test/video",
+            reference_analysis_id=REFERENCE_ANALYSIS_ID,
+            source_id=SOURCE_ID,
+            reference_mode="REFERENCE_V1",
+        )
+        with patch.object(engine, "_create_client", return_value=client), \
+             patch.object(engine, "_close_client"), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.log_benchmark_workflow") as log_event, \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.time.sleep"), \
+             self.assertRaisesRegex(ReferenceAnalysisGenerationError, "GeminiDirectAnalysisResponseError"):
+            engine._run_reference_single_call(context=context, model_name="gemini-test", prepared_source=_prepared())
+
+        self.assertEqual(client.models.generate_content.call_count, 3)
+        empty_events = [call.kwargs for call in log_event.call_args_list if call.kwargs["step"] == "reference_empty_response"]
+        self.assertEqual(len(empty_events), 3)
+        self.assertEqual(
+            [event["reference_empty_response_attempt"] for event in empty_events],
+            [1, 2, 3],
+        )
+
+    def test_missing_video_evidence_repairs_its_video_evidence_family(self):
         engine = GeminiDirectBenchmarkAnalysisEngine()
         client = Mock()
         invalid = _payload()
-        invalid["frameworkStages"][0]["videoEvidence"] = None
-        client.models.generate_content.return_value = SimpleNamespace(parsed=invalid)
+        invalid["frameworkStages"][0]["videoEvidence"] = []
+        client.models.generate_content.side_effect = [
+            SimpleNamespace(parsed=invalid),
+            SimpleNamespace(parsed={
+                "videoEvidence": {
+                    "stageId": "stage-1",
+                    "videoEvidence": _payload()["frameworkStages"][0]["videoEvidence"],
+                }
+            }),
+        ]
         context = BenchmarkAnalysisEngineContext(
             project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
             benchmark_submission_id=f"reference-{REFERENCE_ANALYSIS_ID}",
@@ -938,12 +926,13 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.time.sleep"):
-            with self.assertRaises(ReferenceAnalysisGenerationError) as raised:
-                engine._run_reference_single_call(
-                    context=context, model_name="gemini-test", prepared_source=prepared
-                )
-        self.assertEqual(raised.exception.application_attempt, 1)
-        self.assertEqual(client.models.generate_content.call_count, 1)
+            result = engine._run_reference_single_call(
+                context=context, model_name="gemini-test", prepared_source=prepared
+            )
+        self.assertEqual(result[0]["schemaVersion"], "reference_analysis.v3")
+        self.assertEqual(client.models.generate_content.call_count, 2)
+        schema = client.models.generate_content.call_args_list[1].kwargs["config"].response_json_schema
+        self.assertEqual(set(schema["properties"]), {"videoEvidence"})
 
     def test_korean_narrative_validation_repairs_its_framework_family(self):
         engine = GeminiDirectBenchmarkAnalysisEngine()
@@ -1052,15 +1041,12 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         self.assertNotIn("enum", transcript_ids_schema["items"])
         self.assertIn("linked dialogue is absent", repair_call.kwargs["contents"].parts[1].text)
 
-    def test_invalid_framework_repair_transcript_context_fails_before_repair_generation(self):
+    def test_structurally_invalid_transcript_is_terminal_before_repair_generation(self):
         engine = GeminiDirectBenchmarkAnalysisEngine()
         client = Mock()
         invalid = _payload()
         invalid["frameworkStages"][0]["sceneIds"] = ["unknown-scene"]
-        invalid["transcriptSegments"] = [
-            {"id": "t1", "startSec": 0.0, "endSec": 1.0, "text": "INJECTION-LIKE-TEXT"},
-            {"id": "t1", "startSec": 1.0, "endSec": 2.0, "text": "duplicate"},
-        ]
+        invalid["transcriptSegments"] = "INJECTION-LIKE-TEXT"
         client.models.generate_content.return_value = SimpleNamespace(parsed=invalid)
         context = BenchmarkAnalysisEngineContext(
             project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
@@ -1327,7 +1313,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         prepare.assert_called_once()
         prepared = analyze.call_args.kwargs["prepared_source"]
         self.assertEqual(prepared.duration_sec, 84.5)
-        self.assertEqual(result.analysis_version, "reference_analysis.v3")
+        self.assertEqual(result.reference_analysis_result, _payload())
         self.assertEqual(result.reference_duration_sec, Decimal("84.500"))
 
     def test_reference_generation_failure_logs_allowlisted_id_bound_marker(self):
