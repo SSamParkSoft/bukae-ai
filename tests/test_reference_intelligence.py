@@ -333,7 +333,7 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
     async def test_missing_duration_uses_platform_materializer_for_instagram_and_tiktok(self):
         for platform in ("INSTAGRAM", "TIKTOK"):
             payload = _platform_metadata_payload(platform)
-            prepared = SimpleNamespace(duration_sec=28.0)
+            prepared = SimpleNamespace(duration_sec=15.880998)
             with self.subTest(platform=platform), \
                 patch(
                     "src.platform.activities.reference_intelligence_activities._probe_direct_video_metadata"
@@ -355,7 +355,9 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
                 benchmark_submission_id=f"reference-{ANALYSIS_1}",
             )
             cleanup.assert_called_once_with(prepared)
-            self.assertEqual(result["durationSec"], 28.0)
+            self.assertEqual(result["durationSec"], 15.88)
+            self.assertEqual(require_canonical_duration_sec(result["durationSec"]), Decimal("15.880"))
+            self.assertEqual(prepared.duration_sec, 15.880998)
 
     async def test_platform_materialized_duration_still_enforces_reference_limit(self):
         for platform in ("INSTAGRAM", "TIKTOK"):
@@ -417,6 +419,19 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
 
         probe.assert_not_called()
         self.assertEqual(result["durationSec"], 42.0)
+
+    async def test_fetch_reference_metadata_truncates_explicit_duration_to_milliseconds(self):
+        result = await fetch_reference_metadata(_metadata_payload(15.880998))
+
+        self.assertEqual(result["durationSec"], 15.88)
+        self.assertEqual(require_canonical_duration_sec(result["durationSec"]), Decimal("15.880"))
+
+    async def test_fetch_reference_metadata_rejects_raw_limit_excess_before_truncation(self):
+        with self.assertRaises(ApplicationError) as raised:
+            await fetch_reference_metadata(_metadata_payload(180.0009))
+
+        self.assertEqual(raised.exception.details[0]["code"], "DURATION_EXCEEDED")
+        self.assertEqual(raised.exception.details[0]["durationSec"], 180.0009)
 
     async def test_fetch_reference_metadata_rejects_duration_over_180(self):
         with self.assertRaises(ApplicationError) as raised:
