@@ -16,6 +16,7 @@ from src.platform.benchmark.source_materializer import (
     BenchmarkSourceDurationExceededError,
     BenchmarkSourceMaterializationError,
     cleanup_prepared_benchmark_source,
+    normalize_duration_sec,
     prepare_benchmark_source,
     _duration_from_metadata,
     _probe_direct_video_metadata,
@@ -277,6 +278,7 @@ async def fetch_reference_metadata(payload: dict[str, Any]) -> dict[str, Any]:
             max_duration_sec=MAX_REFERENCE_DURATION_SEC,
             message="reference source duration exceeds the 180 second limit",
         )
+    value["durationSec"] = duration_sec_to_json_number(normalize_duration_sec(duration))
     return build_reference_metadata(value)
 
 
