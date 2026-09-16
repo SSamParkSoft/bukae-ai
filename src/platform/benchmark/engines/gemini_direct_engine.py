@@ -31,6 +31,7 @@ from src.platform.benchmark.prompts.reference_analysis_prompt import (
     build_reference_analysis_repair_prompt,
     build_reference_analysis_repair_schema,
 )
+from src.platform.benchmark.reference_analysis_timestamps import normalize_reference_analysis_timestamps
 from src.platform.reference_intelligence.contracts import (
     ReferenceIntelligenceContractError,
     build_reference_analysis_result,
@@ -278,7 +279,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
             while True:
                 try:
                     canonical = build_reference_analysis_result(
-                        payload,
+                        normalize_reference_analysis_timestamps(payload),
                         reference_analysis_id=context.reference_analysis_id,
                         source_id=context.source_id,
                         duration_sec=canonical_reference_duration_sec,
@@ -290,7 +291,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                     if repair_round >= _REFERENCE_VALIDATION_REPAIR_MAX_ROUNDS:
                         if reference_validation_is_semantic(diagnostic):
                             canonical = build_reference_analysis_result(
-                                payload,
+                                normalize_reference_analysis_timestamps(payload),
                                 reference_analysis_id=context.reference_analysis_id,
                                 source_id=context.source_id,
                                 duration_sec=canonical_reference_duration_sec,
