@@ -77,6 +77,25 @@ def _payload() -> dict:
     }
 
 
+def _provider_payload(value=...):
+    """Represent a seconds fixture as the LLM's timecode JSON."""
+    if value is ...:
+        value = _payload()
+    if isinstance(value, list):
+        return [_provider_payload(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    result = {}
+    for key, item in value.items():
+        if key in {"startSec", "endSec"}:
+            seconds = Decimal(str(item))
+            minutes = int(seconds // 60)
+            result[key.replace("Sec", "Time")] = f"{minutes:02d}:{seconds - minutes * 60:06.3f}"
+        else:
+            result[key] = _provider_payload(item)
+    return result
+
+
 _build_reference_analysis_result = build_reference_analysis_result
 
 
@@ -90,12 +109,155 @@ def build_reference_analysis_result(payload, *, reference_analysis_id, source_id
 
 
 class ReferenceAnalysisContractTest(unittest.TestCase):
+    def test_prompt_requires_separate_complete_transcription_in_same_response(self):
+        prompt = build_reference_analysis_prompt(duration_sec=Decimal("127.000"))
+        self.assertIn("Transcription is a separate task", prompt)
+        self.assertIn("every spoken utterance", prompt)
+        self.assertIn("Do not summarize", prompt)
+        self.assertLess(prompt.index("Transcription is a separate task"), prompt.index("every visual scene"))
+        self.assertIn("MM:SS", prompt)
+        self.assertIn("02:07", prompt)
+        repair = build_reference_analysis_repair_prompt(
+            family="transcriptSegments", validation_path="transcriptSegments[14].endSec",
+            validation_rule="ordered_range", duration_sec=Decimal("127.000"),
+        )
+        self.assertIn("every spoken utterance", repair)
+        self.assertIn("MM:SS", repair)
+        self.assertIn("transcriptSegments[14].endTime", repair)
+
+    def test_provider_timestamps_normalize_all_families_without_mutation(self):
+        from src.platform.benchmark.reference_analysis_timestamps import normalize_reference_analysis_timestamps
+
+        original = _provider_payload()
+        original["transcriptSegments"] = [
+            {"id": "t1", "startTime": "01:04", "endTime": "01:10", "text": "관찰한 원문"},
+            {"id": "t2", "startTime": "02:01.125", "endTime": "02:07", "text": "마지막 발화"},
+        ]
+        before = deepcopy(original)
+        normalized = normalize_reference_analysis_timestamps(original)
+        self.assertEqual(original, before)
+        self.assertEqual(normalized["transcriptSegments"], [
+            {"id": "t1", "startSec": 64.0, "endSec": 70.0, "text": "관찰한 원문"},
+            {"id": "t2", "startSec": 121.125, "endSec": 127.0, "text": "마지막 발화"},
+        ])
+        for family in ("scenes", "frameworkStages"):
+            self.assertEqual(normalized[family], _payload()[family])
+        self.assertNotIn("startTime", json.dumps(normalized))
+        self.assertNotIn("endTime", json.dumps(normalized))
+
+    def test_invalid_provider_timecodes_fail_with_repairable_diagnostic(self):
+        from src.platform.benchmark.reference_analysis_timestamps import normalize_reference_analysis_timestamps
+
+        for value in (111, True, None, "111", "1:10", "00:60", "01:60", "-01:10", "01:10.1234"):
+            with self.subTest(value=value):
+                payload = _provider_payload()
+                payload["transcriptSegments"][0]["endTime"] = value
+                with self.assertRaises(ReferenceIntelligenceContractError) as raised:
+                    normalize_reference_analysis_timestamps(payload)
+                diagnostic = raised.exception.diagnostic
+                self.assertEqual(diagnostic.validation_path, "transcriptSegments[0].endTime")
+                self.assertEqual(diagnostic.validation_rule, "timestamp_format")
+                self.assertNotIn(str(value), str(raised.exception))
+
+    def test_provider_timecodes_do_not_accept_or_overwrite_seconds_fields(self):
+        from src.platform.benchmark.reference_analysis_timestamps import normalize_reference_analysis_timestamps
+
+        for payload in (_payload(), _provider_payload()):
+            payload["transcriptSegments"][0]["startSec"] = 111
+            before = deepcopy(payload)
+            with self.subTest(payload=payload), self.assertRaises(ReferenceIntelligenceContractError):
+                normalize_reference_analysis_timestamps(payload)
+            self.assertEqual(payload, before)
+
+    def test_timecode_schema_covers_primary_and_repair_time_fields(self):
+        schemas = [REFERENCE_ANALYSIS_RESPONSE_SCHEMA]
+        schemas.extend(build_reference_analysis_repair_schema(family) for family in (
+            "transcriptSegments", "scenes", "frameworkStages", "videoEvidence",
+        ))
+
+        def assert_time_fields(schema):
+            if isinstance(schema, dict):
+                properties = schema.get("properties", {})
+                self.assertNotIn("startSec", properties)
+                self.assertNotIn("endSec", properties)
+                if "startTime" in properties:
+                    self.assertEqual(properties["startTime"]["type"], "string")
+                    self.assertEqual(properties["endTime"]["type"], "string")
+                    self.assertIn("startTime", schema["required"])
+                    self.assertIn("endTime", schema["required"])
+                for value in schema.values():
+                    assert_time_fields(value)
+            elif isinstance(schema, list):
+                for value in schema:
+                    assert_time_fields(value)
+
+        for schema in schemas:
+            assert_time_fields(schema)
+        self.assertIn("01:24.500", build_reference_analysis_prompt(duration_sec=Decimal("84.500")))
+
+    def test_full_analysis_converts_127_second_provider_response_in_one_call(self):
+        payload = _provider_payload()
+        payload["scenes"][-1]["endTime"] = "02:07"
+        payload["frameworkStages"][0]["endTime"] = "02:07"
+        payload["frameworkStages"][0]["videoEvidence"][0]["endTime"] = "02:07"
+        payload["transcriptSegments"] = [
+            {"id": "t1", "startTime": "01:04", "endTime": "01:10", "text": "실제 원문"},
+            {"id": "t2", "startTime": "02:01", "endTime": "02:07", "text": "마지막 대사"},
+        ]
+        payload["frameworkStages"][0]["transcriptSegmentIds"] = ["t1", "t2"]
+        client = Mock()
+        client.models.generate_content.return_value = SimpleNamespace(text=json.dumps(payload))
+        engine = GeminiDirectBenchmarkAnalysisEngine()
+        prepared = _prepared(external=True)
+        prepared.duration_sec = 127
+        with patch.object(engine, "_create_client", return_value=client), \
+             patch.object(engine, "_close_client"), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.cleanup_tiktok_kvs_record"):
+            result, attempt, duration = engine._run_reference_single_call(
+                context=self._external_context(), model_name="gemini-test", prepared_source=prepared,
+            )
+        client.models.generate_content.assert_called_once()
+        self.assertEqual((attempt, duration), (1, Decimal("127.000")))
+        self.assertEqual(result["transcriptSegments"], [
+            {"id": "t1", "startSec": 64.0, "endSec": 70.0, "text": "실제 원문"},
+            {"id": "t2", "startSec": 121.0, "endSec": 127.0, "text": "마지막 대사"},
+        ])
+        self.assertEqual(result["scenes"][-1]["endSec"], 127.0)
+        self.assertEqual(result["frameworkStages"][0]["videoEvidence"][0]["endSec"], 127.0)
+        self.assertNotIn("startTime", json.dumps(result))
+        self.assertNotIn("endTime", json.dumps(result))
+
+    def test_invalid_provider_timecode_uses_existing_transcript_repair(self):
+        payload = _provider_payload()
+        payload["transcriptSegments"][0]["endTime"] = "00:60"
+        client = Mock()
+        client.models.generate_content.side_effect = [
+            SimpleNamespace(text=json.dumps(payload)),
+            SimpleNamespace(text=json.dumps({"transcriptSegments": [
+                {"id": "t1", "startTime": "00:00", "endTime": "00:01", "text": "복구한 원문"},
+            ]})),
+        ]
+        engine = GeminiDirectBenchmarkAnalysisEngine()
+        with patch.object(engine, "_create_client", return_value=client), \
+             patch.object(engine, "_close_client"), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.cleanup_tiktok_kvs_record"):
+            result, attempt, _ = engine._run_reference_single_call(
+                context=self._external_context(), model_name="gemini-test", prepared_source=_prepared(external=True),
+            )
+        self.assertEqual((client.models.generate_content.call_count, attempt), (2, 1))
+        self.assertEqual(result["transcriptSegments"][0], {
+            "id": "t1", "startSec": 0.0, "endSec": 1.0, "text": "복구한 원문",
+        })
+        self.assertEqual(result["scenes"], _payload()["scenes"])
+        repair_request = client.models.generate_content.call_args_list[1].kwargs
+        self.assertIn("timestamp_format", repair_request["contents"].parts[-1].text)
+
     def test_reference_generation_logs_token_usage_before_parsing(self):
         for phase, valid in (("primary", True), ("repair", False)):
             with self.subTest(phase=phase):
                 client = Mock()
                 client.models.generate_content.return_value = SimpleNamespace(
-                    parsed=_payload() if valid else None,
+                    parsed=_provider_payload(_payload() if valid else None),
                     candidates=[types.Candidate(
                         finish_reason=types.FinishReason.STOP if valid else types.FinishReason.MAX_TOKENS,
                         content=types.Content(parts=[types.Part(text="{")]),
@@ -135,12 +297,12 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
                 self.assertNotIn("not logged", BukaeJsonFormatter().format(record))
                 client.models.generate_content.assert_called_once()
                 if valid:
-                    self.assertEqual(result, _payload())
+                    self.assertEqual(result, _provider_payload())
 
     def test_direct_social_uri_success_cleans_kvs_record(self):
         engine = GeminiDirectBenchmarkAnalysisEngine()
         client = Mock()
-        client.models.generate_content.return_value = SimpleNamespace(text=__import__("json").dumps(_payload()))
+        client.models.generate_content.return_value = SimpleNamespace(text=__import__("json").dumps(_provider_payload()))
         context = BenchmarkAnalysisEngineContext(project_id="p", benchmark_submission_id="s", source_url="https://www.tiktok.com/@a/video/1", platform_type="TIKTOK", reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID, reference_mode="REFERENCE_V1")
         with patch.object(engine, "_create_client", return_value=client), patch.object(engine, "_close_client"), patch("src.platform.benchmark.engines.gemini_direct_engine.cleanup_tiktok_kvs_record") as cleanup:
             result = engine._run_reference_single_call(context=context, model_name="gemini-test", prepared_source=_prepared(external=True))
@@ -163,7 +325,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         client = Mock()
         client.models.generate_content.side_effect = [
             RuntimeError("timeout while fetching file URI"),
-            SimpleNamespace(parsed=_payload()),
+            SimpleNamespace(parsed=_provider_payload(_payload())),
         ]
         initial = _prepared(external=True)
         refreshed = SimpleNamespace(
@@ -204,7 +366,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         client.models.generate_content.side_effect = [
             RuntimeError("file URI timed out"),
             RuntimeError("file URI unavailable"),
-            SimpleNamespace(parsed=_payload()),
+            SimpleNamespace(parsed=_provider_payload(_payload())),
         ]
         initial = _prepared(external=True)
         refreshed = SimpleNamespace(
@@ -493,7 +655,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         self.assertEqual(evidence["minItems"], 1)
         self.assertEqual(
             set(evidence["items"]["required"]),
-            {"startSec", "endSec", "observation"},
+            {"startTime", "endTime", "observation"},
         )
 
     def test_response_schema_matches_required_contract_matrix(self):
@@ -502,12 +664,12 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         video_summary = schema["properties"]["videoSummary"]
         self.assertEqual(set(video_summary["required"]), {"content", "flow", "threeLineSummary"})
         transcript_item = schema["properties"]["transcriptSegments"]["items"]
-        self.assertEqual(set(transcript_item["required"]), {"id", "startSec", "endSec", "text"})
+        self.assertEqual(set(transcript_item["required"]), {"id", "startTime", "endTime", "text"})
         stage = schema["properties"]["frameworkStages"]
         self.assertEqual(stage["minItems"], 1)
         self.assertEqual(
             set(stage["items"]["required"]),
-            {"id", "name", "startSec", "endSec", "role", "contentSummary", "sceneIds", "transcriptSegmentIds", "integratedInterpretation", "videoEvidence"},
+            {"id", "name", "startTime", "endTime", "role", "contentSummary", "sceneIds", "transcriptSegmentIds", "integratedInterpretation", "videoEvidence"},
         )
 
     def test_required_matrix_rejects_null_or_missing_values(self):
@@ -724,7 +886,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             *REFERENCE_ANALYSIS_TRANSCRIPT_FIELDS,
             *REFERENCE_ANALYSIS_FRAMEWORK_STAGE_FIELDS,
         ):
-            self.assertIn(field, REFERENCE_ANALYSIS_PROMPT)
+            self.assertIn(field.replace("startSec", "startTime").replace("endSec", "endTime"), REFERENCE_ANALYSIS_PROMPT)
 
     def test_typed_diagnostics_are_observability_only(self):
         diagnostic = ReferenceValidationDiagnostic("summary_three_lines", "exact_count_3", "EXACT_COUNT_3", "ARRAY", 1)
@@ -849,7 +1011,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
     def test_engine_uses_one_call_per_application_attempt_and_sdk_retry_zero(self):
         engine = GeminiDirectBenchmarkAnalysisEngine()
         client = Mock()
-        client.models.generate_content.return_value = SimpleNamespace(parsed=_payload())
+        client.models.generate_content.return_value = SimpleNamespace(parsed=_provider_payload(_payload()))
         context = BenchmarkAnalysisEngineContext(
             project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
             benchmark_submission_id=f"reference-{REFERENCE_ANALYSIS_ID}",
@@ -890,7 +1052,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
                     safety_ratings=[SimpleNamespace(category="HARM_CATEGORY_HARASSMENT", probability="NEGLIGIBLE", blocked=False)],
                 ),
             ),
-            SimpleNamespace(parsed=_payload()),
+            SimpleNamespace(parsed=_provider_payload(_payload())),
         ]
         context = BenchmarkAnalysisEngineContext(
             project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
@@ -956,13 +1118,13 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         invalid = _payload()
         invalid["frameworkStages"][0]["videoEvidence"] = []
         client.models.generate_content.side_effect = [
-            SimpleNamespace(parsed=invalid),
-            SimpleNamespace(parsed={
+            SimpleNamespace(parsed=_provider_payload(invalid)),
+            SimpleNamespace(parsed=_provider_payload({
                 "videoEvidence": {
                     "stageId": "stage-1",
                     "videoEvidence": _payload()["frameworkStages"][0]["videoEvidence"],
                 }
-            }),
+            })),
         ]
         context = BenchmarkAnalysisEngineContext(
             project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
@@ -992,8 +1154,8 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         invalid = _payload()
         invalid["frameworkStages"][0]["integratedInterpretation"] = "ENGLISH-ONLY-SENTINEL"
         client.models.generate_content.side_effect = [
-            SimpleNamespace(parsed=invalid),
-            SimpleNamespace(parsed={"frameworkStages": _payload()["frameworkStages"]}),
+            SimpleNamespace(parsed=_provider_payload(invalid)),
+            SimpleNamespace(parsed=_provider_payload({"frameworkStages": _payload()["frameworkStages"]})),
         ]
         context = BenchmarkAnalysisEngineContext(
             project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
@@ -1021,8 +1183,8 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         invalid = _payload()
         invalid["frameworkStages"][0]["sceneIds"] = ["unknown-scene"]
         client.models.generate_content.side_effect = [
-            SimpleNamespace(parsed=invalid),
-            SimpleNamespace(parsed={"frameworkStages": _payload()["frameworkStages"]}),
+            SimpleNamespace(parsed=_provider_payload(invalid)),
+            SimpleNamespace(parsed=_provider_payload({"frameworkStages": _payload()["frameworkStages"]})),
         ]
         context = BenchmarkAnalysisEngineContext(
             project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
@@ -1067,8 +1229,8 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         repaired["transcriptSegments"] = []
         repaired["frameworkStages"][0]["transcriptSegmentIds"] = []
         client.models.generate_content.side_effect = [
-            SimpleNamespace(parsed=invalid),
-            SimpleNamespace(parsed={"frameworkStages": repaired["frameworkStages"]}),
+            SimpleNamespace(parsed=_provider_payload(invalid)),
+            SimpleNamespace(parsed=_provider_payload({"frameworkStages": repaired["frameworkStages"]})),
         ]
         context = BenchmarkAnalysisEngineContext(
             project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
@@ -1099,7 +1261,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         invalid = _payload()
         invalid["frameworkStages"][0]["sceneIds"] = ["unknown-scene"]
         invalid["transcriptSegments"] = "INJECTION-LIKE-TEXT"
-        client.models.generate_content.return_value = SimpleNamespace(parsed=invalid)
+        client.models.generate_content.return_value = SimpleNamespace(parsed=_provider_payload(invalid))
         context = BenchmarkAnalysisEngineContext(
             project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
             benchmark_submission_id=f"reference-{REFERENCE_ANALYSIS_ID}",
@@ -1128,10 +1290,10 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         invalid = _payload()
         invalid["frameworkStages"][0]["sceneIds"] = ["unknown-scene"]
         client.models.generate_content.side_effect = [
-            SimpleNamespace(parsed=invalid),
-            SimpleNamespace(parsed={"frameworkStages": invalid["frameworkStages"]}),
-            SimpleNamespace(parsed={"frameworkStages": invalid["frameworkStages"]}),
-            SimpleNamespace(parsed={"frameworkStages": invalid["frameworkStages"]}),
+            SimpleNamespace(parsed=_provider_payload(invalid)),
+            SimpleNamespace(parsed=_provider_payload({"frameworkStages": invalid["frameworkStages"]})),
+            SimpleNamespace(parsed=_provider_payload({"frameworkStages": invalid["frameworkStages"]})),
+            SimpleNamespace(parsed=_provider_payload({"frameworkStages": invalid["frameworkStages"]})),
         ]
         context = BenchmarkAnalysisEngineContext(
             project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
@@ -1159,8 +1321,8 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         invalid = _payload()
         invalid["scenes"][0]["camera"] = "ENGLISH-ONLY-SENTINEL"
         client.models.generate_content.side_effect = [
-            SimpleNamespace(parsed=invalid),
-            SimpleNamespace(parsed={"scenes": _payload()["scenes"]}),
+            SimpleNamespace(parsed=_provider_payload(invalid)),
+            SimpleNamespace(parsed=_provider_payload({"scenes": _payload()["scenes"]})),
         ]
         context = BenchmarkAnalysisEngineContext(
             project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
@@ -1193,10 +1355,10 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         invalid = _payload()
         invalid["scenes"][0]["camera"] = "ENGLISH-ONLY-SENTINEL"
         client.models.generate_content.side_effect = [
-            SimpleNamespace(parsed=invalid),
-            SimpleNamespace(parsed={"scenes": invalid["scenes"]}),
-            SimpleNamespace(parsed={"scenes": invalid["scenes"]}),
-            SimpleNamespace(parsed={"scenes": invalid["scenes"]}),
+            SimpleNamespace(parsed=_provider_payload(invalid)),
+            SimpleNamespace(parsed=_provider_payload({"scenes": invalid["scenes"]})),
+            SimpleNamespace(parsed=_provider_payload({"scenes": invalid["scenes"]})),
+            SimpleNamespace(parsed=_provider_payload({"scenes": invalid["scenes"]})),
         ]
         context = BenchmarkAnalysisEngineContext(
             project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
@@ -1224,10 +1386,10 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         invalid = _payload()
         invalid["videoSummary"]["flow"] = "ENGLISH-ONLY-SENTINEL"
         client.models.generate_content.side_effect = [
-            SimpleNamespace(parsed=invalid),
-            SimpleNamespace(parsed={"videoSummary": invalid["videoSummary"]}),
-            SimpleNamespace(parsed={"videoSummary": invalid["videoSummary"]}),
-            SimpleNamespace(parsed={"videoSummary": invalid["videoSummary"]}),
+            SimpleNamespace(parsed=_provider_payload(invalid)),
+            SimpleNamespace(parsed=_provider_payload({"videoSummary": invalid["videoSummary"]})),
+            SimpleNamespace(parsed=_provider_payload({"videoSummary": invalid["videoSummary"]})),
+            SimpleNamespace(parsed=_provider_payload({"videoSummary": invalid["videoSummary"]})),
         ]
         context = BenchmarkAnalysisEngineContext(
             project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
@@ -1268,7 +1430,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         for invalid, repair, expected_calls in cases:
             with self.subTest(repair=repair):
                 engine, client = GeminiDirectBenchmarkAnalysisEngine(), Mock()
-                client.models.generate_content.side_effect = [SimpleNamespace(parsed=invalid), SimpleNamespace(parsed=repair)]
+                client.models.generate_content.side_effect = [SimpleNamespace(parsed=_provider_payload(invalid)), SimpleNamespace(parsed=_provider_payload(repair))]
                 with patch.object(engine, "_create_client", return_value=client), \
                      patch.object(engine, "_close_client"), \
                      patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
@@ -1282,7 +1444,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         client = Mock()
         invalid = _payload()
         invalid["videoSummary"]["threeLineSummary"] = ["one"]
-        client.models.generate_content.return_value = SimpleNamespace(parsed=invalid)
+        client.models.generate_content.return_value = SimpleNamespace(parsed=_provider_payload(invalid))
         context = BenchmarkAnalysisEngineContext(
             project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
             benchmark_submission_id=f"reference-{REFERENCE_ANALYSIS_ID}",
@@ -1317,7 +1479,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
                     invalid[outer] = value
                 else:
                     invalid[outer][inner] = value
-                client.models.generate_content.return_value = SimpleNamespace(parsed=invalid)
+                client.models.generate_content.return_value = SimpleNamespace(parsed=_provider_payload(invalid))
                 context = BenchmarkAnalysisEngineContext(
                     project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
                     benchmark_submission_id=f"reference-{REFERENCE_ANALYSIS_ID}",
@@ -1389,7 +1551,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
 
     def test_reference_generation_failure_marks_result_validation(self):
         marker = self._generation_failure_marker(
-            generation_side_effect=SimpleNamespace(parsed=_payload()),
+            generation_side_effect=SimpleNamespace(parsed=_provider_payload(_payload())),
             result_side_effect=ValueError("invalid result"),
         )
         self.assertEqual(marker["reference_failure_stage"], "VALIDATION")
@@ -1410,7 +1572,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
                 invalid, reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID
             )
         marker = self._generation_failure_marker(
-            generation_side_effect=SimpleNamespace(parsed=_payload()),
+            generation_side_effect=SimpleNamespace(parsed=_provider_payload(_payload())),
             result_side_effect=raised.exception,
         )
         self.assertEqual(len(self._last_generation_markers), 3)
@@ -1431,7 +1593,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
 
     def test_unknown_validation_error_keeps_only_existing_terminal_marker(self):
         marker = self._generation_failure_marker(
-            generation_side_effect=SimpleNamespace(parsed=_payload()),
+            generation_side_effect=SimpleNamespace(parsed=_provider_payload(_payload())),
             result_side_effect=ReferenceIntelligenceContractError("opaque validation failure"),
         )
         self.assertEqual(len(self._last_generation_markers), 2)

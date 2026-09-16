@@ -32,7 +32,7 @@ Last updated: 2026-09-08
 | Prompt | Status | Runtime condition | Purpose |
 | --- | --- | --- | --- |
 | `src/platform/benchmark/prompts/gemini_direct_analysis_prompt.py` | active-direct | `BENCHMARK_ANALYSIS_ENGINE=gemini_direct` | Gemini video input 기반 프론트 표시용 benchmark 분석 |
-| `src/platform/benchmark/prompts/reference_analysis_prompt.py` | active-reference | reference analysis Gemini direct generation | V3 프레임워크별 상세 통합 해석과 관찰·행동 구조·해석 연결 근거 생성 |
+| `src/platform/benchmark/prompts/reference_analysis_prompt.py` | active-reference | reference analysis Gemini direct generation | 단일 요청에서 전체 원문 전사를 먼저 수행한 뒤 V3 장면·프레임워크 해석 생성. LLM 시간은 MM:SS(.sss), AI가 기존 초 계약으로 변환. 같은 전사·시간 규칙을 family repair에도 적용 |
 
 ## Historical Product Promotion PT1/PT2 (retired)
 

@@ -18,6 +18,25 @@ STYLE_CATEGORIES = (
 
 REFERENCE_REPAIR_TRANSCRIPT_CONTEXT_MAX_BYTES = 16 * 1024
 
+_TIMECODE_SCHEMA: dict[str, Any] = {
+    "type": "string",
+    "description": "Video timestamp as MM:SS or MM:SS.sss; seconds must be 00-59, with at most 3 fractional digits.",
+}
+
+_COMPLETE_TRANSCRIPTION_INSTRUCTION = """
+Transcription is a separate task within this same response. Complete it before
+the visual scene and framework analysis. From the beginning to the end of the
+video, transcribe every spoken utterance in source order, including short replies,
+fillers, and repetitions. Do not summarize,
+paraphrase, combine, or omit speech. Segment transcriptSegments at speaker
+changes, sentence boundaries, or natural pauses. Preserve the language actually
+heard; do not translate it or substitute visible subtitle text. Mark speech that
+cannot be understood as [inaudible]. End each segment where its speech actually
+ends; do not force the last spoken segment to end at the video duration. The
+general concise and Korean narrative instructions do not apply to
+transcriptSegments.text.
+""".strip()
+
 STYLE_OBSERVATION_SCHEMA: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
@@ -45,21 +64,25 @@ STYLE_CATEGORIES_SCHEMA: dict[str, Any] = {
 }
 
 
-REFERENCE_ANALYSIS_PROMPT = """
+REFERENCE_ANALYSIS_PROMPT = (
+    """
 Analyze the supplied original short-form video as a BUKAE reference.
 Return JSON only. Use only concise, observable evidence grounded in the video.
 All required narrative text must be nonblank Korean text; do not invent
 techniques or infer meaning with keyword lists or regexes.
-
+"""
+    + _COMPLETE_TRANSCRIPTION_INSTRUCTION
+    + """
 Use exactly one chronological unified transcript. Do not split captions and
 spoken words into competing lanes, do not emit provider/source evidence, do not
 duplicate overlap, and do not expose hidden reasoning.
 
-First enumerate every visual scene or shot transition in source order, including
+Next enumerate every visual scene or shot transition in source order, including
 ordinary low-salience scenes. Every scene must have the exact keys
-{id,startSec,endSec,subject,action,camera,framing,composition,captionSignals,
+{id,startTime,endTime,subject,action,camera,framing,composition,captionSignals,
 audioSignals,visibleContent,narrativeFunction}. Do not omit a scene and do not
-invent a boundary that cannot be grounded in the supplied video.
+invent a boundary that cannot be grounded in the supplied video. Use the completed
+transcript as the source for actual speech during scene and framework analysis.
 For every scene, subject, action, camera, framing, composition, every
 audioSignals item, visibleContent, and narrativeFunction must be natural Korean
 display text. Proper nouns and technical tokens may remain only alongside
@@ -67,7 +90,7 @@ Hangul. captionSignals is verbatim observed subtitle/source text: do not
 translate it or force it to Korean.
 
 Then group contiguous scenes into a small number of semantic framework stages.
-Each stage has exactly {id,name,startSec,endSec,role,contentSummary,sceneIds,
+Each stage has exactly {id,name,startTime,endTime,role,contentSummary,sceneIds,
 transcriptSegmentIds,integratedInterpretation,videoEvidence}.
 Every scene id must appear in exactly one stage's sceneIds, in source order; a
 stage is not created merely because a shot exists. Every transcriptSegmentIds
@@ -86,13 +109,38 @@ When meaningful linked dialogue exists, use one or two exact expressions from
 it. When linked dialogue is absent, build the interpretation from linked scenes,
 actions, and audiovisual signals.
 Each stage must also include non-empty videoEvidence. Every evidence item has
-exactly {startSec,endSec,observation}; keep its range inside that stage and
+exactly {startTime,endTime,observation}; keep its range inside that stage and
 describe only what is visible in Korean. Server-owned linkage identifiers are
 added after generation. Do not emit
 style, overallStyle, exportPrompt, keyword-derived meaning, or hidden reasoning.
 videoSummary.content, videoSummary.flow, and threeLineSummary must be nonblank
 Korean text, and threeLineSummary must contain exactly three lines.
-""".strip()
+"""
+).strip()
+
+
+def _format_timecode(duration_sec: Decimal) -> str:
+    total_milliseconds = int(duration_sec * 1000)
+    minutes, minute_milliseconds = divmod(total_milliseconds, 60_000)
+    seconds, milliseconds = divmod(minute_milliseconds, 1_000)
+    suffix = f".{milliseconds:03d}" if milliseconds else ""
+    return f"{minutes:02d}:{seconds:02d}{suffix}"
+
+
+def _timestamp_instructions(duration_sec: Decimal) -> str:
+    duration = _format_timecode(duration_sec)
+    return (
+        "Every provider timestamp must be a string in MM:SS format, optionally with "
+        "1 to 3 fractional decimal digits as MM:SS.sss. The seconds component must be "
+        "00 through 59; carry across minute boundaries correctly, for example 01:59 "
+        "followed by 02:00. Never output numeric seconds. "
+        f"Authoritative actual video duration: {duration}. Every timestamp must satisfy "
+        f"00:00 <= startTime < endTime <= {duration}. Scenes must start at 00:00, end "
+        "at the authoritative duration, and be contiguous with no gaps or overlaps; "
+        "adjacent endTime and startTime strings must represent the same instant. When "
+        "the authoritative duration includes milliseconds, preserve those exact three "
+        "digits in the final scene endTime and every matching boundary."
+    )
 
 
 def build_reference_analysis_prompt(*, duration_sec: Decimal) -> str:
@@ -100,20 +148,17 @@ def build_reference_analysis_prompt(*, duration_sec: Decimal) -> str:
         raise ValueError("durationSec must be a finite scale-three Decimal")
     if duration_sec <= 0 or duration_sec > Decimal("180.000"):
         raise ValueError("durationSec must be in (0, 180.000]")
-    duration = f"{duration_sec:.3f}"
     return (
         REFERENCE_ANALYSIS_PROMPT
         + "\n\n"
-        + f"Authoritative actual video duration: {duration} seconds.\n"
-        + f"Every timestamp must satisfy 0 <= startSec < endSec <= {duration}.\n"
-        + "Scenes must start at 0, end at the authoritative duration, and be contiguous with no gaps or overlaps."
+        + _timestamp_instructions(duration_sec)
     )
 
 
 _SCENE_PROPERTIES: dict[str, Any] = {
     "id": {"type": "string"},
-    "startSec": {"type": "number"},
-    "endSec": {"type": "number"},
+    "startTime": _TIMECODE_SCHEMA,
+    "endTime": _TIMECODE_SCHEMA,
     "subject": {"type": "string"},
     "action": {"type": "string"},
     "camera": {"type": "string"},
@@ -128,14 +173,14 @@ _SCENE_PROPERTIES: dict[str, Any] = {
 _FRAMEWORK_STAGE_PROPERTIES: dict[str, Any] = {
     "id": {"type": "string"},
     "name": {"type": "string"},
-    "startSec": {"type": "number"},
-    "endSec": {"type": "number"},
+    "startTime": _TIMECODE_SCHEMA,
+    "endTime": _TIMECODE_SCHEMA,
     "role": {"type": "string"},
     "contentSummary": {"type": "string"},
     "sceneIds": {"type": "array", "minItems": 1, "items": {"type": "string"}},
     "transcriptSegmentIds": {"type": "array", "items": {"type": "string"}},
     "integratedInterpretation": {"type": "string"},
-    "videoEvidence": {"type": "array", "minItems": 1, "items": {"type": "object", "additionalProperties": False, "properties": {"startSec": {"type": "number"}, "endSec": {"type": "number"}, "observation": {"type": "string"}}, "required": ["startSec", "endSec", "observation"]}},
+    "videoEvidence": {"type": "array", "minItems": 1, "items": {"type": "object", "additionalProperties": False, "properties": {"startTime": _TIMECODE_SCHEMA, "endTime": _TIMECODE_SCHEMA, "observation": {"type": "string"}}, "required": ["startTime", "endTime", "observation"]}},
 }
 
 
@@ -166,11 +211,11 @@ REFERENCE_ANALYSIS_RESPONSE_SCHEMA: dict[str, Any] = {
                 "additionalProperties": False,
                 "properties": {
                     "id": {"type": "string"},
-                    "startSec": {"type": "number"},
-                    "endSec": {"type": "number"},
+                    "startTime": _TIMECODE_SCHEMA,
+                    "endTime": _TIMECODE_SCHEMA,
                     "text": {"type": "string"},
                 },
-                "required": ["id", "startSec", "endSec", "text"],
+                "required": ["id", "startTime", "endTime", "text"],
             },
         },
         "scenes": {
@@ -274,7 +319,7 @@ def build_reference_analysis_repair_prompt(
 ) -> str:
     if family not in _REPAIR_FAMILIES:
         raise ValueError("unsupported reference validation repair family")
-    duration = f"{duration_sec:.3f}"
+    provider_validation_path = validation_path.replace("startSec", "startTime").replace("endSec", "endTime")
     korean_narrative_instruction = ""
     if validation_rule == "KOREAN_NARRATIVE_REQUIRED":
         if family == "scenes":
@@ -296,6 +341,9 @@ def build_reference_analysis_repair_prompt(
         )
     framework_interpretation_instruction = ""
     transcript_context_instruction = ""
+    complete_transcription_instruction = ""
+    if family == "transcriptSegments":
+        complete_transcription_instruction = " " + _COMPLETE_TRANSCRIPTION_INSTRUCTION
     if family == "frameworkStages":
         framework_interpretation_instruction = (
             " Return complete frameworkStages. For every integratedInterpretation, write concrete Korean prose of 2–4 sentences using linked scenes and transcript segments to explain scene, action, dialogue, and information flow; the situation or context formed by character actions and actual speech; why the creator selected that observed construction and speech; and the intended viewer emotion or curiosity. When relevant, explain the causal effect of camera, editing, captions, or audio. Use one or two exact expressions from the linked transcript segments when meaningful dialogue exists. When linked dialogue is absent, build the interpretation from linked scenes, actions, and audiovisual signals."
@@ -309,9 +357,11 @@ def build_reference_analysis_repair_prompt(
             )
     return (
         "Return JSON only. Return exactly one replacement field family, not a complete analysis. "
-        f"Family={family}; validation path={validation_path}; rule={validation_rule}; "
-        f"authoritative duration={duration}. Preserve only observed video content. "
+        f"Family={family}; validation path={provider_validation_path}; rule={validation_rule}. "
+        + _timestamp_instructions(duration_sec)
+        + " Preserve only observed video content. "
         "Do not include any sibling root key, unknown key, explanation, or hidden reasoning."
+        + complete_transcription_instruction
         + allowed_scene_ids_instruction
         + framework_interpretation_instruction
         + korean_narrative_instruction
