@@ -12,6 +12,8 @@ The benchmark package name remains because individual reference analysis uses it
 - private Reference thumbnail and temporary source cleanup remain.
 - generation keeps compact_visual_motion_beats.
 
+Each Gemini response emits `benchmark_step=reference_gemini_usage` before JSON parsing. The log includes the reference analysis ID, model, application/response attempt, primary/repair phase, configured `max_output_tokens`, `gemini_finish_reason`, and provider-reported `prompt_token_count`, `candidates_token_count`, `thoughts_token_count`, and `total_token_count`. Missing counts remain absent rather than becoming zero. Prompts, source media, and response text are not included in this usage event. An API exception with no response has no usage event.
+
 ## Removed execution
 
 Project benchmark activity, fixture execution, gemini_direct_frontend_analysis normalizer/prompt, scene_timeline_builder, scene_transcript_sanitizer and persistent project source-video asset production are removed.

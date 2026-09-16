@@ -418,6 +418,21 @@ class GeminiDirectBenchmarkAnalysisEngine:
         retry_delay_seconds = max(0.0, float(settings.benchmark_analysis_generate_retry_delay_seconds or 0.0))
         for response_attempt in range(1, _REFERENCE_EMPTY_RESPONSE_MAX_ATTEMPTS + 1):
             response = client.models.generate_content(model=model_name, contents=contents, config=config)
+            log_benchmark_workflow(
+                logger,
+                message="레퍼런스 Gemini 토큰 사용량",
+                step="reference_gemini_usage",
+                project_id=context.project_id,
+                benchmark_submission_id=context.benchmark_submission_id,
+                reference_analysis_id=context.reference_analysis_id,
+                model_name=model_name,
+                reference_application_attempt=application_attempt,
+                reference_generation_phase=phase,
+                reference_response_attempt=response_attempt,
+                gemini_finish_reason=_finish_reason(response),
+                max_output_tokens=getattr(config, "max_output_tokens", None),
+                **_usage_payload(response),
+            )
             try:
                 return GeminiDirectBenchmarkAnalysisEngine._parse_response_payload(response)
             except GeminiDirectAnalysisResponseError as exc:

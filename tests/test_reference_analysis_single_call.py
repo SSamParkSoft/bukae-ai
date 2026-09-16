@@ -3,6 +3,7 @@ from __future__ import annotations
 from contextlib import nullcontext
 import unittest
 import inspect
+import json
 from copy import deepcopy
 from decimal import Decimal
 from pathlib import Path
@@ -25,6 +26,7 @@ from src.platform.benchmark.prompts.reference_analysis_prompt import (
 from src.platform.benchmark.source_materializer import BenchmarkSourceDownloaderError, normalize_duration_sec
 from src.platform.benchmark.engines.gemini_direct_engine import duration_sec_to_json_number
 from src.platform.benchmark.gemini_video_inputs import GeminiVideoInputCandidate
+from src.utils.logging_config import BukaeJsonFormatter
 from src.platform.reference_intelligence.contracts import (
     REFERENCE_ANALYSIS_FRAMEWORK_STAGE_FIELDS,
     REFERENCE_ANALYSIS_ROOT_FIELDS,
@@ -88,6 +90,53 @@ def build_reference_analysis_result(payload, *, reference_analysis_id, source_id
 
 
 class ReferenceAnalysisContractTest(unittest.TestCase):
+    def test_reference_generation_logs_token_usage_before_parsing(self):
+        for phase, valid in (("primary", True), ("repair", False)):
+            with self.subTest(phase=phase):
+                client = Mock()
+                client.models.generate_content.return_value = SimpleNamespace(
+                    parsed=_payload() if valid else None,
+                    candidates=[types.Candidate(
+                        finish_reason=types.FinishReason.STOP if valid else types.FinishReason.MAX_TOKENS,
+                        content=types.Content(parts=[types.Part(text="{")]),
+                    )],
+                    text="{",
+                    usage_metadata=SimpleNamespace(
+                        prompt_token_count=22000,
+                        candidates_token_count=3470,
+                        thoughts_token_count=500,
+                        total_token_count=25970,
+                    ),
+                )
+                expected_error = nullcontext() if valid else self.assertRaises(GeminiDirectAnalysisResponseError)
+                with self.assertLogs("BukaeWorker", level="INFO") as logs, expected_error:
+                    result = GeminiDirectBenchmarkAnalysisEngine._generate_reference_payload_with_empty_response_retry(
+                        client=client,
+                        model_name="gemini-test",
+                        contents="not logged",
+                        config=types.GenerateContentConfig(max_output_tokens=32768),
+                        context=self._external_context(),
+                        application_attempt=2,
+                        phase=phase,
+                    )
+                record = next(record for record in logs.records if getattr(record, "benchmark_step", "") == "reference_gemini_usage")
+                logged = json.loads(BukaeJsonFormatter().format(record))
+                self.assertEqual(logged["reference_analysis_id"], REFERENCE_ANALYSIS_ID)
+                self.assertEqual(logged["model_name"], "gemini-test")
+                self.assertEqual(logged["reference_generation_phase"], phase)
+                self.assertEqual(logged["reference_application_attempt"], 2)
+                self.assertEqual(logged["reference_response_attempt"], 1)
+                self.assertEqual(logged["gemini_finish_reason"], "STOP" if valid else "MAX_TOKENS")
+                self.assertEqual(logged["max_output_tokens"], 32768)
+                self.assertEqual(logged["prompt_token_count"], 22000)
+                self.assertEqual(logged["candidates_token_count"], 3470)
+                self.assertEqual(logged["thoughts_token_count"], 500)
+                self.assertEqual(logged["total_token_count"], 25970)
+                self.assertNotIn("not logged", BukaeJsonFormatter().format(record))
+                client.models.generate_content.assert_called_once()
+                if valid:
+                    self.assertEqual(result, _payload())
+
     def test_direct_social_uri_success_cleans_kvs_record(self):
         engine = GeminiDirectBenchmarkAnalysisEngine()
         client = Mock()
@@ -862,6 +911,9 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         self.assertEqual(result[0]["schemaVersion"], "reference_analysis.v3")
         self.assertEqual(client.models.generate_content.call_count, 2)
         empty = next(call.kwargs for call in log_event.call_args_list if call.kwargs["step"] == "reference_empty_response")
+        usage_events = [call.kwargs for call in log_event.call_args_list if call.kwargs["step"] == "reference_gemini_usage"]
+        self.assertEqual([event["reference_response_attempt"] for event in usage_events], [1, 2])
+        self.assertTrue(all("prompt_token_count" not in event for event in usage_events))
         self.assertEqual(empty["gemini_finish_reason"], "SAFETY")
         self.assertEqual(empty["gemini_prompt_feedback"]["block_reason"], "BLOCKED_REASON_UNSPECIFIED")
         self.assertEqual(empty["gemini_safety_ratings"][0]["category"], "HARM_CATEGORY_DANGEROUS_CONTENT")
@@ -1361,8 +1413,9 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             generation_side_effect=SimpleNamespace(parsed=_payload()),
             result_side_effect=raised.exception,
         )
-        self.assertEqual(len(self._last_generation_markers), 2)
-        diagnostic, terminal = self._last_generation_markers
+        self.assertEqual(len(self._last_generation_markers), 3)
+        usage, diagnostic, terminal = self._last_generation_markers
+        self.assertEqual(usage["step"], "reference_gemini_usage")
         self.assertEqual(diagnostic["step"], "reference_result_validation_failed")
         self.assertEqual(diagnostic["reference_analysis_id"], REFERENCE_ANALYSIS_ID)
         self.assertEqual(diagnostic["reference_application_attempt"], 1)
@@ -1381,7 +1434,8 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             generation_side_effect=SimpleNamespace(parsed=_payload()),
             result_side_effect=ReferenceIntelligenceContractError("opaque validation failure"),
         )
-        self.assertEqual(len(self._last_generation_markers), 1)
+        self.assertEqual(len(self._last_generation_markers), 2)
+        self.assertEqual(self._last_generation_markers[0]["step"], "reference_gemini_usage")
         self.assertEqual(marker["step"], "reference_generation_failed")
         self.assertNotIn("validation_path", marker)
 
