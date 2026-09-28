@@ -13,15 +13,23 @@ class TikTokKvsUriTest(unittest.TestCase):
         class Response:
             def raise_for_status(self): pass
             def json(self): return [{"videoUrl": "https://cdn.example/v.mp4", "videoDuration": 12.345}]
-        with patch("src.platform.benchmark.apify_social_video_uri.settings.apify_token", "token"), patch("src.platform.benchmark.apify_social_video_uri.requests.post", return_value=Response()) as post:
+        with patch("src.platform.benchmark.apify_social_video_uri.settings.apify_token", "token"), patch("src.platform.benchmark.apify_social_video_uri.settings.apify_instagram_max_total_charge_usd", 0.05), patch("src.platform.benchmark.apify_social_video_uri.requests.post", return_value=Response()) as post:
             selected = resolve_apify_external_video_uri(platform_type="INSTAGRAM", source_url="https://www.instagram.com/reel/x")
         self.assertEqual(selected.selected_field, "videoUrl")
+        self.assertEqual(selected.uri, "https://cdn.example/v.mp4")
+        self.assertEqual(post.call_args.kwargs["json"]["username"], ["https://www.instagram.com/reel/x"])
         self.assertFalse(post.call_args.kwargs["json"]["includeDownloadedVideo"])
-        self.assertEqual(post.call_args.kwargs["params"], {"maxItems": "1", "clean": "true"})
+        self.assertEqual(post.call_args.kwargs["params"], {"maxItems": "1", "clean": "true", "maxTotalChargeUsd": "0.05"})
         self.assertEqual(
             post.call_args.kwargs["headers"],
             {"Content-Type": "application/json", "Authorization": "Bearer token"},
         )
+
+    def test_instagram_uses_configured_run_budget(self):
+        with patch("src.platform.benchmark.apify_social_video_uri.settings.apify_token", "token"), patch("src.platform.benchmark.apify_social_video_uri.settings.apify_instagram_max_total_charge_usd", 0.1), patch("src.platform.benchmark.apify_social_video_uri.requests.post") as post:
+            post.return_value.json.return_value = [{"videoUrl": "https://cdn.example/v.mp4", "videoDuration": 12.345}]
+            resolve_apify_external_video_uri(platform_type="INSTAGRAM", source_url="https://www.instagram.com/p/DbXurg5i3I8/")
+        self.assertEqual(post.call_args.kwargs["params"]["maxTotalChargeUsd"], "0.1")
 
     def test_tiktok_prefers_kvs_download_addr(self):
         class Response:
