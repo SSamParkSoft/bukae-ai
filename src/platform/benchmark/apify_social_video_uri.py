@@ -51,7 +51,9 @@ def resolve_apify_external_video_uri(*, platform_type: str, source_url: str) -> 
     token = str(settings.apify_token or "").strip()
     if not token:
         raise BenchmarkSourceProviderResponseError("Apify token is not configured", provider="apify")
+    params = {"maxItems": "1", "clean": "true"}
     if platform == "INSTAGRAM":
+        params["maxTotalChargeUsd"] = str(float(settings.apify_instagram_max_total_charge_usd or 0.05))
         actor_id = str(settings.apify_instagram_actor_id)
         payload = {"username": [source_url], "resultsLimit": 1,
                    "includeTranscript": bool(settings.apify_instagram_include_transcript),
@@ -70,7 +72,7 @@ def resolve_apify_external_video_uri(*, platform_type: str, source_url: str) -> 
         raise BenchmarkSourceProviderResponseError("unsupported social platform", provider="apify")
     endpoint = "https://api.apify.com/v2/acts/%s/run-sync-get-dataset-items" % actor_id.replace("/", "~")
     try:
-        response = requests.post(endpoint, params={"maxItems": "1", "clean": "true"}, json=payload, headers={"Content-Type": "application/json", "Authorization": "Bearer " + token}, timeout=timeout)
+        response = requests.post(endpoint, params=params, json=payload, headers={"Content-Type": "application/json", "Authorization": "Bearer " + token}, timeout=timeout)
         response.raise_for_status()
         item = response.json()[0]
     except (requests.RequestException, ValueError, IndexError, TypeError) as exc:
