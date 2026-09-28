@@ -95,6 +95,13 @@ class AiDeploymentContractTest(unittest.TestCase):
         self.assertNotIn("json.loads", self.deploy_script)
         self.assertIn('while IFS= read -r line', self.deploy_script)
 
+    def test_instagram_uri_flag_is_exported_by_workflow(self):
+        name = "SOCIAL_EXTERNAL_URI_INSTAGRAM_ENABLED"
+        preparation = self.workflow.split('- name: Prepare non-secret runtime configuration', 1)[1].split('- name: Deploy immutable AI image locally', 1)[0]
+        self.assertIn(f'{name}: ${{{{ vars.{name} }}}}', preparation)
+        export_loop = next(line for line in preparation.splitlines() if 'for name in ' in line)
+        self.assertIn(name, export_loop.split())
+
     def test_ideation_configuration_crosses_every_deployment_boundary(self):
         validation = self.workflow.split('- name: Validate runtime input presence', 1)[1].split('- name: Prepare non-secret runtime configuration', 1)[0]
         deployment = self.workflow.split('- name: Deploy immutable AI image locally', 1)[1]
@@ -285,6 +292,7 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
         stop_fails=False,
         unhandled_after_started=False,
         ideation_env=None,
+        runtime_variables=None,
     ):
         with tempfile.TemporaryDirectory(prefix="ai-deploy-fixture-") as temp_dir:
             root = Path(temp_dir)
@@ -377,6 +385,10 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
             )
             if ideation_env is not None:
                 env.update(ideation_env)
+            if runtime_variables is not None:
+                variables_file = root / "variables.env"
+                variables_file.write_text(runtime_variables, encoding="utf-8")
+                env["AI_RUNTIME_VARIABLES_FILE"] = str(variables_file)
             if cookie_host is not None:
                 env["AI_TIKTOK_COOKIES_HOST_PATH"] = str(cookie_host)
             deploy_script = DEPLOY_SCRIPT
@@ -412,6 +424,16 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
         for line in ('OPENAI_API_KEY=fixture-openai-key', 'REFERENCE_IDEATION_MODEL=gpt-5.6-sol', 'REFERENCE_IDEATION_REASONING_EFFORT=low'):
             self.assertIn(line + '\n', state['runtime_env'])
             self.assertNotIn(line, result.stdout + result.stderr)
+
+    def test_instagram_uri_flag_reaches_runtime(self):
+        for value in ("true", "false"):
+            with self.subTest(value=value):
+                line = f"SOCIAL_EXTERNAL_URI_INSTAGRAM_ENABLED={value}\n"
+                result, state, _ = self._run_helper(
+                    existing=False, new_ready=True, runtime_variables=line,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(line, state["runtime_env"])
 
     def test_missing_ideation_secret_fails_before_touching_worker(self):
         for name in ('OPENAI_API_KEY', 'REFERENCE_IDEATION_MODEL', 'REFERENCE_IDEATION_REASONING_EFFORT'):
