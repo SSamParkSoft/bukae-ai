@@ -48,7 +48,6 @@ log_info "cwd=$PROJECT_ROOT"
 log_info "env=$TARGET_ENV python=$(command -v python)"
 log_info "python_version=$(python --version 2>&1)"
 log_info "TEMPORAL_ENABLED=${TEMPORAL_ENABLED:-unset} TEMPORAL_TARGET_HOST=${TEMPORAL_TARGET_HOST:-unset} TEMPORAL_NAMESPACE=${TEMPORAL_NAMESPACE:-unset}"
-log_info "TEMPORAL_PROJECT_TASK_QUEUE=${TEMPORAL_PROJECT_TASK_QUEUE:-unset} TEMPORAL_PROJECT_PERSISTENCE_TASK_QUEUE=${TEMPORAL_PROJECT_PERSISTENCE_TASK_QUEUE:-unset}"
 log_info "CPU worker LOG_LEVEL=${LOG_LEVEL:-unset}"
 log_info "executing python -m src.platform.temporal_worker"
 exec python -m src.platform.temporal_worker

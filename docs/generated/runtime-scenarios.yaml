@@ -1,4 +1,5 @@
-# Current scenarios. Legacy benchmark/PT1/PT2 execution is retired.
+# Current scenarios. ProjectWorkflow/template/planning/generation execution is retired.
+# Existing project jobs may fail; no waiting or replay compatibility. Historical data stays.
 scenarios:
   - id: reference-analysis-happy-path
     source: reference
@@ -19,59 +20,3 @@ scenarios:
     expect:
       schema_version: reference-ideation.v1
       idea_count: 4
-
-  - id: reference-template-preparation
-    source: generation
-    mode: signal
-    input:
-      signal:
-        name: requestReferenceTemplatePreparation
-    expect:
-      persistence: reference_template_preparation_saved
-
-  - id: reference-template-finalize
-    source: planning
-    mode: mocked_activity
-    input:
-      selectedCreationMode: reference_template
-      messageType: reference_template_slot_values
-    expect:
-      persistence: planning_saved
-      planning_status: READY_FOR_APPROVAL
-      question_engine_called: false
-
-  - id: retired-project-signals
-    source: workflow
-    mode: signal
-    input:
-      retired_signals: [submitBenchmark, approveBrief, requestBriefRevision]
-    expect:
-      rejected: true
-      ai_activity_called: false
-
-  - id: retired-question-request
-    source: planning
-    mode: mocked_activity
-    input:
-      messageType: slot_answer
-    expect:
-      rejected: true
-      question_engine_called: false
-
-  - id: generation-approved-plan-happy-path
-    source: generation
-    mode: signal
-    input:
-      prerequisite: [brief_approved]
-      signal:
-        name: requestGeneration
-        payload_shape:
-          projectId: uuid
-          generationRequestId: uuid
-          briefVersionId: uuid
-          generationMode: single
-          variantCount: 1
-    expect:
-      workflow_step: GENERATION
-      persistence: generation_saved
-      ui_surface: guide

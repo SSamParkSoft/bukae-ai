@@ -1,5 +1,5 @@
 """
-Project workflow용 Temporal worker 진입점.
+일반 레퍼런스 분석과 reference ideation용 Temporal worker 진입점.
 """
 import asyncio
 import logging
@@ -8,19 +8,10 @@ from concurrent.futures import ThreadPoolExecutor
 from temporalio.client import Client
 from temporalio.worker import Worker
 
-from src.platform.activities.generation_activities import (
-    handle_generation_request,
-    handle_reference_template_preparation,
-)
-from src.platform.activities.planning_activities import (
-    handle_intake_submission,
-    handle_planning_message,
-)
 from src.platform.activities.reference_intelligence_activities import (
     REFERENCE_INTELLIGENCE_TASK_QUEUE,
     analyze_individual_reference,
     fetch_reference_metadata,
-    delete_ai_owned_reference_work_file,
 )
 from src.platform.reference_ideation.activities import analyze_reference_ideation
 from src.platform.benchmark.source_auth_health import (
@@ -32,7 +23,6 @@ from src.platform.reference_intelligence.reference_source_reaper import (
     reap_expired_reference_workdirs,
 )
 from src.platform.contracts import REFERENCE_INTELLIGENCE_WORKER_NAME
-from src.platform.workflows.project_workflow import ProjectWorkflow
 from src.platform.workflows.failure_classification import classify_project_failure
 from src.utils.concurrency import positive_limit_or_none
 from src.utils.logging_config import configure_runtime_logging
@@ -98,35 +88,8 @@ def build_reference_intelligence_worker(client: Client) -> Worker:
 
 
 async def _run_registered_workers(client: Client) -> None:
-    """Run both workers as a supervised pair and cancel the sibling on loss."""
+    """Run the current reference activity worker under the reconnect supervisor."""
 
-    worker = Worker(
-        client,
-        task_queue=settings.temporal_project_task_queue,
-        workflows=[ProjectWorkflow],
-        activities=[
-            handle_intake_submission,
-            handle_planning_message,
-            handle_generation_request,
-            handle_reference_template_preparation,
-            delete_ai_owned_reference_work_file,
-        ],
-        max_concurrent_activities=positive_limit_or_none(settings.temporal_max_concurrent_activities),
-        max_concurrent_workflow_tasks=positive_limit_or_none(settings.temporal_max_concurrent_workflow_tasks),
-        max_concurrent_activity_task_polls=positive_limit_or_none(settings.temporal_max_concurrent_activity_task_polls),
-        max_concurrent_workflow_task_polls=positive_limit_or_none(settings.temporal_max_concurrent_workflow_task_polls),
-    )
-    logger.info(
-        "Temporal worker 등록 완료: task_queue=%s workflows=%s activities=%s persistence_task_queue=%s",
-        settings.temporal_project_task_queue,
-        ["ProjectWorkflow"],
-        [
-            "handle_intake_submission",
-            "handle_planning_message",
-            "handle_generation_request",
-        ],
-        settings.temporal_project_persistence_task_queue,
-    )
     reference_worker = build_reference_intelligence_worker(client)
     logger.info(
         "ReferenceIntelligenceAiWorker 등록 완료: task_queue=%s activities=%s",
@@ -138,24 +101,8 @@ async def _run_registered_workers(client: Client) -> None:
         ],
     )
 
-    worker_tasks = [
-        asyncio.create_task(worker.run(), name="project-temporal-worker"),
-        asyncio.create_task(reference_worker.run(), name="reference-intelligence-worker"),
-    ]
-    try:
-        done, _ = await asyncio.wait(worker_tasks, return_when=asyncio.FIRST_COMPLETED)
-        for task in done:
-            if task.cancelled():
-                raise asyncio.CancelledError()
-            exception = task.exception()
-            if exception is not None:
-                raise exception
-        raise RuntimeError("Temporal worker task exited unexpectedly")
-    finally:
-        for task in worker_tasks:
-            if not task.done():
-                task.cancel()
-        await asyncio.gather(*worker_tasks, return_exceptions=True)
+    await reference_worker.run()
+    raise RuntimeError("Temporal worker task exited unexpectedly")
 
 
 async def _run_temporal_worker_supervisor(client_connect=None) -> None:
@@ -211,18 +158,11 @@ async def run_temporal_worker() -> None:
         raise RuntimeError("TEMPORAL_ENABLED=false 상태에서는 Temporal worker를 실행할 수 없습니다.")
 
     logger.info(
-        "Temporal worker 연결 시도: namespace=%s task_queue=%s persistence_task_queue=%s activity_timeout_seconds=%s persistence_timeout_seconds=%s activity_retry_max_attempts=%s persistence_retry_max_attempts=%s max_concurrent_activities=%s max_concurrent_workflow_tasks=%s activity_task_polls=%s workflow_task_polls=%s thread_pool_max_workers=%s",
+        "Temporal worker 연결 시도: namespace=%s task_queue=%s max_concurrent_activities=%s activity_task_polls=%s thread_pool_max_workers=%s",
         settings.temporal_namespace,
-        settings.temporal_project_task_queue,
-        settings.temporal_project_persistence_task_queue,
-        settings.temporal_activity_start_to_close_seconds,
-        settings.temporal_persistence_activity_start_to_close_seconds,
-        settings.temporal_activity_retry_max_attempts,
-        settings.temporal_persistence_retry_max_attempts,
+        REFERENCE_INTELLIGENCE_TASK_QUEUE,
         settings.temporal_max_concurrent_activities,
-        settings.temporal_max_concurrent_workflow_tasks,
         settings.temporal_max_concurrent_activity_task_polls,
-        settings.temporal_max_concurrent_workflow_task_polls,
         settings.bukae_worker_thread_pool_max_workers,
     )
     default_executor = ThreadPoolExecutor(

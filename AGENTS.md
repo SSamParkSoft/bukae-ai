@@ -5,12 +5,12 @@
 ## 저장소 역할
 
 - `src/platform/temporal_worker.py`: Temporal worker 진입점
-- `src/platform/workflows/project_workflow.py`: `ProjectWorkflow` 상태 전이와 signal 처리
 - `src/platform/benchmark/benchmark_runtime.py`: 일반 레퍼런스 분석 runtime (옛 project benchmark 실행은 제거)
-- `src/platform/planning/planning_llm_engine.py`: reference-template finalize가 재사용하는 planning LLM runtime
-- `src/platform/runtime_entrypoints.py`: retained planning/generation orchestration entrypoint
-- `src/platform/generation/generation_runtime.py`: generation runtime
+- `src/platform/planning/planning_llm_engine.py`: 보존한 planning leaf (worker 실행 등록 없음)
+- `src/platform/generation/generation_runtime.py`: 보존한 generation leaf (worker 실행 등록 없음)
 - `src/domain/category_profiles.py`: agent / pipeline / platform이 공유하는 카테고리, 슬롯, 라벨 도메인 규칙
+
+현재 worker는 일반분석/reference ideation 활동만 등록한다. ProjectWorkflow/template/planning/generation 실행은 폐기했고 기존 job 실패를 허용한다. 과거 데이터와 공유 모듈은 보존한다.
 
 ## 먼저 읽을 문서
 

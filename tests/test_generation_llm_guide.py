@@ -13,7 +13,7 @@ from src.platform.generation.generation_llm_guide import (
     build_llm_filming_guide,
 )
 from src.platform.generation.generation_artifacts import build_script_markdown
-from src.platform.runtime_entrypoints import build_generation_result_async
+from src.platform.generation.generation_runtime import render_generation_result_async as build_generation_result_async
 from src.utils.settings import settings
 
 

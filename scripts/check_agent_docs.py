@@ -28,10 +28,8 @@ REQUIRED_DOCS = [
 
 REQUIRED_CODE = [
     "src/platform/temporal_worker.py",
-    "src/platform/workflows/project_workflow.py",
     "src/platform/benchmark/benchmark_runtime.py",
-    "src/platform/runtime_entrypoints.py",
-    "src/platform/generation/generation_runtime.py",
+    "src/platform/reference_ideation/runtime.py",
 ]
 
 

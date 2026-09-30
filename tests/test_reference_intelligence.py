@@ -2,10 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import tempfile
 import unittest
 from decimal import Decimal
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -13,7 +11,6 @@ from temporalio.exceptions import ApplicationError
 
 from src.platform.activities.reference_intelligence_activities import (
     analyze_individual_reference,
-    delete_ai_owned_reference_work_file,
     fetch_reference_metadata,
 )
 from src.platform.benchmark.source_materializer import (
@@ -264,29 +261,6 @@ class ReferenceIntelligenceContractTest(unittest.TestCase):
         self.assertEqual(response["phase"], "PHASE_3")
         self.assertNotIn("stage", request)
         self.assertNotIn("stage", response)
-
-    def test_cleanup_failure_branch_then_idempotent_success_preserves_source_id(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            work_file = Path(temp_dir) / "work.mp4"
-            work_file.write_bytes(b"work")
-            payload = {
-                "schemaVersion": "reference-work-file-delete.v1",
-                "sourceId": SOURCE_1,
-                "workFileId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
-                "workFilePath": str(work_file),
-                "trigger": "failure_expiry",
-                "persistenceAckId": None,
-                "expiresAt": "2030-01-01T00:00:00Z",
-                "idempotencyKey": "cleanup-1",
-            }
-            receipt = asyncio.run(delete_ai_owned_reference_work_file(payload))
-            self.assertEqual(receipt["cleanupStatus"], "DELETED")
-            self.assertEqual(receipt["sourceId"], SOURCE_1)
-            self.assertFalse(work_file.exists())
-
-            retry_receipt = asyncio.run(delete_ai_owned_reference_work_file(payload | {"trigger": "durable_expiry"}))
-            self.assertEqual(retry_receipt["cleanupStatus"], "DELETED")
-            self.assertEqual(retry_receipt["sourceId"], SOURCE_1)
 
 
 def _metadata_payload(duration=None) -> dict:

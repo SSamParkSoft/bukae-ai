@@ -2,6 +2,8 @@
 
 2026-09-08: 현재 실행 경계는 `architecture/temporal-workflow-spec.md`와 `generated/workflow-signals.md`가 기준이다. 아래 링크 중 폐기 표시가 있는 PT1/PT2·project benchmark·brief 문서는 역사 참고용이며 현재 구현 지시가 아니다.
 
+2026-09-30: 활성 실행은 일반분석/reference ideation만 남는다. `ProjectWorkflow`와 template/planning/generation 실행은 폐기했다. 기존 job 실패 허용, replay/대기 호환 요구 없음, 과거 데이터 보존.
+
 ## Architecture
 
 - `architecture/system-overview.md`

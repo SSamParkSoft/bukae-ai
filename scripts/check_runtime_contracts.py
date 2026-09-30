@@ -9,65 +9,27 @@ import sys
 REPO = Path(__file__).resolve().parent.parent
 CONTRACTS_PATH = REPO / "src/platform/contracts.py"
 
-EXPECTED_SIGNALS = {
-    "submitIntake",
-    "submitPlanningMessage",
-    "requestGeneration",
-    "requestReferenceTemplatePreparation",
-}
-
 EXPECTED_ACTIVITIES = {
-    "fetchPlanningContext",
-    "persistPlanningResult",
-    "fetchGenerationContext",
-    "persistGenerationResult",
-    "fetchReferenceTemplatePreparationContext",
-    "persistReferenceTemplatePreparationResult",
-    "recordProjectFailure",
+    "fetchReferenceMetadata",
+    "analyzeIndividualReference",
+    "analyzeReferenceIdeation",
 }
 
 EXPECTED_CONTRACT_SNIPPETS = {
-    'alias="projectId"',
-    'alias="userId"',
-    'alias="intakeSubmissionId"',
-    'alias="normalizedPayload"',
-    'alias="planningSessionId"',
-    'alias="messageType"',
-    'alias="briefVersionId"',
-    'alias="generationRequestId"',
-    'alias="generationMode"',
-    'alias="variantCount"',
-    'alias="preparationId"',
-    'alias="referenceTemplateSlotValues"',
+    '"reference-intelligence-analysis"',
+    '"reference-metadata.v1"',
+    '"reference-individual-analysis.v2"',
+    '"reference-ideation-input.v1"',
 }
 
 EXPECTED_DOC_SNIPPETS = {
-    "docs/generated/api-shapes.md": {
-        "canonicalSlotState",
-        "reopened_slots",
-        "requested_values",
-        "revision_summary",
-        "productionSurface.revision_focus",
-        "generation_strategy_context.revision_hints",
-    },
     "docs/generated/workflow-signals.md": {
-        "reference_template_slot_values",
-        "faceExposurePlan",
-        "targetDurationSec",
-        "uploadPlatforms",
-        "shootEnvironment",
+        "reference-intelligence-analysis",
+        "analyzeReferenceIdeation",
     },
     "docs/architecture/ai-backend-contracts.md": {
-        "ProjectWorkflow",
-        "project-lifecycle",
-        "project-persistence",
-        "canonicalSlotState",
-        "revision_hints",
-    },
-    "docs/architecture/agent-test-runtime.md": {
-        "레퍼런스 템플릿",
-        "기획안 승인 후 산출물 생성",
-        "failure source",
+        "reference-intelligence-analysis",
+        "analyzeReferenceIdeation",
     },
 }
 
@@ -91,7 +53,6 @@ def main() -> int:
 
     contracts_text = _read_text(CONTRACTS_PATH)
     constant_values = set(re.findall(r'^[A-Z0-9_]+\s*=\s*"([^"]+)"', contracts_text, re.MULTILINE))
-    _assert_contains_all(str(CONTRACTS_PATH.relative_to(REPO)), constant_values, EXPECTED_SIGNALS, failures)
     _assert_contains_all(str(CONTRACTS_PATH.relative_to(REPO)), constant_values, EXPECTED_ACTIVITIES, failures)
 
     missing_contract_snippets = sorted(
@@ -100,7 +61,7 @@ def main() -> int:
     )
     if missing_contract_snippets:
         failures.append(
-            "src/platform/contracts.py missing aliases: " + ", ".join(missing_contract_snippets)
+            "src/platform/contracts.py missing payload contracts: " + ", ".join(missing_contract_snippets)
         )
 
     for relative_path, expected_snippets in EXPECTED_DOC_SNIPPETS.items():

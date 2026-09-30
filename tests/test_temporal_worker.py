@@ -1,5 +1,7 @@
 import asyncio
 import logging
+import subprocess
+import sys
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -31,7 +33,14 @@ class TemporalWorkerTest(unittest.TestCase):
     def test_run_temporal_worker_connects_and_registers_worker(self, connect_mock, worker_cls):
         client = object()
         worker_instance = Mock()
-        worker_instance.run = AsyncMock()
+        async def finish_worker():
+            # Yield once so the background reaper starts before worker loss.
+            loop = asyncio.get_running_loop()
+            finished = loop.create_future()
+            loop.call_soon(finished.set_result, None)
+            await finished
+
+        worker_instance.run = AsyncMock(side_effect=finish_worker)
         connect_mock.return_value = client
         worker_cls.return_value = worker_instance
         lifecycle: list[str] = []
@@ -47,11 +56,8 @@ class TemporalWorkerTest(unittest.TestCase):
         with patch.object(temporal_worker.settings, "temporal_enabled", True), \
              patch.object(temporal_worker.settings, "temporal_target_host", "127.0.0.1:7233"), \
              patch.object(temporal_worker.settings, "temporal_namespace", "default"), \
-             patch.object(temporal_worker.settings, "temporal_project_task_queue", "project-lifecycle"), \
              patch.object(temporal_worker.settings, "temporal_max_concurrent_activities", 8), \
-             patch.object(temporal_worker.settings, "temporal_max_concurrent_workflow_tasks", 32), \
              patch.object(temporal_worker.settings, "temporal_max_concurrent_activity_task_polls", 4), \
-             patch.object(temporal_worker.settings, "temporal_max_concurrent_workflow_task_polls", 4), \
              patch.object(temporal_worker.settings, "bukae_worker_thread_pool_max_workers", 2), \
              patch.object(
                  temporal_worker,
@@ -65,24 +71,36 @@ class TemporalWorkerTest(unittest.TestCase):
                 self._run_async(temporal_worker.run_temporal_worker())
 
         connect_mock.assert_awaited_once_with("127.0.0.1:7233", namespace="default")
-        self.assertEqual(worker_cls.call_count, 2)
-        _, worker_kwargs = worker_cls.call_args_list[0]
-        self.assertEqual(worker_kwargs["max_concurrent_activities"], 8)
-        self.assertEqual(worker_kwargs["max_concurrent_workflow_tasks"], 32)
-        self.assertEqual(worker_kwargs["max_concurrent_activity_task_polls"], 4)
-        self.assertEqual(worker_kwargs["max_concurrent_workflow_task_polls"], 4)
-        _, reference_worker_kwargs = worker_cls.call_args_list[1]
+        worker_cls.assert_called_once()
+        _, reference_worker_kwargs = worker_cls.call_args
         self.assertEqual(reference_worker_kwargs["task_queue"], "reference-intelligence-analysis")
+        self.assertEqual(reference_worker_kwargs["workflows"], [])
+        self.assertEqual(reference_worker_kwargs["max_concurrent_activities"], 8)
+        self.assertEqual(reference_worker_kwargs["max_concurrent_activity_task_polls"], 4)
         self.assertEqual(
             [activity.__name__ for activity in reference_worker_kwargs["activities"]],
-            [
-                "fetch_reference_metadata",
-                "analyze_individual_reference",
-                "analyze_reference_ideation",
-            ],
+            ["fetch_reference_metadata", "analyze_individual_reference", "analyze_reference_ideation"],
         )
-        self.assertEqual(worker_instance.run.await_count, 2)
+        self.assertEqual(worker_instance.run.await_count, 1)
         self.assertEqual(lifecycle, ["started", "cancelled"])
+
+    def test_worker_import_does_not_load_retired_execution_modules(self):
+        result = subprocess.run(
+            [sys.executable, "-c", "\n".join([
+                "import sys",
+                "import src.platform.temporal_worker",
+                "retired = ('src.platform.workflows.project_workflow', "
+                "'src.platform.activities.planning_activities', "
+                "'src.platform.activities.generation_activities', "
+                "'src.platform.runtime_entrypoints', "
+                "'src.platform.planning.planning_llm_engine', "
+                "'src.platform.generation.generation_runtime')",
+                "assert not [name for name in retired if name in sys.modules], "
+                "[name for name in retired if name in sys.modules]",
+            ])],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_supervisor_uses_capped_backoff_without_exception_text(self):
         connect_mock = AsyncMock(side_effect=RuntimeError("secret-temporal-target"))
