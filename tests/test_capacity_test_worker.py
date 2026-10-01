@@ -54,6 +54,34 @@ class CapacityTestWorkerTest(unittest.TestCase):
         self.assertEqual(metadata["durationSec"], DURATION_SEC)
         self.assertEqual(result["schemaVersion"], "reference-analysis-activity-result.v3")
 
+    def test_representative_fixture_shape_size_and_context_binding(self):
+        golden = json.loads((FIXTURE_DIR / "individual-v3-golden.json").read_text())
+        provider = json.loads((FIXTURE_DIR / "individual-v3-provider.json").read_text())
+        for value in (golden, provider):
+            byte_count = len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
+            self.assertGreaterEqual(byte_count, 9 * 1024)
+            self.assertLessEqual(byte_count, 12 * 1024)
+            self.assertEqual(len(value["scenes"]), 5)
+            self.assertEqual(len(value["frameworkStages"]), 3)
+            self.assertEqual(len(value["transcriptSegments"]), 15)
+        self.assertEqual([(stage["startSec"], stage["endSec"]) for stage in golden["frameworkStages"]],
+                         [(0.0, 28.0), (28.0, 56.0), (56.0, 84.5)])
+        self.assertTrue(all(len(stage["transcriptSegmentIds"]) == 5 for stage in golden["frameworkStages"]))
+        analysis_id = "66666666-6666-4666-8666-666666666666"
+        source_id = "77777777-7777-4777-8777-777777777777"
+        with patch("builtins.print"), fixture_seams():
+            result = asyncio.run(analyze_individual_reference({
+                "payloadVersion": "reference-individual-analysis.v2", "referenceAnalysisId": analysis_id,
+                "sourceId": source_id, "referenceMode": "REFERENCE_V1",
+                "source": {"platform": "TIKTOK", "originalUrl": SOURCE_URL},
+            }))
+        self.assertEqual(result["referenceAnalysisId"], analysis_id)
+        self.assertEqual(result["sourceId"], source_id)
+        for stage in result["result"]["frameworkStages"]:
+            for evidence in stage["videoEvidence"]:
+                self.assertEqual(evidence["referenceAnalysisId"], analysis_id)
+                self.assertEqual(evidence["frameworkStageId"], stage["id"])
+
     def test_unmatched_provider_http_download_and_process_fail_closed(self):
         with fixture_seams(), patch("builtins.print"):
             for method, url in [("POST", "https://api.apify.com/v2/acts/other/run-sync-get-dataset-items"),
