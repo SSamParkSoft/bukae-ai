@@ -1,0 +1,150 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import subprocess
+import socket
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx
+import requests
+from google import genai
+from google.genai import types
+
+from src.platform.capacity_test.worker import (
+    DURATION_SEC, FIXTURE_DIR, SOURCE_URL, VIDEO_URI, UnsupportedCapacityCall, fixture_seams,
+)
+from src.platform.activities.reference_intelligence_activities import (
+    analyze_individual_reference, fetch_reference_metadata,
+)
+
+ANALYSIS_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+SOURCE_ID = "11111111-1111-4111-8111-111111111111"
+
+
+class CapacityTestWorkerTest(unittest.TestCase):
+    def test_real_metadata_and_activity_parser_match_closed_golden(self):
+        async def run():
+            metadata = await fetch_reference_metadata({
+                "payloadVersion": "reference-metadata.v1", "referenceAnalysisId": ANALYSIS_ID,
+                "sourceId": SOURCE_ID, "platform": "TIKTOK", "originalUrl": SOURCE_URL,
+                "platformVideoId": "7410000000000000000",
+            })
+            result = await analyze_individual_reference({
+                "payloadVersion": "reference-individual-analysis.v2", "referenceAnalysisId": ANALYSIS_ID,
+                "sourceId": SOURCE_ID, "referenceMode": "REFERENCE_V1",
+                "source": {"platform": "TIKTOK", "originalUrl": SOURCE_URL},
+            })
+            return metadata, result
+
+        with patch("builtins.print") as telemetry, fixture_seams():
+            metadata, result = asyncio.run(run())
+        events = [json.loads(call.args[0]) for call in telemetry.call_args_list]
+        providers = [event.get("provider") for event in events]
+        self.assertEqual(providers.count("apify_actor"), 2)
+        self.assertEqual(providers.count("gemini_generate_content"), 1)
+        self.assertEqual(providers.count("apify_cleanup"), 1)
+        golden = json.loads((FIXTURE_DIR / "individual-v3-golden.json").read_text())
+        self.assertEqual(result["result"], golden)
+        self.assertEqual(result["durationSec"], DURATION_SEC)
+        self.assertEqual(result["applicationAttempt"], 1)
+        self.assertEqual(metadata["durationSec"], DURATION_SEC)
+        self.assertEqual(result["schemaVersion"], "reference-analysis-activity-result.v3")
+
+    def test_unmatched_provider_http_download_and_process_fail_closed(self):
+        with fixture_seams(), patch("builtins.print"):
+            for method, url in [("POST", "https://api.apify.com/v2/acts/other/run-sync-get-dataset-items"),
+                                ("GET", VIDEO_URI), ("POST", "https://storage.example.test"),
+                                ("GET", "https://generativelanguage.googleapis.com")]:
+                with self.subTest(method=method, url=url), self.assertRaises(UnsupportedCapacityCall):
+                    requests.request(method, url)
+            with self.assertRaises(UnsupportedCapacityCall):
+                httpx.get("https://example.test")
+            async def async_http():
+                async with httpx.AsyncClient() as client:
+                    await client.get("https://example.test")
+            with self.assertRaises(UnsupportedCapacityCall):
+                asyncio.run(async_http())
+            with socket.socket() as sock, self.assertRaises(UnsupportedCapacityCall):
+                sock.connect(("127.0.0.1", 443))
+            with self.assertRaises(UnsupportedCapacityCall):
+                subprocess.run(["ffprobe", SOURCE_URL])
+            with self.assertRaises(UnsupportedCapacityCall):
+                requests.post("https://api.apify.com/v2/acts/GdWCkxBtKWOsKjdch/run-sync-get-dataset-items",
+                              json={"postURLs": ["https://www.tiktok.com/@other/video/7410000000000000001"]})
+            client = genai.Client(api_key="fixture")
+            try:
+                with self.assertRaises(UnsupportedCapacityCall):
+                    client.models.generate_content(model="fixture", contents="unsupported",
+                                                   config=types.GenerateContentConfig())
+            finally:
+                client.close()
+
+    def test_unique_fixture_sources_keep_real_metadata_routing(self):
+        async def run():
+            outputs = []
+            for suffix in ("7410000000000000001", "7410000000000000002"):
+                outputs.append(await fetch_reference_metadata({
+                    "payloadVersion": "reference-metadata.v1", "referenceAnalysisId": ANALYSIS_ID,
+                    "sourceId": SOURCE_ID, "platform": "TIKTOK", "platformVideoId": suffix,
+                    "originalUrl": "https://www.tiktok.com/@capacity_fixture/video/" + suffix,
+                }))
+            return outputs
+        with patch("builtins.print"), fixture_seams():
+            outputs = asyncio.run(run())
+        self.assertNotEqual(outputs[0]["originalUrl"], outputs[1]["originalUrl"])
+        self.assertEqual([item["durationSec"] for item in outputs], [DURATION_SEC, DURATION_SEC])
+
+    def test_raw_openai_response_binds_actual_request_ids(self):
+        from src.platform.reference_ideation.activities import analyze_reference_ideation
+        source_ids = ["44444444-4444-4444-8444-444444444444", "55555555-5555-4555-8555-555555555555"]
+        summary = json.loads((FIXTURE_DIR / "individual-v3-golden.json").read_text())["videoSummary"]
+        payload = {
+            "schemaVersion": "reference-ideation-input.v1", "contractVersion": "reference-ideation.v1",
+            "referenceIdeationId": "33333333-3333-4333-8333-333333333333", "sourceIds": source_ids,
+            "sources": [{"sourceId": sid, "referenceAnalysisId": ANALYSIS_ID, "videoSummary": summary}
+                        for sid in source_ids], "workflowId": "capacity-fixture-workflow", "runId": "capacity-run",
+        }
+        with patch("builtins.print") as telemetry, fixture_seams():
+            result = asyncio.run(analyze_reference_ideation(payload))
+        self.assertEqual(result["sourceIds"], source_ids)
+        self.assertEqual(result["result"]["ideas"][0]["topicSourceId"], source_ids[0])
+        self.assertEqual(result["result"]["ideas"][0]["styleSourceId"], source_ids[1])
+        self.assertEqual(result["result"]["ideas"][1]["topicSourceId"], source_ids[1])
+        events = [json.loads(call.args[0]) for call in telemetry.call_args_list]
+        self.assertEqual(sum(event.get("provider") == "openai_responses_create" for event in events), 1)
+        self.assertEqual(result["schemaVersion"], "reference-ideation-activity-result.v1")
+
+    def test_openai_repair_and_unmatched_prompt_fail_closed(self):
+        from src.agent.openai_client import OpenAIReferenceIdeationClient
+        from src.platform.reference_ideation.runtime import reference_ideation_response_schema
+        async def run():
+            await OpenAIReferenceIdeationClient().generate_json_structured_async(
+                system_instruction="fixture", prompt="unsupported repair prompt",
+                schema=reference_ideation_response_schema(), model_name="gpt-5.6-sol",
+            )
+        with patch("builtins.print"), fixture_seams(), self.assertRaises(UnsupportedCapacityCall):
+            asyncio.run(run())
+
+    def test_delay_must_be_finite_nonnegative(self):
+        for value in ["-1", "nan", "inf", "garbage"]:
+            with self.subTest(value=value), patch.dict("os.environ", {"CAPACITY_TEST_APIFY_DELAY_SECONDS": value}):
+                with self.assertRaises(ValueError), fixture_seams():
+                    pass
+
+    def test_normal_worker_does_not_import_capacity_module(self):
+        root = Path(__file__).resolve().parents[1]
+        completed = subprocess.run([
+            sys.executable, "-c",
+            "import sys; import src.platform.temporal_worker; "
+            "assert not any(k.startswith('src.platform.capacity_test') for k in sys.modules); "
+            "print('normal_worker_import_clean')",
+        ], cwd=root, capture_output=True, text=True, check=True)
+        self.assertIn("normal_worker_import_clean", completed.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
