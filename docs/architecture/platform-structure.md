@@ -6,17 +6,17 @@
 
 ## 일반분석과 ideation
 
-- activities/reference_intelligence_activities.py: metadata와 일반분석, 기존 read-only prompt helper.
+- activities/reference_intelligence_activities.py: metadata와 일반분석. 미사용 prompt activity/helper는 제거했다.
 - benchmark/benchmark_runtime.py 및 engines/gemini_direct_engine.py: 일반분석이 사용하는 async Gemini 실행. 프로젝트 benchmark 전용 branch는 제거했다.
 - benchmark/source_materializer.py, Apify/URI/Files/download helper: 일반분석 source 획득/cleanup을 위해 유지.
-- benchmark/thumbnail_assets.py: Reference private thumbnail 경로 유지.
+- 신규 stored thumbnail의 프레임 추출/upload는 제거했다. AI completion의 `privateThumbnail`은 `schemaVersion=reference-analysis-thumbnail.v1`, `thumbnailStorageKey=null` shape를 유지한다.
 - benchmark/visual_motion_analysis.py: generation이 사용하는 compact_visual_motion_beats 유지.
 - reference_ideation/runtime.py 및 activities.py: 두 핵심 요약으로 네 기획 생성. 일반분석 함수를 호출하지 않는다.
 - reference_intelligence/contracts.py: V3/ideation과 과거 Common closed 결과의 검증/read-only 변환. 신규 Common 실행은 없다.
 
-## Historical leaf와 공유 경계
+## 폐기와 공유 경계
 
-planning/generation의 남은 leaf module과 historical serializer/ack helper는 과거 자료·공유 계약을 보존한다. 신규 실행 등록을 뜻하지 않는다. 이름만으로 공유 모듈이나 readiness 검증을 삭제하지 않는다.
+planning/generation leaf·readiness·reference-template·프롬프트·설정·전용 테스트와 project serializer/ack helper까지 제거했다. 과거 Common/result closed validator와 현재 source/storage/SDK는 보존한다. 미사용 prompt DTO/텍스트 변환과 cleanup receipt helper는 제거했다.
 
 ## Worker
 

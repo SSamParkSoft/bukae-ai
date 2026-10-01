@@ -22,7 +22,6 @@ if docker inspect bukae-ai-worker >/dev/null 2>&1; then
   [[ "$(docker inspect --format '{{.State.Status}} {{.RestartCount}} {{.State.OOMKilled}}' bukae-ai-worker)" == 'running 0 false' ]] || { printf 'TEMPORAL_READINESS=BLOCKED:ai_state\n' >&2; exit 1; }
   docker exec bukae-ai-worker python -c 'import urllib.request; s=urllib.request.urlopen("http://127.0.0.1:9808/metrics", timeout=2).read().decode(); raise SystemExit(0 if "bukae_worker_up 1" in s and "bukae_temporal_client_up 1" in s else 1)'
   docker logs bukae-ai-worker 2>&1 | grep -q 'Temporal client 연결 완료'
-  docker logs bukae-ai-worker 2>&1 | grep -q 'ProjectWorkflow'
   docker logs bukae-ai-worker 2>&1 | grep -q 'ReferenceIntelligenceAiWorker 등록 완료'
   printf 'AI_READINESS=PASS\n'
 else

@@ -24,10 +24,7 @@ from src.platform.reference_intelligence.contracts import (
     build_common_reference_result,
     build_reference_analysis_result,
     build_individual_reference_result,
-    build_prompt_request,
-    build_prompt_response,
     require_canonical_duration_sec,
-    generate_reference_prompt_text,
 )
 
 
@@ -35,7 +32,6 @@ SOURCE_1 = "11111111-1111-4111-8111-111111111111"
 SOURCE_2 = "22222222-2222-4222-8222-222222222222"
 ANALYSIS_1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 ANALYSIS_2 = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
-PROMPT_ID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 
 
 def _stored_result(source_id: str, analysis_id: str, role: str, editing: str) -> dict:
@@ -244,23 +240,7 @@ class ReferenceIntelligenceContractTest(unittest.TestCase):
         with self.assertRaises(ReferenceIntelligenceContractError):
             build_common_reference_result([first, second], raw_result)
 
-    def test_v3_prompt_helper_is_local_fail_closed(self):
-        with self.assertRaisesRegex(ReferenceIntelligenceContractError, "REFERENCE_PROMPT_UNSUPPORTED"):
-            generate_reference_prompt_text(_canonical_single_call_result(), phase="PHASE_1", question_number=1)
 
-    def test_prompt_request_and_response_use_phase_and_text_only_contract(self):
-        request = build_prompt_request(
-            prompt_id=PROMPT_ID, source_type="individual", source_id=SOURCE_1,
-            phase="PHASE_3", question_number=1, status="READY", prompt_text="텍스트 질문",
-        )
-        response = build_prompt_response(
-            prompt_id=PROMPT_ID, source_type="individual", source_id=SOURCE_1,
-            phase="PHASE_3", question_number=1, status="READY", prompt_text="텍스트 질문",
-        )
-        self.assertEqual(request["phase"], "PHASE_3")
-        self.assertEqual(response["phase"], "PHASE_3")
-        self.assertNotIn("stage", request)
-        self.assertNotIn("stage", response)
 
 
 def _metadata_payload(duration=None) -> dict:
@@ -657,7 +637,7 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(raised.exception.type, "REFERENCE_ANALYSIS_FAILURE")
         self.assertEqual(raised.exception.details[0]["code"], "INTERNAL")
 
-    async def test_reference_thumbnail_storage_key_forwards_through_result_envelope(self):
+    async def test_reference_result_ignores_legacy_thumbnail_identity_and_keeps_null_contract(self):
         async def fake_runtime(context):
             result = {"referenceAnalysis": _canonical_single_call_result(), "durationSec": Decimal("10.000"), "applicationAttempt": 1}
             result["thumbnailStorageKey"] = (
@@ -672,11 +652,10 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
         ):
             result = await analyze_individual_reference(_live_reference_payload())
 
-        self.assertEqual(
-            result["privateThumbnail"]["thumbnailStorageKey"],
-            "users/user-1/projects/reference-analysis/benchmark/submissions/"
-            "reference-analysis/thumbnail.jpg",
-        )
+        self.assertEqual(result["privateThumbnail"], {
+            "schemaVersion": "reference-analysis-thumbnail.v1",
+            "thumbnailStorageKey": None,
+        })
 
     async def test_reference_thumbnail_storage_key_null_forwards_as_null(self):
         async def fake_runtime(context):

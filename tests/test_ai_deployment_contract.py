@@ -92,6 +92,8 @@ class AiDeploymentContractTest(unittest.TestCase):
             "TEMPORAL_PROJECT_TASK_QUEUE", "TEMPORAL_PROJECT_PERSISTENCE_TASK_QUEUE",
             "TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS", "TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASK_POLLS",
             "GENERATION_GUIDE_MODEL_NAME", "GENERATION_REFERENCE_CAPTURE_FFMPEG_CONCURRENCY",
+            "GEMINI_FAST_MODEL_NAME", "GEMINI_REVIEW_MODEL_NAME",
+            "GEMINI_REQUEST_TIMEOUT_SECONDS", "AI_OBSERVABILITY_SINK_ENABLED",
         ):
             self.assertNotIn(retired, self.workflow)
             self.assertNotIn(retired, self.deploy_script)

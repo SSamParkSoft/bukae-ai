@@ -13,7 +13,7 @@
 
 `ProjectWorkflow`, template/planning/generation activity와 runtime entrypoint는 제거했다. 기존 job 실패를 허용하며 대기/replay 호환 worker는 제공하지 않는다. 과거 DB 데이터와 결과 읽기 계약은 삭제하지 않는다.
 
-일반분석의 benchmark engine/source, thumbnail/storage, reference ideation, 공유 SDK는 유지한다. source 임시 파일은 engine `finally`와 namespace reaper에서 정리한다. 좁은 historical serializer/ack helper와 미사용 leaf module은 신규 실행 경로가 아니다.
+일반분석의 benchmark engine/source, storage, reference ideation, 공유 SDK는 유지한다. source 임시 파일은 engine `finally`와 namespace reaper에서 정리한다. planning/generation 미사용 leaf·프롬프트·설정·전용 테스트와 project serializer/ack helper도 제거했다. 과거 Common/result closed validator는 보존한다. 미사용 prompt DTO/텍스트 변환과 cleanup receipt helper는 제거했다.
 
 ## 문서 맵
 

@@ -21,22 +21,14 @@ from src.platform.benchmark.source_materializer import (
 from src.platform.contracts import (
     REFERENCE_ACTIVITY_ANALYZE_INDIVIDUAL,
     REFERENCE_ACTIVITY_FETCH_METADATA,
-    REFERENCE_ACTIVITY_GENERATE_PROMPT,
     REFERENCE_INDIVIDUAL_PAYLOAD_VERSION,
     REFERENCE_INTELLIGENCE_TASK_QUEUE,
     REFERENCE_METADATA_PAYLOAD_VERSION,
-    REFERENCE_PROMPT_PAYLOAD_VERSION,
 )
 from src.platform.reference_intelligence.contracts import (
-    COMMON_REFERENCE_RESULT_VERSION,
-    INDIVIDUAL_REFERENCE_RESULT_VERSION,
-    PROMPT_REQUEST_VERSION,
     build_reference_analysis_result,
     build_individual_reference_result,
-    build_prompt_request,
-    build_prompt_response,
     build_reference_metadata,
-    generate_reference_prompt_text,
     MAX_REFERENCE_DURATION_SEC,
     ReferenceIntelligenceContractError,
     require_canonical_duration_sec,
@@ -371,7 +363,7 @@ async def analyze_individual_reference(payload: dict[str, Any]) -> dict[str, Any
             "result": result,
             "privateThumbnail": {
                 "schemaVersion": "reference-analysis-thumbnail.v1",
-                "thumbnailStorageKey": stored_result.get("thumbnailStorageKey"),
+                "thumbnailStorageKey": None,
             },
         }
     return build_individual_reference_result(
@@ -381,33 +373,6 @@ async def analyze_individual_reference(payload: dict[str, Any]) -> dict[str, Any
         source=_source_from_payload(value),
         generated_at=value.get("generatedAt"),
     )
-
-
-@activity.defn(name=REFERENCE_ACTIVITY_GENERATE_PROMPT)
-async def generate_reference_prompt(payload: dict[str, Any]) -> dict[str, Any]:
-    value = _payload(payload)
-    _payload_version(value, REFERENCE_PROMPT_PAYLOAD_VERSION)
-    reference_payload = value.get("referenceResult") or value.get("commonResult")
-    if not isinstance(reference_payload, dict):
-        raise ReferenceIntelligenceContractError("prompt generation requires a saved structured reference result")
-    phase = value.get("phase")
-    question_number = value.get("questionNumber")
-    prompt_text = generate_reference_prompt_text(
-        reference_payload,
-        phase=phase,
-        question_number=question_number,
-    )
-    common = dict(
-        prompt_id=value.get("promptId"),
-        source_type=value.get("sourceType") or ("common" if reference_payload.get("schemaVersion") == COMMON_REFERENCE_RESULT_VERSION else "individual"),
-        source_id=value.get("sourceId") or reference_payload.get("commonAnalysisId") or reference_payload.get("sourceId"),
-        phase=phase,
-        question_number=question_number,
-        status=value.get("status") or "READY",
-        prompt_text=prompt_text,
-    )
-    build_prompt_request(**common)
-    return build_prompt_response(**common, failure=value.get("failure"))
 
 
 
@@ -421,7 +386,6 @@ def _activity_attempt() -> int:
 __all__ = [
     "fetch_reference_metadata",
     "analyze_individual_reference",
-    "generate_reference_prompt",
     "REFERENCE_INTELLIGENCE_TASK_QUEUE",
     "REFERENCE_ANALYSIS_FAILURE_TYPE",
     "REFERENCE_ANALYSIS_ERROR_VERSION",

@@ -20,4 +20,4 @@ Backend가 workflow/admission, persistence, DB projection과 plan access/attempt
 
 `ProjectWorkflow`, project template/planning/generation 활동, runtime entrypoint와 옛 cleanup 활동을 제거했다. `project-lifecycle`과 `project-persistence`를 AI worker가 소비하지 않는다.
 
-기존 job 실패를 허용한다. 실행 완료 대기, replay migration, compatibility worker는 요구하지 않는다. 과거 DB 행/result와 좁은 historical serializer/ack helper는 보존한다. 남은 planning/generation leaf module은 활성 실행 등록을 뜻하지 않는다.
+기존 job 실패를 허용한다. 실행 완료 대기, replay migration, compatibility worker는 요구하지 않는다. 과거 DB 행/result와 Common validator/read-only prompt 변환은 보존한다. planning/generation leaf·프롬프트·설정·전용 테스트와 project serializer/ack helper도 제거했다.

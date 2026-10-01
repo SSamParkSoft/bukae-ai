@@ -16,7 +16,7 @@
 
 ## 검증
 
-provider를 mock한 unittest와 fresh-process worker import 검증으로 유지 activity 등록과 retired 실행 모듈 미로딩을 확인한다. 과거 serializer/ack helper와 공유 SDK는 보존한다.
+provider를 mock한 unittest와 fresh-process worker import 검증으로 유지 activity 등록과 retired 실행 모듈 미로딩을 확인한다. planning/generation leaf·프롬프트·설정·전용 테스트와 project serializer/ack helper도 제거했다. 과거 Common 읽기 변환과 현재 SDK는 보존한다.
 
 - [Platform Structure](platform-structure.md)
 - [Workflow Lifecycle](workflow-lifecycle.md)

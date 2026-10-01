@@ -1,9 +1,7 @@
 import asyncio
 import time
 import unittest
-from unittest.mock import AsyncMock, patch
 
-from src.agent.llm_client import GeminiClient
 from src.utils.concurrency import async_concurrency_limit, thread_concurrency_limit
 
 
@@ -45,22 +43,3 @@ class ConcurrencyLimitTest(unittest.TestCase):
         asyncio.run(run_all())
 
         self.assertEqual(max_active, 1)
-
-    def test_llm_client_passes_route_to_async_generation(self):
-        client = GeminiClient(model_name="gemini-test")
-
-        async def run_call():
-            with patch.object(client, "_generate_content_async", new_callable=AsyncMock) as generate_mock:
-                generate_mock.return_value.text = '{"answer": "ok"}'
-                await client.generate_json_structured_async(
-                    "system",
-                    "prompt",
-                    {"type": "object", "properties": {"answer": {"type": "string"}}},
-                    route="fast",
-                    prompt_name="test_prompt",
-                )
-                return generate_mock.call_args.kwargs
-
-        kwargs = asyncio.run(run_call())
-
-        self.assertEqual(kwargs["route"], "fast")

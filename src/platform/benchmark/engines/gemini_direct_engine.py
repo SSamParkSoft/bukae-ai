@@ -48,7 +48,6 @@ from src.platform.benchmark.source_materializer import (
 )
 from src.platform.benchmark.apify_social_video_uri import cleanup_tiktok_kvs_record
 from src.platform.benchmark.trusted_video_download import download_trusted_video_uri
-from src.platform.benchmark.thumbnail_assets import create_benchmark_thumbnail_asset_opportunistic
 from src.platform.benchmark.workflow_logging import log_benchmark_workflow
 from src.utils.runtime_logger import logger
 from src.utils.settings import settings
@@ -165,7 +164,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
         context: BenchmarkAnalysisEngineContext,
         model_name: str,
     ) -> BenchmarkAnalysisEngineResult:
-        """Run the approved one-call Reference path and join its private thumbnail task."""
+        """Run the approved Reference path without producing stored thumbnails."""
         source_task = asyncio.create_task(
             asyncio.to_thread(
                 self._prepare_reference_source_with_retry,
@@ -182,15 +181,6 @@ class GeminiDirectBenchmarkAnalysisEngine:
             if prepared_source is not None:
                 await asyncio.to_thread(cleanup_prepared_benchmark_source, prepared_source)
             raise
-        thumbnail_task = asyncio.create_task(
-            create_benchmark_thumbnail_asset_opportunistic(
-                prepared_source=prepared_source,
-                project_id=context.project_id,
-                user_id=context.user_id,
-                benchmark_submission_id=context.benchmark_submission_id,
-                source_url=context.source_url,
-            )
-        )
         analysis_task = asyncio.create_task(
             asyncio.to_thread(
                 self._run_reference_single_call,
@@ -201,13 +191,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
         )
         try:
             canonical, application_attempt, canonical_duration_sec = await asyncio.shield(analysis_task)
-            try:
-                thumbnail_asset = await thumbnail_task
-            except Exception as exc:
-                logger.warning("Reference thumbnail failed; continuing without private thumbnail: %s", type(exc).__name__)
-                thumbnail_asset = None
             return BenchmarkAnalysisEngineResult(
-                reference_thumbnail_storage_key=getattr(thumbnail_asset, "storage_key", None),
                 reference_analysis_result=canonical,
                 reference_application_attempt=application_attempt,
                 reference_duration_sec=canonical_duration_sec,
@@ -221,12 +205,6 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 pass
             raise
         finally:
-            if not thumbnail_task.done():
-                thumbnail_task.cancel()
-            try:
-                await thumbnail_task
-            except (asyncio.CancelledError, Exception):
-                pass
             if not analysis_task.done():
                 try:
                     await asyncio.shield(analysis_task)

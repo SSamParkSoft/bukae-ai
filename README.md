@@ -1,6 +1,6 @@
 # BUKAE AI
 
-`bukae-ai`는 일반 레퍼런스 분석과 reference ideation을 실행하는 Python Temporal activity worker다. ProjectWorkflow/template/planning/generation 실행은 제거했다. 기존 job 실패를 허용하며 replay/대기 호환은 요구하지 않는다. 과거 데이터와 공유 SDK는 보존한다.
+`bukae-ai`는 일반 레퍼런스 분석과 reference ideation을 실행하는 Python Temporal activity worker다. ProjectWorkflow/template/planning/generation 실행은 제거했다. 기존 job 실패를 허용하며 replay/대기 호환은 요구하지 않는다. 과거 데이터 읽기 변환과 현재 SDK는 보존한다. 미사용 planning/generation leaf·프롬프트·설정·전용 테스트까지 제거했다.
 
 루트 문서는 진입점만 유지한다. 상세 아키텍처, 제품 플로우, 운영 가이드, 완료/보류 계획은 `docs/` 아래 canonical 문서를 기준으로 본다.
 
@@ -25,14 +25,12 @@
   - 일반분석/ideation Temporal activity worker와 공유 계약
 - `src/platform/benchmark`
   - 일반분석이 공유하는 Gemini direct 분석 runtime
-- `src/platform/planning`
-  - 보존한 planner와 slot readiness leaf (worker 실행 등록 없음)
-- `src/platform/generation`
-  - 보존한 guide/script generation leaf (worker 실행 등록 없음)
-- `src/domain`
-  - category, slot, label 같은 공유 제품 도메인 규칙
+- `src/platform/reference_ideation`
+  - 두 완료 videoSummary에서 네 기획 생성
+- `src/platform/reference_intelligence`
+  - 결과 계약·과거 Common read-only 변환·source reaper
 - `src/agent`
-  - LLM client, planning schema, prompt support
+  - 현재 reference ideation용 OpenAI client
 - `tests`
   - Python 회귀 테스트
 

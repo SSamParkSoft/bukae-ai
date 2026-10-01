@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 import unittest
+import asyncio
+import tempfile
 import inspect
 import json
 from copy import deepcopy
@@ -109,6 +111,33 @@ def build_reference_analysis_result(payload, *, reference_analysis_id, source_id
 
 
 class ReferenceAnalysisContractTest(unittest.TestCase):
+    def test_reference_analysis_succeeds_without_thumbnail_extraction_or_upload(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            prepared = SimpleNamespace(local_path=Path(tmp_dir) / "source.mp4")
+            context = BenchmarkAnalysisEngineContext(
+                project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
+                benchmark_submission_id=f"reference-{REFERENCE_ANALYSIS_ID}",
+                source_url="https://example.test/video", user_id="user-1",
+                reference_analysis_id=REFERENCE_ANALYSIS_ID, reference_mode="REFERENCE_V1",
+            )
+            engine = GeminiDirectBenchmarkAnalysisEngine()
+            canonical = _payload()
+            with patch.object(engine, "_prepare_reference_source_with_retry", return_value=prepared), \
+                 patch.object(engine, "_run_reference_single_call", return_value=(canonical, 1, Decimal("15.000"))), \
+                 patch("src.platform.benchmark.engines.gemini_direct_engine.cleanup_prepared_benchmark_source") as cleanup, \
+                 patch("src.utils.settings.settings.temp_dir", tmp_dir), \
+                 patch("src.utils.settings.settings.supabase_url", "https://storage.example"), \
+                 patch("src.utils.settings.settings.supabase_service_role_key", "test-key"), \
+                 patch("asyncio.create_subprocess_exec", new=AsyncMock(side_effect=RuntimeError("thumbnail extraction forbidden"))) as extract, \
+                 patch("src.utils.supabase_storage.upload_file_to_supabase_storage_async", new=AsyncMock()) as upload:
+                result = asyncio.run(engine._analyze_reference_single_call(context=context, model_name="gemini-test"))
+            self.assertEqual(result.reference_analysis_result, canonical)
+            self.assertIsNone(result.to_runtime_payload()["thumbnailStorageKey"])
+            extract.assert_not_awaited()
+            upload.assert_not_awaited()
+            cleanup.assert_called_once_with(prepared)
+            self.assertFalse((Path(tmp_dir) / "benchmark_thumbnails").exists())
+
     def test_prompt_requires_separate_complete_transcription_in_same_response(self):
         prompt = build_reference_analysis_prompt(duration_sec=Decimal("127.000"))
         self.assertIn("Transcription is a separate task", prompt)
@@ -1515,11 +1544,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         async def run():
             with patch.object(engine, "_prepare_reference_source_with_retry", return_value=_prepared()) as prepare, \
                  patch.object(engine, "_run_reference_single_call", return_value=(_payload(), 1, Decimal("84.500"))) as analyze, \
-                 patch("src.platform.benchmark.engines.gemini_direct_engine.cleanup_prepared_benchmark_source"), \
-                 patch(
-                     "src.platform.benchmark.engines.gemini_direct_engine.create_benchmark_thumbnail_asset_opportunistic",
-                     new=AsyncMock(return_value=None),
-                 ):
+                 patch("src.platform.benchmark.engines.gemini_direct_engine.cleanup_prepared_benchmark_source"):
                 result = await engine._analyze_reference_single_call(context=context, model_name="gemini-test")
             return result, prepare, analyze
 

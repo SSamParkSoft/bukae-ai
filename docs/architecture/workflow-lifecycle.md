@@ -25,4 +25,8 @@
 
 `ProjectWorkflow`, template/planning/generation 활동, runtime entrypoint와 옛 cleanup 활동을 제거했다. 일반분석 engine `finally` cleanup과 namespace-only reaper를 유지한다.
 
-기존 project job 실패를 허용한다. 실행 완료 대기/replay 호환은 요구하지 않는다. 과거 DB/result, 좁은 historical serializer/ack helper와 공유 SDK는 보존한다.
+기존 project job 실패를 허용한다. 실행 완료 대기/replay 호환은 요구하지 않는다. 과거 DB/result와 Common 읽기 변환, 현재 공유 SDK는 보존한다. 미사용 planning/generation leaf·프롬프트·설정·전용 테스트와 project serializer/ack helper는 제거했다.
+
+## Reference thumbnail 폐기
+
+신규 thumbnail 전용 다운로드/프레임 추출/upload를 실행하지 않는다. AI completion의 privateThumbnail schemaVersion과 null thumbnailStorageKey는 유지한다. 기존 storage object/DB 행, source 입력·capture 데이터와 engine-finally/reaper cleanup은 보존한다.

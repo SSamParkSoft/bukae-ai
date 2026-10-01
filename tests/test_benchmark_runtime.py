@@ -10,16 +10,12 @@ from src.platform.benchmark.engines.base import BenchmarkAnalysisEngineResult
 class BenchmarkRuntimeTest(unittest.TestCase):
     def test_reference_engine_result_preserves_reference_payload_only(self):
         reference_result = BenchmarkAnalysisEngineResult(
-            reference_thumbnail_storage_key="users/user/projects/reference/thumbnail.jpg",
             reference_duration_sec=Decimal("84.123"),
             reference_analysis_result={"videoSummary": {"content": "ok"}},
         )
 
         reference_payload = reference_result.to_runtime_payload()
-        self.assertEqual(
-            reference_payload["thumbnailStorageKey"],
-            "users/user/projects/reference/thumbnail.jpg",
-        )
+        self.assertIsNone(reference_payload["thumbnailStorageKey"])
 
         self.assertEqual(set(reference_payload), {"durationSec", "thumbnailStorageKey", "applicationAttempt", "referenceAnalysis"})
         self.assertEqual(reference_payload["durationSec"], 84.123)
