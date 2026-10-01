@@ -68,30 +68,13 @@ REFERENCE_STAGE_FIELDS = (
     "videoEvidence",
 )
 COMMON_REFERENCE_RESULT_VERSION = "reference-common.v3"
-PROMPT_REQUEST_VERSION = "reference-prompt.request.v1"
-PROMPT_RESPONSE_VERSION = "reference-prompt.v1"
 REFERENCE_METADATA_VERSION = "reference-metadata.v1"
 REFERENCE_RESULT_MAX_BYTES = 262144
-PROMPT_MAX_BYTES = 65536
 BETA_COMMON_REFERENCE_COUNT = 2
 MAX_COMMON_REFERENCE_COUNT = 5
 MAX_REFERENCE_DURATION_SEC = 180.0
 MAX_QUOTE_BYTES = 500
 MAX_QUOTE_COUNT = 100
-REFERENCE_PROMPT_PHASES = (
-    "PHASE_1",
-    "PHASE_2",
-    "PHASE_3",
-    "PHASE_4",
-    "PHASE_5",
-)
-REFERENCE_PROMPT_PHASE_LABELS = {
-    "PHASE_1": "제작 목표 확인",
-    "PHASE_2": "레퍼런스 활용 방향 결정",
-    "PHASE_3": "새 영상 프레임워크 설계",
-    "PHASE_4": "검토와 보완",
-    "PHASE_5": "다음 제작 작업 선택",
-}
 REFERENCE_PLATFORMS = {"INSTAGRAM", "YOUTUBE", "TIKTOK"}
 COMMON_PLAN_NAMES = {"BETA": BETA_COMMON_REFERENCE_COUNT, "PRO": MAX_COMMON_REFERENCE_COUNT}
 REFERENCE_ANALYSIS_ROOT_FIELDS = REFERENCE_RESULT_FIELDS
@@ -1284,129 +1267,3 @@ def build_common_reference_result(
             canonical["externalEvidence"] = external_evidence
         insights.append(canonical)
     return _assert_size({"schemaVersion": COMMON_REFERENCE_RESULT_VERSION, "sourceIds": list(source_ids), "insights": insights}, REFERENCE_RESULT_MAX_BYTES, "CommonReferenceResult")
-
-
-def _prompt_common_fields(
-    *,
-    prompt_id: str,
-    source_type: str,
-    source_id: str,
-    phase: str,
-    question_number: int,
-    status: str,
-    prompt_text: str,
-) -> dict[str, Any]:
-    prompt_id = _require_uuid(prompt_id, "promptId")
-    source_id = _require_uuid(source_id, "sourceId")
-    source_type = _require_text(source_type, "sourceType")
-    phase = _require_text(phase, "phase")
-    if phase not in REFERENCE_PROMPT_PHASES:
-        raise ReferenceIntelligenceContractError("phase must be PHASE_1 through PHASE_5")
-    if not isinstance(question_number, int) or question_number < 1:
-        raise ReferenceIntelligenceContractError("questionNumber must be a positive integer")
-    return {
-        "promptId": prompt_id,
-        "sourceType": source_type,
-        "sourceId": source_id,
-        "phase": phase,
-        "questionNumber": question_number,
-        "status": _require_text(status, "status"),
-        "promptText": _require_text(prompt_text, "promptText"),
-    }
-
-
-def build_prompt_request(
-    *,
-    prompt_id: str,
-    source_type: str,
-    source_id: str,
-    phase: str,
-    question_number: int,
-    status: str,
-    prompt_text: str,
-) -> dict[str, Any]:
-    fields = _prompt_common_fields(
-        prompt_id=prompt_id, source_type=source_type, source_id=source_id, phase=phase,
-        question_number=question_number, status=status, prompt_text=prompt_text,
-    )
-    result = {"schemaVersion": PROMPT_REQUEST_VERSION, **fields}
-    return _assert_size(result, PROMPT_MAX_BYTES, "PromptRequest")
-
-
-def build_prompt_response(
-    *,
-    prompt_id: str,
-    source_type: str,
-    source_id: str,
-    phase: str,
-    question_number: int,
-    status: str,
-    prompt_text: str,
-    failure: str | None = None,
-) -> dict[str, Any]:
-    fields = _prompt_common_fields(
-        prompt_id=prompt_id, source_type=source_type, source_id=source_id, phase=phase,
-        question_number=question_number, status=status, prompt_text=prompt_text,
-    )
-    result = {
-        "promptId": fields.pop("promptId"),
-        "schemaVersion": PROMPT_RESPONSE_VERSION,
-        **fields,
-        "failure": None if failure is None else _require_text(failure, "failure"),
-    }
-    return _assert_size(result, PROMPT_MAX_BYTES, "PromptResponse")
-
-
-def generate_reference_prompt_text(reference_payload: dict[str, Any], *, phase: str, question_number: int) -> str:
-    payload = _require_dict(reference_payload, "reference payload")
-    if payload.get("schemaVersion") == REFERENCE_ANALYSIS_RESULT_VERSION:
-        raise ReferenceIntelligenceContractError("REFERENCE_PROMPT_UNSUPPORTED: V3 reference results do not expose an export prompt")
-    if payload.get("schemaVersion") not in {INDIVIDUAL_REFERENCE_RESULT_VERSION, COMMON_REFERENCE_RESULT_VERSION}:
-        raise ReferenceIntelligenceContractError("prompt input must be a saved reference result")
-    if phase not in REFERENCE_PROMPT_PHASES:
-        raise ReferenceIntelligenceContractError("phase must be PHASE_1 through PHASE_5")
-    phase_label = REFERENCE_PROMPT_PHASE_LABELS[phase]
-    if payload.get("schemaVersion") == INDIVIDUAL_REFERENCE_RESULT_VERSION:
-        summary = " / ".join(payload.get("summary3Lines") or [])
-        evidence = ", ".join(step.get("title", "") for step in payload.get("frameworkSteps") or [])
-    else:
-        summary = " / ".join(
-            line
-            for source in payload.get("sourceSummaries") or []
-            for line in source.get("summary3Lines") or []
-        )
-        evidence = ", ".join(pattern.get("semanticRole", "") for pattern in payload.get("patterns") or [])
-    checklist = " -> ".join(REFERENCE_PROMPT_PHASE_LABELS[item] for item in REFERENCE_PROMPT_PHASES)
-    return (
-        f"체크리스트: {checklist}\n"
-        f"현재 단계: {phase_label} ({phase})\n"
-        f"예상 질문 번호: {question_number}\n"
-        f"저장된 레퍼런스 근거: {summary}\n"
-        f"동적 프레임워크 근거: {evidence}\n"
-        "저장된 structured result만 사용해 다음 질문 하나를 답하세요. 이미지, 파일, 내부 영상 URL을 요청하지 말고 전체 대본이나 촬영가이드를 시작부터 생성하지 마세요."
-    )
-
-
-def validate_cleanup_receipt(receipt: dict[str, Any]) -> dict[str, Any]:
-    value = _require_dict(receipt, "cleanup receipt")
-    expected = {
-        "receiptVersion", "sourceId", "workFileId", "cleanupStatus", "idempotencyKey",
-        "deadlineAt", "recordedAt", "attempt", "deletedAt", "error",
-    }
-    if set(value) != expected:
-        raise ReferenceIntelligenceContractError("cleanup receipt fields do not match the canonical DTO")
-    if value["receiptVersion"] != "reference_cleanup_receipt.v1":
-        raise ReferenceIntelligenceContractError("invalid cleanup receipt version")
-    _require_uuid(value["sourceId"], "sourceId")
-    _require_uuid(value["workFileId"], "workFileId")
-    if value["cleanupStatus"] not in {"DELETED", "FAILED_RETRYABLE", "EXPIRED"}:
-        raise ReferenceIntelligenceContractError("invalid cleanupStatus")
-    if not isinstance(value["idempotencyKey"], str) or not value["idempotencyKey"].strip():
-        raise ReferenceIntelligenceContractError("idempotencyKey is required")
-    if not isinstance(value["attempt"], int) or value["attempt"] < 1:
-        raise ReferenceIntelligenceContractError("attempt must be a positive integer")
-    if value["deletedAt"] is not None and not isinstance(value["deletedAt"], str):
-        raise ReferenceIntelligenceContractError("deletedAt must be null or timestamp")
-    if value["error"] is not None and not isinstance(value["error"], str):
-        raise ReferenceIntelligenceContractError("error must be null or string")
-    return deepcopy(value)

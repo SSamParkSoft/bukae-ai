@@ -3,48 +3,13 @@ from __future__ import annotations
 from typing import Any
 
 
-class GenerationQueueTimeoutError(RuntimeError):
-    """The generation activity did not start before its Temporal queue deadline."""
-
-
-class GenerationProcessingTimeoutError(RuntimeError):
-    """A started generation activity exhausted its Temporal attempt timeout."""
-
-
-class GenerationDeadlineTimeoutError(RuntimeError):
-    """Generation exhausted its absolute Temporal schedule-to-close deadline."""
-
-
-def generation_timeout_error(exc: BaseException) -> BaseException:
-    """Return a typed generation timeout only for a Temporal timeout in *exc*'s chain."""
-
-    timeout_name = _temporal_timeout_name(exc)
-    error_type = {
-        "SCHEDULE_TO_START": GenerationQueueTimeoutError,
-        "START_TO_CLOSE": GenerationProcessingTimeoutError,
-        "SCHEDULE_TO_CLOSE": GenerationDeadlineTimeoutError,
-    }.get(timeout_name)
-    if error_type is None:
-        return exc
-    return error_type(f"generation Temporal timeout: {timeout_name}")
-
-
 def classify_project_failure(exc: BaseException) -> dict[str, Any]:
     exception_type = type(exc).__name__
     message = str(exc or "").strip()
     chain_text = _exception_chain_text(exc)
     lowered = chain_text.lower()
 
-    if _chain_contains_type(exc, "GenerationQueueTimeoutError"):
-        category = "generation_queue_timeout"
-        retryable = False
-    elif _chain_contains_type(exc, "GenerationProcessingTimeoutError"):
-        category = "generation_processing_timeout"
-        retryable = False
-    elif _chain_contains_type(exc, "GenerationDeadlineTimeoutError"):
-        category = "generation_deadline_timeout"
-        retryable = False
-    elif _chain_contains_type(exc, "BenchmarkSourceDurationExceededError") or _contains_any(
+    if _chain_contains_type(exc, "BenchmarkSourceDurationExceededError") or _contains_any(
         lowered,
         (
             "benchmark_source_too_long",
@@ -185,33 +150,6 @@ def classify_project_failure(exc: BaseException) -> dict[str, Any]:
     elif _contains_any(lowered, ("no prompt registered", "prompt registered for category_variant")):
         category = "llm_contract_failed"
         retryable = False
-    elif _chain_contains_type(exc, "GenerationGuideLLMError") or _contains_any(
-        lowered,
-        (
-            "generationguidellmerror",
-            "llm scene durations exceed max duration",
-            "llm duration_check",
-            "llm response must include duration_check",
-            "coverage_complete must be true",
-        ),
-    ):
-        category = "generation_guide_contract_failed"
-        retryable = True
-    elif _chain_contains_type(exc, "SlotReadinessEvaluationError") or _contains_any(
-        lowered,
-        ("slot readiness llm evaluation failed", "planning llm is not available for slot readiness"),
-    ):
-        category = "planning_pt1_failed"
-        retryable = True
-    elif _chain_contains_type(exc, "PlanningPersistenceResultError") or _contains_any(
-        lowered,
-        (
-            "planning persistence response",
-            "planningpersistenceresulterror",
-        ),
-    ):
-        category = "planning_persistence_contract_failed"
-        retryable = True
     elif _contains_any(lowered, ("timeout", "timed out", "deadline exceeded")):
         category = "llm_timeout" if _contains_any(lowered, ("gemini", "llm", "model", "generatecontent")) else "timeout"
         retryable = True
@@ -302,17 +240,6 @@ def _exception_chain_text(exc: BaseException) -> str:
     return " ".join(parts)
 
 
-def _temporal_timeout_name(exc: BaseException) -> str:
-    for item in _exception_chain(exc):
-        if type(item).__name__ != "TimeoutError":
-            continue
-        timeout_type = getattr(item, "type", None)
-        name = str(getattr(timeout_type, "name", "") or "").strip()
-        if name in {"SCHEDULE_TO_START", "START_TO_CLOSE", "SCHEDULE_TO_CLOSE"}:
-            return name
-    return ""
-
-
 def _chain_contains_type(exc: BaseException, expected_type: str) -> bool:
     return any(type(item).__name__ == expected_type for item in _exception_chain(exc))
 
@@ -344,12 +271,9 @@ def _build_summary(category: str, exception_type: str, message: str) -> str:
         return "Instagram 영상 수집 제공자 응답에서 원본 영상을 확인하지 못했습니다. 다시 시도해 주세요."
     if category == "benchmark_source_download_failed":
         return "레퍼런스 영상 원본을 가져오지 못했습니다. URL 공개 상태와 플랫폼 접근 상태를 확인해 주세요."
-    if category == "planning_pt1_failed":
-        return "기획 준비도 평가 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
-    if category == "planning_persistence_contract_failed":
-        return "기획 결과 저장 확인 중 오류가 발생했습니다. 다시 시도해 주세요."
-    if category == "generation_guide_contract_failed":
-        return "촬영가이드 생성 중 시간 배분이 맞지 않았습니다. 다시 시도해 주세요."
+
+
+
     if category == "llm_contract_failed":
         return "AI 프롬프트 계약 처리 중 오류가 발생했습니다. 설정을 점검한 뒤 다시 시도해야 합니다."
     if category == "llm_timeout":

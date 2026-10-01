@@ -5,12 +5,11 @@
 ## 저장소 역할
 
 - `src/platform/temporal_worker.py`: Temporal worker 진입점
-- `src/platform/workflows/project_workflow.py`: `ProjectWorkflow` 상태 전이와 signal 처리
 - `src/platform/benchmark/benchmark_runtime.py`: 일반 레퍼런스 분석 runtime (옛 project benchmark 실행은 제거)
-- `src/platform/planning/planning_llm_engine.py`: reference-template finalize가 재사용하는 planning LLM runtime
-- `src/platform/runtime_entrypoints.py`: retained planning/generation orchestration entrypoint
-- `src/platform/generation/generation_runtime.py`: generation runtime
-- `src/domain/category_profiles.py`: agent / pipeline / platform이 공유하는 카테고리, 슬롯, 라벨 도메인 규칙
+- `src/platform/reference_ideation/runtime.py`: 두 완료 videoSummary에서 네 기획 생성
+- `src/platform/reference_intelligence/contracts.py`: 현재 결과 계약과 과거 Common 결과의 read-only 변환
+
+현재 worker는 일반분석/reference ideation 활동만 등록한다. ProjectWorkflow/template/planning/generation 구현·프롬프트·설정·전용 테스트까지 제거했다. 기존 job 실패를 허용한다. 과거 데이터 읽기 변환과 현재 source/storage/SDK는 보존한다.
 
 ## 먼저 읽을 문서
 
@@ -44,7 +43,7 @@
 ## 최소 검증
 
 - 테스트를 추가하기 전 같은 책임의 기존 파일을 재사용한다. 새 파일이나 중복 검증은 다른 테스트가 잡지 못하는 고유 실패를 설명할 수 있을 때만 추가한다. 전체 discover에 포함된 테스트 묶음을 같은 CI에서 다시 실행하지 않는다.
-- legacy 정리 시 모듈명이나 테스트 파일명만으로 삭제하지 않는다. 일반분석의 benchmark helper, template finalize의 planner/readiness, PT1 이름의 파일에 남은 readiness 테스트처럼 실제 유지 호출 경로를 먼저 확인한다.
+- legacy 정리 시 모듈명이나 테스트 파일명만으로 삭제하지 않는다. 현재 worker·일반분석·ideation·source/storage·과거 결과 읽기 경로의 실제 호출자를 확인한다. template/planning/generation과 readiness의 남은 구현·전용 테스트도 승인된 폐기 대상이다.
 - 승인된 폐기 테스트는 이름을 바꿔 discovery에서 숨기거나 삭제된 예외를 가짜 클래스로 재생성하지 않고 실제 삭제한다. 설정 제거는 Settings뿐 아니라 workflow env producer와 배포 allowlist까지 맞춘다.
 - `./venv/bin/python scripts/check_agent_docs.py`
-- `./venv/bin/python -m unittest tests.test_llm_client tests.test_prompt_budgeting tests.test_benchmark_runtime tests.test_benchmark_engine_resolver tests.test_reference_analysis_single_call tests.test_planning_llm_engine`
+- `./venv/bin/python -m unittest tests.test_benchmark_runtime tests.test_benchmark_engine_resolver tests.test_reference_analysis_single_call tests.test_reference_intelligence tests.test_reference_ideation tests.test_temporal_worker`

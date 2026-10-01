@@ -29,7 +29,6 @@ class BenchmarkAnalysisEngineContext:
 
 @dataclass
 class BenchmarkAnalysisEngineResult:
-    reference_thumbnail_storage_key: str | None = field(default=None, repr=False)
     reference_analysis_result: dict[str, Any] | None = field(default=None, repr=False)
     reference_application_attempt: int = field(default=1, repr=False)
     reference_duration_sec: Decimal | None = field(default=None, repr=False)
@@ -39,7 +38,7 @@ class BenchmarkAnalysisEngineResult:
             raise ReferenceIntelligenceContractError("Reference result is missing durationSec")
         payload = {
             "durationSec": duration_sec_to_json_number(self.reference_duration_sec),
-            "thumbnailStorageKey": self.reference_thumbnail_storage_key,
+            "thumbnailStorageKey": None,
             "applicationAttempt": max(1, min(2, int(self.reference_application_attempt or 1))),
         }
         if self.reference_analysis_result is not None:

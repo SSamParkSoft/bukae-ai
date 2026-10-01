@@ -1,30 +1,24 @@
-# BUKAE Project 서비스 온보딩
+# BUKAE AI 서비스 온보딩
 
-기준: 2026-09-08 로컬 소스. 운영 배포 상태는 별도 확인한다.
+기준: 2026-09-30 로컬 소스. 운영 반영 상태는 별도 확인한다.
 
 ## 현재 경계
 
-일반분석과 reference ideation은 reference-intelligence-analysis queue의 전용 activity로 실행한다. ProjectWorkflow는 reference-template 준비/입력/finalize와 generic generation을 유지한다.
-
-옛 프로젝트 benchmark→PT1→PT2→brief 승인/수정 실행은 제거됐다. benchmark라는 폴더명은 일반분석의 공유 runtime 때문에 남는다. planning 폴더도 template finalize가 재사용하는 planner/readiness 때문에 유지한다.
+일반분석과 reference ideation만 `reference-intelligence-analysis` queue의 전용 activity로 실행한다. `ProjectWorkflow`, template/planning/generation activity와 runtime entrypoint는 제거했다. 기존 project job 실패를 허용하며 replay/대기 호환을 제공하지 않는다. 과거 데이터는 삭제하지 않는다.
 
 ## 먼저 볼 파일
 
-- src/platform/temporal_worker.py — 두 worker의 등록과 실행
-- src/platform/activities/reference_intelligence_activities.py — 일반분석
-- src/platform/reference_ideation — 두 요약에서 네 기획 생성
-- src/platform/activities/planning_activities.py — template compatibility 경계
-- src/platform/activities/generation_activities.py — preparation/generation
-- src/platform/workflows/project_workflow.py — signal guard, dispatch, failure persistence
+- `src/platform/temporal_worker.py` — 단일 reference worker와 reconnect supervisor
+- `src/platform/activities/reference_intelligence_activities.py` — metadata와 일반분석
+- `src/platform/reference_ideation` — 두 요약에서 네 기획 생성
+- `src/platform/benchmark` — 일반분석 engine/source/thumbnail
+- `src/platform/reference_intelligence/reference_source_reaper.py` — namespace-only 임시 파일 정리
 
-## 검증과 변경
+## 검증
 
-로컬에서는 mocked unittest를 사용한다. fixture benchmark 및 PT1/PT2 smoke는 제거됐다. 기존 generation/template 계약과 과거 데이터 읽기를 보존한다. 기존 Temporal history에 영향이 있는 배포는 cutover/replay 조건을 별도로 확인한다.
-
-## 문서
+provider를 mock한 unittest와 fresh-process worker import 검증으로 유지 activity 등록과 retired 실행 모듈 미로딩을 확인한다. planning/generation leaf·프롬프트·설정·전용 테스트와 project serializer/ack helper도 제거했다. 과거 Common 읽기 변환과 현재 SDK는 보존한다.
 
 - [Platform Structure](platform-structure.md)
 - [Workflow Lifecycle](workflow-lifecycle.md)
-- [Temporal Workflow Spec](temporal-workflow-spec.md)
+- [Temporal Worker Spec](temporal-workflow-spec.md)
 - [AI Backend Contracts](ai-backend-contracts.md)
-- [Agent Test Runtime](agent-test-runtime.md)

@@ -1,5 +1,14 @@
 # AI Backend Contracts
 
+2026-10-01: 신규 reference stored thumbnail 생성/upload를 제거했다. AI `privateThumbnail`은 `{"schemaVersion":"reference-analysis-thumbnail.v1","thumbnailStorageKey":null}` shape를 유지한다. 기존 storage key/object와 historical result는 삭제하지 않는다. Source acquisition/Gemini 입력·capture 데이터·engine cleanup/reaper는 유지한다.
+
+## 2026-09-30 레거시 실행 폐기
+
+현재 AI worker는 `reference-intelligence-analysis` queue에서 `fetchReferenceMetadata`, `analyzeIndividualReference`, `analyzeReferenceIdeation`만 실행한다. `ProjectWorkflow`, template/planning/generation activity와 `project-lifecycle` 소비는 제거했다. 아래 옛 project signal/persistence 설명은 과거 데이터 계약 참고용이다.
+
+기존 project job 실패를 허용하며 replay, 대기, 호환 worker를 제공하지 않는다. DB와 과거 결과는 삭제하지 않는다. 현재 source 획득·thumbnail·storage·shared SDK와 engine `finally` cleanup 및 namespace reaper는 유지한다. 옛 `delete_ai_owned_reference_work_file.v1` 활동도 제거했다. 미사용 planning/generation/readiness/template 구현·프롬프트·설정·전용 테스트와 project serializer/ack helper까지 제거했다. 과거 Common/result closed validator는 보존한다. 미사용 prompt DTO/텍스트 변환과 cleanup receipt helper는 제거했다.
+
+
 ## 역할과 큐
 
 Backend는 API/admission, DB, projection, credit/attempt fencing을 소유한다. AI는 일반분석/ideation, reference-template 준비 및 generation을 수행한다.

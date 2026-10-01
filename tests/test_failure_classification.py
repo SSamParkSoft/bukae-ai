@@ -17,15 +17,9 @@ from src.platform.benchmark.apify_instagram_source import (
     BenchmarkSourceProviderBillingError,
     BenchmarkSourceProviderResponseError,
 )
-from src.platform.generation.generation_llm_guide import GenerationGuideLLMError
-from src.platform.planning.slot_readiness import SlotReadinessEvaluationError
 from src.platform.workflows.failure_classification import (
-    GenerationDeadlineTimeoutError,
-    GenerationProcessingTimeoutError,
-    GenerationQueueTimeoutError,
     classify_project_failure,
 )
-from src.platform.workflows.workflow_steps import PlanningPersistenceResultError
 
 
 class FailureClassificationTest(unittest.TestCase):
@@ -42,18 +36,6 @@ class FailureClassificationTest(unittest.TestCase):
         self.assertEqual(result["failureCategory"], "timeout")
         self.assertTrue(result["retryable"])
 
-    def test_classifies_generation_temporal_timeout_categories_as_non_retryable(self):
-        cases = (
-            (GenerationQueueTimeoutError("SCHEDULE_TO_START"), "generation_queue_timeout"),
-            (GenerationProcessingTimeoutError("START_TO_CLOSE"), "generation_processing_timeout"),
-            (GenerationDeadlineTimeoutError("SCHEDULE_TO_CLOSE"), "generation_deadline_timeout"),
-        )
-
-        for error, category in cases:
-            with self.subTest(category=category):
-                result = classify_project_failure(error)
-                self.assertEqual(result["failureCategory"], category)
-                self.assertFalse(result["retryable"])
 
     def test_classifies_connectivity_errors_as_retryable(self):
         result = classify_project_failure(ConnectionError("connection refused by Temporal server"))
@@ -138,28 +120,8 @@ class FailureClassificationTest(unittest.TestCase):
         self.assertEqual(result["failureCategory"], "benchmark_source_provider_response_invalid")
         self.assertTrue(result["retryable"])
 
-    def test_classifies_planning_persistence_contract_error_as_retryable(self):
-        result = classify_project_failure(
-            PlanningPersistenceResultError("planning persistence response must include applied=true or ignored=true")
-        )
 
-        self.assertEqual(result["failureCategory"], "planning_persistence_contract_failed")
-        self.assertTrue(result["retryable"])
 
-    def test_classifies_slot_readiness_error_as_retryable_planning_failure(self):
-        result = classify_project_failure(SlotReadinessEvaluationError("planning LLM is not available for slot readiness evaluation"))
-
-        self.assertEqual(result["failureCategory"], "planning_pt1_failed")
-        self.assertTrue(result["retryable"])
-
-    def test_classifies_generation_guide_contract_error_as_retryable_generation_failure(self):
-        result = classify_project_failure(
-            GenerationGuideLLMError("LLM duration_check scene_duration_sum_sec mismatch: value=30 actual=21")
-        )
-
-        self.assertEqual(result["failureCategory"], "generation_guide_contract_failed")
-        self.assertTrue(result["retryable"])
-        self.assertEqual(result["summary"], "촬영가이드 생성 중 시간 배분이 맞지 않았습니다. 다시 시도해 주세요.")
 
     def test_classifies_missing_prompt_registration_as_non_retryable_contract_failure(self):
         result = classify_project_failure(

@@ -1,22 +1,19 @@
 # Architecture
 
-## 개요
-
-`bukae-ai`는 일반분석/ideation 전용 activity worker와 template/generation을 실행하는 `ProjectWorkflow` worker를 가진다.
-
-## 핵심 경계
-
-- API 시작과 signal은 `bukae-backend`가 담당한다.
-- 이 저장소는 AI 실행과 persistence payload 생성을 담당한다.
-- projection과 사용자 응답 surface는 backend가 담당한다.
+`bukae-ai`는 일반 레퍼런스 분석과 reference ideation 전용 Temporal activity worker다.
 
 ## 런타임 경로
 
-1. backend가 `ProjectWorkflow`를 시작하거나 signal을 보낸다.
-2. `src/platform/workflows/project_workflow.py`가 signal queue를 처리한다.
-3. project activity는 reference-template 준비, template finalize와 generation runtime을 호출한다. 일반분석/ideation은 별도 activity queue에서 실행한다.
-4. 결과는 persistence payload로 backend activity에 전달된다.
-5. backend가 DB, projection, API 응답을 갱신한다.
+1. backend가 `reference-intelligence-analysis` queue에 metadata/분석/ideation 활동을 예약한다.
+2. `src/platform/temporal_worker.py`는 `ReferenceIntelligenceAiWorker` 하나만 실행한다.
+3. AI는 `fetchReferenceMetadata`, `analyzeIndividualReference`, `analyzeReferenceIdeation`을 실행한다.
+4. backend가 결과 persistence, DB, projection, API 응답과 plan access/attempt fencing을 소유한다.
+
+## 폐기 경계
+
+`ProjectWorkflow`, template/planning/generation activity와 runtime entrypoint는 제거했다. 기존 job 실패를 허용하며 대기/replay 호환 worker는 제공하지 않는다. 과거 DB 데이터와 결과 읽기 계약은 삭제하지 않는다.
+
+일반분석의 benchmark engine/source, storage, reference ideation, 공유 SDK는 유지한다. source 임시 파일은 engine `finally`와 namespace reaper에서 정리한다. planning/generation 미사용 leaf·프롬프트·설정·전용 테스트와 project serializer/ack helper도 제거했다. 과거 Common/result closed validator는 보존한다. 미사용 prompt DTO/텍스트 변환과 cleanup receipt helper는 제거했다.
 
 ## 문서 맵
 
@@ -25,16 +22,4 @@
 - `docs/architecture/ai-backend-contracts.md`
 - `docs/architecture/workflow-lifecycle.md`
 - `docs/architecture/temporal-workflow-spec.md`
-- `docs/architecture/project-database-schema.md`
-- `docs/architecture/planning-agent-schema.md`
-- `docs/product/planning-flow.md`
-- `docs/product/generation-flow.md`
-- `docs/product/failure-surfaces.md`
-
-## 2026-09-08 폐기 경계
-
-- 프로젝트 benchmark 및 PT1/PT2 질문, 옛 brief 승인/수정 실행은 제거했다.
-- 일반분석이 공유하는 benchmark runtime/engine/source와 template가 쓰는 planner/readiness는 유지한다.
-- `submitIntake`/`submitPlanningMessage`는 template 호환 경계로 남는다. 옛 질문 입력을 실행하지 않는다.
-- 구버전 결과 읽기와 실행은 별개다. historical Common validator/read-only prompt 변환을 보존한다.
-- 배포 시 기존 Temporal history 확인이 필요하다. 로컬 검증을 운영 replay/cutover 검증으로 간주하지 않는다.
+- `docs/architecture/platform-structure.md`

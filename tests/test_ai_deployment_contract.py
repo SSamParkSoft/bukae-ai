@@ -87,7 +87,14 @@ class AiDeploymentContractTest(unittest.TestCase):
             self.assertNotIn(forbidden, validation.lower())
 
     def test_non_secret_runtime_variables_use_a_file_not_json(self):
-        for retired in ("BENCHMARK_ACTIVITY_CONCURRENCY", "BENCHMARK_PROGRESS_DB_SINK_ENABLED"):
+        for retired in (
+            "BENCHMARK_ACTIVITY_CONCURRENCY", "BENCHMARK_PROGRESS_DB_SINK_ENABLED",
+            "TEMPORAL_PROJECT_TASK_QUEUE", "TEMPORAL_PROJECT_PERSISTENCE_TASK_QUEUE",
+            "TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS", "TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASK_POLLS",
+            "GENERATION_GUIDE_MODEL_NAME", "GENERATION_REFERENCE_CAPTURE_FFMPEG_CONCURRENCY",
+            "GEMINI_FAST_MODEL_NAME", "GEMINI_REVIEW_MODEL_NAME",
+            "GEMINI_REQUEST_TIMEOUT_SECONDS", "AI_OBSERVABILITY_SINK_ENABLED",
+        ):
             self.assertNotIn(retired, self.workflow)
             self.assertNotIn(retired, self.deploy_script)
         self.assertIn("AI_RUNTIME_VARIABLES_FILE", self.workflow)
@@ -262,7 +269,6 @@ elif args and args[0] == "run":
 elif args and args[0] == "logs":
     if state.get("ready"):
         print("Temporal client 연결 완료")
-        print("Temporal worker 등록 완료: task_queue=project-lifecycle workflows=['ProjectWorkflow']")
         print("ReferenceIntelligenceAiWorker 등록 완료: task_queue=reference-intelligence-analysis")
 save()
 """
@@ -344,8 +350,7 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
                 "SAFE_RUNTIME=1\n"
                 "TEMPORAL_ENABLED=true\n"
                 "TEMPORAL_TARGET_HOST=127.0.0.1:7233\n"
-                "TEMPORAL_NAMESPACE=default\n"
-                "TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASK_POLLS=2\n",
+                "TEMPORAL_NAMESPACE=default\n",
                 encoding="utf-8",
             )
             if cookie_lines:

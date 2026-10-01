@@ -1,6 +1,6 @@
 # BUKAE AI
 
-`bukae-ai`는 일반 레퍼런스 분석, reference ideation, 레퍼런스 템플릿 준비와 guide/script generation을 실행하는 Python AI worker 저장소다. 옛 프로젝트 benchmark·PT1/PT2 질문·brief 승인/수정 실행은 제거했다.
+`bukae-ai`는 일반 레퍼런스 분석과 reference ideation을 실행하는 Python Temporal activity worker다. ProjectWorkflow/template/planning/generation 실행은 제거했다. 기존 job 실패를 허용하며 replay/대기 호환은 요구하지 않는다. 과거 데이터 읽기 변환과 현재 SDK는 보존한다. 미사용 planning/generation leaf·프롬프트·설정·전용 테스트까지 제거했다.
 
 루트 문서는 진입점만 유지한다. 상세 아키텍처, 제품 플로우, 운영 가이드, 완료/보류 계획은 `docs/` 아래 canonical 문서를 기준으로 본다.
 
@@ -22,17 +22,15 @@
 ## 디렉터리 요약
 
 - `src/platform`
-  - Temporal worker, workflow, activity, runtime orchestration
+  - 일반분석/ideation Temporal activity worker와 공유 계약
 - `src/platform/benchmark`
   - 일반분석이 공유하는 Gemini direct 분석 runtime
-- `src/platform/planning`
-  - template finalize가 재사용하는 planner와 slot readiness (질문 엔진은 제거)
-- `src/platform/generation`
-  - guide/script generation runtime
-- `src/domain`
-  - category, slot, label 같은 공유 제품 도메인 규칙
+- `src/platform/reference_ideation`
+  - 두 완료 videoSummary에서 네 기획 생성
+- `src/platform/reference_intelligence`
+  - 결과 계약·과거 Common read-only 변환·source reaper
 - `src/agent`
-  - LLM client, planning schema, prompt support
+  - 현재 reference ideation용 OpenAI client
 - `tests`
   - Python 회귀 테스트
 
@@ -116,4 +114,4 @@ Python 테스트:
 ./venv/bin/python scripts/check_runtime_contracts.py
 ```
 
-변경 범위에 따라 관련 unit test를 추가로 실행한다. 로컬에서는 provider 호출을 mock한 회귀 테스트를 사용한다. `fixture://...` project benchmark 실행은 제거됐다. 배포 전에는 폐기 경로의 진행 중 Temporal history를 확인해야 하며, 이 변경은 과거 실행 history의 replay 호환을 보장하지 않는다.
+변경 범위에 따라 관련 unit test를 추가로 실행한다. 로컬에서는 provider 호출을 mock한 회귀 테스트를 사용한다. `fixture://...` project benchmark 실행은 제거됐다. 기존 project job 실패를 허용하며 대기/replay 호환 검증은 요구하지 않는다. 현재 worker는 reference 활동 세 개만 등록하며 source engine-finally cleanup과 namespace reaper를 유지한다.

@@ -146,6 +146,8 @@ class ProductionArtifactContractTest(unittest.TestCase):
         readiness = (PRODUCTION / "scripts" / "readiness.sh").read_text(encoding="utf-8")
         namespace = (PRODUCTION / "scripts" / "namespace-ready.sh").read_text(encoding="utf-8")
         self.assertIn("operator cluster health --address temporal:7233", readiness)
+        self.assertIn("ReferenceIntelligenceAiWorker 등록 완료", readiness)
+        self.assertNotIn("ProjectWorkflow", readiness)
         self.assertIn("operator namespace", namespace)
         self.assertIn("--retention", namespace)
         self.assertIn("create --name", self.deploy)

@@ -1,5 +1,14 @@
 # Workflow Signals
 
+2026-10-01: 신규 reference stored thumbnail 생성/upload를 제거했다. AI `privateThumbnail`은 `{"schemaVersion":"reference-analysis-thumbnail.v1","thumbnailStorageKey":null}` shape를 유지한다. 기존 storage key/object와 historical result는 삭제하지 않는다. Source acquisition/Gemini 입력·capture 데이터·engine cleanup/reaper는 유지한다.
+
+## 2026-09-30 레거시 실행 폐기
+
+현재 AI worker는 `reference-intelligence-analysis` queue에서 `fetchReferenceMetadata`, `analyzeIndividualReference`, `analyzeReferenceIdeation`만 실행한다. `ProjectWorkflow`, template/planning/generation activity와 `project-lifecycle` 소비는 제거했다. 아래 옛 project signal/persistence 설명은 과거 데이터 계약 참고용이다.
+
+기존 project job 실패를 허용하며 replay, 대기, 호환 worker를 제공하지 않는다. DB와 과거 결과는 삭제하지 않는다. 현재 source 획득·thumbnail·storage·shared SDK와 engine `finally` cleanup 및 namespace reaper는 유지한다. 옛 `delete_ai_owned_reference_work_file.v1` 활동도 제거했다. 미사용 planning/generation/readiness/template 구현·프롬프트·설정·전용 테스트와 project serializer/ack helper까지 제거했다. 과거 Common/result closed validator는 보존한다. 미사용 prompt DTO/텍스트 변환과 cleanup receipt helper는 제거했다.
+
+
 ## Temporal signal names
 
 - `submitIntake`
@@ -14,9 +23,8 @@ The current activity list below supersedes historical snake_case reference activ
 - `fetchReferenceMetadata` — `reference-metadata.v1`
 - `analyzeIndividualReference` — `reference-individual-analysis.v2`
 - `analyzeReferenceIdeation` — `reference-ideation-input.v1`
-- `delete_ai_owned_reference_work_file.v1` — `reference-work-file-delete.v1`
 
-The three active analysis activities run on `reference-intelligence-analysis` under `ReferenceIntelligenceAiWorker`. The former `analyzeCommonReference` generation activity is retired and is not registered. `generateReferencePrompt` is not registered for current V3 workflows; stale invocations receive Temporal activity-not-found behavior. The delete activity runs on `project-lifecycle` and is registered in `src/platform/temporal_worker.py::run_temporal_worker`.
+The three active analysis activities run on `reference-intelligence-analysis` under `ReferenceIntelligenceAiWorker`. The former `analyzeCommonReference` generation activity is retired and is not registered. `generateReferencePrompt` is not registered for current V3 workflows; stale invocations receive Temporal activity-not-found behavior. The former delete activity is retired; engine-finally cleanup and the namespace reaper remain.
 
 Historical Common results remain readable through the closed `reference-common.v3` validator; no new Common admission or generation is scheduled. Prompt request/response is legacy-only and uses `phase=PHASE_1..PHASE_5`, `questionNumber`, `status`, and text-only `promptText`.
 
@@ -24,7 +32,7 @@ Reference ideation admission is exactly two ordered completed `videoSummary` val
 
 ### HISTORICAL_SUPERSEDED: AI-owned cleanup DTO
 
-The legacy cleanup activity and receipt below remain only for compatibility with older project flows. They are not invoked by the V2 reference path, which has engine-finally cleanup plus the namespace-only reaper described below.
+The legacy cleanup DTO and receipt below document historical data only; the activity is removed. They are not invoked by the V2 reference path, which has engine-finally cleanup plus the namespace-only reaper described below.
 
 `record_cleanup_receipt.v1` receives exactly:
 
@@ -71,6 +79,6 @@ Successful results use `persistence_ack` after persistence acknowledgement. Fail
 
 ## Retirement and deployment
 
-Project benchmark execution, persistent source-video production, PT1/PT2 questions and old brief approval/revision activities are removed. Reference source acquisition, single-call analysis, URI refresh/Files fallback, validation repair and private thumbnails are preserved.
+Project benchmark execution, persistent source-video production, PT1/PT2 questions and old brief approval/revision activities are removed. Reference source acquisition, single-call analysis, URI refresh/Files fallback, validation repair are preserved. New stored thumbnail generation/upload is retired; the nullable completion field remains.
 
-This source change does not assert that deployed Temporal histories are empty or replay-compatible. Inspect/drain or otherwise migrate affected histories before deploying. Backend historical rows and read-only contracts are not deleted.
+Unsupported legacy project jobs may fail after retirement. Waiting, draining histories, replay migration and compatibility workers are not required. Backend historical rows and read-only contracts are not deleted.

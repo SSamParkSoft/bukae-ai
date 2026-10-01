@@ -3,7 +3,7 @@
 ## 현재 경계
 
 - 일반분석/ideation은 전용 ReferenceIntelligenceAiWorker에서 실행한다.
-- ProjectWorkflow는 reference-template 준비/입력/finalize와 generation을 유지한다.
+- `ProjectWorkflow`와 reference-template/planning/generation 실행은 제거했다.
 - 옛 project benchmark→PT1→PT2→brief 승인/수정 실행은 제거됐다.
 
 ## 일반분석과 기획 생성
@@ -21,16 +21,12 @@
   - 두 완료 `videoSummary`를 사용하는 신규 reference ideation은 별도 `analyzeReferenceIdeation` activity에서 실행한다.
   - scene timeline은 Gemini가 정한 의미 경계를 AI finalizer가 연속 구간으로 닫는다. 전체 coverage/order/gap/overlap/finite와 구조화 필드 정합성은 fatal이며, 품질 신호는 성공 fallback으로 복구하지 않는다.
 
-## Template 및 generation
-
-1. 저장된 분석을 reference-template preparation으로 변환한다.
-2. template용 intake/slot values를 처리한다. 이 경로는 기존 planner/readiness/state/surface를 재사용한다.
-3. generationRequestId로 특정 요청을 식별하고 기존 guide/script/variant/QA를 생성한다.
-4. template의 scene ID, 경계, 전체 길이는 유지하며 16개/60초로 절단하지 않는다.
-5. 결과/실패 persistence acknowledgement 및 request/attempt fencing을 유지한다.
-
 ## 폐기 경계와 운영
 
-non-template 질문 요청과 project benchmark/brief 실행은 AI activity를 시작하지 않는다. 옛 result의 슬롯/brief/분석 데이터를 읽는 것과 새 legacy 실행은 별개다.
+`ProjectWorkflow`, template/planning/generation 활동, runtime entrypoint와 옛 cleanup 활동을 제거했다. 일반분석 engine `finally` cleanup과 namespace-only reaper를 유지한다.
 
-기존 Temporal history의 replay 호환은 검증하지 않았다. 영향받는 실행과 외부 producer를 확인한 뒤 배포해야 한다. 기존 DB 행이나 result schema를 삭제하지 않는다.
+기존 project job 실패를 허용한다. 실행 완료 대기/replay 호환은 요구하지 않는다. 과거 DB/result와 Common 읽기 변환, 현재 공유 SDK는 보존한다. 미사용 planning/generation leaf·프롬프트·설정·전용 테스트와 project serializer/ack helper는 제거했다.
+
+## Reference thumbnail 폐기
+
+신규 thumbnail 전용 다운로드/프레임 추출/upload를 실행하지 않는다. AI completion의 privateThumbnail schemaVersion과 null thumbnailStorageKey는 유지한다. 기존 storage object/DB 행, source 입력·capture 데이터와 engine-finally/reaper cleanup은 보존한다.
