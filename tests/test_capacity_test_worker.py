@@ -14,6 +14,7 @@ import requests
 from google import genai
 from google.genai import types
 
+from src.platform.benchmark.gemini_client import initialize_gemini_client, shutdown_gemini_client
 from src.platform.capacity_test.worker import (
     DURATION_SEC, FIXTURE_DIR, SOURCE_URL, VIDEO_URI, UnsupportedCapacityCall, fixture_seams,
 )
@@ -23,6 +24,14 @@ from src.platform.activities.reference_intelligence_activities import (
 
 ANALYSIS_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 SOURCE_ID = "11111111-1111-4111-8111-111111111111"
+
+
+async def _run_with_gemini_client(coro):
+    initialize_gemini_client()
+    try:
+        return await coro
+    finally:
+        await shutdown_gemini_client()
 
 
 class CapacityTestWorkerTest(unittest.TestCase):
@@ -41,7 +50,7 @@ class CapacityTestWorkerTest(unittest.TestCase):
             return metadata, result
 
         with patch("builtins.print") as telemetry, fixture_seams():
-            metadata, result = asyncio.run(run())
+            metadata, result = asyncio.run(_run_with_gemini_client(run()))
         events = [json.loads(call.args[0]) for call in telemetry.call_args_list]
         providers = [event.get("provider") for event in events]
         self.assertEqual(providers.count("apify_actor"), 2)
@@ -70,11 +79,11 @@ class CapacityTestWorkerTest(unittest.TestCase):
         analysis_id = "66666666-6666-4666-8666-666666666666"
         source_id = "77777777-7777-4777-8777-777777777777"
         with patch("builtins.print"), fixture_seams():
-            result = asyncio.run(analyze_individual_reference({
+            result = asyncio.run(_run_with_gemini_client(analyze_individual_reference({
                 "payloadVersion": "reference-individual-analysis.v2", "referenceAnalysisId": analysis_id,
                 "sourceId": source_id, "referenceMode": "REFERENCE_V1",
                 "source": {"platform": "TIKTOK", "originalUrl": SOURCE_URL},
-            }))
+            })))
         self.assertEqual(result["referenceAnalysisId"], analysis_id)
         self.assertEqual(result["sourceId"], source_id)
         for stage in result["result"]["frameworkStages"]:
