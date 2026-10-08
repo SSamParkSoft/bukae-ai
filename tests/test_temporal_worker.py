@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import threading
 import subprocess
 import sys
 import unittest
@@ -53,7 +54,10 @@ class TemporalWorkerTest(unittest.TestCase):
                 lifecycle.append("cancelled")
                 raise
 
-        with patch.object(temporal_worker.settings, "temporal_enabled", True), \
+        gemini_client = Mock()
+        gemini_client.aio.aclose = AsyncMock()
+        with patch("src.platform.benchmark.gemini_client.genai.Client", return_value=gemini_client), \
+             patch.object(temporal_worker.settings, "temporal_enabled", True), \
              patch.object(temporal_worker.settings, "temporal_target_host", "127.0.0.1:7233"), \
              patch.object(temporal_worker.settings, "temporal_namespace", "default"), \
              patch.object(temporal_worker.settings, "temporal_max_concurrent_activities", 8), \
@@ -83,6 +87,156 @@ class TemporalWorkerTest(unittest.TestCase):
         )
         self.assertEqual(worker_instance.run.await_count, 1)
         self.assertEqual(lifecycle, ["started", "cancelled"])
+
+    def test_gemini_initialization_failure_prevents_readiness_and_worker_start(self):
+        with patch.object(temporal_worker.settings, "temporal_enabled", True), \
+             patch.object(temporal_worker, "initialize_gemini_client", side_effect=RuntimeError("init failed")), \
+             patch.object(temporal_worker, "_run_temporal_worker_supervisor", new_callable=AsyncMock) as supervisor, \
+             patch.object(temporal_worker, "start_metrics_server_once") as metrics, \
+             patch.object(temporal_worker, "set_worker_up") as worker_metric:
+            with self.assertRaisesRegex(RuntimeError, "init failed"):
+                asyncio.run(temporal_worker.run_temporal_worker())
+        supervisor.assert_not_awaited()
+        metrics.assert_not_called()
+        self.assertNotIn(unittest.mock.call(True), worker_metric.call_args_list)
+
+    def test_worker_keeps_gemini_client_across_temporal_reconnects(self):
+        from src.platform.benchmark.gemini_client import get_gemini_client
+        client = Mock()
+        client.aio.aclose = AsyncMock()
+        borrowed = []
+
+        async def run_registered(temporal_client):
+            borrowed.append(get_gemini_client())
+            client.close.assert_not_called()
+            raise RuntimeError("worker disconnected")
+
+        async def background_loop(**kwargs):
+            await asyncio.Future()
+
+        with patch.object(temporal_worker.settings, "temporal_enabled", True), \
+             patch.object(temporal_worker.settings, "source_auth_health_interval_seconds", 0), \
+             patch("src.platform.benchmark.gemini_client.genai.Client", return_value=client) as factory, \
+             patch.object(temporal_worker.Client, "connect", new=AsyncMock(return_value=object())), \
+             patch.object(temporal_worker, "start_metrics_server_once", return_value=False), \
+             patch.object(temporal_worker, "emit_source_auth_health_logs"), \
+             patch.object(temporal_worker, "reference_source_reaper_loop", new=background_loop), \
+             patch.object(temporal_worker, "_run_registered_workers", side_effect=run_registered), \
+             patch.object(temporal_worker.asyncio, "sleep", new=AsyncMock(side_effect=[None, asyncio.CancelledError()])):
+            with self.assertRaises(asyncio.CancelledError):
+                asyncio.run(temporal_worker.run_temporal_worker())
+        self.assertEqual(borrowed, [client, client])
+        factory.assert_called_once()
+        client.close.assert_called_once()
+        client.aio.aclose.assert_awaited_once()
+
+    def test_worker_closes_initialized_client_when_startup_fails(self):
+        client = Mock()
+        client.aio.aclose = AsyncMock()
+        with patch.object(temporal_worker.settings, "temporal_enabled", True), \
+             patch("src.platform.benchmark.gemini_client.genai.Client", return_value=client), \
+             patch.object(temporal_worker, "start_metrics_server_once", side_effect=RuntimeError("metrics failed")), \
+             patch.object(temporal_worker, "_run_temporal_worker_supervisor", new_callable=AsyncMock) as supervisor:
+            with self.assertRaisesRegex(RuntimeError, "metrics failed"):
+                asyncio.run(temporal_worker.run_temporal_worker())
+        supervisor.assert_not_awaited()
+        client.close.assert_called_once()
+        client.aio.aclose.assert_awaited_once()
+
+    def test_repeated_cancellation_cannot_skip_worker_shutdown(self):
+        from src.platform.benchmark.gemini_client import get_gemini_client
+        lifecycle = []
+        worker_tasks = []
+        client = Mock()
+        client.close.side_effect = lambda: lifecycle.append("sync closed")
+
+        async def close_async():
+            # Further cancellations must not interrupt async SDK resource closure.
+            asyncio.get_running_loop().call_soon(worker_tasks[0].cancel)
+            await asyncio.sleep(0)
+            asyncio.get_running_loop().call_soon(worker_tasks[0].cancel)
+            await asyncio.sleep(0)
+            lifecycle.append("async closed")
+
+        client.aio.aclose = AsyncMock(side_effect=close_async)
+
+        async def supervisor():
+            # Start actual reaper so shutdown has background work to gather.
+            worker_tasks.append(asyncio.current_task())
+            await asyncio.sleep(0)
+            raise asyncio.CancelledError()
+
+        def worker_metric(up):
+            if not up:
+                task = asyncio.current_task()
+                asyncio.get_running_loop().call_soon(task.cancel)
+
+        with patch.object(temporal_worker.settings, "temporal_enabled", True), \
+             patch.object(temporal_worker.settings, "source_auth_health_interval_seconds", 0), \
+             patch("src.platform.benchmark.gemini_client.genai.Client", return_value=client), \
+             patch.object(temporal_worker, "start_metrics_server_once", return_value=False), \
+             patch.object(temporal_worker, "emit_source_auth_health_logs"), \
+             patch.object(temporal_worker, "reap_expired_reference_workdirs", return_value={}) as reaper, \
+             patch.object(temporal_worker, "set_worker_up", side_effect=worker_metric), \
+             patch.object(temporal_worker, "_run_temporal_worker_supervisor", side_effect=supervisor):
+            with self.assertRaises(asyncio.CancelledError):
+                asyncio.run(temporal_worker.run_temporal_worker())
+        reaper.assert_called_once()
+        self.assertEqual(lifecycle, ["sync closed", "async closed"])
+        with self.assertRaisesRegex(RuntimeError, "not initialized"):
+            get_gemini_client()
+
+    def test_worker_drains_outstanding_executor_call_before_closing_gemini(self):
+        started, release = threading.Event(), threading.Event()
+        lifecycle = []
+        client = Mock()
+        client.close.side_effect = lambda: lifecycle.append("sync closed")
+        client.aio.aclose = AsyncMock(side_effect=lambda: lifecycle.append("async closed"))
+
+        def outstanding_sdk_call():
+            started.set()
+            if not release.wait(5):
+                raise RuntimeError("test call was not released")
+            lifecycle.append("call finished")
+
+        async def supervisor():
+            task = asyncio.create_task(asyncio.to_thread(outstanding_sdk_call))
+            while not started.is_set():
+                await asyncio.sleep(0)
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            raise asyncio.CancelledError()
+
+        async def scenario():
+            worker_task = asyncio.create_task(temporal_worker.run_temporal_worker())
+            while not started.is_set():
+                await asyncio.sleep(0)
+            # Shutdown must yield while draining, with resources still open.
+            for _ in range(20):
+                await asyncio.sleep(0)
+            client.close.assert_not_called()
+            client.aio.aclose.assert_not_awaited()
+            self.assertFalse(worker_task.done())
+            worker_task.cancel()
+            await asyncio.sleep(0)
+            worker_task.cancel()
+            await asyncio.sleep(0)
+            self.assertFalse(worker_task.done())
+            client.close.assert_not_called()
+            release.set()
+            with self.assertRaises(asyncio.CancelledError):
+                await worker_task
+
+        try:
+            with patch.object(temporal_worker.settings, "temporal_enabled", True), \
+                 patch("src.platform.benchmark.gemini_client.genai.Client", return_value=client), \
+                 patch.object(temporal_worker, "start_metrics_server_once", return_value=False), \
+                 patch.object(temporal_worker, "emit_source_auth_health_logs"), \
+                 patch.object(temporal_worker, "_run_temporal_worker_supervisor", side_effect=supervisor):
+                asyncio.run(scenario())
+        finally:
+            release.set()
+        self.assertEqual(lifecycle, ["call finished", "sync closed", "async closed"])
 
     def test_worker_import_does_not_load_retired_execution_modules(self):
         result = subprocess.run(

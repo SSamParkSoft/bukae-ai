@@ -10,8 +10,9 @@ from json import JSONDecodeError
 from pathlib import Path
 from typing import Any
 
-from google import genai
 from google.genai import types
+
+from src.platform.benchmark.gemini_client import get_gemini_client
 
 from src.platform.benchmark.engines.base import (
     BenchmarkAnalysisEngineContext,
@@ -495,7 +496,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 stage="SOURCE",
                 application_attempt=1,
             ) from exc
-        client = self._create_client()
+        client = self._get_client()
         try:
             if prepared_source.mode != "apify_external_uri":
                 candidates = GeminiVideoInputCandidateBuilder().build(
@@ -592,7 +593,6 @@ class GeminiDirectBenchmarkAnalysisEngine:
         finally:
             if prepared_source.mode != "apify_external_uri":
                 self._cleanup_reference_external_source(prepared_source)
-            self._close_client(client)
 
     @staticmethod
     def _prepare_reference_source_with_retry(
@@ -621,26 +621,8 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 time.sleep(float(settings.benchmark_analysis_generate_retry_delay_seconds or 30.0))
         raise last_error or RuntimeError("reference source preparation retry exhausted")
 
-    def _create_client(self):
-        http_options = types.HttpOptions(
-            timeout=600000,
-            retry_options=types.HttpRetryOptions(attempts=0),
-        )
-        if settings.vertex_ai_enabled:
-            return genai.Client(
-                vertexai=True,
-                project=settings.google_cloud_project,
-                location=settings.google_cloud_location,
-                http_options=http_options,
-            )
-        return genai.Client(api_key=settings.gemini_api_key, http_options=http_options)
-
-    @staticmethod
-    def _close_client(client) -> None:
-        try:
-            client.close()
-        except Exception as exc:
-            logger.warning(f"[GeminiDirectBenchmarkAnalysisEngine] client close warning: {exc}")
+    def _get_client(self):
+        return get_gemini_client()
 
     @staticmethod
     def _parse_response_payload(response: Any) -> dict[str, Any]:

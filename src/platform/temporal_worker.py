@@ -14,6 +14,7 @@ from src.platform.activities.reference_intelligence_activities import (
     fetch_reference_metadata,
 )
 from src.platform.reference_ideation.activities import analyze_reference_ideation
+from src.platform.benchmark.gemini_client import initialize_gemini_client, shutdown_gemini_client
 from src.platform.benchmark.source_auth_health import (
     emit_source_auth_health_logs,
     source_auth_health_loop,
@@ -169,46 +170,39 @@ async def run_temporal_worker() -> None:
         max_workers=max(1, int(settings.bukae_worker_thread_pool_max_workers or 16)),
         thread_name_prefix="bukae-worker",
     )
-    asyncio.get_running_loop().set_default_executor(default_executor)
-    metrics_enabled = start_metrics_server_once()
     heartbeat_task: asyncio.Task[None] | None = None
     source_auth_health_task: asyncio.Task[None] | None = None
     reference_source_reaper_task: asyncio.Task[None] | None = None
-    if metrics_enabled:
-        set_worker_up(True)
-        set_temporal_client_up(False)
-        mark_worker_heartbeat()
-        heartbeat_task = asyncio.create_task(worker_heartbeat_loop())
+    asyncio.get_running_loop().set_default_executor(default_executor)
     try:
-        emit_source_auth_health_logs(logger=logger)
-    except Exception as exc:
-        logger.warning(
-            "Temporal worker startup source auth health check failed; continuing startup: exception_type=%s",
-            type(exc).__name__,
-        )
-    if float(settings.source_auth_health_interval_seconds or 0.0) > 0:
-        source_auth_health_task = asyncio.create_task(source_auth_health_loop(logger=logger))
-    reference_source_reaper_task = asyncio.create_task(reference_source_reaper_loop(logger=logger))
+        initialize_gemini_client()
+        metrics_enabled = start_metrics_server_once()
+        if metrics_enabled:
+            set_worker_up(True)
+            set_temporal_client_up(False)
+            mark_worker_heartbeat()
+            heartbeat_task = asyncio.create_task(worker_heartbeat_loop())
+        try:
+            emit_source_auth_health_logs(logger=logger)
+        except Exception as exc:
+            logger.warning(
+                "Temporal worker startup source auth health check failed; continuing startup: exception_type=%s",
+                type(exc).__name__,
+            )
+        if float(settings.source_auth_health_interval_seconds or 0.0) > 0:
+            source_auth_health_task = asyncio.create_task(source_auth_health_loop(logger=logger))
+        reference_source_reaper_task = asyncio.create_task(reference_source_reaper_loop(logger=logger))
 
-    try:
         await _run_temporal_worker_supervisor()
     finally:
         set_temporal_client_up(False)
         set_worker_up(False)
-        if heartbeat_task is not None:
-            heartbeat_task.cancel()
-        if source_auth_health_task is not None:
-            source_auth_health_task.cancel()
-        if reference_source_reaper_task is not None:
-            reference_source_reaper_task.cancel()
         background_tasks = [
             task
             for task in (heartbeat_task, source_auth_health_task, reference_source_reaper_task)
             if task is not None
         ]
-        if background_tasks:
-            await asyncio.gather(*background_tasks, return_exceptions=True)
-        default_executor.shutdown(wait=False, cancel_futures=True)
+        await shutdown_gemini_client(background_tasks)
 
 
 def main() -> None:

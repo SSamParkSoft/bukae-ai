@@ -5,6 +5,8 @@ import unittest
 import asyncio
 import tempfile
 import inspect
+import threading
+from concurrent.futures import ThreadPoolExecutor
 import json
 from copy import deepcopy
 from decimal import Decimal
@@ -108,6 +110,95 @@ def build_reference_analysis_result(payload, *, reference_analysis_id, source_id
         source_id=source_id,
         duration_sec=duration_sec,
     )
+
+
+class GeminiWorkerClientTest(unittest.TestCase):
+    def test_worker_client_requires_explicit_initialization_and_closes_both_resources(self):
+        from src.platform.benchmark import gemini_client
+        client = Mock()
+        client.aio.aclose = AsyncMock()
+        with self.assertRaisesRegex(RuntimeError, "not initialized"):
+            GeminiDirectBenchmarkAnalysisEngine()._get_client()
+        with patch.object(gemini_client.genai, "Client", return_value=client) as factory:
+            gemini_client.initialize_gemini_client()
+            try:
+                self.assertIs(GeminiDirectBenchmarkAnalysisEngine()._get_client(), client)
+                self.assertIs(GeminiDirectBenchmarkAnalysisEngine()._get_client(), client)
+                factory.assert_called_once()
+                client.close.assert_not_called()
+            finally:
+                asyncio.run(gemini_client.close_gemini_client())
+        client.close.assert_called_once()
+        client.aio.aclose.assert_awaited_once()
+        with self.assertRaisesRegex(RuntimeError, "not initialized"):
+            gemini_client.get_gemini_client()
+
+    def test_async_resource_closes_even_when_sync_close_fails(self):
+        from src.platform.benchmark import gemini_client
+        client = Mock()
+        client.close.side_effect = RuntimeError("sync close failed")
+        client.aio.aclose = AsyncMock()
+        with patch.object(gemini_client.genai, "Client", return_value=client):
+            gemini_client.initialize_gemini_client()
+            with self.assertRaisesRegex(RuntimeError, "sync close failed"):
+                asyncio.run(gemini_client.close_gemini_client())
+        client.aio.aclose.assert_awaited_once()
+        with self.assertRaisesRegex(RuntimeError, "not initialized"):
+            gemini_client.get_gemini_client()
+
+    def test_concurrent_engines_keep_requests_and_results_separate_and_never_close_client(self):
+        from src.platform.benchmark import gemini_client
+        client = Mock()
+        client.aio.aclose = AsyncMock()
+        count = 8
+        barrier = threading.Barrier(count)
+        requests = []
+
+        def generate(*, model, contents, config):
+            requests.append((contents, config))
+            barrier.wait(timeout=5)
+            payload = _provider_payload()
+            payload["videoSummary"]["content"] = "요약 " + contents.parts[0].text
+            return SimpleNamespace(parsed=payload)
+
+        def analyze(index):
+            context = BenchmarkAnalysisEngineContext(
+                project_id=f"reference-{index}", benchmark_submission_id=f"reference-{index}",
+                source_url=f"https://example.test/video/{index}",
+                reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID,
+                reference_mode="REFERENCE_V1",
+            )
+            return GeminiDirectBenchmarkAnalysisEngine()._run_reference_single_call(
+                context=context, model_name="gemini-test", prepared_source=_prepared(),
+            )[0]
+
+        client.models.generate_content.side_effect = generate
+        with patch.object(gemini_client.genai, "Client", return_value=client) as factory, \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", side_effect=lambda **kw: [SimpleNamespace(method="inline_data", uri=kw["source_url"])]), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", side_effect=lambda **kw: types.Part(text=kw["video_input"].uri)), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.log_benchmark_workflow"), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.cleanup_tiktok_kvs_record"):
+            gemini_client.initialize_gemini_client()
+            try:
+                with ThreadPoolExecutor(max_workers=count) as executor:
+                    results = list(executor.map(analyze, range(count)))
+                self.assertEqual([r["videoSummary"]["content"] for r in results], [f"요약 https://example.test/video/{i}" for i in range(count)])
+                self.assertEqual(len({id(content) for content, _ in requests}), count)
+                self.assertEqual(len({id(config) for _, config in requests}), count)
+                self.assertEqual(len({id(config.response_json_schema) for _, config in requests}), count)
+                factory.assert_called_once()
+                client.close.assert_not_called()
+                client.aio.aclose.assert_not_awaited()
+                client.models.generate_content.side_effect = RuntimeError("generation failed")
+                with self.assertRaises(ReferenceAnalysisGenerationError):
+                    analyze(99)
+                self.assertIs(gemini_client.get_gemini_client(), client)
+                client.close.assert_not_called()
+                client.aio.aclose.assert_not_awaited()
+            finally:
+                asyncio.run(gemini_client.close_gemini_client())
+        client.close.assert_called_once()
+        client.aio.aclose.assert_awaited_once()
 
 
 class ReferenceAnalysisContractTest(unittest.TestCase):
@@ -239,8 +330,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         engine = GeminiDirectBenchmarkAnalysisEngine()
         prepared = _prepared(external=True)
         prepared.duration_sec = 127
-        with patch.object(engine, "_create_client", return_value=client), \
-             patch.object(engine, "_close_client"), \
+        with patch.object(engine, "_get_client", return_value=client), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.cleanup_tiktok_kvs_record"):
             result, attempt, duration = engine._run_reference_single_call(
                 context=self._external_context(), model_name="gemini-test", prepared_source=prepared,
@@ -267,8 +357,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             ]})),
         ]
         engine = GeminiDirectBenchmarkAnalysisEngine()
-        with patch.object(engine, "_create_client", return_value=client), \
-             patch.object(engine, "_close_client"), \
+        with patch.object(engine, "_get_client", return_value=client), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.cleanup_tiktok_kvs_record"):
             result, attempt, _ = engine._run_reference_single_call(
                 context=self._external_context(), model_name="gemini-test", prepared_source=_prepared(external=True),
@@ -333,7 +422,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         client = Mock()
         client.models.generate_content.return_value = SimpleNamespace(text=__import__("json").dumps(_provider_payload()))
         context = BenchmarkAnalysisEngineContext(project_id="p", benchmark_submission_id="s", source_url="https://www.tiktok.com/@a/video/1", platform_type="TIKTOK", reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID, reference_mode="REFERENCE_V1")
-        with patch.object(engine, "_create_client", return_value=client), patch.object(engine, "_close_client"), patch("src.platform.benchmark.engines.gemini_direct_engine.cleanup_tiktok_kvs_record") as cleanup:
+        with patch.object(engine, "_get_client", return_value=client), patch("src.platform.benchmark.engines.gemini_direct_engine.cleanup_tiktok_kvs_record") as cleanup:
             result = engine._run_reference_single_call(context=context, model_name="gemini-test", prepared_source=_prepared(external=True))
         self.assertEqual(result[0]["schemaVersion"], "reference_analysis.v3")
         cleanup.assert_called_once()
@@ -366,8 +455,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             apify_kvs_store_id="REFRESHED_STORE",
             apify_kvs_record_key="refreshed.mp4",
         )
-        with patch.object(engine, "_create_client", return_value=client), \
-             patch.object(engine, "_close_client"), \
+        with patch.object(engine, "_get_client", return_value=client), \
              patch(
                  "src.platform.benchmark.engines.gemini_direct_engine.prepare_benchmark_source",
                  return_value=refreshed,
@@ -417,8 +505,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         def record_cleanup(**kwargs):
             events.append(("cleanup", kwargs["store_id"]))
 
-        with patch.object(engine, "_create_client", return_value=client), \
-             patch.object(engine, "_close_client"), \
+        with patch.object(engine, "_get_client", return_value=client), \
              patch(
                  "src.platform.benchmark.engines.gemini_direct_engine.prepare_benchmark_source",
                  return_value=refreshed,
@@ -492,8 +579,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         def record_cleanup(**kwargs):
             events.append(("cleanup", kwargs["store_id"]))
 
-        with patch.object(engine, "_create_client", return_value=client), \
-             patch.object(engine, "_close_client"), \
+        with patch.object(engine, "_get_client", return_value=client), \
              patch(
                  "src.platform.benchmark.engines.gemini_direct_engine.prepare_benchmark_source",
                  return_value=refreshed,
@@ -527,8 +613,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         client = Mock()
         client.models.generate_content.side_effect = RuntimeError("invalid response contract")
         initial = _prepared(external=True)
-        with patch.object(engine, "_create_client", return_value=client), \
-             patch.object(engine, "_close_client"), \
+        with patch.object(engine, "_get_client", return_value=client), \
              patch(
                  "src.platform.benchmark.engines.gemini_direct_engine.prepare_benchmark_source",
              ) as prepare, \
@@ -593,8 +678,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             source_id=SOURCE_ID,
             reference_mode="REFERENCE_V1",
         )
-        with patch.object(engine, "_create_client", return_value=client), \
-             patch.object(engine, "_close_client"), \
+        with patch.object(engine, "_get_client", return_value=client), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.log_benchmark_workflow"), \
@@ -638,8 +722,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             reference_mode="REFERENCE_V1",
         )
         prepared = _prepared()
-        with patch.object(engine, "_create_client", return_value=client), \
-             patch.object(engine, "_close_client"), \
+        with patch.object(engine, "_get_client", return_value=client), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.build_reference_analysis_result", side_effect=result_side_effect), \
@@ -1050,8 +1133,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             reference_mode="REFERENCE_V1",
         )
         prepared = _prepared()
-        with patch.object(engine, "_create_client", return_value=client), \
-             patch.object(engine, "_close_client"), \
+        with patch.object(engine, "_get_client", return_value=client), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.time.sleep"):
@@ -1091,8 +1173,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             source_id=SOURCE_ID,
             reference_mode="REFERENCE_V1",
         )
-        with patch.object(engine, "_create_client", return_value=client), \
-             patch.object(engine, "_close_client"), \
+        with patch.object(engine, "_get_client", return_value=client), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.log_benchmark_workflow") as log_event, \
@@ -1124,8 +1205,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             source_id=SOURCE_ID,
             reference_mode="REFERENCE_V1",
         )
-        with patch.object(engine, "_create_client", return_value=client), \
-             patch.object(engine, "_close_client"), \
+        with patch.object(engine, "_get_client", return_value=client), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.log_benchmark_workflow") as log_event, \
@@ -1164,8 +1244,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             reference_mode="REFERENCE_V1",
         )
         prepared = _prepared()
-        with patch.object(engine, "_create_client", return_value=client), \
-             patch.object(engine, "_close_client"), \
+        with patch.object(engine, "_get_client", return_value=client), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.time.sleep"):
@@ -1195,8 +1274,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             reference_mode="REFERENCE_V1",
         )
         prepared = _prepared()
-        with patch.object(engine, "_create_client", return_value=client), \
-             patch.object(engine, "_close_client"), \
+        with patch.object(engine, "_get_client", return_value=client), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.time.sleep"):
@@ -1223,8 +1301,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             source_id=SOURCE_ID,
             reference_mode="REFERENCE_V1",
         )
-        with patch.object(engine, "_create_client", return_value=client), \
-             patch.object(engine, "_close_client"), \
+        with patch.object(engine, "_get_client", return_value=client), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")):
             result = engine._run_reference_single_call(
@@ -1269,8 +1346,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             source_id=SOURCE_ID,
             reference_mode="REFERENCE_V1",
         )
-        with patch.object(engine, "_create_client", return_value=client), \
-             patch.object(engine, "_close_client"), \
+        with patch.object(engine, "_get_client", return_value=client), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")):
             result = engine._run_reference_single_call(
@@ -1299,8 +1375,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             source_id=SOURCE_ID,
             reference_mode="REFERENCE_V1",
         )
-        with patch.object(engine, "_create_client", return_value=client), \
-             patch.object(engine, "_close_client"), \
+        with patch.object(engine, "_get_client", return_value=client), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.log_benchmark_workflow") as log_event:
@@ -1332,8 +1407,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             source_id=SOURCE_ID,
             reference_mode="REFERENCE_V1",
         )
-        with patch.object(engine, "_create_client", return_value=client), \
-             patch.object(engine, "_close_client"), \
+        with patch.object(engine, "_get_client", return_value=client), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")):
             with self.assertRaises(ReferenceAnalysisGenerationError) as raised:
@@ -1361,8 +1435,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             source_id=SOURCE_ID,
             reference_mode="REFERENCE_V1",
         )
-        with patch.object(engine, "_create_client", return_value=client), \
-             patch.object(engine, "_close_client"), \
+        with patch.object(engine, "_get_client", return_value=client), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.time.sleep"):
@@ -1397,8 +1470,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             source_id=SOURCE_ID,
             reference_mode="REFERENCE_V1",
         )
-        with patch.object(engine, "_create_client", return_value=client), \
-             patch.object(engine, "_close_client"), \
+        with patch.object(engine, "_get_client", return_value=client), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.time.sleep"):
@@ -1429,8 +1501,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             reference_mode="REFERENCE_V1",
         )
         prepared = _prepared()
-        with patch.object(engine, "_create_client", return_value=client), \
-             patch.object(engine, "_close_client"), \
+        with patch.object(engine, "_get_client", return_value=client), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.time.sleep"):
@@ -1460,8 +1531,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             with self.subTest(repair=repair):
                 engine, client = GeminiDirectBenchmarkAnalysisEngine(), Mock()
                 client.models.generate_content.side_effect = [SimpleNamespace(parsed=_provider_payload(invalid)), SimpleNamespace(parsed=_provider_payload(repair))]
-                with patch.object(engine, "_create_client", return_value=client), \
-                     patch.object(engine, "_close_client"), \
+                with patch.object(engine, "_get_client", return_value=client), \
                      patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
                      patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")):
                     result = engine._run_reference_single_call(context=context, model_name="gemini-test", prepared_source=_prepared())
@@ -1483,8 +1553,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             reference_mode="REFERENCE_V1",
         )
         prepared = _prepared()
-        with patch.object(engine, "_create_client", return_value=client), \
-             patch.object(engine, "_close_client"), \
+        with patch.object(engine, "_get_client", return_value=client), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.time.sleep"):
@@ -1518,8 +1587,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
                     reference_mode="REFERENCE_V1",
                 )
                 prepared = _prepared()
-                with patch.object(engine, "_create_client", return_value=client), \
-                     patch.object(engine, "_close_client"), \
+                with patch.object(engine, "_get_client", return_value=client), \
                      patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
                      patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")), \
                      patch("src.platform.benchmark.engines.gemini_direct_engine.time.sleep"):
