@@ -65,9 +65,9 @@ services:
         published: "7233"
         host_ip: 127.0.0.1
         protocol: tcp
-    mem_limit: 512m
-    memswap_limit: 768m
-    cpus: "0.50"
+    mem_limit: 1024m
+    memswap_limit: 1280m
+    cpus: "1.00"
     pids_limit: 256
     logging:
       driver: json-file
