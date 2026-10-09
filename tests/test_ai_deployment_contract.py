@@ -109,6 +109,15 @@ class AiDeploymentContractTest(unittest.TestCase):
         export_loop = next(line for line in preparation.splitlines() if 'for name in ' in line)
         self.assertIn(name, export_loop.split())
 
+    def test_files_upload_concurrency_crosses_workflow_runtime_file_boundary(self):
+        name = 'GEMINI_FILES_FALLBACK_CONCURRENCY'
+        preparation = self.workflow.split('- name: Prepare non-secret runtime configuration', 1)[1].split('- name: Deploy immutable AI image locally', 1)[0]
+        self.assertIn('environment: {name: ai-production}', self.workflow)
+        self.assertIn(f'{name}: ${{{{ vars.{name} }}}}', preparation)
+        export_loop = next(line for line in preparation.splitlines() if 'for name in ' in line)
+        self.assertIn(name, export_loop.split())
+        self.assertIn(f'{name}=*', self.deploy_script)
+
     def test_ideation_configuration_crosses_every_deployment_boundary(self):
         validation = self.workflow.split('- name: Validate runtime input presence', 1)[1].split('- name: Prepare non-secret runtime configuration', 1)[0]
         deployment = self.workflow.split('- name: Deploy immutable AI image locally', 1)[1]
@@ -250,6 +259,7 @@ elif args and args[0] == "rm":
 elif args and args[0] == "create":
     image = args[-1]
     state["current_image"] = image
+    state["runtime_env_file"] = args[args.index("--env-file") + 1]
     state["container_networks"] = [args[args.index("--network") + 1]]
     state["ready"] = image != state["new_image"] or state["new_ready"]
     save()
@@ -259,6 +269,16 @@ elif args and args[0] == "start":
 elif args and args[0] == "exec":
     if not state.get("ready"):
         raise SystemExit(1)
+    if "settings.gemini_files_fallback_concurrency" in args[-1]:
+        if state.get("settings_readback_fails"):
+            save()
+            raise SystemExit(1)
+        value = "10"
+        with open(state["runtime_env_file"], encoding="utf-8") as handle:
+            for line in handle:
+                if line.startswith("GEMINI_FILES_FALLBACK_CONCURRENCY="):
+                    value = line.strip().split("=", 1)[1]
+        print(value)
 elif args and args[0] == "run":
     image = args[-1]
     state["container_present"] = True
@@ -299,6 +319,7 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
         unhandled_after_started=False,
         ideation_env=None,
         runtime_variables=None,
+        settings_readback_fails=False,
     ):
         with tempfile.TemporaryDirectory(prefix="ai-deploy-fixture-") as temp_dir:
             root = Path(temp_dir)
@@ -319,6 +340,7 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
                 "commands": [],
                 "pull_failures_remaining": pull_failures,
                 "stop_fails": stop_fails,
+                "settings_readback_fails": settings_readback_fails,
             }
             state_path.write_text(json.dumps(state), encoding="utf-8")
 
@@ -439,6 +461,45 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(line, state["runtime_env"])
+
+    def test_files_upload_concurrency_reaches_runtime_with_strict_allowlist(self):
+        line = 'GEMINI_FILES_FALLBACK_CONCURRENCY=10\n'
+        result, state, _ = self._run_helper(existing=False, new_ready=True, runtime_variables=line)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(line, state['runtime_env'])
+        self.assertNotIn(line.strip(), result.stdout + result.stderr)
+        for forbidden in ('GEMINI_FILES_FALLBACK_CONCURRENCY_EXTRA=10', 'GEMINI_API_KEY=injected'):
+            with self.subTest(forbidden=forbidden):
+                result, state, _ = self._run_helper(existing=True, new_ready=True, runtime_variables=line + forbidden + '\n')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(state['commands'], [])
+                self.assertNotIn(forbidden, state['runtime_env'])
+
+    def test_live_files_upload_concurrency_readback_preserves_override(self):
+        for value in (None, 3):
+            with self.subTest(value=value):
+                runtime_variables = None if value is None else f'GEMINI_FILES_FALLBACK_CONCURRENCY={value}\n'
+                result, state, diagnostics = self._run_helper(existing=False, new_ready=True, runtime_variables=runtime_variables)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f'GEMINI_FILES_FALLBACK_CONCURRENCY_EFFECTIVE={10 if value is None else value}\n', result.stdout)
+                probes = [command for command in state['commands'] if command[0] == 'exec']
+                self.assertIn('urllib.request', probes[0][-1])
+                self.assertIn('settings.gemini_files_fallback_concurrency', probes[1][-1])
+                self.assertIn('APPLIED', diagnostics['success-fixture-run.json'])
+
+    def test_failed_files_concurrency_readback_cannot_claim_success(self):
+        for existing in (False, True):
+            with self.subTest(existing=existing):
+                result, state, diagnostics = self._run_helper(existing=existing, new_ready=True, settings_readback_fails=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn('GEMINI_FILES_FALLBACK_CONCURRENCY_EFFECTIVE=', result.stdout)
+                self.assertNotIn('success-fixture-run.json', diagnostics)
+                if existing:
+                    self.assertEqual(state['current_image'], 'sha256:old-image')
+                    self.assertIn('RESTORED_PREVIOUS_IMAGE', diagnostics['rollback-fixture-run.json'])
+                else:
+                    self.assertFalse(state['container_present'])
+                    self.assertIn('FIRST_DEPLOY_NO_PREVIOUS_IMAGE', diagnostics['failed-fixture-run.json'])
 
     def test_missing_ideation_secret_fails_before_touching_worker(self):
         for name in ('OPENAI_API_KEY', 'REFERENCE_IDEATION_MODEL', 'REFERENCE_IDEATION_REASONING_EFFORT'):
