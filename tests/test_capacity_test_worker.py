@@ -55,7 +55,7 @@ class CapacityTestWorkerTest(unittest.TestCase):
         providers = [event.get("provider") for event in events]
         self.assertEqual(providers.count("apify_actor"), 2)
         self.assertEqual(providers.count("gemini_generate_content"), 1)
-        self.assertEqual(providers.count("apify_cleanup"), 1)
+        self.assertEqual(providers.count("apify_cleanup"), 0)
         golden = json.loads((FIXTURE_DIR / "individual-v3-golden.json").read_text())
         self.assertEqual(result["result"], golden)
         self.assertEqual(result["durationSec"], DURATION_SEC)
@@ -94,7 +94,7 @@ class CapacityTestWorkerTest(unittest.TestCase):
     def test_unmatched_provider_http_download_and_process_fail_closed(self):
         with fixture_seams(), patch("builtins.print"):
             for method, url in [("POST", "https://api.apify.com/v2/acts/other/run-sync-get-dataset-items"),
-                                ("GET", VIDEO_URI), ("POST", "https://storage.example.test"),
+                                ("GET", VIDEO_URI), ("DELETE", VIDEO_URI), ("POST", "https://storage.example.test"),
                                 ("GET", "https://generativelanguage.googleapis.com")]:
                 with self.subTest(method=method, url=url), self.assertRaises(UnsupportedCapacityCall):
                     requests.request(method, url)
@@ -110,8 +110,8 @@ class CapacityTestWorkerTest(unittest.TestCase):
             with self.assertRaises(UnsupportedCapacityCall):
                 subprocess.run(["ffprobe", SOURCE_URL])
             with self.assertRaises(UnsupportedCapacityCall):
-                requests.post("https://api.apify.com/v2/acts/GdWCkxBtKWOsKjdch/run-sync-get-dataset-items",
-                              json={"postURLs": ["https://www.tiktok.com/@other/video/7410000000000000001"]})
+                requests.post("https://api.apify.com/v2/acts/apidojo~tiktok-scraper-api/run-sync-get-dataset-items",
+                              json={"startUrls": ["https://www.tiktok.com/@other/video/7410000000000000001"], "maxItems": 1})
             client = genai.Client(api_key="fixture")
             try:
                 with self.assertRaises(UnsupportedCapacityCall):
