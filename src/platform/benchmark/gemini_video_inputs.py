@@ -143,32 +143,31 @@ class GeminiVideoPartFactory:
 
 
 def is_retryable_gemini_video_input_error(exc: BaseException) -> bool:
+    """Select direct-URI failures eligible for one Files API attempt."""
     status_code = int(getattr(exc, "status_code", 0) or getattr(exc, "code", 0) or 0)
-    text = str(exc or "").lower()
-    retryable_status = status_code in {408, 409, 425, 429, 500, 502, 503, 504}
-    retryable_text = any(
-        marker in text
+    if status_code in {401, 402, 429}:
+        return False
+    if status_code == 500:
+        return True
+    if status_code not in {0, 400, 403, 404, 408, 502, 503, 504}:
+        return False
+    message = str(getattr(exc, "message", None) or exc).lower()
+    return any(
+        marker in message
         for marker in (
             "cannot fetch content",
-            "bad gateway",
-            "502",
-            "503",
-            "504",
+            "failed to fetch video",
+            "failed to fetch file",
+            "unable to fetch video",
+            "unable to fetch file",
+            "failed to download video",
+            "failed to download file",
+            "unable to download video",
+            "unable to download file",
+            "fetching file uri",
             "invalid or unsupported file uri",
-            "file uri",
-            "file not found",
-            "not found",
-            "permission denied",
-            "forbidden",
-            "service unavailable",
-            "temporarily unavailable",
-            "unavailable",
-            "deadline exceeded",
-            "timed out",
-            "timeout",
-            "connection reset",
-            "connection aborted",
-            "broken pipe",
+            "file uri timed out",
+            "file uri unavailable",
+            "file uri not found",
         )
     )
-    return retryable_status or retryable_text

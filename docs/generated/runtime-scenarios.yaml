@@ -20,3 +20,17 @@ scenarios:
     expect:
       schema_version: reference-ideation.v1
       idea_count: 4
+
+  - id: reference-social-files-fallback
+    source: reference
+    mode: mocked_activity
+    input:
+      activity: analyzeIndividualReference
+      reference_mode: REFERENCE_V1
+      platform: TIKTOK
+      primary_uri_status: 500
+    expect:
+      application_attempt: 2
+      delivery_method: gemini_files_api
+      duration_source: apify
+      refresh_source: false

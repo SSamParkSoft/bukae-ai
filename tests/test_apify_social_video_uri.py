@@ -1,14 +1,19 @@
 import unittest
 from unittest.mock import patch
 
+from src.platform.benchmark.apify_instagram_source import BenchmarkSourceProviderResponseError
 from src.platform.benchmark.apify_social_video_uri import (
     cleanup_tiktok_kvs_record,
     parse_tiktok_kvs_download_addr,
     resolve_apify_external_video_uri,
 )
+from src.utils.settings import Settings
 
 
 class TikTokKvsUriTest(unittest.TestCase):
+    def test_tiktok_actor_default(self):
+        self.assertEqual(Settings.model_fields["apify_tiktok_actor_id"].default, "apidojo/tiktok-scraper-api")
+
     def test_resolver_sends_exact_platform_payloads(self):
         class Response:
             def raise_for_status(self): pass
@@ -31,20 +36,56 @@ class TikTokKvsUriTest(unittest.TestCase):
             resolve_apify_external_video_uri(platform_type="INSTAGRAM", source_url="https://www.instagram.com/p/DbXurg5i3I8/")
         self.assertEqual(post.call_args.kwargs["params"]["maxTotalChargeUsd"], "0.1")
 
-    def test_tiktok_prefers_kvs_download_addr(self):
+    def test_tiktok_uses_video_url_and_duration_with_exact_actor_payload(self):
         class Response:
             def raise_for_status(self): pass
-            def json(self): return [{"videoMeta": {"downloadAddr": "https://api.apify.com/v2/key-value-stores/STORE1/records/a.mp4", "duration": 12.0}, "mediaUrls": ["https://cdn.example/fallback.mp4"]}]
-        with patch("src.platform.benchmark.apify_social_video_uri.settings.apify_token", "token"), patch("src.platform.benchmark.apify_social_video_uri.requests.post", return_value=Response()) as post:
+            def json(self): return [{"id": "1", "video": {"url": "https://cdn.example/video.mp4?signature=sanitized", "duration": 120.8, "width": 576, "height": 1024}, "song": {"duration": 180}, "videoMeta": {"downloadAddr": "https://api.apify.com/v2/key-value-stores/STORE1/records/a.mp4", "duration": 12.0}, "mediaUrls": ["https://cdn.example/fallback.mp4"]}]
+        with patch("src.platform.benchmark.apify_social_video_uri.settings.apify_token", "token"), patch("src.platform.benchmark.apify_social_video_uri.settings.apify_tiktok_actor_id", "apidojo/tiktok-scraper-api"), patch("src.platform.benchmark.apify_social_video_uri.requests.post", return_value=Response()) as post:
             selected = resolve_apify_external_video_uri(platform_type="TIKTOK", source_url="https://www.tiktok.com/@a/video/1")
-        self.assertEqual((selected.selected_field, selected.kvs_store_id), ("videoMeta.downloadAddr", "STORE1"))
-        self.assertTrue(post.call_args.kwargs["json"]["shouldDownloadVideos"])
-        self.assertNotIn("videoKvStoreIdOrName", post.call_args.kwargs["json"])
+        self.assertEqual(selected.selected_field, "video.url")
+        self.assertEqual(selected.uri, "https://cdn.example/video.mp4?signature=sanitized")
+        self.assertEqual(selected.duration_seconds, 120.8)
+        self.assertEqual((selected.kvs_store_id, selected.kvs_record_key), ("", ""))
+        self.assertEqual(post.call_args.args[0], "https://api.apify.com/v2/acts/apidojo~tiktok-scraper-api/run-sync-get-dataset-items")
+        self.assertEqual(post.call_args.kwargs["json"], {"startUrls": ["https://www.tiktok.com/@a/video/1"], "maxItems": 1})
         self.assertEqual(post.call_args.kwargs["params"], {"maxItems": "1", "clean": "true"})
         self.assertEqual(
             post.call_args.kwargs["headers"],
             {"Content-Type": "application/json", "Authorization": "Bearer token"},
         )
+
+    def test_tiktok_rejects_invalid_response_shapes_and_old_fields(self):
+        for data in (None, {}, {"0": {}}, [], [None], ["video"], [1], [True],
+                     [{}], [{"video": None}], [{"video": []}], [{"video": "url"}],
+                     [{"videoMeta": {"downloadAddr": "https://cdn.example/v.mp4", "duration": 12}, "mediaUrls": ["https://cdn.example/v.mp4"]}]):
+            with self.subTest(data=data), patch("src.platform.benchmark.apify_social_video_uri.settings.apify_token", "token"), patch("src.platform.benchmark.apify_social_video_uri.requests.post") as post:
+                post.return_value.json.return_value = data
+                with self.assertRaises(BenchmarkSourceProviderResponseError):
+                    resolve_apify_external_video_uri(platform_type="TIKTOK", source_url="https://www.tiktok.com/@a/video/1")
+
+    def test_tiktok_rejects_missing_or_invalid_video_duration_even_with_song_duration(self):
+        for duration in (None, True, False, "12", 0, -1, 0.0009, float("nan"), float("inf"), float("-inf"), 180.001, [], {}):
+            with self.subTest(duration=duration), patch("src.platform.benchmark.apify_social_video_uri.settings.apify_token", "token"), patch("src.platform.benchmark.apify_social_video_uri.requests.post") as post:
+                post.return_value.json.return_value = [{"video": {"url": "https://cdn.example/v.mp4", "duration": duration}, "song": {"duration": 12}}]
+                with self.assertRaisesRegex(BenchmarkSourceProviderResponseError, "duration is invalid"):
+                    resolve_apify_external_video_uri(platform_type="TIKTOK", source_url="https://www.tiktok.com/@a/video/1")
+        with patch("src.platform.benchmark.apify_social_video_uri.settings.apify_token", "token"), patch("src.platform.benchmark.apify_social_video_uri.requests.post") as post:
+            post.return_value.json.return_value = [{"video": {"url": "https://cdn.example/v.mp4"}, "song": {"duration": 12}}]
+            with self.assertRaisesRegex(BenchmarkSourceProviderResponseError, "duration is invalid"):
+                resolve_apify_external_video_uri(platform_type="TIKTOK", source_url="https://www.tiktok.com/@a/video/1")
+
+    def test_tiktok_normalizes_numeric_video_duration(self):
+        for raw, canonical in ((12, 12.0), (12.3459, 12.345), (180.0009, 180.0)):
+            with self.subTest(raw=raw), patch("src.platform.benchmark.apify_social_video_uri.settings.apify_token", "token"), patch("src.platform.benchmark.apify_social_video_uri.requests.post") as post:
+                post.return_value.json.return_value = [{"video": {"url": "https://cdn.example/v.mp4", "duration": raw}}]
+                self.assertEqual(resolve_apify_external_video_uri(platform_type="TIKTOK", source_url="https://www.tiktok.com/@a/video/1").duration_seconds, canonical)
+
+    def test_tiktok_rejects_missing_and_non_https_video_urls(self):
+        for url in (None, "", " ", 1, "http://cdn.example/v.mp4", "https:///v.mp4", "https://[invalid/v.mp4"):
+            with self.subTest(url=url), patch("src.platform.benchmark.apify_social_video_uri.settings.apify_token", "token"), patch("src.platform.benchmark.apify_social_video_uri.requests.post") as post:
+                post.return_value.json.return_value = [{"video": {"url": url, "duration": 12}}]
+                with self.assertRaises(BenchmarkSourceProviderResponseError):
+                    resolve_apify_external_video_uri(platform_type="TIKTOK", source_url="https://www.tiktok.com/@a/video/1")
     def test_accepts_exact_kvs_mp4_path(self):
         self.assertEqual(
             parse_tiktok_kvs_download_addr(

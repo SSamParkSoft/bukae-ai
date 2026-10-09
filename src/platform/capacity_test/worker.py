@@ -24,7 +24,7 @@ from openai.resources.responses import AsyncResponses
 from openai.types.responses import Response
 
 SOURCE_URL = "https://www.tiktok.com/@capacity_fixture/video/7410000000000000000"
-VIDEO_URI = "https://api.apify.com/v2/key-value-stores/CapacityFixture/records/video.mp4"
+VIDEO_URI = "https://video.capacity-fixture.test/video.mp4"
 DURATION_SEC = 84.5
 FIXTURE_DIR = Path(__file__).parent
 
@@ -77,23 +77,15 @@ def fixture_seams():
         started = time.monotonic()
         if str(method).upper() == "POST" and url == actor_url:
             body = kwargs.get("json")
-            urls = body.get("postURLs") if isinstance(body, dict) else None
+            urls = body.get("startUrls") if isinstance(body, dict) else None
             if (not isinstance(urls, list) or len(urls) != 1 or not isinstance(urls[0], str)
                     or re.fullmatch(r"https://www\.tiktok\.com/@capacity_fixture/video/741[0-9]{16}", urls[0]) is None):
                 _deny()
-            expected = {"postURLs": urls, "resultsPerPage": 1,
-                        "scrapeRelatedVideos": False, "shouldDownloadVideos": True,
-                        "shouldDownloadCovers": False, "shouldDownloadSlideshowImages": False,
-                        "shouldDownloadAvatars": False, "shouldDownloadMusicCovers": False,
-                        "downloadSubtitlesOptions": "NEVER_DOWNLOAD_SUBTITLES", "commentsPerPost": 0,
-                        "topLevelCommentsPerPost": 0, "maxRepliesPerComment": 0}
+            expected = {"startUrls": urls, "maxItems": 1}
             if body != expected:
                 _deny()
-            payload = [{"videoMeta": {"downloadAddr": VIDEO_URI, "duration": DURATION_SEC}}]
+            payload = [{"video": {"url": VIDEO_URI, "duration": DURATION_SEC}}]
             _wait("apify_actor", apify_delay, started)
-        elif str(method).upper() == "DELETE" and url == VIDEO_URI:
-            payload = {}
-            _wait("apify_cleanup", 0, started)
         else:
             _deny()
         response = requests.Response()
