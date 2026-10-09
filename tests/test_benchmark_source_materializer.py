@@ -56,9 +56,10 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
         for platform, url in (("INSTAGRAM", "https://www.instagram.com/reel/demo/"), ("TIKTOK", "https://www.tiktok.com/@demo/video/1")):
             with patch("src.platform.benchmark.source_materializer.settings.social_external_uri_instagram_enabled", platform == "INSTAGRAM"), \
                  patch("src.platform.benchmark.source_materializer.settings.social_external_uri_tiktok_enabled", platform == "TIKTOK"), \
-                 patch("src.platform.benchmark.apify_social_video_uri.resolve_apify_external_video_uri", return_value=SimpleNamespace(uri="https://cdn.example/video.mp4", duration_seconds=12.0, platform=platform, selected_field="videoUrl", kvs_store_id="STORE" if platform == "TIKTOK" else "", kvs_record_key="video.mp4" if platform == "TIKTOK" else "")), \
+                 patch("src.platform.benchmark.apify_social_video_uri.resolve_apify_external_video_uri", return_value=SimpleNamespace(uri="https://cdn.example/video.mp4", duration_seconds=12.0, platform=platform, selected_field="videoUrl", kvs_store_id="STORE" if platform == "TIKTOK" else "", kvs_record_key="video.mp4" if platform == "TIKTOK" else "")) as resolve_uri, \
                  patch("src.platform.benchmark.source_materializer._download_local_video_source") as download:
                 prepared = prepare_benchmark_source(source_url=url, platform_type=platform, project_id="p", benchmark_submission_id="s")
+            resolve_uri.assert_called_once_with(platform_type=platform, source_url=url, project_id="p", benchmark_submission_id="s")
             self.assertEqual(prepared.mode, "apify_external_uri")
             self.assertIsNone(prepared.local_path)
             self.assertEqual(prepared.external_uri_platform, platform)
@@ -129,7 +130,7 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
                 benchmark_submission_id="submission",
             )
         self.assertEqual(prepared.duration_sec, 84.5)
-        api.assert_called_once_with(video_id="abc123")
+        api.assert_called_once_with(video_id="abc123", project_id="project", benchmark_submission_id="submission")
         run.assert_not_called()
 
     def test_prepare_instagram_uses_exact_downloaded_media_for_ffprobe_duration(self):

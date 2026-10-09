@@ -371,6 +371,47 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         repair_request = client.models.generate_content.call_args_list[1].kwargs
         self.assertIn("timestamp_format", repair_request["contents"].parts[-1].text)
 
+    def test_provider_timing_tracks_each_empty_response_attempt_without_retry_sleep(self):
+        client = Mock()
+        client.models.generate_content.side_effect = [SimpleNamespace(text=""), SimpleNamespace(parsed={"ok": True})]
+        for phase in ("primary", "repair"):
+            client.models.generate_content.side_effect = [SimpleNamespace(text=""), SimpleNamespace(parsed={"ok": True})]
+            with self.subTest(phase=phase), \
+                 patch("src.platform.benchmark.engines.gemini_direct_engine.time.monotonic", side_effect=[1.0, 1.125, 31.125, 31.375]), \
+                 patch("src.platform.benchmark.engines.gemini_direct_engine.time.sleep") as sleep, \
+                 patch("src.platform.benchmark.engines.gemini_direct_engine.settings.benchmark_analysis_generate_retry_delay_seconds", 30), \
+                 self.assertLogs("BukaeWorker", level="INFO") as logs:
+                result = GeminiDirectBenchmarkAnalysisEngine._generate_reference_payload_with_empty_response_retry(
+                    client=client, model_name="gemini-test", contents="secret prompt https://signed.example?token=secret",
+                    config=types.GenerateContentConfig(), context=self._external_context(), application_attempt=2, phase=phase,
+                )
+            timings = [r for r in logs.records if getattr(r, "benchmark_step", "") == "reference_provider_call"]
+            self.assertEqual(result, {"ok": True})
+            self.assertEqual([r.elapsed_ms for r in timings], [125.0, 250.0])
+            self.assertEqual([r.reference_response_attempt for r in timings], [1, 2])
+            self.assertEqual([r.outcome for r in timings], ["success", "success"])
+            self.assertTrue(all(r.reference_analysis_id == REFERENCE_ANALYSIS_ID and r.platform == self._external_context().platform_type for r in timings))
+            self.assertTrue(all(r.reference_generation_phase == phase and r.reference_application_attempt == 2 for r in timings))
+            self.assertNotIn("secret", " ".join(BukaeJsonFormatter().format(r) for r in timings))
+            sleep.assert_called_once_with(30.0)
+
+    def test_provider_timing_preserves_sdk_exception_and_logs_type_only(self):
+        client = Mock()
+        error = RuntimeError("secret provider body https://signed.example?token=secret")
+        client.models.generate_content.side_effect = error
+        with patch("src.platform.benchmark.engines.gemini_direct_engine.time.monotonic", side_effect=[1.0, 1.25]), \
+             self.assertLogs("BukaeWorker", level="INFO") as logs, self.assertRaises(RuntimeError) as raised:
+            GeminiDirectBenchmarkAnalysisEngine._generate_reference_payload_with_empty_response_retry(
+                client=client, model_name="gemini-test", contents="secret prompt", config=types.GenerateContentConfig(),
+                context=self._external_context(), application_attempt=1, phase="primary",
+            )
+        self.assertIs(raised.exception, error)
+        timing = next(r for r in logs.records if getattr(r, "benchmark_step", "") == "reference_provider_call")
+        self.assertEqual((timing.elapsed_ms, timing.outcome, timing.error_type), (250.0, "error", "RuntimeError"))
+        self.assertEqual((timing.provider, timing.operation), ("gemini", "models.generate_content"))
+        self.assertNotIn("secret", BukaeJsonFormatter().format(timing))
+        client.models.generate_content.assert_called_once()
+
     def test_reference_generation_logs_token_usage_before_parsing(self):
         for phase, valid in (("primary", True), ("repair", False)):
             with self.subTest(phase=phase):
@@ -1627,8 +1668,9 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             generation_side_effect=SimpleNamespace(parsed=_provider_payload(_payload())),
             result_side_effect=raised.exception,
         )
-        self.assertEqual(len(self._last_generation_markers), 3)
-        usage, diagnostic, terminal = self._last_generation_markers
+        self.assertEqual(len(self._last_generation_markers), 4)
+        timing, usage, diagnostic, terminal = self._last_generation_markers
+        self.assertEqual((timing["step"], timing["outcome"]), ("reference_provider_call", "success"))
         self.assertEqual(usage["step"], "reference_gemini_usage")
         self.assertEqual(diagnostic["step"], "reference_result_validation_failed")
         self.assertEqual(diagnostic["reference_analysis_id"], REFERENCE_ANALYSIS_ID)
@@ -1648,8 +1690,9 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             generation_side_effect=SimpleNamespace(parsed=_provider_payload(_payload())),
             result_side_effect=ReferenceIntelligenceContractError("opaque validation failure"),
         )
-        self.assertEqual(len(self._last_generation_markers), 2)
-        self.assertEqual(self._last_generation_markers[0]["step"], "reference_gemini_usage")
+        self.assertEqual(len(self._last_generation_markers), 3)
+        self.assertEqual(self._last_generation_markers[0]["step"], "reference_provider_call")
+        self.assertEqual(self._last_generation_markers[1]["step"], "reference_gemini_usage")
         self.assertEqual(marker["step"], "reference_generation_failed")
         self.assertNotIn("validation_path", marker)
 

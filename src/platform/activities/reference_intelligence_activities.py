@@ -210,7 +210,7 @@ async def fetch_reference_metadata(payload: dict[str, Any]) -> dict[str, Any]:
                 )
             elif platform == "YOUTUBE":
                 video_id = _youtube_video_id(source)
-                duration = fetch_youtube_video_duration(video_id=video_id)
+                duration = fetch_youtube_video_duration(video_id=video_id, reference_analysis_id=reference_analysis_id)
                 if not str(source.get("platformVideoId") or "").strip():
                     nested_source = value.get("source")
                     if isinstance(nested_source, dict):

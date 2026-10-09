@@ -1,4 +1,5 @@
 import unittest
+import requests
 from unittest.mock import patch
 
 from src.platform.benchmark.apify_instagram_source import BenchmarkSourceProviderResponseError
@@ -8,6 +9,7 @@ from src.platform.benchmark.apify_social_video_uri import (
     resolve_apify_external_video_uri,
 )
 from src.utils.settings import Settings
+from src.utils.logging_config import BukaeJsonFormatter
 
 
 class TikTokKvsUriTest(unittest.TestCase):
@@ -29,6 +31,40 @@ class TikTokKvsUriTest(unittest.TestCase):
             post.call_args.kwargs["headers"],
             {"Content-Type": "application/json", "Authorization": "Bearer token"},
         )
+
+    def test_provider_timing_tracks_platform_and_submission_without_secrets(self):
+        for platform in ("INSTAGRAM", "TIKTOK"):
+            with self.subTest(platform=platform), \
+                 patch("src.platform.benchmark.apify_social_video_uri.settings.apify_token", "secret-token"), \
+                 patch("src.platform.benchmark.apify_social_video_uri.requests.post") as post, \
+                 patch("src.platform.benchmark.apify_social_video_uri.time.monotonic", side_effect=[1.0, 1.125]), \
+                 self.assertLogs("BukaeWorker", level="INFO") as logs:
+                post.return_value.json.return_value = [{"videoUrl": "https://signed.example?token=secret", "videoDuration": 12, "video": {"url": "https://signed.example?token=secret", "duration": 12}}]
+                resolve_apify_external_video_uri(platform_type=platform, source_url="https://source.example/secret", project_id="project-1", benchmark_submission_id="submission-1")
+            timing = logs.records[0]
+            self.assertEqual((timing.provider, timing.operation, timing.platform), ("apify", "run-sync-get-dataset-items", platform))
+            self.assertEqual((timing.elapsed_ms, timing.outcome), (125.0, "success"))
+            self.assertEqual((timing.project_id, timing.benchmark_submission_id), ("project-1", "submission-1"))
+            self.assertNotIn("secret", BukaeJsonFormatter().format(timing))
+
+    def test_provider_timing_preserves_transport_and_http_error_cause(self):
+        for post_error in (True, False):
+            error = requests.HTTPError("secret provider URL https://signed.example?token=secret")
+            with self.subTest(post_error=post_error), \
+                 patch("src.platform.benchmark.apify_social_video_uri.settings.apify_token", "secret-token"), \
+                 patch("src.platform.benchmark.apify_social_video_uri.requests.post") as post, \
+                 patch("src.platform.benchmark.apify_social_video_uri.time.monotonic", side_effect=[1.0, 1.25]), \
+                 self.assertLogs("BukaeWorker", level="INFO") as logs, self.assertRaises(BenchmarkSourceProviderResponseError) as raised:
+                if post_error:
+                    post.side_effect = error
+                else:
+                    post.return_value.raise_for_status.side_effect = error
+                resolve_apify_external_video_uri(platform_type="TIKTOK", source_url="https://source.example/secret")
+            self.assertIs(raised.exception.__cause__, error)
+            self.assertEqual(len(logs.records), 1)
+            timing = logs.records[0]
+            self.assertEqual((timing.elapsed_ms, timing.outcome, timing.error_type), (250.0, "error", "HTTPError"))
+            self.assertNotIn("secret", BukaeJsonFormatter().format(timing))
 
     def test_instagram_uses_configured_run_budget(self):
         with patch("src.platform.benchmark.apify_social_video_uri.settings.apify_token", "token"), patch("src.platform.benchmark.apify_social_video_uri.settings.apify_instagram_max_total_charge_usd", 0.1), patch("src.platform.benchmark.apify_social_video_uri.requests.post") as post:

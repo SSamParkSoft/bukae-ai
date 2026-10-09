@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
 import requests
 
+from src.platform.benchmark.workflow_logging import log_benchmark_workflow
+from src.utils.runtime_logger import logger
 from src.utils.settings import settings
 
 
@@ -26,7 +29,7 @@ class YouTubeDataApiError(RuntimeError):
         return f"YouTube Data API lookup failed: {self.category}"
 
 
-def fetch_youtube_video_duration(*, video_id: str, api_key: str | None = None) -> Decimal:
+def fetch_youtube_video_duration(*, video_id: str, api_key: str | None = None, reference_analysis_id: str = "", project_id: str = "", benchmark_submission_id: str = "") -> Decimal:
     normalized_video_id = str(video_id or "").strip()
     if not _VIDEO_ID_PATTERN.fullmatch(normalized_video_id):
         raise YouTubeDataApiError("INVALID_VIDEO_ID")
@@ -35,20 +38,45 @@ def fetch_youtube_video_duration(*, video_id: str, api_key: str | None = None) -
     if not str(resolved_key or "").strip():
         raise YouTubeDataApiError("MISSING_CREDENTIAL")
 
+    started = time.monotonic()
+    error_type = None
+    status_code = None
     try:
-        response = requests.get(
-            _VIDEOS_URL,
-            params={
-                "part": "contentDetails",
-                "id": normalized_video_id,
-                "key": str(resolved_key).strip(),
-            },
-            timeout=float(settings.benchmark_source_duration_probe_timeout_seconds),
-        )
+        try:
+            response = requests.get(
+                _VIDEOS_URL,
+                params={
+                    "part": "contentDetails",
+                    "id": normalized_video_id,
+                    "key": str(resolved_key).strip(),
+                },
+                timeout=float(settings.benchmark_source_duration_probe_timeout_seconds),
+            )
+        except Exception as exc:
+            error_type = type(exc).__name__
+            raise
+        finally:
+            elapsed_ms = (time.monotonic() - started) * 1000
+            if error_type is None:
+                status_code = int(response.status_code or 0)
+            log_benchmark_workflow(
+                logger,
+                message="레퍼런스 외부 API 호출 시간",
+                step="reference_provider_call",
+                reference_analysis_id=reference_analysis_id or None,
+                project_id=project_id,
+                benchmark_submission_id=benchmark_submission_id,
+                platform="YOUTUBE",
+                provider="youtube",
+                operation="videos.list",
+                elapsed_ms=elapsed_ms,
+                outcome="error" if error_type or (status_code is not None and status_code >= 400) else "success",
+                error_type=error_type,
+                http_status=status_code,
+            )
     except requests.RequestException:
         raise YouTubeDataApiError("REQUEST_FAILED", retryable=True) from None
 
-    status_code = int(response.status_code or 0)
     if status_code in {401, 403}:
         raise YouTubeDataApiError("FORBIDDEN")
     if status_code == 404:
