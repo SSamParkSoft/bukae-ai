@@ -115,6 +115,8 @@ def _prepare_benchmark_source_unlimited(
         resolved = resolve_apify_external_video_uri(
             platform_type=_social_platform(source_url=normalized_url, platform_type=platform_type),
             source_url=normalized_url,
+            project_id=project_id,
+            benchmark_submission_id=benchmark_submission_id,
         )
         return PreparedBenchmarkSource(
             mode="apify_external_uri",
@@ -133,7 +135,7 @@ def _prepare_benchmark_source_unlimited(
             duration_sec = float(canonical_duration_sec)
             metadata = {"duration": duration_sec}
         else:
-            metadata = _probe_direct_video_metadata(normalized_url)
+            metadata = _probe_direct_video_metadata(normalized_url, project_id=project_id, benchmark_submission_id=benchmark_submission_id)
         duration_sec = _duration_from_metadata(metadata)
         if _is_youtube_source(source_url=normalized_url, platform_type=platform_type):
             duration_sec = float(_normalize_youtube_duration(duration_sec))
@@ -148,7 +150,7 @@ def _prepare_benchmark_source_unlimited(
         )
 
     if not requires_local_video_upload(source_url=normalized_url, platform_type=platform_type):
-        metadata = _probe_direct_video_metadata(normalized_url)
+        metadata = _probe_direct_video_metadata(normalized_url, project_id=project_id, benchmark_submission_id=benchmark_submission_id)
         _validate_video_duration(_duration_from_metadata(metadata))
 
     work_dir = _source_work_dir(project_id=project_id, benchmark_submission_id=benchmark_submission_id)
@@ -695,11 +697,11 @@ def _query_param(query: str, key: str) -> str:
     return ""
 
 
-def _probe_direct_video_metadata(source_url: str) -> dict[str, object]:
+def _probe_direct_video_metadata(source_url: str, *, project_id: str = "", benchmark_submission_id: str = "") -> dict[str, object]:
     if _is_youtube_source(source_url=source_url, platform_type=""):
         video_id = _youtube_video_id_from_url(source_url)
         try:
-            duration_sec = fetch_youtube_video_duration(video_id=video_id)
+            duration_sec = fetch_youtube_video_duration(video_id=video_id, project_id=project_id, benchmark_submission_id=benchmark_submission_id)
         except YouTubeDataApiError as exc:
             raise BenchmarkSourceMaterializationError(
                 f"youtube data api duration lookup failed: {exc.category}"

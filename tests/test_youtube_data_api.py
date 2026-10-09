@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import unittest
+import requests
 from decimal import Decimal
 from unittest.mock import patch
+from src.utils.logging_config import BukaeJsonFormatter
 
 from src.platform.reference_intelligence.youtube_data_api import (
     YouTubeDataApiError,
@@ -32,6 +34,41 @@ class YouTubeDataApiTest(unittest.TestCase):
             get.call_args.kwargs["params"],
             {"part": "contentDetails", "id": "abc123", "key": "youtube-test-key"},
         )
+
+    def test_provider_timing_excludes_json_and_sanitizes_http_and_transport_errors(self):
+        error = requests.Timeout("secret URL https://signed.example?token=secret")
+        for response, expected_outcome, expected_type in (
+            (_Response(200, {"items": [{"contentDetails": {"duration": "PT28S"}}]}), "success", None),
+            (_Response(403, {"error": "secret body"}), "error", None),
+            (error, "error", "Timeout"),
+        ):
+            with self.subTest(outcome=expected_outcome, error_type=expected_type), \
+                 patch("src.platform.reference_intelligence.youtube_data_api.requests.get", side_effect=error if response is error else None, return_value=response), \
+                 patch("src.platform.reference_intelligence.youtube_data_api.time.monotonic", side_effect=[1.0, 1.125]), \
+                 self.assertLogs("BukaeWorker", level="INFO") as logs:
+                if expected_outcome == "error":
+                    with self.assertRaises(YouTubeDataApiError):
+                        fetch_youtube_video_duration(video_id="abc123", api_key="secret-key", reference_analysis_id="analysis-1")
+                else:
+                    self.assertEqual(fetch_youtube_video_duration(video_id="abc123", api_key="secret-key", reference_analysis_id="analysis-1"), Decimal("28"))
+            self.assertEqual(len(logs.records), 1)
+            timing = logs.records[0]
+            self.assertEqual((timing.provider, timing.operation, timing.platform), ("youtube", "videos.list", "YOUTUBE"))
+            self.assertEqual((timing.elapsed_ms, timing.outcome, getattr(timing, "error_type", None)), (125.0, expected_outcome, expected_type))
+            self.assertEqual(timing.reference_analysis_id, "analysis-1")
+            serialized = BukaeJsonFormatter().format(timing)
+            for sensitive in ("secret", "abc123", "signed.example"):
+                self.assertNotIn(sensitive, serialized)
+
+    def test_provider_timing_keeps_materializer_correlation_without_derived_analysis_id(self):
+        response = _Response(200, {"items": [{"contentDetails": {"duration": "PT28S"}}]})
+        with patch("src.platform.reference_intelligence.youtube_data_api.requests.get", return_value=response), \
+             self.assertLogs("BukaeWorker", level="INFO") as logs:
+            fetch_youtube_video_duration(video_id="abc123", api_key="secret-key", project_id="reference-analysis-1", benchmark_submission_id="reference-analysis-1")
+        timing = logs.records[0]
+        self.assertEqual((timing.project_id, timing.benchmark_submission_id), ("reference-analysis-1", "reference-analysis-1"))
+        self.assertFalse(hasattr(timing, "reference_analysis_id"))
+        self.assertNotIn("secret", BukaeJsonFormatter().format(timing))
 
     def test_does_not_fallback_to_gemini_key(self):
         with patch("src.platform.reference_intelligence.youtube_data_api.settings.youtube_data_api_key", ""), \

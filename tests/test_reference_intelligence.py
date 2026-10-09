@@ -348,7 +348,7 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
         ) as ytdlp_probe:
             result = await fetch_reference_metadata(_metadata_payload())
 
-        probe.assert_called_once_with(video_id="abc123")
+        probe.assert_called_once_with(video_id="abc123", reference_analysis_id=_metadata_payload()["referenceAnalysisId"])
         ytdlp_probe.assert_not_called()
         self.assertEqual(result["schemaVersion"], "reference-metadata.v1")
         self.assertEqual(result["durationSec"], 12.5)
@@ -362,7 +362,7 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
         ) as probe:
             result = await fetch_reference_metadata(payload)
 
-        probe.assert_called_once_with(video_id="abc123")
+        probe.assert_called_once_with(video_id="abc123", reference_analysis_id=_metadata_payload()["referenceAnalysisId"])
         self.assertEqual(result["durationSec"], 12.5)
 
     async def test_fetch_reference_metadata_preserves_valid_duration(self):

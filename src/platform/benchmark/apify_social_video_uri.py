@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from urllib.parse import quote, unquote, urlparse
 
@@ -7,6 +8,8 @@ import requests
 
 from src.platform.benchmark.apify_instagram_source import BenchmarkSourceProviderResponseError
 from src.platform.benchmark.source_materializer import normalize_duration_sec
+from src.platform.benchmark.workflow_logging import log_benchmark_workflow
+from src.utils.runtime_logger import logger
 from src.utils.settings import settings
 
 
@@ -46,7 +49,7 @@ def cleanup_tiktok_kvs_record(*, store_id: str, record_key: str, token: str) -> 
         return
 
 
-def resolve_apify_external_video_uri(*, platform_type: str, source_url: str) -> TrustedExternalVideoUri:
+def resolve_apify_external_video_uri(*, platform_type: str, source_url: str, project_id: str = "", benchmark_submission_id: str = "") -> TrustedExternalVideoUri:
     platform = str(platform_type).upper()
     token = str(settings.apify_token or "").strip()
     if not token:
@@ -66,9 +69,33 @@ def resolve_apify_external_video_uri(*, platform_type: str, source_url: str) -> 
     else:
         raise BenchmarkSourceProviderResponseError("unsupported social platform", provider="apify")
     endpoint = "https://api.apify.com/v2/acts/%s/run-sync-get-dataset-items" % actor_id.replace("/", "~")
+    started = time.monotonic()
+    elapsed_ms = None
+    error_type = None
     try:
-        response = requests.post(endpoint, params=params, json=payload, headers={"Content-Type": "application/json", "Authorization": "Bearer " + token}, timeout=timeout)
-        response.raise_for_status()
+        try:
+            response = requests.post(endpoint, params=params, json=payload, headers={"Content-Type": "application/json", "Authorization": "Bearer " + token}, timeout=timeout)
+            elapsed_ms = (time.monotonic() - started) * 1000
+            response.raise_for_status()
+        except Exception as exc:
+            error_type = type(exc).__name__
+            raise
+        finally:
+            if elapsed_ms is None:
+                elapsed_ms = (time.monotonic() - started) * 1000
+            log_benchmark_workflow(
+                logger,
+                message="레퍼런스 외부 API 호출 시간",
+                step="reference_provider_call",
+                project_id=project_id,
+                benchmark_submission_id=benchmark_submission_id,
+                platform=platform,
+                provider="apify",
+                operation="run-sync-get-dataset-items",
+                elapsed_ms=elapsed_ms,
+                outcome="error" if error_type else "success",
+                error_type=error_type,
+            )
         items = response.json()
     except (requests.RequestException, ValueError, IndexError, TypeError) as exc:
         raise BenchmarkSourceProviderResponseError("Apify social URI resolution failed", provider="apify") from exc

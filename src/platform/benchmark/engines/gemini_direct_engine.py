@@ -401,7 +401,32 @@ class GeminiDirectBenchmarkAnalysisEngine:
     ) -> dict[str, Any]:
         retry_delay_seconds = max(0.0, float(settings.benchmark_analysis_generate_retry_delay_seconds or 0.0))
         for response_attempt in range(1, _REFERENCE_EMPTY_RESPONSE_MAX_ATTEMPTS + 1):
-            response = client.models.generate_content(model=model_name, contents=contents, config=config)
+            started = time.monotonic()
+            error_type = None
+            try:
+                response = client.models.generate_content(model=model_name, contents=contents, config=config)
+            except Exception as exc:
+                error_type = type(exc).__name__
+                raise
+            finally:
+                elapsed_ms = (time.monotonic() - started) * 1000
+                log_benchmark_workflow(
+                    logger,
+                    message="레퍼런스 외부 API 호출 시간",
+                    step="reference_provider_call",
+                    project_id=context.project_id,
+                    benchmark_submission_id=context.benchmark_submission_id,
+                    reference_analysis_id=context.reference_analysis_id,
+                    platform=context.platform_type,
+                    provider="gemini",
+                    operation="models.generate_content",
+                    elapsed_ms=elapsed_ms,
+                    outcome="error" if error_type else "success",
+                    error_type=error_type,
+                    reference_application_attempt=application_attempt,
+                    reference_generation_phase=phase,
+                    reference_response_attempt=response_attempt,
+                )
             log_benchmark_workflow(
                 logger,
                 message="레퍼런스 Gemini 토큰 사용량",
