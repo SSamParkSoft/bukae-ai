@@ -53,7 +53,7 @@ class Settings(BaseSettings):
     apify_instagram_include_downloaded_video: bool = False
     social_external_uri_instagram_enabled: bool = False
     social_external_uri_tiktok_enabled: bool = False
-    apify_tiktok_actor_id: str = "GdWCkxBtKWOsKjdch"
+    apify_tiktok_actor_id: str = "apidojo/tiktok-scraper-api"
     apify_tiktok_timeout_seconds: float = 120.0
     apify_kvs_cleanup_timeout_seconds: float = 15.0
     social_local_rollback_concurrency: int = 1

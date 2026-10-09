@@ -8,11 +8,21 @@ The benchmark package name remains because individual reference analysis uses it
 
 - source_materializer and platform providers acquire video input.
 - Gemini direct engine uses the Reference prompt/schema, canonical validator and existing bounded repair/retry.
-- social URI refresh and Gemini Files fallback remain source/provider handling, not synthetic analysis fallback.
+- social direct-URI failures eligible for Files API fallback reuse the same source URI and original Apify duration; there is no source refresh or second URI attempt. This is input delivery recovery, not synthetic analysis fallback.
 - private Reference thumbnail and temporary source cleanup remain.
 - generation keeps compact_visual_motion_beats.
 
 Each Gemini response emits `benchmark_step=reference_gemini_usage` before JSON parsing. The log includes the reference analysis ID, model, application/response attempt, primary/repair phase, configured `max_output_tokens`, `gemini_finish_reason`, and provider-reported `prompt_token_count`, `candidates_token_count`, `thoughts_token_count`, and `total_token_count`. Missing counts remain absent rather than becoming zero. Prompts, source media, and response text are not included in this usage event. An API exception with no response has no usage event.
+
+## Social source and Files API delivery
+
+Instagram keeps `videoUrl`/`videoDuration`. TikTok uses `apidojo/tiktok-scraper-api` with `startUrls: [source_url]`, `maxItems: 1`, reading `video.url` and `video.duration`; it creates no Apify KVS record. A separately configured `APIFY_TIKTOK_ACTOR_ID` must match this input/output schema.
+
+The first external-URI primary generation failure may switch once to Files API: HTTP 500 or an explicit file/video URI retrieval error. Generic authentication, payment, quota, schema/model errors and parse/result-validation failures do not switch. This decision does not infer an out-of-memory or file-size cause from HTTP 500.
+
+The worker streams the same HTTPS CDN URI into a bounded temporary file (existing default 45 MiB ceiling). A non-200 response, invalid redirect, timeout, empty content or invalid supported-video MP4 brand/header stops before upload. `reference_files_source_failed` records a sanitized reason and HTTP status when available, never the URI or response body. This means URI access failed, not that the original post was deleted.
+
+Files API receives the local path, the worker waits at most 180 seconds for `ACTIVE` after upload (poll interval 2 seconds), then uses the existing prompt/parser/validator. Only upload holds the existing concurrency slot; readiness polling happens outside it. Local and Google files are cleaned up on success/failure. The initial normalized Apify duration is used in both analysis attempts; there is no ffprobe measurement or replacement duration during fallback. YouTube and local-file paths are unchanged.
 
 ## Transcription and provider timestamps
 

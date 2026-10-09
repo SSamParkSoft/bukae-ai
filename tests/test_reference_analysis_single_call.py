@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
+from dataclasses import replace
 import unittest
 import asyncio
 import tempfile
@@ -14,7 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-from google.genai import models, types
+from google.genai import errors, models, types
 
 from src.platform.benchmark.engines.base import BenchmarkAnalysisEngineContext, BenchmarkAnalysisEngineResult
 from src.platform.benchmark.engines.gemini_direct_engine import GeminiDirectAnalysisResponseError, GeminiDirectBenchmarkAnalysisEngine, ReferenceAnalysisGenerationError
@@ -422,9 +423,15 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         client = Mock()
         client.models.generate_content.return_value = SimpleNamespace(text=__import__("json").dumps(_provider_payload()))
         context = BenchmarkAnalysisEngineContext(project_id="p", benchmark_submission_id="s", source_url="https://www.tiktok.com/@a/video/1", platform_type="TIKTOK", reference_analysis_id=REFERENCE_ANALYSIS_ID, source_id=SOURCE_ID, reference_mode="REFERENCE_V1")
-        with patch.object(engine, "_get_client", return_value=client), patch("src.platform.benchmark.engines.gemini_direct_engine.cleanup_tiktok_kvs_record") as cleanup:
+        with patch.object(engine, "_get_client", return_value=client), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.cleanup_tiktok_kvs_record") as cleanup, \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.download_trusted_video_uri") as download, \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.uploaded_gemini_video_file") as upload:
             result = engine._run_reference_single_call(context=context, model_name="gemini-test", prepared_source=_prepared(external=True))
         self.assertEqual(result[0]["schemaVersion"], "reference_analysis.v3")
+        self.assertEqual(result[1], 1)
+        download.assert_not_called()
+        upload.assert_not_called()
         cleanup.assert_called_once()
 
     def _external_context(self) -> BenchmarkAnalysisEngineContext:
@@ -438,175 +445,127 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             reference_mode="REFERENCE_V1",
         )
 
-    def test_external_uri_retry_refreshes_once_then_succeeds(self):
+    def test_external_uri_first_eligible_failure_uses_same_uri_and_apify_duration(self):
+        for platform in ("INSTAGRAM", "TIKTOK"):
+            for failure in (
+                errors.ServerError(500, {"error": {"status": "INTERNAL", "message": "Internal error encountered."}}),
+                errors.ClientError(400, {"error": {"message": "Cannot fetch content from the provided URL"}}),
+                RuntimeError("timeout while fetching file URI"),
+            ):
+                with self.subTest(platform=platform, failure=str(failure)):
+                    engine = GeminiDirectBenchmarkAnalysisEngine()
+                    client = Mock()
+                    payload = _provider_payload()
+                    payload["scenes"][-1]["endTime"] = "02:00.800"
+                    payload["frameworkStages"][0]["endTime"] = "02:00.800"
+                    payload["frameworkStages"][0]["videoEvidence"][0]["endTime"] = "02:00.800"
+                    client.models.generate_content.side_effect = [failure, SimpleNamespace(parsed=payload)]
+                    initial = _prepared(external=True)
+                    initial.duration_sec = 120.8
+                    context = replace(self._external_context(), platform_type=platform)
+                    fallback_path = Path("/tmp/trusted-fallback.mp4")
+                    events = []
+
+                    def download_source(**kwargs):
+                        events.append("download")
+                        return fallback_path
+
+                    with patch.object(engine, "_get_client", return_value=client), \
+                         patch("src.platform.benchmark.engines.gemini_direct_engine.prepare_benchmark_source") as prepare, \
+                         patch("src.platform.benchmark.engines.gemini_direct_engine.download_trusted_video_uri", side_effect=download_source) as download, \
+                         patch("src.platform.benchmark.engines.gemini_direct_engine.uploaded_gemini_video_file", return_value=nullcontext(
+                             GeminiVideoInputCandidate(method="gemini_files_api", file_uri="https://files.example/uploaded", mime_type="video/mp4")
+                         )) as upload, \
+                         patch("src.platform.benchmark.engines.gemini_direct_engine.cleanup_tiktok_kvs_record", side_effect=lambda **kw: events.append("cleanup")) as cleanup, \
+                         patch("src.platform.benchmark.source_materializer._probe_local_video_duration_sec") as probe:
+                        result, attempt, duration = engine._run_reference_single_call(
+                            context=context, model_name="gemini-test", prepared_source=initial,
+                        )
+                    self.assertEqual(attempt, 2)
+                    self.assertEqual(duration, Decimal("120.800"))
+                    self.assertEqual(result["schemaVersion"], "reference_analysis.v3")
+                    self.assertEqual(client.models.generate_content.call_count, 2)
+                    first, second = client.models.generate_content.call_args_list
+                    self.assertEqual(first.kwargs["contents"].parts[0].file_data.file_uri, initial.file_uri)
+                    self.assertEqual(second.kwargs["contents"].parts[0].file_data.file_uri, "https://files.example/uploaded")
+                    expected_prompt = build_reference_analysis_prompt(duration_sec=Decimal("120.800"))
+                    self.assertEqual(first.kwargs["contents"].parts[1].text, expected_prompt)
+                    self.assertEqual(second.kwargs["contents"].parts[1].text, expected_prompt)
+                    download.assert_called_once()
+                    self.assertEqual(download.call_args.kwargs["uri"], initial.file_uri)
+                    upload.assert_called_once_with(client=client, local_path=fallback_path, mime_type="video/mp4")
+                    prepare.assert_not_called()
+                    probe.assert_not_called()
+                    cleanup.assert_called_once()
+                    self.assertEqual(events, ["download", "cleanup"])
+
+    def test_external_uri_download_failure_stops_before_upload_and_cleans_source(self):
         engine = GeminiDirectBenchmarkAnalysisEngine()
         client = Mock()
-        client.models.generate_content.side_effect = [
-            RuntimeError("timeout while fetching file URI"),
-            SimpleNamespace(parsed=_provider_payload(_payload())),
-        ]
+        client.models.generate_content.side_effect = errors.ServerError(500, {"error": {"message": "Internal error encountered."}})
         initial = _prepared(external=True)
-        refreshed = SimpleNamespace(
-            mode="apify_external_uri",
-            local_path=None,
-            file_uri="https://cdn.example/refreshed.mp4",
-            mime_type="video/mp4",
-            duration_sec=84.5,
-            apify_kvs_store_id="REFRESHED_STORE",
-            apify_kvs_record_key="refreshed.mp4",
-        )
+        failure = BenchmarkSourceDownloaderError("trusted video HTTP status 403", provider="apify")
         with patch.object(engine, "_get_client", return_value=client), \
-             patch(
-                 "src.platform.benchmark.engines.gemini_direct_engine.prepare_benchmark_source",
-                 return_value=refreshed,
-             ) as prepare, \
-             patch(
-                 "src.platform.benchmark.engines.gemini_direct_engine.cleanup_tiktok_kvs_record",
-             ) as cleanup:
-            result = engine._run_reference_single_call(
-                context=self._external_context(),
-                model_name="gemini-test",
-                prepared_source=initial,
-            )
-
-        self.assertEqual(result[1], 2)
-        self.assertEqual(client.models.generate_content.call_count, 2)
-        prepare.assert_called_once()
-        self.assertEqual(
-            [(call.kwargs["store_id"], call.kwargs["record_key"]) for call in cleanup.call_args_list],
-            [("STORE", "video.mp4"), ("REFRESHED_STORE", "refreshed.mp4")],
-        )
-
-    def test_external_uri_second_retryable_failure_uses_one_download_and_files_fallback(self):
-        engine = GeminiDirectBenchmarkAnalysisEngine()
-        client = Mock()
-        client.models.generate_content.side_effect = [
-            RuntimeError("file URI timed out"),
-            RuntimeError("file URI unavailable"),
-            SimpleNamespace(parsed=_provider_payload(_payload())),
-        ]
-        initial = _prepared(external=True)
-        refreshed = SimpleNamespace(
-            mode="apify_external_uri",
-            local_path=None,
-            file_uri="https://cdn.example/refreshed.mp4",
-            mime_type="video/mp4",
-            duration_sec=84.5,
-            apify_kvs_store_id="REFRESHED_STORE",
-            apify_kvs_record_key="refreshed.mp4",
-        )
-        fallback_path = Path("/tmp/trusted-fallback.mp4")
-        events = []
-
-        def download_before_cleanup(**kwargs):
-            events.append(("download", kwargs["uri"]))
-            return fallback_path
-
-        def record_cleanup(**kwargs):
-            events.append(("cleanup", kwargs["store_id"]))
-
-        with patch.object(engine, "_get_client", return_value=client), \
-             patch(
-                 "src.platform.benchmark.engines.gemini_direct_engine.prepare_benchmark_source",
-                 return_value=refreshed,
-             ), \
-             patch(
-                 "src.platform.benchmark.engines.gemini_direct_engine.download_trusted_video_uri",
-                 side_effect=download_before_cleanup,
-             ) as download, \
-             patch(
-                 "src.platform.benchmark.engines.gemini_direct_engine.uploaded_gemini_video_file",
-                 return_value=nullcontext(
-                     GeminiVideoInputCandidate(
-                         method="gemini_files_api",
-                         file_uri="https://files.example/uploaded",
-                         mime_type="video/mp4",
-                     )
-                 ),
-             ) as upload, \
-             patch(
-                 "src.platform.benchmark.engines.gemini_direct_engine.cleanup_tiktok_kvs_record",
-                 side_effect=record_cleanup,
-             ) as cleanup:
-            result = engine._run_reference_single_call(
-                context=self._external_context(),
-                model_name="gemini-test",
-                prepared_source=initial,
-            )
-
-        self.assertEqual(result[1], 2)
-        self.assertEqual(client.models.generate_content.call_count, 3)
+             patch("src.platform.benchmark.engines.gemini_direct_engine.prepare_benchmark_source") as prepare, \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.download_trusted_video_uri", side_effect=failure) as download, \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.uploaded_gemini_video_file") as upload, \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.cleanup_tiktok_kvs_record") as cleanup:
+            with self.assertRaises(BenchmarkSourceDownloaderError) as caught:
+                engine._run_reference_single_call(context=self._external_context(), model_name="gemini-test", prepared_source=initial)
+        self.assertEqual(caught.exception.application_attempt, 2)
+        client.models.generate_content.assert_called_once()
+        prepare.assert_not_called()
         download.assert_called_once()
-        self.assertEqual(download.call_args.kwargs["uri"], refreshed.file_uri)
-        upload.assert_called_once_with(
-            client=client,
-            local_path=fallback_path,
-            mime_type="video/mp4",
-        )
-        self.assertEqual(cleanup.call_count, 2)
-        self.assertEqual(
-            events,
-            [
-                ("cleanup", "STORE"),
-                ("download", refreshed.file_uri),
-                ("cleanup", "REFRESHED_STORE"),
-            ],
-        )
+        upload.assert_not_called()
+        cleanup.assert_called_once()
 
-    def test_external_uri_download_failure_still_cleans_refreshed_kvs_after_download(self):
+    def test_files_analysis_failure_has_no_further_source_or_generation_attempt(self):
         engine = GeminiDirectBenchmarkAnalysisEngine()
         client = Mock()
-        client.models.generate_content.side_effect = [
-            RuntimeError("file URI timed out"),
-            RuntimeError("file URI unavailable"),
-        ]
-        initial = _prepared(external=True)
-        refreshed = SimpleNamespace(
-            mode="apify_external_uri",
-            local_path=None,
-            file_uri="https://cdn.example/refreshed.mp4",
-            mime_type="video/mp4",
-            duration_sec=84.5,
-            apify_kvs_store_id="REFRESHED_STORE",
-            apify_kvs_record_key="refreshed.mp4",
-        )
-        events = []
-
-        def failed_download(**kwargs):
-            events.append(("download", kwargs["uri"]))
-            raise BenchmarkSourceDownloaderError("trusted video download failed", provider="apify")
-
-        def record_cleanup(**kwargs):
-            events.append(("cleanup", kwargs["store_id"]))
-
+        client.models.generate_content.side_effect = errors.ServerError(500, {"error": {"message": "Internal error encountered."}})
         with patch.object(engine, "_get_client", return_value=client), \
-             patch(
-                 "src.platform.benchmark.engines.gemini_direct_engine.prepare_benchmark_source",
-                 return_value=refreshed,
-             ), \
-             patch(
-                 "src.platform.benchmark.engines.gemini_direct_engine.download_trusted_video_uri",
-                 side_effect=failed_download,
-             ), \
-             patch(
-                 "src.platform.benchmark.engines.gemini_direct_engine.cleanup_tiktok_kvs_record",
-                 side_effect=record_cleanup,
-             ):
-            with self.assertRaisesRegex(BenchmarkSourceDownloaderError, "trusted video download failed"):
-                engine._run_reference_single_call(
-                    context=self._external_context(),
-                    model_name="gemini-test",
-                    prepared_source=initial,
-                )
+             patch("src.platform.benchmark.engines.gemini_direct_engine.prepare_benchmark_source") as prepare, \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.download_trusted_video_uri", return_value=Path("/tmp/trusted-fallback.mp4")) as download, \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.uploaded_gemini_video_file", return_value=nullcontext(
+                 GeminiVideoInputCandidate(method="gemini_files_api", file_uri="https://files.example/uploaded", mime_type="video/mp4")
+             )) as upload, \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.cleanup_tiktok_kvs_record") as cleanup:
+            with self.assertRaises(ReferenceAnalysisGenerationError) as caught:
+                engine._run_reference_single_call(context=self._external_context(), model_name="gemini-test", prepared_source=_prepared(external=True))
+        self.assertEqual(caught.exception.application_attempt, 2)
+        self.assertEqual(client.models.generate_content.call_count, 2)
+        prepare.assert_not_called()
+        download.assert_called_once()
+        upload.assert_called_once()
+        cleanup.assert_called_once()
 
-        self.assertEqual(
-            events,
-            [
-                ("cleanup", "STORE"),
-                ("download", refreshed.file_uri),
-                ("cleanup", "REFRESHED_STORE"),
-            ],
+    def test_provider_auth_quota_schema_and_model_errors_never_download(self):
+        cases = (
+            (400, "Invalid response_json_schema: file_uri is an unknown field"),
+            (401, "Invalid API key"),
+            (402, "Insufficient credits; cannot fetch content"),
+            (403, "The caller does not have permission"),
+            (404, "Model not found"),
+            (429, "Resource exhausted while fetching file URI"),
+            (503, "Service unavailable"),
         )
+        for code, message in cases:
+            with self.subTest(code=code):
+                client = Mock()
+                exception_cls = errors.ServerError if code >= 500 else errors.ClientError
+                client.models.generate_content.side_effect = exception_cls(code, {"error": {"message": message}})
+                engine = GeminiDirectBenchmarkAnalysisEngine()
+                with patch.object(engine, "_get_client", return_value=client), \
+                     patch("src.platform.benchmark.engines.gemini_direct_engine.prepare_benchmark_source") as prepare, \
+                     patch("src.platform.benchmark.engines.gemini_direct_engine.download_trusted_video_uri") as download, \
+                     patch("src.platform.benchmark.engines.gemini_direct_engine.uploaded_gemini_video_file") as upload, \
+                     patch("src.platform.benchmark.engines.gemini_direct_engine.cleanup_tiktok_kvs_record"):
+                    with self.assertRaises(ReferenceAnalysisGenerationError):
+                        engine._run_reference_single_call(context=self._external_context(), model_name="gemini-test", prepared_source=_prepared(external=True))
+                prepare.assert_not_called()
+                download.assert_not_called()
+                upload.assert_not_called()
+                client.models.generate_content.assert_called_once()
 
     def test_external_uri_non_retryable_failure_does_not_refresh_or_fallback(self):
         engine = GeminiDirectBenchmarkAnalysisEngine()

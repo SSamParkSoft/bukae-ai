@@ -16,9 +16,11 @@ Reference source acquisition에서 사용하는 benchmark 이름의 예외는 �
 
 ## Social external URI delivery
 
-- 활성화된 Instagram/TikTok URI 입력은 Gemini `FileData`를 primary로 사용한다. 첫 URI generation failure가 retryable일 때만 source를 한 번 refresh하고, refreshed URI도 retryable failure일 때만 bounded local download와 Gemini Files fallback을 한 번 사용한다.
-- acquisition, URI 후보 구성, parse, canonical validation, prompt/schema 오류와 non-retryable provider failure는 refresh/fallback 없이 기존 benchmark/reference failure surface로 종료한다. Files fallback 자체도 저품질 성공으로 바꾸지 않으며 실패하면 명시적 failure를 반환한다.
-- TikTok KVS record는 각 direct URI attempt의 `finally`에서 best-effort cleanup한다. Files fallback은 upload 후 로컬 파일을 제거하고 provider File을 `finally`에서 삭제한다. cleanup 실패는 원래 분석 결과나 failure를 덮어쓰지 않는다.
+- 활성화된 Instagram/TikTok URI 입력은 Gemini `FileData`를 primary로 사용한다. 첫 primary generation 호출에서 HTTP 500 또는 구체적인 영상/file URI 가져오기 오류가 나면 동일 URI를 bounded GET으로 다운로드하고 Gemini Files API로 한 번 재분석한다. Apify source refresh와 두 번째 URI 호출은 하지 않는다.
+- 401/402/429, 일반적인 400/403/404/503, acquisition, URI 후보 구성, parse/canonical validation, prompt/schema 오류는 이 폴백 대상이 아니다. 400/403/404 등이라도 명시적인 영상 URI 접근 오류이면 대상이며, 모든 500을 용량 초과로 진단하지 않는다.
+- CDN의 400/403/404 등 non-200, timeout, 잘못된 HTTPS URI/redirect, 빈 본문, HTML/JSON/HEIC/AVIF 등 지원 MP4 영상 brand/header가 아닌 응답, 허용 파일 크기 초과는 Google 업로드 전에 중단한다. `reference_files_source_failed`에 안전한 reason/http status만 기록하며 원본 게시물 삭제로 단정하지 않는다.
+- Files 업로드 후 ACTIVE까지 최대 180초 기다린다. 기존 동시성 슬롯은 업로드에만 적용하며 준비 대기는 슬롯 밖에서 수행한다. FAILED/알 수 없는 상태/준비 시간 초과는 명시적 실패다. Files 재분석에도 최초 Apify duration(Instagram videoDuration, TikTok video.duration)을 그대로 사용하며 ffprobe로 재측정하지 않는다.
+- TikTok 새 actor는 KVS record를 만들지 않는다. 기존 prepared source에 KVS handle이 있는 경우 전체 direct/Files 처리가 끝난 뒤 best-effort cleanup한다. 로컬 파일은 업로드 후 제거하며 오류 경로에서도 정리하고, provider File은 준비 대기/분석 실패 시에도 finally에서 삭제한다.
 - URI, KVS record handle, Apify token과 provider payload는 user-facing failure, persistence payload, runtime log, 운영 알림에 포함하지 않는다.
 
 ## Reference V1 typed failures
@@ -29,7 +31,7 @@ Reference source acquisition에서 사용하는 benchmark 이름의 예외는 �
 - `METADATA_UNAVAILABLE`와 `DURATION_EXCEEDED`는 non-retryable이며 authorization 전 zero credit 경로다. Reference V1의 최대 영상 길이는 180초다.
 - 실제 provider/source 장애만 `SOURCE_UNAVAILABLE`로 분류하고 `retryable=true`, caller 최대 3회로 제한한다. Instagram Reels/TikTok의 정상적인 transient local materialization은 이 failure가 아니다.
 - malformed/unknown typed failure details의 `INTERNAL` 분류와 authorization 이후 exactly-once credit release/refund는 Backend가 담당한다.
-  - YouTube/direct URL은 `yt-dlp` metadata로 길이를 확인하고, Instagram/TikTok 다운로드 파일은 `ffprobe`로 확인한다.
+  - 활성 external-URI Instagram/TikTok은 Apify duration을 사용하며 Files 폴백에서도 유지한다. external-URI가 비활성화된 별도 local materialization 경로의 ffprobe 동작은 유지한다.
 
 ## 운영 알림 규칙
 

@@ -79,6 +79,6 @@ Successful results use `persistence_ack` after persistence acknowledgement. Fail
 
 ## Retirement and deployment
 
-Project benchmark execution, persistent source-video production, PT1/PT2 questions and old brief approval/revision activities are removed. Reference source acquisition, single-call analysis, URI refresh/Files fallback, validation repair are preserved. New stored thumbnail generation/upload is retired; the nullable completion field remains.
+Project benchmark execution, persistent source-video production, PT1/PT2 questions and old brief approval/revision activities are removed. Reference source acquisition, single-call analysis, same-URI Files fallback, validation repair are preserved. New stored thumbnail generation/upload is retired; the nullable completion field remains.
 
 Unsupported legacy project jobs may fail after retirement. Waiting, draining histories, replay migration and compatibility workers are not required. Backend historical rows and read-only contracts are not deleted.

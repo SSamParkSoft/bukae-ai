@@ -61,12 +61,7 @@ def resolve_apify_external_video_uri(*, platform_type: str, source_url: str) -> 
         timeout = float(settings.apify_instagram_timeout_seconds)
     elif platform == "TIKTOK":
         actor_id = str(settings.apify_tiktok_actor_id)
-        payload = {"postURLs": [source_url], "resultsPerPage": 1,
-                   "scrapeRelatedVideos": False, "shouldDownloadVideos": True,
-                   "shouldDownloadCovers": False, "shouldDownloadSlideshowImages": False,
-                   "shouldDownloadAvatars": False, "shouldDownloadMusicCovers": False,
-                   "downloadSubtitlesOptions": "NEVER_DOWNLOAD_SUBTITLES", "commentsPerPost": 0,
-                   "topLevelCommentsPerPost": 0, "maxRepliesPerComment": 0}
+        payload = {"startUrls": [source_url], "maxItems": 1}
         timeout = float(settings.apify_tiktok_timeout_seconds)
     else:
         raise BenchmarkSourceProviderResponseError("unsupported social platform", provider="apify")
@@ -74,24 +69,27 @@ def resolve_apify_external_video_uri(*, platform_type: str, source_url: str) -> 
     try:
         response = requests.post(endpoint, params=params, json=payload, headers={"Content-Type": "application/json", "Authorization": "Bearer " + token}, timeout=timeout)
         response.raise_for_status()
-        item = response.json()[0]
+        items = response.json()
     except (requests.RequestException, ValueError, IndexError, TypeError) as exc:
         raise BenchmarkSourceProviderResponseError("Apify social URI resolution failed", provider="apify") from exc
+    if not isinstance(items, list) or not items or not isinstance(items[0], dict):
+        raise BenchmarkSourceProviderResponseError("Apify social response has no video item", provider="apify")
+    item = items[0]
     if platform == "INSTAGRAM":
         value, field = item.get("videoUrl"), "videoUrl"
-        kvs = None
         raw_duration = item.get("videoDuration")
     else:
-        meta = item.get("videoMeta") if isinstance(item.get("videoMeta"), dict) else {}
-        value, field = meta.get("downloadAddr"), "videoMeta.downloadAddr"
-        raw_duration = meta.get("duration")
-        kvs = parse_tiktok_kvs_download_addr(value)
-        if kvs is None:
-            urls = item.get("mediaUrls")
-            value, field = (urls[0], "mediaUrls[0]") if isinstance(urls, list) and urls else (None, "mediaUrls[0]")
+        video = item.get("video")
+        if not isinstance(video, dict):
+            raise BenchmarkSourceProviderResponseError("Apify social response has no video object", provider="apify")
+        value, field = video.get("url"), "video.url"
+        raw_duration = video.get("duration")
     if not isinstance(value, str) or not value.strip():
         raise BenchmarkSourceProviderResponseError("Apify social response has no trusted video URI", provider="apify")
-    parsed = urlparse(value.strip())
+    try:
+        parsed = urlparse(value.strip())
+    except ValueError as exc:
+        raise BenchmarkSourceProviderResponseError("Apify social video URI must be HTTPS", provider="apify") from exc
     if parsed.scheme != "https" or not parsed.netloc:
         raise BenchmarkSourceProviderResponseError("Apify social video URI must be HTTPS", provider="apify")
     if isinstance(raw_duration, bool) or not isinstance(raw_duration, (int, float)):
@@ -101,5 +99,4 @@ def resolve_apify_external_video_uri(*, platform_type: str, source_url: str) -> 
     except Exception as exc:
         raise BenchmarkSourceProviderResponseError("Apify social duration is invalid", provider="apify") from exc
     return TrustedExternalVideoUri(platform=platform, uri=value.strip(), selected_field=field,
-                                   kvs_store_id=kvs[0] if kvs else "", kvs_record_key=kvs[1] if kvs else "",
                                    duration_seconds=duration_seconds)

@@ -381,7 +381,11 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 code=code,
                 stage=stage,
                 application_attempt=application_attempt,
-                retryable=primary_generation_failed and self._raw_reference_error_is_retryable(exc),
+                retryable=(
+                    primary_generation_failed
+                    and not isinstance(exc, (GeminiDirectAnalysisResponseError, ReferenceIntelligenceContractError, ValueError))
+                    and self._raw_reference_error_is_retryable(exc)
+                ),
             ) from exc
 
     @staticmethod
@@ -498,15 +502,15 @@ class GeminiDirectBenchmarkAnalysisEngine:
             ) from exc
         client = self._get_client()
         try:
-            if prepared_source.mode != "apify_external_uri":
-                candidates = GeminiVideoInputCandidateBuilder().build(
-                    source_url=context.source_url,
-                    platform_type=context.platform_type,
-                    prepared_source=prepared_source,
-                    source_video_asset=None,
-                )
-                if not candidates:
-                    raise GeminiDirectAnalysisResponseError("reference source produced no Gemini input")
+            candidates = GeminiVideoInputCandidateBuilder().build(
+                source_url=context.source_url,
+                platform_type=context.platform_type,
+                prepared_source=prepared_source,
+                source_video_asset=None,
+            )
+            if not candidates:
+                raise GeminiDirectAnalysisResponseError("reference source produced no Gemini input")
+            try:
                 return self._run_reference_generation_attempt(
                     context=context,
                     model_name=model_name,
@@ -515,70 +519,47 @@ class GeminiDirectBenchmarkAnalysisEngine:
                     canonical_reference_duration_sec=canonical_reference_duration_sec,
                     application_attempt=1,
                 )
-
-            try:
-                candidates = GeminiVideoInputCandidateBuilder().build(
-                    source_url=context.source_url,
-                    platform_type=context.platform_type,
-                    prepared_source=prepared_source,
-                    source_video_asset=None,
+            except ReferenceAnalysisGenerationError as exc:
+                if prepared_source.mode != "apify_external_uri" or not self._reference_error_is_retryable(exc):
+                    raise
+                log_benchmark_workflow(
+                    logger,
+                    message="외부 영상 URI 실패 후 Files API 전환",
+                    step="reference_files_fallback_started",
+                    project_id=context.project_id,
+                    benchmark_submission_id=context.benchmark_submission_id,
+                    reference_analysis_id=context.reference_analysis_id,
+                    reference_application_attempt=2,
+                    provider_status_code=_reference_generation_status_code(exc.__cause__) if exc.__cause__ else None,
                 )
-                if not candidates:
-                    raise GeminiDirectAnalysisResponseError("reference source produced no Gemini input")
-                try:
-                    return self._run_reference_generation_attempt(
-                        context=context,
-                        model_name=model_name,
-                        client=client,
-                        video_input=candidates[0],
-                        canonical_reference_duration_sec=canonical_reference_duration_sec,
-                        application_attempt=1,
-                    )
-                except ReferenceAnalysisGenerationError as exc:
-                    if not self._reference_error_is_retryable(exc):
-                        raise
-            finally:
-                self._cleanup_reference_external_source(prepared_source)
 
-            refreshed_source = prepare_benchmark_source(
-                source_url=context.source_url,
-                platform_type=context.platform_type,
-                project_id=context.project_id,
-                benchmark_submission_id=context.benchmark_submission_id,
-            )
-            try:
-                refreshed_candidates = GeminiVideoInputCandidateBuilder().build(
-                    source_url=context.source_url,
-                    platform_type=context.platform_type,
-                    prepared_source=refreshed_source,
-                    source_video_asset=None,
-                )
-                if not refreshed_candidates:
-                    raise GeminiDirectAnalysisResponseError("refreshed reference source produced no Gemini input")
+            with tempfile.TemporaryDirectory(prefix="reference-trusted-video-") as fallback_dir:
                 try:
-                    return self._run_reference_generation_attempt(
-                        context=context,
-                        model_name=model_name,
-                        client=client,
-                        video_input=refreshed_candidates[0],
-                        canonical_reference_duration_sec=canonical_reference_duration_sec,
-                        application_attempt=2,
-                    )
-                except ReferenceAnalysisGenerationError as exc:
-                    if not self._reference_error_is_retryable(exc):
-                        raise
-
-                with tempfile.TemporaryDirectory(prefix="reference-trusted-video-") as fallback_dir:
                     fallback_path = download_trusted_video_uri(
-                        uri=refreshed_source.file_uri,
+                        uri=prepared_source.file_uri,
                         output_dir=Path(fallback_dir),
                         timeout_seconds=float(settings.apify_instagram_download_timeout_seconds or 180.0),
                         max_bytes=int(settings.benchmark_source_video_asset_max_upload_bytes or 0),
                     )
+                except BenchmarkSourceMaterializationError as exc:
+                    exc.application_attempt = 2
+                    log_benchmark_workflow(
+                        logger,
+                        message="Files API 전환용 CDN 영상 확보 실패",
+                        step="reference_files_source_failed",
+                        project_id=context.project_id,
+                        benchmark_submission_id=context.benchmark_submission_id,
+                        reference_analysis_id=context.reference_analysis_id,
+                        reference_application_attempt=2,
+                        source_failure_reason=getattr(exc, "reason", "download_failed"),
+                        source_http_status=getattr(exc, "http_status", None),
+                    )
+                    raise
+                try:
                     with uploaded_gemini_video_file(
                         client=client,
                         local_path=fallback_path,
-                        mime_type=refreshed_source.mime_type or "video/mp4",
+                        mime_type=prepared_source.mime_type or "video/mp4",
                     ) as fallback_input:
                         return self._run_reference_generation_attempt(
                             context=context,
@@ -588,11 +569,18 @@ class GeminiDirectBenchmarkAnalysisEngine:
                             canonical_reference_duration_sec=canonical_reference_duration_sec,
                             application_attempt=2,
                         )
-            finally:
-                self._cleanup_reference_external_source(refreshed_source)
+                except ReferenceAnalysisGenerationError:
+                    raise
+                except Exception as exc:
+                    raise ReferenceAnalysisGenerationError(
+                        f"reference Files API preparation failed: {type(exc).__name__}",
+                        code=_reference_generation_failure_code(exc),
+                        stage="GEMINI",
+                        application_attempt=2,
+                        retryable=False,
+                    ) from exc
         finally:
-            if prepared_source.mode != "apify_external_uri":
-                self._cleanup_reference_external_source(prepared_source)
+            self._cleanup_reference_external_source(prepared_source)
 
     @staticmethod
     def _prepare_reference_source_with_retry(
