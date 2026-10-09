@@ -22,7 +22,7 @@ The first external-URI primary generation failure may switch once to Files API: 
 
 The worker streams the same HTTPS CDN URI into a bounded temporary file (existing default 45 MiB ceiling). A non-200 response, invalid redirect, timeout, empty content or invalid supported-video MP4 brand/header stops before upload. `reference_files_source_failed` records a sanitized reason and HTTP status when available, never the URI or response body. This means URI access failed, not that the original post was deleted.
 
-Files API receives the local path, the worker waits at most 180 seconds for `ACTIVE` after upload (poll interval 2 seconds), then uses the existing prompt/parser/validator. Only upload holds the existing concurrency slot; readiness polling happens outside it. Local and Google files are cleaned up on success/failure. The initial normalized Apify duration is used in both analysis attempts; there is no ffprobe measurement or replacement duration during fallback. YouTube and local-file paths are unchanged.
+Files API receives the local path, the worker waits at most 180 seconds for `ACTIVE` after upload (poll interval 2 seconds), then uses the existing prompt/parser/validator. Only upload holds the process-wide thread-shared concurrency slot (`GEMINI_FILES_FALLBACK_CONCURRENCY`, default 10 simultaneous uploads per worker process); readiness polling and generation happen outside it. Local and Google files are cleaned up on success/failure. The initial normalized Apify duration is used in both analysis attempts; there is no ffprobe measurement or replacement duration during fallback. YouTube and local-file paths are unchanged.
 
 ## Transcription and provider timestamps
 
