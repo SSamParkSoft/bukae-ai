@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     temporal_max_concurrent_activity_task_polls: int = 4
     bukae_worker_thread_pool_max_workers: int = 10
     source_materialization_concurrency: int = 2
+    source_materialization_instagram_concurrency: int = 10
+    source_materialization_tiktok_concurrency: int = 4
     gemini_benchmark_concurrency: int = 10
     benchmark_analysis_engine: str = "gemini_direct"
     benchmark_analysis_model_name: str = "gemini-3.5-flash-lite"
@@ -53,7 +55,8 @@ class Settings(BaseSettings):
     apify_instagram_include_downloaded_video: bool = False
     social_external_uri_instagram_enabled: bool = False
     social_external_uri_tiktok_enabled: bool = False
-    apify_tiktok_actor_id: str = "apidojo/tiktok-scraper-api"
+    apify_tiktok_token: str = ""
+    apify_tiktok_actor_id: str = "clockworks/tiktok-scraper"
     apify_tiktok_timeout_seconds: float = 120.0
     apify_kvs_cleanup_timeout_seconds: float = 15.0
     social_local_rollback_concurrency: int = 1

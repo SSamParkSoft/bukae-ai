@@ -2,21 +2,26 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import threading
 import unittest
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from temporalio.exceptions import ApplicationError
 
 from src.platform.activities.reference_intelligence_activities import (
     analyze_individual_reference,
     fetch_reference_metadata,
+    cleanup_reference_prepared_source,
 )
 from src.platform.benchmark.source_materializer import (
     BenchmarkSourceDurationExceededError,
     BenchmarkSourceMaterializationError,
+    PreparedBenchmarkSource,
 )
+from src.platform.benchmark.engines.base import BenchmarkAnalysisEngineResult
+from src.platform.benchmark.engines.gemini_direct_engine import GeminiDirectBenchmarkAnalysisEngine
 from src.platform.reference_intelligence.contracts import (
     COMMON_REFERENCE_RESULT_VERSION,
     INDIVIDUAL_REFERENCE_RESULT_VERSION,
@@ -284,6 +289,83 @@ def _live_reference_payload() -> dict:
 
 
 class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
+    async def test_metadata_to_analysis_calls_apify_once_for_both_social_platforms(self):
+        class AnalysisEngine:
+            async def analyze(self, context):
+                source = GeminiDirectBenchmarkAnalysisEngine._prepare_reference_source_with_retry(context=context)
+                return BenchmarkAnalysisEngineResult(reference_duration_sec=Decimal(str(source.duration_sec)),
+                    reference_analysis_result=_canonical_single_call_result(duration_sec=source.duration_sec))
+        for platform, url, item in (
+            ("INSTAGRAM", "https://www.instagram.com/reel/demo/", {"videoUrl": "https://cdn.example/video.mp4", "videoDuration": 12}),
+            ("TIKTOK", "https://www.tiktok.com/@demo/video/1", {"videoMeta": {"downloadAddr": "https://api.apify.com/v2/key-value-stores/STORE1/records/a.mp4", "duration": 12}}),
+        ):
+            with self.subTest(platform=platform), \
+                 patch("src.platform.benchmark.source_materializer.settings.social_external_uri_instagram_enabled", True), \
+                 patch("src.platform.benchmark.source_materializer.settings.social_external_uri_tiktok_enabled", True), \
+                 patch("src.platform.benchmark.apify_social_video_uri.settings.apify_token", "instagram-only"), \
+                 patch("src.platform.benchmark.apify_social_video_uri.settings.apify_tiktok_token", "tiktok-only"), \
+                 patch("src.platform.benchmark.apify_social_video_uri.requests.post", return_value=Mock(json=lambda: [item])) as post, \
+                 patch("src.platform.benchmark.apify_social_video_uri.cleanup_tiktok_kvs_record") as delete, \
+                 patch("src.platform.benchmark.benchmark_runtime.resolve_benchmark_analysis_engine", return_value=AnalysisEngine()):
+                metadata = await fetch_reference_metadata(_platform_metadata_payload(platform) | {
+                    "includePreparedSource": True, "originalUrl": url})
+                analysis = _live_reference_payload() | {
+                    "preparedSource": metadata["preparedSource"],
+                    "source": {"originalUrl": url, "platform": platform, "platformVideoId": "demo", "durationSec": metadata["durationSec"]},
+                    "analysisContext": {"referenceMode": "REFERENCE_V1", "platformType": platform},
+                }
+                result = await analyze_individual_reference(analysis)
+                self.assertEqual(result["durationSec"], 12.0)
+                post.assert_called_once()
+                delete.assert_not_called()
+
+    async def test_metadata_cancellation_drains_scraper_then_cleans_unreturned_artifact(self):
+        payload = _platform_metadata_payload("TIKTOK") | {"includePreparedSource": True,
+            "originalUrl": "https://www.tiktok.com/@demo/video/1"}
+        prepared = PreparedBenchmarkSource(mode="apify_external_uri", mime_type="video/mp4", duration_sec=12.0,
+            file_uri="https://api.apify.com/v2/key-value-stores/STORE1/records/a.mp4",
+            external_uri_platform="TIKTOK", external_uri_selected_field="videoMeta.downloadAddr",
+            apify_kvs_store_id="STORE1", apify_kvs_record_key="a.mp4")
+        started, release = threading.Event(), threading.Event()
+        def scrape(**kwargs):
+            started.set()
+            if not release.wait(3):
+                raise RuntimeError("test scraper was not released")
+            return prepared
+        with patch("src.platform.activities.reference_intelligence_activities.prepare_benchmark_source", side_effect=scrape), \
+             patch("src.platform.benchmark.apify_social_video_uri.cleanup_tiktok_kvs_record") as delete, \
+             patch("src.platform.activities.reference_intelligence_activities.activity.in_activity", return_value=True), \
+             patch("src.platform.activities.reference_intelligence_activities.activity.heartbeat") as heartbeat:
+            task = asyncio.create_task(fetch_reference_metadata(payload))
+            self.assertTrue(await asyncio.to_thread(started.wait, 2))
+            heartbeat.assert_called()
+            task.cancel()
+            await asyncio.sleep(0)
+            delete.assert_not_called()
+            release.set()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            delete.assert_called_once()
+
+    async def test_metadata_hands_off_external_source_without_early_deletion(self):
+        payload = _platform_metadata_payload("TIKTOK") | {"includePreparedSource": True,
+            "originalUrl": "https://www.tiktok.com/@demo/video/1"}
+        prepared = PreparedBenchmarkSource(mode="apify_external_uri", mime_type="video/mp4", duration_sec=12.0,
+            file_uri="https://api.apify.com/v2/key-value-stores/STORE1/records/a.mp4",
+            external_uri_platform="TIKTOK", external_uri_selected_field="videoMeta.downloadAddr",
+            apify_kvs_store_id="STORE1", apify_kvs_record_key="a.mp4")
+        with patch("src.platform.activities.reference_intelligence_activities.prepare_benchmark_source", return_value=prepared) as materialize, \
+             patch("src.platform.benchmark.apify_social_video_uri.cleanup_tiktok_kvs_record") as delete:
+            result = await fetch_reference_metadata(payload)
+            materialize.assert_called_once()
+            delete.assert_not_called()
+            self.assertEqual(result["preparedSource"]["fileUri"], prepared.file_uri)
+            cleanup_payload = dict(schemaVersion="reference-prepared-source.v1", referenceAnalysisId=ANALYSIS_1,
+                sourceId=SOURCE_1, originalUrl=payload["originalUrl"], platform="TIKTOK", preparedSource=result["preparedSource"])
+            with patch("src.platform.benchmark.source_materializer.settings.apify_tiktok_token", "tiktok-only"):
+                self.assertEqual(await cleanup_reference_prepared_source(cleanup_payload), {"cleanupAttempted": True})
+            delete.assert_called_once_with(store_id="STORE1", record_key="a.mp4", token="tiktok-only")
+
     async def test_missing_duration_uses_platform_materializer_for_instagram_and_tiktok(self):
         for platform in ("INSTAGRAM", "TIKTOK"):
             payload = _platform_metadata_payload(platform)

@@ -16,7 +16,9 @@ Each Gemini response emits `benchmark_step=reference_gemini_usage` before JSON p
 
 ## Social source and Files API delivery
 
-Instagram keeps `videoUrl`/`videoDuration`. TikTok uses `apidojo/tiktok-scraper-api` with `startUrls: [source_url]`, `maxItems: 1`, reading `video.url` and `video.duration`; it creates no Apify KVS record. A separately configured `APIFY_TIKTOK_ACTOR_ID` must match this input/output schema.
+Source preparation has independent process-wide limits: `SOURCE_MATERIALIZATION_INSTAGRAM_CONCURRENCY=10` and `SOURCE_MATERIALIZATION_TIKTOK_CONCURRENCY=4`. Instagram and TikTok do not acquire the shared `source_materialization` limiter, so its existing value of 2 cannot serialize those platforms or make them block each other. Non-social preparation retains `SOURCE_MATERIALIZATION_CONCURRENCY=2`; local rollback/download and Files-upload limits remain separate. These two non-secret overrides flow from GitHub Variables through the deployment runtime allowlist.
+
+Instagram keeps `APIFY_TOKEN` and `videoUrl`/`videoDuration`. TikTok uses dedicated `APIFY_TIKTOK_TOKEN` and `clockworks/tiktok-scraper` with `postURLs: [source_url]` and `shouldDownloadVideos: true`, reading `videoMeta.duration` and a public KVS MP4 URI from `videoMeta.downloadAddr` or `mediaUrls[0]`. A separately configured `APIFY_TIKTOK_ACTOR_ID` must match this input/output schema. The new Backend workflow forwards the metadata-stage `preparedSource` artifact into analysis, which validates identity, original URL, platform, canonical duration, MIME and KVS identity before reuse. Normal social requests therefore use one Apify run. Reused KVS cleanup belongs to the workflow-finally activity; standalone legacy analysis retains engine-finally cleanup.
 
 The first external-URI primary generation failure may switch once to Files API: HTTP 500 or an explicit file/video URI retrieval error. Generic authentication, payment, quota, schema/model errors and parse/result-validation failures do not switch. This decision does not infer an out-of-memory or file-size cause from HTTP 500.
 

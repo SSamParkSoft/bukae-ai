@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import math
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -13,6 +14,10 @@ from src.platform.benchmark.source_materializer import (
     BenchmarkSourceDurationExceededError,
     BenchmarkSourceMaterializationError,
     cleanup_prepared_benchmark_source,
+    cleanup_prepared_source_external_uri,
+    prepared_source_to_payload,
+    prepared_source_from_payload,
+    PREPARED_REFERENCE_SOURCE_VERSION,
     normalize_duration_sec,
     prepare_benchmark_source,
     _duration_from_metadata,
@@ -21,6 +26,7 @@ from src.platform.benchmark.source_materializer import (
 from src.platform.contracts import (
     REFERENCE_ACTIVITY_ANALYZE_INDIVIDUAL,
     REFERENCE_ACTIVITY_FETCH_METADATA,
+    REFERENCE_ACTIVITY_CLEANUP_PREPARED_SOURCE,
     REFERENCE_INDIVIDUAL_PAYLOAD_VERSION,
     REFERENCE_INTELLIGENCE_TASK_QUEUE,
     REFERENCE_METADATA_PAYLOAD_VERSION,
@@ -43,6 +49,28 @@ from src.platform.reference_intelligence.youtube_data_api import (
 REFERENCE_ANALYSIS_FAILURE_TYPE = "REFERENCE_ANALYSIS_FAILURE"
 REFERENCE_ANALYSIS_ERROR_VERSION = "reference-analysis-error.v1"
 _REFERENCE_ANALYSIS_PLATFORMS = frozenset({"YOUTUBE", "TIKTOK", "INSTAGRAM"})
+_REFERENCE_ACTIVITY_HEARTBEAT_INTERVAL = 5.0
+
+
+async def _run_reference_activity_with_heartbeat(operation: Any, payload: dict[str, Any]) -> dict[str, Any]:
+    if not activity.in_activity():
+        return await operation(payload)
+    activity.heartbeat()
+
+    async def heartbeat_loop() -> None:
+        while True:
+            await asyncio.sleep(_REFERENCE_ACTIVITY_HEARTBEAT_INTERVAL)
+            activity.heartbeat()
+
+    heartbeat_task = asyncio.create_task(heartbeat_loop())
+    try:
+        return await operation(payload)
+    finally:
+        heartbeat_task.cancel()
+        try:
+            await heartbeat_task
+        except asyncio.CancelledError:
+            pass
 
 
 def _payload(value: Any) -> dict[str, Any]:
@@ -106,6 +134,8 @@ def _reference_runtime_context(payload: dict[str, Any]) -> dict[str, Any]:
     if source.get("durationSec") is not None:
         context.setdefault("durationSec", source.get("durationSec"))
     context["platformType"] = platform
+    if "preparedSource" in payload:
+        context["preparedSource"] = payload["preparedSource"]
     return context
 
 
@@ -170,8 +200,11 @@ def _materialize_reference_duration(
     source_url: str,
     platform_type: str,
     reference_analysis_id: str,
-) -> float:
+    source_id: str,
+    include_prepared_source: bool = False,
+) -> tuple[float, dict[str, Any] | None]:
     prepared_source = None
+    handed_off = False
     try:
         reference_namespace = f"reference-{reference_analysis_id}"
         prepared_source = prepare_benchmark_source(
@@ -185,28 +218,46 @@ def _materialize_reference_duration(
             raise BenchmarkSourceMaterializationError(
                 "reference source materialization did not provide a duration"
             )
-        return duration
+        if duration > MAX_REFERENCE_DURATION_SEC:
+            raise BenchmarkSourceDurationExceededError(duration_sec=duration, max_duration_sec=MAX_REFERENCE_DURATION_SEC)
+        artifact = None
+        if include_prepared_source and getattr(prepared_source, "mode", "") == "apify_external_uri":
+            artifact = prepared_source_to_payload(prepared_source, reference_analysis_id=reference_analysis_id,
+                source_id=source_id, source_url=source_url)
+            handed_off = True
+        return duration, artifact
     finally:
         if prepared_source is not None:
+            if not handed_off and getattr(prepared_source, "mode", "") == "apify_external_uri":
+                cleanup_prepared_source_external_uri(prepared_source)
             cleanup_prepared_benchmark_source(prepared_source)
 
 
 @activity.defn(name=REFERENCE_ACTIVITY_FETCH_METADATA)
 async def fetch_reference_metadata(payload: dict[str, Any]) -> dict[str, Any]:
+    if isinstance(payload, dict) and payload.get("includePreparedSource") is True:
+        return await _run_reference_activity_with_heartbeat(_fetch_reference_metadata, payload)
+    return await _fetch_reference_metadata(payload)
+
+
+async def _fetch_reference_metadata(payload: dict[str, Any]) -> dict[str, Any]:
     value = _payload(payload)
     _payload_version(value, REFERENCE_METADATA_PAYLOAD_VERSION)
     reference_analysis_id, source_id = _reference_identifiers(value)
     duration = value.get("durationSec")
+    prepared_source_payload = None
     if duration is None:
         source = _source_from_payload(value)
         source_url = str(source.get("originalUrl") or "").strip()
         platform = str(source.get("platform") or value.get("platform") or "").strip().upper()
         try:
             if platform in {"INSTAGRAM", "TIKTOK"}:
-                duration = _materialize_reference_duration(
+                duration, prepared_source_payload = await _materialize_reference_duration_async(
                     source_url=source_url,
                     platform_type=platform,
                     reference_analysis_id=reference_analysis_id,
+                    source_id=source_id,
+                    include_prepared_source=value.get("includePreparedSource") is True,
                 )
             elif platform == "YOUTUBE":
                 video_id = _youtube_video_id(source)
@@ -263,11 +314,60 @@ async def fetch_reference_metadata(payload: dict[str, Any]) -> dict[str, Any]:
             message="reference source duration exceeds the 180 second limit",
         )
     value["durationSec"] = duration_sec_to_json_number(normalize_duration_sec(duration))
-    return build_reference_metadata(value)
+    try:
+        result = build_reference_metadata(value)
+    except Exception:
+        if prepared_source_payload is not None:
+            await cleanup_reference_prepared_source({
+                "schemaVersion": PREPARED_REFERENCE_SOURCE_VERSION,
+                "referenceAnalysisId": reference_analysis_id, "sourceId": source_id,
+                "originalUrl": value.get("originalUrl"), "platform": value.get("platform"),
+                "preparedSource": prepared_source_payload,
+            })
+        raise
+    if prepared_source_payload is not None:
+        result["preparedSource"] = prepared_source_payload
+    return result
+
+
+async def _materialize_reference_duration_async(**kwargs: Any) -> tuple[float, dict[str, Any] | None]:
+    task = asyncio.create_task(asyncio.to_thread(_materialize_reference_duration, **kwargs))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        try:
+            _, artifact = await asyncio.shield(task)
+        except Exception:
+            artifact = None
+        if artifact is not None:
+            await cleanup_reference_prepared_source({
+                "schemaVersion": PREPARED_REFERENCE_SOURCE_VERSION,
+                "referenceAnalysisId": kwargs["reference_analysis_id"], "sourceId": kwargs["source_id"],
+                "originalUrl": kwargs["source_url"], "platform": kwargs["platform_type"],
+                "preparedSource": artifact,
+            })
+        raise
+
+
+@activity.defn(name=REFERENCE_ACTIVITY_CLEANUP_PREPARED_SOURCE)
+async def cleanup_reference_prepared_source(payload: dict[str, Any]) -> dict[str, Any]:
+    value = _payload(payload)
+    _payload_version(value, PREPARED_REFERENCE_SOURCE_VERSION)
+    reference_analysis_id, source_id = _reference_identifiers(value)
+    source = prepared_source_from_payload(value.get("preparedSource"), reference_analysis_id=reference_analysis_id,
+        source_id=source_id, source_url=str(value.get("originalUrl") or ""), platform_type=str(value.get("platform") or ""))
+    await asyncio.to_thread(cleanup_prepared_source_external_uri, source)
+    return {"cleanupAttempted": True}
 
 
 @activity.defn(name=REFERENCE_ACTIVITY_ANALYZE_INDIVIDUAL)
 async def analyze_individual_reference(payload: dict[str, Any]) -> dict[str, Any]:
+    if isinstance(payload, dict) and payload.get("preparedSource") is not None:
+        return await _run_reference_activity_with_heartbeat(_analyze_individual_reference, payload)
+    return await _analyze_individual_reference(payload)
+
+
+async def _analyze_individual_reference(payload: dict[str, Any]) -> dict[str, Any]:
     value = _payload(payload)
     _payload_version(value, REFERENCE_INDIVIDUAL_PAYLOAD_VERSION)
     reference_mode = ""

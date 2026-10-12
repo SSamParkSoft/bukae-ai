@@ -1,4 +1,6 @@
 from decimal import Decimal
+from concurrent.futures import ThreadPoolExecutor
+import threading
 import subprocess
 import tempfile
 import unittest
@@ -19,6 +21,8 @@ from src.platform.benchmark.source_materializer import (
     BenchmarkSourceProbeTimeoutError,
     BenchmarkSourceUnsupportedUrlError,
     PreparedBenchmarkSource,
+    prepared_source_from_payload,
+    prepared_source_to_payload,
     normalize_duration_sec,
     _validate_single_content_url,
     build_gallery_dl_command,
@@ -52,6 +56,62 @@ class FakeResponse:
 
 
 class BenchmarkSourceMaterializerTest(unittest.TestCase):
+    def test_social_source_limits_are_independent_ten_instagram_four_tiktok(self):
+        current = {"INSTAGRAM": 0, "TIKTOK": 0}
+        peak = dict(current)
+        lock, full, release = threading.Lock(), threading.Event(), threading.Event()
+        def prepare(**kwargs):
+            platform = kwargs["platform_type"]
+            with lock:
+                current[platform] += 1
+                peak[platform] = max(peak[platform], current[platform])
+                if current == {"INSTAGRAM": 10, "TIKTOK": 4}:
+                    full.set()
+            try:
+                if not release.wait(4):
+                    raise RuntimeError("source concurrency test was not released")
+                return None
+            finally:
+                with lock:
+                    current[platform] -= 1
+        with patch("src.platform.benchmark.source_materializer._prepare_benchmark_source_unlimited", side_effect=prepare), \
+             patch("src.platform.benchmark.source_materializer.settings.source_materialization_concurrency", 2), \
+             ThreadPoolExecutor(max_workers=16) as pool:
+            futures = [pool.submit(prepare_benchmark_source, source_url=url, platform_type=platform,
+                                   project_id="p", benchmark_submission_id="s")
+                for platform, url, count in (("INSTAGRAM", "https://www.instagram.com/reel/demo/", 11),
+                                             ("TIKTOK", "https://www.tiktok.com/@demo/video/1", 5))
+                for _ in range(count)]
+            try:
+                self.assertTrue(full.wait(3), f"platforms did not reach independent limits: {peak}")
+                self.assertEqual(peak, {"INSTAGRAM": 10, "TIKTOK": 4})
+            finally:
+                release.set()
+            for future in futures:
+                future.result(timeout=2)
+        self.assertEqual(peak, {"INSTAGRAM": 10, "TIKTOK": 4})
+
+    def test_prepared_source_round_trip_binds_artifact_to_analysis_and_source(self):
+        source = PreparedBenchmarkSource(
+            mode="apify_external_uri", file_uri="https://api.apify.com/v2/key-value-stores/STORE1/records/a.mp4",
+            mime_type="video/mp4", duration_sec=12.345, external_uri_platform="TIKTOK",
+            external_uri_selected_field="videoMeta.downloadAddr", apify_kvs_store_id="STORE1", apify_kvs_record_key="a.mp4",
+        )
+        identity = dict(reference_analysis_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                        source_id="11111111-1111-4111-8111-111111111111", source_url="https://www.tiktok.com/@demo/video/1")
+        payload = prepared_source_to_payload(source, **identity)
+        restored = prepared_source_from_payload(payload, **identity, platform_type="TIKTOK", duration_sec=12.345)
+        self.assertEqual(restored, source)
+        self.assertNotIn("token", str(payload).lower())
+        for change in ({"sourceId": "22222222-2222-4222-8222-222222222222"},
+                       {"referenceAnalysisId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"},
+                       {"originalUrl": "https://www.tiktok.com/@other/video/2"},
+                       {"durationSec": 13}, {"kvsStoreId": "OTHER"},
+                       {"fileUri": "http://api.apify.com/v2/key-value-stores/STORE1/records/a.mp4"},
+                       {"fileUri": source.file_uri + "?token=secret"}, {"token": "secret"}):
+            with self.subTest(change=change), self.assertRaises(BenchmarkSourceMaterializationError):
+                prepared_source_from_payload(payload | change, **identity, platform_type="TIKTOK", duration_sec=12.345)
+
     def test_enabled_social_sources_return_external_uri_without_work_dir(self):
         for platform, url in (("INSTAGRAM", "https://www.instagram.com/reel/demo/"), ("TIKTOK", "https://www.tiktok.com/@demo/video/1")):
             with patch("src.platform.benchmark.source_materializer.settings.social_external_uri_instagram_enabled", platform == "INSTAGRAM"), \

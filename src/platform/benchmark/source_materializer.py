@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation, ROUND_DOWN
 from pathlib import Path
 from urllib.parse import urlparse
+from uuid import UUID
 
 from src.utils.concurrency import thread_concurrency_limit
 from src.utils.settings import settings
@@ -78,6 +79,81 @@ class PreparedBenchmarkSource:
     apify_kvs_record_key: str | None = None
 
 
+PREPARED_REFERENCE_SOURCE_VERSION = "reference-prepared-source.v1"
+
+
+def prepared_source_to_payload(
+    source: PreparedBenchmarkSource, *, reference_analysis_id: str, source_id: str, source_url: str,
+) -> dict:
+    payload = {
+        "schemaVersion": PREPARED_REFERENCE_SOURCE_VERSION,
+        "referenceAnalysisId": str(UUID(reference_analysis_id)), "sourceId": str(UUID(source_id)),
+        "originalUrl": source_url.strip(), "platform": source.external_uri_platform,
+        "mode": source.mode, "fileUri": source.file_uri, "mimeType": source.mime_type,
+        "durationSec": float(normalize_duration_sec(source.duration_sec)),
+        "selectedField": source.external_uri_selected_field,
+        "kvsStoreId": source.apify_kvs_store_id or "", "kvsRecordKey": source.apify_kvs_record_key or "",
+    }
+    prepared_source_from_payload(payload, reference_analysis_id=reference_analysis_id, source_id=source_id,
+                                 source_url=source_url, platform_type=source.external_uri_platform,
+                                 duration_sec=source.duration_sec)
+    return payload
+
+
+def prepared_source_from_payload(
+    payload: object, *, reference_analysis_id: str, source_id: str, source_url: str,
+    platform_type: str, duration_sec: object | None = None,
+) -> PreparedBenchmarkSource:
+    from src.platform.benchmark.apify_social_video_uri import parse_tiktok_kvs_download_addr
+
+    fields = {"schemaVersion", "referenceAnalysisId", "sourceId", "originalUrl", "platform", "mode",
+              "fileUri", "mimeType", "durationSec", "selectedField", "kvsStoreId", "kvsRecordKey"}
+    try:
+        if not isinstance(payload, dict) or set(payload) != fields:
+            raise ValueError()
+        platform = str(platform_type).upper()
+        if (payload["schemaVersion"] != PREPARED_REFERENCE_SOURCE_VERSION
+                or str(UUID(payload["referenceAnalysisId"])) != str(UUID(reference_analysis_id))
+                or str(UUID(payload["sourceId"])) != str(UUID(source_id))
+                or payload["originalUrl"] != source_url.strip()
+                or platform not in {"INSTAGRAM", "TIKTOK"} or payload["platform"] != platform
+                or payload["mode"] != "apify_external_uri" or payload["mimeType"] != "video/mp4"):
+            raise ValueError()
+        _validate_single_content_url(source_url.strip(), platform_type=platform)
+        uri = payload["fileUri"]
+        parsed = urlparse(uri)
+        if not isinstance(uri, str) or parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+            raise ValueError()
+        canonical_duration = normalize_duration_sec(payload["durationSec"])
+        if duration_sec is not None and canonical_duration != normalize_duration_sec(duration_sec):
+            raise ValueError()
+        if not isinstance(payload["selectedField"], str) or not payload["selectedField"].strip():
+            raise ValueError()
+        store_id, record_key = payload["kvsStoreId"], payload["kvsRecordKey"]
+        if not isinstance(store_id, str) or not isinstance(record_key, str):
+            raise ValueError()
+        if platform == "TIKTOK":
+            if parse_tiktok_kvs_download_addr(uri) != (store_id, record_key):
+                raise ValueError()
+        elif store_id or record_key:
+            raise ValueError()
+    except (ValueError, TypeError, AttributeError, BenchmarkSourceMaterializationError) as exc:
+        raise BenchmarkSourceMaterializationError("prepared source payload is invalid or mismatched") from exc
+    return PreparedBenchmarkSource(
+        mode="apify_external_uri", file_uri=uri, mime_type="video/mp4", duration_sec=float(canonical_duration),
+        external_uri_platform=platform, external_uri_selected_field=payload["selectedField"],
+        apify_kvs_store_id=store_id or None, apify_kvs_record_key=record_key or None,
+    )
+
+
+def cleanup_prepared_source_external_uri(source: PreparedBenchmarkSource) -> None:
+    if source.apify_kvs_store_id and source.apify_kvs_record_key:
+        from src.platform.benchmark.apify_social_video_uri import cleanup_tiktok_kvs_record
+
+        cleanup_tiktok_kvs_record(store_id=source.apify_kvs_store_id, record_key=source.apify_kvs_record_key,
+                                 token=str(settings.apify_tiktok_token or ""))
+
+
 def prepare_benchmark_source(
     *,
     source_url: str,
@@ -86,7 +162,17 @@ def prepare_benchmark_source(
     benchmark_submission_id: str,
     duration_sec: object | None = None,
 ) -> PreparedBenchmarkSource:
-    with thread_concurrency_limit("source_materialization", settings.source_materialization_concurrency):
+    try:
+        platform = _social_platform(source_url=source_url, platform_type=platform_type)
+    except ValueError:
+        platform = ""
+    if platform == "INSTAGRAM":
+        name, limit = "source_materialization_instagram", settings.source_materialization_instagram_concurrency
+    elif platform == "TIKTOK":
+        name, limit = "source_materialization_tiktok", settings.source_materialization_tiktok_concurrency
+    else:
+        name, limit = "source_materialization", settings.source_materialization_concurrency
+    with thread_concurrency_limit(name, limit):
         return _prepare_benchmark_source_unlimited(
             source_url=source_url,
             platform_type=platform_type,

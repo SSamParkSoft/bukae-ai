@@ -80,7 +80,7 @@ class AiDeploymentContractTest(unittest.TestCase):
         end = self.workflow.index("- name: Prepare non-secret runtime configuration")
         validation = self.workflow[start:end]
         self.assertLess(start, end)
-        for required in ("SUPABASE_URL", "BUKAE_API_INTERNAL_BASE_URL", "SUPABASE_KEY", "GEMINI_API_KEY", "YOUTUBE_DATA_API_KEY", "APIFY_TOKEN", "BUKAE_API_INTERNAL_TOKEN"):
+        for required in ("SUPABASE_URL", "BUKAE_API_INTERNAL_BASE_URL", "SUPABASE_KEY", "GEMINI_API_KEY", "YOUTUBE_DATA_API_KEY", "APIFY_TOKEN", "APIFY_TIKTOK_TOKEN", "BUKAE_API_INTERNAL_TOKEN"):
             self.assertIn(required, validation)
         self.assertIn('[[ -n "${!required_name:-}" ]] || exit 1', validation)
         for forbidden in ("sudo", "bukae-deploy-ai", "docker", "container", "temporal", "printf", "echo"):
@@ -123,9 +123,9 @@ class AiDeploymentContractTest(unittest.TestCase):
         deployment = self.workflow.split('- name: Deploy immutable AI image locally', 1)[1]
         preserve = next(line for line in deployment.splitlines() if 'sudo --preserve-env=' in line)
         sudoers = SUDOERS.read_text(encoding='utf-8')
-        for name in ('OPENAI_API_KEY', 'REFERENCE_IDEATION_MODEL', 'REFERENCE_IDEATION_REASONING_EFFORT'):
+        for name in ('OPENAI_API_KEY', 'REFERENCE_IDEATION_MODEL', 'REFERENCE_IDEATION_REASONING_EFFORT', 'APIFY_TIKTOK_TOKEN'):
             with self.subTest(name=name):
-                context = 'secrets' if name == 'OPENAI_API_KEY' else 'vars'
+                context = 'secrets' if name in ('OPENAI_API_KEY', 'APIFY_TIKTOK_TOKEN') else 'vars'
                 binding = f'{name}: ${{{{ {context}.{name} }}}}'
                 self.assertIn(binding, validation)
                 self.assertIn(binding, deployment)
@@ -405,6 +405,7 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
                     "REFERENCE_IDEATION_REASONING_EFFORT": "low",
                     "YOUTUBE_DATA_API_KEY": "fixture",
                     "APIFY_TOKEN": "fixture",
+                    "APIFY_TIKTOK_TOKEN": "fixture-tiktok-key",
                     "BUKAE_API_INTERNAL_TOKEN": "fixture",
                     "DOCKER_USERNAME": "fixture-user",
                     "DOCKERHUB_TOKEN": "fixture-token",
@@ -452,6 +453,15 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
             self.assertIn(line + '\n', state['runtime_env'])
             self.assertNotIn(line, result.stdout + result.stderr)
 
+    def test_tiktok_secret_reaches_runtime_without_logging(self):
+        result, state, _ = self._run_helper(existing=False, new_ready=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('APIFY_TIKTOK_TOKEN=fixture-tiktok-key\n', state['runtime_env'])
+        self.assertNotIn('fixture-tiktok-key', result.stdout + result.stderr)
+        result, state, _ = self._run_helper(existing=True, new_ready=True, ideation_env={'APIFY_TIKTOK_TOKEN': ''})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(state['commands'], [])
+
     def test_instagram_uri_flag_reaches_runtime(self):
         for value in ("true", "false"):
             with self.subTest(value=value):
@@ -461,6 +471,19 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(line, state["runtime_env"])
+
+    def test_platform_source_concurrency_reaches_runtime_and_is_exported(self):
+        values = {"SOURCE_MATERIALIZATION_INSTAGRAM_CONCURRENCY": 10, "SOURCE_MATERIALIZATION_TIKTOK_CONCURRENCY": 4}
+        lines = "".join(f"{name}={value}\n" for name, value in values.items())
+        result, state, _ = self._run_helper(existing=False, new_ready=True, runtime_variables=lines)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for name, value in values.items():
+            self.assertIn(f"{name}={value}\n", state["runtime_env"])
+            self.assertIn(f"{name}: ${{{{ vars.{name} }}}}", WORKFLOW.read_text(encoding="utf-8"))
+        for name in values:
+            result, state, _ = self._run_helper(existing=True, new_ready=True, runtime_variables=lines + f"{name}_EXTRA=99\n")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(state["commands"], [])
 
     def test_files_upload_concurrency_reaches_runtime_with_strict_allowlist(self):
         line = 'GEMINI_FILES_FALLBACK_CONCURRENCY=10\n'
@@ -502,7 +525,7 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
                     self.assertIn('FIRST_DEPLOY_NO_PREVIOUS_IMAGE', diagnostics['failed-fixture-run.json'])
 
     def test_missing_ideation_secret_fails_before_touching_worker(self):
-        for name in ('OPENAI_API_KEY', 'REFERENCE_IDEATION_MODEL', 'REFERENCE_IDEATION_REASONING_EFFORT'):
+        for name in ('OPENAI_API_KEY', 'REFERENCE_IDEATION_MODEL', 'REFERENCE_IDEATION_REASONING_EFFORT', 'APIFY_TIKTOK_TOKEN'):
             with self.subTest(name=name):
                 result, state, _ = self._run_helper(existing=True, new_ready=True, ideation_env={name: ''})
                 self.assertNotEqual(result.returncode, 0)
@@ -511,7 +534,7 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
                 self.assertIn('SAFE_RUNTIME=1', state['runtime_env'])
 
     def test_multiline_ideation_secret_cannot_inject_runtime_variables(self):
-        for name in ('OPENAI_API_KEY', 'REFERENCE_IDEATION_MODEL', 'REFERENCE_IDEATION_REASONING_EFFORT'):
+        for name in ('OPENAI_API_KEY', 'REFERENCE_IDEATION_MODEL', 'REFERENCE_IDEATION_REASONING_EFFORT', 'APIFY_TIKTOK_TOKEN'):
             for newline in ('\n', '\r'):
                 with self.subTest(name=name, newline=repr(newline)):
                     value = 'fixture' + newline + 'INJECTED=1'

@@ -10,10 +10,11 @@
 
 2. 레퍼런스 영상 분석
   - 원본 영상을 Gemini 단일 멀티모달 호출로 분석하고, 결과는 closed `reference_analysis.v3`로만 인정한다. 별도 OCR/STT/나레이션 호출이나 이전 result fallback은 수행하지 않는다.
-  - 활성화된 Instagram/TikTok external-URI 경로는 Apify가 확인한 HTTPS 영상 URI를 Gemini `FileData`의 primary 입력으로 사용한다. Instagram은 `includeDownloadedVideo=false`, `videoUrl`/`videoDuration`을 유지한다. TikTok은 `apidojo/tiktok-scraper-api`에 `startUrls`/`maxItems`로 요청하고 `video.url`/`video.duration`을 사용한다.
+  - 활성화된 Instagram/TikTok external-URI 경로는 Apify가 확인한 HTTPS 영상 URI를 Gemini `FileData`의 primary 입력으로 사용한다. Instagram은 `APIFY_TOKEN`, `includeDownloadedVideo=false`, `videoUrl`/`videoDuration`을 유지한다. TikTok은 전용 `APIFY_TIKTOK_TOKEN`으로 `clockworks/tiktok-scraper`에 `postURLs`/`shouldDownloadVideos=true`를 요청하고 `videoMeta.duration`과 public KVS `videoMeta.downloadAddr` 또는 `mediaUrls[0]`를 사용한다.
+  - 새 Backend workflow는 version marker `reference-prepared-source-v1`로 metadata에 `includePreparedSource=true`를 전달한다. AI는 `reference-prepared-source.v1` artifact를 metadata의 `preparedSource`로 반환하고 본분석에서 재사용한다. 정상 social 요청의 Apify run은 한 번이며 authorization/persist/public 결과에는 artifact를 포함하지 않는다. 기존 marker 없는 history와 flag 없는 metadata 요청은 기존 duration-only 경로를 유지한다.
   - 첫 URI primary generation의 HTTP 500 또는 명시적인 file/video URI 접근 실패만 same-URI bounded GET → Files upload → ACTIVE 대기 → 한 번 재분석으로 전환한다. Apify refresh나 두 번째 URI 호출은 없다. YouTube/local 입력, acquisition/parse/validation, 일반 auth/payment/quota/schema/model 오류는 전환 대상이 아니다.
   - CDN non-200/timeout/빈 본문/non-MP4/파일 크기 초과는 업로드 전에 중단한다. 최초 Apify duration은 정규화 후 두 분석 경로에 동일하게 전달하며 ffprobe로 바꾸지 않는다. Files는 업로드 후 최대 180초 ACTIVE 준비를 기다린다.
-  - 새 TikTok actor는 KVS handle을 반환하지 않는다. 기존 handle이 있는 prepared source는 전체 처리가 끝난 뒤 best-effort cleanup한다. 임시 로컬/Google File은 오류 경로에서도 정리하고, URI/KVS handle/Apify token은 로그나 결과 계약에 남기지 않는다.
+  - 재사용 TikTok KVS는 본분석에서 조기에 삭제하지 않는다. Workflow `finally`의 `cleanupReferencePreparedSource`가 성공·실패·취소 뒤 전용 TikTok 키로 best-effort DELETE한다. metadata가 반환되기 전에 취소되면 AI는 진행 중 소스 준비를 기다린 뒤 정리한다. 기존 단독 분석은 engine `finally` cleanup을 유지한다. 임시 로컬/Google File은 오류 경로에서도 정리하고, URI/KVS handle/Apify token은 로그나 public 결과 계약에 남기지 않는다. Artifact URI·handle은 내부 Temporal activity history에만 전달하며 토큰은 전달하지 않는다.
   - 분석 구조가 깨지면 구조 검증 실패로 명시적 실패시키고, 의미 품질은 LLM 계약으로 다룬다.
   - parsed V3 canonical validation 실패만 닫힌 field-family replacement로 최대 세 번 보정할 수 있다. 각 보정은 전체 결과를 다시 생성하지 않고 해당 family만 병합한 뒤 전체 canonical validation을 다시 실행한다. parse/provider/source/infrastructure failure와 malformed persistence shape는 보정하지 않고 fail closed 한다.
   - V3는 scene-first result로 unified chronological transcript와 semantic stages를 반환한다. 장면은 전체 duration을 gap/overlap 없이 덮고, 각 stage는 장면 소유권을 정확히 한 번씩 선언하며 `integratedInterpretation`과 범위가 연결된 `videoEvidence`를 반환한다. source path는 persist/public 계약에 노출하지 않는다.

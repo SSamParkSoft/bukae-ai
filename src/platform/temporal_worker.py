@@ -12,6 +12,7 @@ from src.platform.activities.reference_intelligence_activities import (
     REFERENCE_INTELLIGENCE_TASK_QUEUE,
     analyze_individual_reference,
     fetch_reference_metadata,
+    cleanup_reference_prepared_source,
 )
 from src.platform.reference_ideation.activities import analyze_reference_ideation
 from src.platform.benchmark.gemini_client import initialize_gemini_client, shutdown_gemini_client
@@ -80,6 +81,7 @@ def build_reference_intelligence_worker(client: Client) -> Worker:
         workflows=[],
         activities=[
             fetch_reference_metadata,
+            cleanup_reference_prepared_source,
             analyze_individual_reference,
             analyze_reference_ideation,
         ],
