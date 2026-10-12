@@ -27,7 +27,10 @@ class TrustedExternalVideoUri:
 def parse_tiktok_kvs_download_addr(value: object) -> tuple[str, str] | None:
     if not isinstance(value, str):
         return None
-    parsed = urlparse(value)
+    try:
+        parsed = urlparse(value)
+    except ValueError:
+        return None
     if parsed.scheme != "https" or parsed.netloc != "api.apify.com" or parsed.username or parsed.password or parsed.port or parsed.query or parsed.fragment:
         return None
     parts = parsed.path.split("/")
@@ -51,7 +54,7 @@ def cleanup_tiktok_kvs_record(*, store_id: str, record_key: str, token: str) -> 
 
 def resolve_apify_external_video_uri(*, platform_type: str, source_url: str, project_id: str = "", benchmark_submission_id: str = "") -> TrustedExternalVideoUri:
     platform = str(platform_type).upper()
-    token = str(settings.apify_token or "").strip()
+    token = str((settings.apify_tiktok_token if platform == "TIKTOK" else settings.apify_token) or "").strip()
     if not token:
         raise BenchmarkSourceProviderResponseError("Apify token is not configured", provider="apify")
     params = {"maxItems": "1", "clean": "true"}
@@ -64,7 +67,12 @@ def resolve_apify_external_video_uri(*, platform_type: str, source_url: str, pro
         timeout = float(settings.apify_instagram_timeout_seconds)
     elif platform == "TIKTOK":
         actor_id = str(settings.apify_tiktok_actor_id)
-        payload = {"startUrls": [source_url], "maxItems": 1}
+        payload = {"postURLs": [source_url], "resultsPerPage": 1,
+                   "scrapeRelatedVideos": False, "shouldDownloadVideos": True,
+                   "shouldDownloadCovers": False, "shouldDownloadSlideshowImages": False,
+                   "shouldDownloadAvatars": False, "shouldDownloadMusicCovers": False,
+                   "downloadSubtitlesOptions": "NEVER_DOWNLOAD_SUBTITLES", "commentsPerPost": 0,
+                   "topLevelCommentsPerPost": 0, "maxRepliesPerComment": 0}
         timeout = float(settings.apify_tiktok_timeout_seconds)
     else:
         raise BenchmarkSourceProviderResponseError("unsupported social platform", provider="apify")
@@ -102,28 +110,40 @@ def resolve_apify_external_video_uri(*, platform_type: str, source_url: str, pro
     if not isinstance(items, list) or not items or not isinstance(items[0], dict):
         raise BenchmarkSourceProviderResponseError("Apify social response has no video item", provider="apify")
     item = items[0]
+    kvs = None
     if platform == "INSTAGRAM":
         value, field = item.get("videoUrl"), "videoUrl"
         raw_duration = item.get("videoDuration")
     else:
-        video = item.get("video")
-        if not isinstance(video, dict):
-            raise BenchmarkSourceProviderResponseError("Apify social response has no video object", provider="apify")
-        value, field = video.get("url"), "video.url"
-        raw_duration = video.get("duration")
-    if not isinstance(value, str) or not value.strip():
-        raise BenchmarkSourceProviderResponseError("Apify social response has no trusted video URI", provider="apify")
+        meta = item.get("videoMeta") if isinstance(item.get("videoMeta"), dict) else {}
+        value, field = meta.get("downloadAddr"), "videoMeta.downloadAddr"
+        raw_duration = meta.get("duration")
+        kvs = parse_tiktok_kvs_download_addr(value)
+        if kvs is None:
+            urls = item.get("mediaUrls")
+            value, field = (urls[0], "mediaUrls[0]") if isinstance(urls, list) and urls else (None, "mediaUrls[0]")
+            kvs = parse_tiktok_kvs_download_addr(value)
+        if kvs is None:
+            raise BenchmarkSourceProviderResponseError("Apify TikTok response has no public KVS video URI", provider="apify")
     try:
-        parsed = urlparse(value.strip())
-    except ValueError as exc:
-        raise BenchmarkSourceProviderResponseError("Apify social video URI must be HTTPS", provider="apify") from exc
-    if parsed.scheme != "https" or not parsed.netloc:
-        raise BenchmarkSourceProviderResponseError("Apify social video URI must be HTTPS", provider="apify")
-    if isinstance(raw_duration, bool) or not isinstance(raw_duration, (int, float)):
-        raise BenchmarkSourceProviderResponseError("Apify social duration is invalid", provider="apify")
-    try:
-        duration_seconds = float(normalize_duration_sec(raw_duration))
-    except Exception as exc:
-        raise BenchmarkSourceProviderResponseError("Apify social duration is invalid", provider="apify") from exc
+        if not isinstance(value, str) or not value.strip():
+            raise BenchmarkSourceProviderResponseError("Apify social response has no trusted video URI", provider="apify")
+        try:
+            parsed = urlparse(value.strip())
+        except ValueError as exc:
+            raise BenchmarkSourceProviderResponseError("Apify social video URI must be HTTPS", provider="apify") from exc
+        if parsed.scheme != "https" or not parsed.netloc:
+            raise BenchmarkSourceProviderResponseError("Apify social video URI must be HTTPS", provider="apify")
+        if isinstance(raw_duration, bool) or not isinstance(raw_duration, (int, float)):
+            raise BenchmarkSourceProviderResponseError("Apify social duration is invalid", provider="apify")
+        try:
+            duration_seconds = float(normalize_duration_sec(raw_duration))
+        except Exception as exc:
+            raise BenchmarkSourceProviderResponseError("Apify social duration is invalid", provider="apify") from exc
+    except BenchmarkSourceProviderResponseError:
+        if kvs:
+            cleanup_tiktok_kvs_record(store_id=kvs[0], record_key=kvs[1], token=token)
+        raise
     return TrustedExternalVideoUri(platform=platform, uri=value.strip(), selected_field=field,
+                                   kvs_store_id=kvs[0] if kvs else "", kvs_record_key=kvs[1] if kvs else "",
                                    duration_seconds=duration_seconds)

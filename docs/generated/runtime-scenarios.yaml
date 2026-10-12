@@ -1,6 +1,18 @@
 # Current scenarios. ProjectWorkflow/template/planning/generation execution is retired.
 # Existing project jobs may fail; no waiting or replay compatibility. Historical data stays.
 scenarios:
+  - id: reference-social-source-reuse
+    source: reference
+    mode: mocked_activity
+    input:
+      activity: fetchReferenceMetadata
+      include_prepared_source: true
+      platform: TIKTOK
+    expect:
+      apify_run_count: 1
+      cleanup_activity: cleanupReferencePreparedSource
+      secrets_in_payload: false
+
   - id: reference-analysis-happy-path
     source: reference
     mode: mocked_activity

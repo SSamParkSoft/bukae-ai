@@ -19,7 +19,7 @@ from src.platform.capacity_test.worker import (
     DURATION_SEC, FIXTURE_DIR, SOURCE_URL, VIDEO_URI, UnsupportedCapacityCall, fixture_seams,
 )
 from src.platform.activities.reference_intelligence_activities import (
-    analyze_individual_reference, fetch_reference_metadata,
+    analyze_individual_reference, fetch_reference_metadata, cleanup_reference_prepared_source,
 )
 
 ANALYSIS_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
@@ -40,22 +40,31 @@ class CapacityTestWorkerTest(unittest.TestCase):
             metadata = await fetch_reference_metadata({
                 "payloadVersion": "reference-metadata.v1", "referenceAnalysisId": ANALYSIS_ID,
                 "sourceId": SOURCE_ID, "platform": "TIKTOK", "originalUrl": SOURCE_URL,
-                "platformVideoId": "7410000000000000000",
+                "platformVideoId": "7410000000000000000", "includePreparedSource": True,
             })
-            result = await analyze_individual_reference({
-                "payloadVersion": "reference-individual-analysis.v2", "referenceAnalysisId": ANALYSIS_ID,
-                "sourceId": SOURCE_ID, "referenceMode": "REFERENCE_V1",
-                "source": {"platform": "TIKTOK", "originalUrl": SOURCE_URL},
-            })
+            try:
+                result = await analyze_individual_reference({
+                    "payloadVersion": "reference-individual-analysis.v2", "referenceAnalysisId": ANALYSIS_ID,
+                    "sourceId": SOURCE_ID, "referenceMode": "REFERENCE_V1",
+                    "preparedSource": metadata["preparedSource"],
+                    "source": {"platform": "TIKTOK", "originalUrl": SOURCE_URL},
+                })
+            finally:
+                await cleanup_reference_prepared_source({
+                    "schemaVersion": "reference-prepared-source.v1",
+                    "referenceAnalysisId": ANALYSIS_ID, "sourceId": SOURCE_ID,
+                    "platform": "TIKTOK", "originalUrl": SOURCE_URL,
+                    "preparedSource": metadata["preparedSource"],
+                })
             return metadata, result
 
         with patch("builtins.print") as telemetry, fixture_seams():
             metadata, result = asyncio.run(_run_with_gemini_client(run()))
         events = [json.loads(call.args[0]) for call in telemetry.call_args_list]
         providers = [event.get("provider") for event in events]
-        self.assertEqual(providers.count("apify_actor"), 2)
+        self.assertEqual(providers.count("apify_actor"), 1)
         self.assertEqual(providers.count("gemini_generate_content"), 1)
-        self.assertEqual(providers.count("apify_cleanup"), 0)
+        self.assertEqual(providers.count("apify_cleanup"), 1)
         golden = json.loads((FIXTURE_DIR / "individual-v3-golden.json").read_text())
         self.assertEqual(result["result"], golden)
         self.assertEqual(result["durationSec"], DURATION_SEC)
@@ -98,6 +107,11 @@ class CapacityTestWorkerTest(unittest.TestCase):
                                 ("GET", "https://generativelanguage.googleapis.com")]:
                 with self.subTest(method=method, url=url), self.assertRaises(UnsupportedCapacityCall):
                     requests.request(method, url)
+            for uri, headers in ((VIDEO_URI, {"Authorization": "Bearer wrong-token"}),
+                                 (VIDEO_URI + "?token=capacity-fixture", {"Authorization": "Bearer capacity-fixture"}),
+                                 ("https://api.apify.com/v2/key-value-stores/OTHER/records/video.mp4", {"Authorization": "Bearer capacity-fixture"})):
+                with self.subTest(uri=uri, headers=headers), self.assertRaises(UnsupportedCapacityCall):
+                    requests.delete(uri, headers=headers)
             with self.assertRaises(UnsupportedCapacityCall):
                 httpx.get("https://example.test")
             async def async_http():

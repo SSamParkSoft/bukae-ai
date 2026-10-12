@@ -83,7 +83,7 @@ class TemporalWorkerTest(unittest.TestCase):
         self.assertEqual(reference_worker_kwargs["max_concurrent_activity_task_polls"], 4)
         self.assertEqual(
             [activity.__name__ for activity in reference_worker_kwargs["activities"]],
-            ["fetch_reference_metadata", "analyze_individual_reference", "analyze_reference_ideation"],
+            ["fetch_reference_metadata", "cleanup_reference_prepared_source", "analyze_individual_reference", "analyze_reference_ideation"],
         )
         self.assertEqual(worker_instance.run.await_count, 1)
         self.assertEqual(lifecycle, ["started", "cancelled"])

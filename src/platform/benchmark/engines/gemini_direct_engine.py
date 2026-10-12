@@ -498,7 +498,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
             cleanup_tiktok_kvs_record(
                 store_id=prepared_source.apify_kvs_store_id,
                 record_key=prepared_source.apify_kvs_record_key,
-                token=str(settings.apify_token or ""),
+                token=str(settings.apify_tiktok_token or ""),
             )
 
     def _run_reference_single_call(
@@ -605,13 +605,21 @@ class GeminiDirectBenchmarkAnalysisEngine:
                         retryable=False,
                     ) from exc
         finally:
-            self._cleanup_reference_external_source(prepared_source)
+            if context.prepared_source_payload is None:
+                self._cleanup_reference_external_source(prepared_source)
 
     @staticmethod
     def _prepare_reference_source_with_retry(
         *,
         context: BenchmarkAnalysisEngineContext,
     ) -> PreparedBenchmarkSource:
+        if context.prepared_source_payload is not None:
+            from src.platform.benchmark.source_materializer import prepared_source_from_payload
+
+            return prepared_source_from_payload(context.prepared_source_payload,
+                reference_analysis_id=context.reference_analysis_id, source_id=context.source_id,
+                source_url=context.source_url, platform_type=context.platform_type,
+                duration_sec=context.source_duration_sec)
         last_error: Exception | None = None
         for application_attempt in range(1, 3):
             try:

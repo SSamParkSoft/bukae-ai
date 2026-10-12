@@ -11,6 +11,7 @@ CONTRACTS_PATH = REPO / "src/platform/contracts.py"
 
 EXPECTED_ACTIVITIES = {
     "fetchReferenceMetadata",
+    "cleanupReferencePreparedSource",
     "analyzeIndividualReference",
     "analyzeReferenceIdeation",
 }

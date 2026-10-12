@@ -28,7 +28,7 @@ from src.platform.benchmark.prompts.reference_analysis_prompt import (
     build_reference_analysis_repair_prompt,
     build_reference_analysis_repair_schema,
 )
-from src.platform.benchmark.source_materializer import BenchmarkSourceDownloaderError, normalize_duration_sec
+from src.platform.benchmark.source_materializer import BenchmarkSourceDownloaderError, normalize_duration_sec, PreparedBenchmarkSource, prepared_source_to_payload
 from src.platform.benchmark.engines.gemini_direct_engine import duration_sec_to_json_number
 from src.platform.benchmark.gemini_video_inputs import GeminiVideoInputCandidate
 from src.utils.logging_config import BukaeJsonFormatter
@@ -203,6 +203,23 @@ class GeminiWorkerClientTest(unittest.TestCase):
 
 
 class ReferenceAnalysisContractTest(unittest.TestCase):
+    def test_analysis_reuses_prepared_source_without_another_apify_call(self):
+        original = "https://www.tiktok.com/@demo/video/1"
+        prepared = PreparedBenchmarkSource(mode="apify_external_uri", mime_type="video/mp4", duration_sec=12.0,
+            file_uri="https://api.apify.com/v2/key-value-stores/STORE1/records/a.mp4",
+            external_uri_platform="TIKTOK", external_uri_selected_field="videoMeta.downloadAddr",
+            apify_kvs_store_id="STORE1", apify_kvs_record_key="a.mp4")
+        identity = dict(reference_analysis_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            source_id="11111111-1111-4111-8111-111111111111", source_url=original)
+        artifact = prepared_source_to_payload(prepared, **identity)
+        context = BenchmarkAnalysisEngineContext(project_id="reference-test", benchmark_submission_id="reference-test",
+            **identity, platform_type="TIKTOK", reference_mode="REFERENCE_V1", source_duration_sec=12.0,
+            prepared_source_payload=artifact)
+        with patch("src.platform.benchmark.engines.gemini_direct_engine.prepare_benchmark_source") as fetch:
+            restored = GeminiDirectBenchmarkAnalysisEngine._prepare_reference_source_with_retry(context=context)
+        fetch.assert_not_called()
+        self.assertEqual(restored, prepared)
+
     def test_reference_analysis_succeeds_without_thumbnail_extraction_or_upload(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             prepared = SimpleNamespace(local_path=Path(tmp_dir) / "source.mp4")
