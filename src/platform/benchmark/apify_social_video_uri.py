@@ -6,7 +6,10 @@ from urllib.parse import quote, unquote, urlparse
 
 import requests
 
-from src.platform.benchmark.apify_instagram_source import BenchmarkSourceProviderResponseError
+from src.platform.benchmark.apify_instagram_source import (
+    BenchmarkSourceProviderResponseError,
+    raise_for_apify_item_error,
+)
 from src.platform.benchmark.source_materializer import normalize_duration_sec
 from src.platform.benchmark.workflow_logging import log_benchmark_workflow
 from src.utils.runtime_logger import logger
@@ -111,6 +114,7 @@ def resolve_apify_external_video_uri(*, platform_type: str, source_url: str, pro
     if not isinstance(items, list) or not items or not isinstance(items[0], dict):
         raise BenchmarkSourceProviderResponseError("Apify social response has no video item", provider="apify")
     item = items[0]
+    raise_for_apify_item_error(item)
     kvs = None
     if platform == "INSTAGRAM":
         value, field = item.get("videoUrl"), "videoUrl"

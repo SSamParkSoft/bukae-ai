@@ -570,6 +570,27 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(captured["source"]["durationSec"], 10)
         self.assertEqual(captured["durationSec"], 10)
 
+    async def test_reference_activity_accepts_non_korean_narrative_but_rejects_empty_text(self):
+        for text, accepted in (("English-only analysis", True), ("", False)):
+            with self.subTest(text=text):
+                canonical = _canonical_single_call_result()
+                canonical["videoSummary"]["flow"] = text
+                canonical["scenes"][0]["camera"] = "Close-up"
+                canonical["frameworkStages"][0]["name"] = "Hook"
+                with patch(
+                    "src.platform.activities.reference_intelligence_activities.build_benchmark_analysis_async",
+                    new=AsyncMock(return_value={"referenceAnalysis": canonical, "durationSec": Decimal("10.000")}),
+                ):
+                    if accepted:
+                        result = await analyze_individual_reference(_live_reference_payload())
+                        self.assertEqual(result["result"]["videoSummary"]["flow"], text)
+                        self.assertEqual(result["result"]["scenes"][0]["camera"], "Close-up")
+                        self.assertEqual(result["result"]["frameworkStages"][0]["name"], "Hook")
+                    else:
+                        with self.assertRaises(ReferenceIntelligenceContractError) as raised:
+                            await analyze_individual_reference(_live_reference_payload())
+                        self.assertEqual(raised.exception.rule, "nonempty_text")
+
     async def test_reference_analysis_normalizes_json_number_duration_before_persistence(self):
         payload = _live_reference_payload()
         payload["source"]["durationSec"] = 85
@@ -796,6 +817,90 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertIn("privateThumbnail", result)
         self.assertIsNone(result["privateThumbnail"]["thumbnailStorageKey"])
+
+    async def test_restricted_source_has_exact_terminal_details_and_never_calls_gemini(self):
+        from src.platform.benchmark.engines.base import BenchmarkAnalysisEngineContext
+        from src.platform.benchmark.source_materializer import BenchmarkSourceAccessRestrictedError
+        engine = GeminiDirectBenchmarkAnalysisEngine()
+        for age_restricted in (True, False):
+            for attempt in (1, 2):
+                failure = BenchmarkSourceAccessRestrictedError(age_restricted=age_restricted)
+                failure.application_attempt = attempt
+                for operation in ("metadata", "analysis"):
+                    with self.subTest(age_restricted=age_restricted, attempt=attempt, operation=operation):
+                        with patch("src.platform.activities.reference_intelligence_activities.prepare_benchmark_source", side_effect=failure), \
+                             patch("src.platform.activities.reference_intelligence_activities.build_benchmark_analysis_async", new=AsyncMock(side_effect=failure)):
+                            with self.assertRaises(ApplicationError) as raised:
+                                if operation == "metadata":
+                                    await fetch_reference_metadata(_platform_metadata_payload("INSTAGRAM"))
+                                else:
+                                    await analyze_individual_reference(_live_reference_payload())
+                        self.assertEqual(raised.exception.type, "REFERENCE_ANALYSIS_FAILURE")
+                        self.assertTrue(raised.exception.non_retryable)
+                        self.assertEqual(raised.exception.details[0], {
+                            "schemaVersion": "reference-analysis-error.v1", "code": failure.code,
+                            "retryable": False, "referenceAnalysisId": ANALYSIS_1, "sourceId": SOURCE_1,
+                            "applicationAttempt": attempt, "stage": "MATERIALIZATION",
+                        })
+            with patch("src.platform.benchmark.engines.gemini_direct_engine.prepare_benchmark_source", side_effect=BenchmarkSourceAccessRestrictedError(age_restricted=age_restricted)) as prepare, \
+                 patch.object(engine, "_get_client") as gemini, \
+                 patch("src.platform.benchmark.engines.gemini_direct_engine.time.sleep") as sleep:
+                with self.assertRaises(BenchmarkSourceAccessRestrictedError):
+                    await engine.analyze(BenchmarkAnalysisEngineContext(project_id="p", benchmark_submission_id="b", source_url="https://www.instagram.com/reel/demo/", platform_type="INSTAGRAM", reference_mode="REFERENCE_V1", reference_analysis_id=ANALYSIS_1, source_id=SOURCE_1))
+                prepare.assert_called_once()
+                sleep.assert_not_called()
+                gemini.assert_not_called()
+
+    async def test_second_source_attempt_restriction_preserves_attempt_without_gemini(self):
+        from src.platform.benchmark.source_materializer import BenchmarkSourceAccessRestrictedError
+        engine = GeminiDirectBenchmarkAnalysisEngine()
+        for age_restricted in (True, False):
+            with self.subTest(age_restricted=age_restricted), \
+                 patch("src.platform.benchmark.benchmark_runtime.resolve_benchmark_analysis_engine", return_value=engine), \
+                 patch("src.platform.benchmark.engines.gemini_direct_engine.prepare_benchmark_source", side_effect=[
+                     BenchmarkSourceMaterializationError("source unavailable"),
+                     BenchmarkSourceAccessRestrictedError(age_restricted=age_restricted),
+                 ]) as prepare, \
+                 patch.object(engine, "_get_client") as gemini, \
+                 patch("src.platform.benchmark.engines.gemini_direct_engine.time.sleep") as sleep:
+                with self.assertRaises(ApplicationError) as raised:
+                    await analyze_individual_reference(_live_reference_payload())
+                self.assertEqual(raised.exception.details[0]["applicationAttempt"], 2)
+                self.assertEqual(raised.exception.details[0]["code"],
+                    "SOURCE_AGE_RESTRICTED" if age_restricted else "SOURCE_ACCESS_RESTRICTED")
+                self.assertTrue(raised.exception.non_retryable)
+                self.assertEqual(prepare.call_count, 2)
+                sleep.assert_called_once()
+                gemini.assert_not_called()
+
+    async def test_observed_apify_payload_reaches_both_activities_without_gemini(self):
+        description = "Restricted access, only partial data available. Reason: This content is age-restricted based on your age or account settings."
+        engine = GeminiDirectBenchmarkAnalysisEngine()
+        for operation in ("metadata", "analysis"):
+            with self.subTest(operation=operation), \
+                 patch("src.platform.benchmark.apify_social_video_uri.requests.post") as post, \
+                 patch("src.platform.benchmark.apify_social_video_uri.settings.apify_token", "token"), \
+                 patch("src.platform.benchmark.source_materializer.settings.social_external_uri_instagram_enabled", True), \
+                 patch("src.platform.benchmark.benchmark_runtime.resolve_benchmark_analysis_engine", return_value=engine), \
+                 patch.object(engine, "_get_client") as gemini, \
+                 patch("src.platform.benchmark.engines.gemini_direct_engine.time.sleep") as sleep, \
+                 self.assertLogs("BukaeWorker", level="INFO") as logs:
+                post.return_value.json.return_value = [{"error": "restricted_page", "errorDescription": description}]
+                payload = _platform_metadata_payload("INSTAGRAM") | {"originalUrl": "https://www.instagram.com/reel/demo/"}
+                with self.assertRaises(ApplicationError) as raised:
+                    if operation == "metadata":
+                        await fetch_reference_metadata(payload)
+                    else:
+                        await analyze_individual_reference(_live_reference_payload() | {
+                            "source": {"originalUrl": payload["originalUrl"], "platform": "INSTAGRAM"},
+                            "analysisContext": {"referenceMode": "REFERENCE_V1", "platformType": "INSTAGRAM"},
+                        })
+                self.assertEqual(raised.exception.details[0]["code"], "SOURCE_AGE_RESTRICTED")
+                self.assertNotIn(description, str(raised.exception))
+                self.assertNotIn(description, " ".join(logs.output))
+                post.assert_called_once()
+                gemini.assert_not_called()
+                sleep.assert_not_called()
 
     async def test_reference_source_materialization_exhaustion_is_terminal_typed_failure(self):
         with patch(

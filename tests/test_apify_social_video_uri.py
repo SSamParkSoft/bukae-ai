@@ -25,6 +25,36 @@ class TikTokKvsUriTest(unittest.TestCase):
                     self.assertEqual(source.source_text, text if isinstance(text, str) else None)
                     post.assert_called_once()
 
+    def test_item_restrictions_are_classified_before_url_selection(self):
+        description = "Restricted access, only partial data available. Reason: This content is age-restricted based on your age or account settings."
+        cases = [
+            ({"error": "restricted_page", "errorDescription": description}, "SOURCE_AGE_RESTRICTED"),
+            ({"error": " RESTRICTED_PAGE ", "errorDescription": description.upper()}, "SOURCE_AGE_RESTRICTED"),
+            ({"error": "restricted_page", "errorDescription": "Restricted access"}, "SOURCE_ACCESS_RESTRICTED"),
+            ({"error": "restricted_page"}, "SOURCE_ACCESS_RESTRICTED"),
+            ({"error": "restricted_page", "errorDescription": [description]}, "SOURCE_ACCESS_RESTRICTED"),
+            ({"error": "restricted_page", "errorDescription": {"reason": description}}, "SOURCE_ACCESS_RESTRICTED"),
+        ]
+        from src.platform.benchmark.source_materializer import BenchmarkSourceAccessRestrictedError
+        for platform in ("INSTAGRAM", "TIKTOK"):
+            for item, code in cases:
+                with self.subTest(platform=platform, item=item), patch("src.platform.benchmark.apify_social_video_uri.settings.apify_token", "token"), patch("src.platform.benchmark.apify_social_video_uri.settings.apify_tiktok_token", "token"), patch("src.platform.benchmark.apify_social_video_uri.requests.post") as post:
+                    post.return_value.json.return_value = [item]
+                    with self.assertRaises(BenchmarkSourceAccessRestrictedError) as raised:
+                        resolve_apify_external_video_uri(platform_type=platform, source_url="https://source.example/video")
+                    self.assertEqual(raised.exception.code, code)
+                    self.assertFalse(raised.exception.retryable)
+                    self.assertNotIn(description, str(raised.exception))
+                    self.assertNotIn("errorDescription", vars(raised.exception))
+
+    def test_unknown_or_malformed_item_error_stays_generic(self):
+        for error in ("unknown_error", {"type": "restricted_page"}, ["restricted_page"], True, 123):
+            with self.subTest(error=error), patch("src.platform.benchmark.apify_social_video_uri.settings.apify_token", "token"), patch("src.platform.benchmark.apify_social_video_uri.requests.post") as post:
+                post.return_value.json.return_value = [{"error": error, "errorDescription": "This content is age-restricted", "videoUrl": "https://cdn.example/v.mp4", "videoDuration": 12}]
+                with self.assertRaises(BenchmarkSourceProviderResponseError) as raised:
+                    resolve_apify_external_video_uri(platform_type="INSTAGRAM", source_url="https://source.example/video")
+                self.assertNotIn("age-restricted", str(raised.exception))
+
     def test_tiktok_actor_default(self):
         self.assertEqual(Settings.model_fields["apify_tiktok_actor_id"].default, "clockworks/tiktok-scraper")
 

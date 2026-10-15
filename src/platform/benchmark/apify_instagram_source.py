@@ -7,6 +7,7 @@ from urllib.parse import urlparse
 import requests
 
 from src.platform.benchmark.source_materializer import (
+    BenchmarkSourceAccessRestrictedError,
     BenchmarkSourceDownloadTimeoutError,
     BenchmarkSourceDownloaderError,
     BenchmarkSourceRateLimitedError,
@@ -25,6 +26,19 @@ class BenchmarkSourceProviderAuthenticationError(BenchmarkSourceDownloaderError)
 
 class BenchmarkSourceProviderResponseError(BenchmarkSourceDownloaderError):
     pass
+
+
+def raise_for_apify_item_error(item: dict) -> None:
+    error = item.get("error")
+    if not error:
+        return
+    if isinstance(error, str) and error.strip().lower() == "restricted_page":
+        description = item.get("errorDescription")
+        raise BenchmarkSourceAccessRestrictedError(
+            age_restricted=isinstance(description, str)
+            and "this content is age-restricted" in description.lower(),
+        )
+    raise BenchmarkSourceProviderResponseError("Apify source item returned an error", provider="apify")
 
 
 def download_instagram_source_with_apify(
@@ -46,6 +60,7 @@ def download_instagram_source_with_apify(
     actor_id = str(settings.apify_instagram_actor_id or "apify/instagram-reel-scraper").strip()
     items = _run_instagram_actor(source_url=source_url, actor_id=actor_id, token=token)
     item = _select_single_item(items)
+    raise_for_apify_item_error(item)
     selected_field, selected_url = _select_video_url(item)
     local_path = _download_video_url(
         video_url=selected_url,

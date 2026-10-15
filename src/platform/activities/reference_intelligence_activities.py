@@ -11,6 +11,7 @@ from temporalio.exceptions import ApplicationError
 from src.platform.benchmark.benchmark_runtime import build_benchmark_analysis_async
 from src.platform.benchmark.engines.base import duration_sec_to_json_number
 from src.platform.benchmark.source_materializer import (
+    BenchmarkSourceAccessRestrictedError,
     BenchmarkSourceDurationExceededError,
     BenchmarkSourceMaterializationError,
     cleanup_prepared_benchmark_source,
@@ -186,6 +187,28 @@ def _reference_failure(
     )
 
 
+def _reference_source_restriction_failure(
+    exc: BenchmarkSourceAccessRestrictedError, *, value: dict[str, Any],
+    reference_analysis_id: str, source_id: str,
+) -> None:
+    raise ApplicationError(
+        exc.code,
+        {
+            "schemaVersion": REFERENCE_ANALYSIS_ERROR_VERSION,
+            "code": exc.code,
+            "retryable": False,
+            "referenceAnalysisId": reference_analysis_id,
+            "sourceId": source_id,
+            "applicationAttempt": max(1, min(2, int(
+                getattr(exc, "application_attempt", None) or value.get("applicationAttempt") or 1
+            ))),
+            "stage": "MATERIALIZATION",
+        },
+        type=REFERENCE_ANALYSIS_FAILURE_TYPE,
+        non_retryable=True,
+    )
+
+
 def _duration_number(value: Any) -> float | None:
     if isinstance(value, bool) or value is None:
         return None
@@ -291,6 +314,10 @@ async def _fetch_reference_metadata(payload: dict[str, Any]) -> dict[str, Any]:
             else:
                 if duration is None:
                     duration = _duration_from_metadata(_probe_direct_video_metadata(source_url))
+        except BenchmarkSourceAccessRestrictedError as exc:
+            _reference_source_restriction_failure(
+                exc, value=value, reference_analysis_id=reference_analysis_id, source_id=source_id,
+            )
         except BenchmarkSourceDurationExceededError as exc:
             _reference_failure(
                 code="DURATION_EXCEEDED",
@@ -416,6 +443,13 @@ async def _analyze_individual_reference(payload: dict[str, Any]) -> dict[str, An
                 analysis_context["projectId"] = namespace
                 analysis_context["benchmarkSubmissionId"] = namespace
             stored_result = await build_benchmark_analysis_async(analysis_context)
+        except BenchmarkSourceAccessRestrictedError as exc:
+            if reference_mode != "REFERENCE_V1":
+                raise
+            reference_analysis_id, source_id = _reference_identifiers(value)
+            _reference_source_restriction_failure(
+                exc, value=value, reference_analysis_id=reference_analysis_id, source_id=source_id,
+            )
         except BenchmarkSourceDurationExceededError as exc:
             if reference_mode != "REFERENCE_V1":
                 raise
@@ -471,6 +505,7 @@ async def _analyze_individual_reference(payload: dict[str, Any]) -> dict[str, An
             reference_analysis_id=reference_analysis_id,
             source_id=source_id,
             duration_sec=duration_sec,
+            allow_semantic_warnings=True,
         )
         return {
             "schemaVersion": "reference-analysis-activity-result.v3",

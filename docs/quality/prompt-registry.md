@@ -2,6 +2,12 @@
 
 ## Reference analysis quality update (2026-10-15)
 
+Primary generation and every family repair share a Korean-only system instruction (`outputLanguage: ko`). Generated analysis prose uses Korean; `transcriptSegments.text` and `captionSignals` preserve source language, and JSON keys, identifiers and enums are not translated. This does not add a language setting or re-enable language validation.
+
+Transcript timing repairs use full transcript context as untrusted source data and a closed timestamp-patch response limited to the failing segment and its immediate neighbors. The failing ID is required; neighbor patches are optional. The server preserves transcript content and identifiers rather than replacing the transcript family. Other repair families are unchanged.
+
+Follow-up: individual reference analysis still requests Korean analysis prose, but missing Hangul alone no longer triggers model repair or rejects the final activity result. Runtime validation uses the existing semantic-warning allowance immediately; nonempty fields, closed structure, timestamps and linkage constraints remain enforced. Non-language repairs retain their existing three-round limit. Reference ideation is unchanged.
+
 `reference_analysis.v3` retains its output schema, verbatim transcript rules, timestamps, model, thinking level, and retry policy. Primary generation and family repair receive the same optional original source text in a JSON-encoded untrusted-data block. The title/caption can frame audience expectations; it cannot establish observed video facts, private creator intent, or measured retention.
 
 Scenes follow visible shot changes; framework stages follow changes in informational or emotional function without a forced stage count. Interpretations connect concrete evidence, presentation mechanism, plausible viewer effect, and a transferable principle. The three-line summary separates subject/value, distinctive construction, and an evidence-grounded takeaway. These instructions are contract-tested; actual provider analysis quality remains unmeasured.
