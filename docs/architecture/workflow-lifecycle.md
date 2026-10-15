@@ -1,5 +1,7 @@
 # Workflow Lifecycle
 
+2026-10-15: new Backend histories use `reference-source-text-v1` to request `includeSourceText=true`. AI returns optional original `sourceText` beside the unchanged prepared-source artifact; Backend fills only an empty display title and forwards original text through analysis `source`. User rename shares the title row lock. Existing histories and missing text preserve earlier behavior. Source ownership, cleanup and result schemas do not change.
+
 ## 현재 경계
 
 - 일반분석/ideation은 전용 ReferenceIntelligenceAiWorker에서 실행한다.

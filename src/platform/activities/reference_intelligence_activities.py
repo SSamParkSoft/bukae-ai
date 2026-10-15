@@ -43,6 +43,7 @@ from src.platform.reference_intelligence.contracts import (
 from src.platform.reference_intelligence.youtube_data_api import (
     YouTubeDataApiError,
     fetch_youtube_video_duration,
+    fetch_youtube_video_metadata,
 )
 
 
@@ -202,7 +203,8 @@ def _materialize_reference_duration(
     reference_analysis_id: str,
     source_id: str,
     include_prepared_source: bool = False,
-) -> tuple[float, dict[str, Any] | None]:
+    authoritative_duration: object | None = None,
+) -> tuple[float, dict[str, Any] | None, str | None]:
     prepared_source = None
     handed_off = False
     try:
@@ -220,12 +222,14 @@ def _materialize_reference_duration(
             )
         if duration > MAX_REFERENCE_DURATION_SEC:
             raise BenchmarkSourceDurationExceededError(duration_sec=duration, max_duration_sec=MAX_REFERENCE_DURATION_SEC)
+        if authoritative_duration is not None and normalize_duration_sec(authoritative_duration) != normalize_duration_sec(duration):
+            raise BenchmarkSourceMaterializationError("provider duration differs from authoritative duration")
         artifact = None
         if include_prepared_source and getattr(prepared_source, "mode", "") == "apify_external_uri":
             artifact = prepared_source_to_payload(prepared_source, reference_analysis_id=reference_analysis_id,
                 source_id=source_id, source_url=source_url)
             handed_off = True
-        return duration, artifact
+        return duration, artifact, getattr(prepared_source, "source_text", None)
     finally:
         if prepared_source is not None:
             if not handed_off and getattr(prepared_source, "mode", "") == "apify_external_uri":
@@ -246,22 +250,38 @@ async def _fetch_reference_metadata(payload: dict[str, Any]) -> dict[str, Any]:
     reference_analysis_id, source_id = _reference_identifiers(value)
     duration = value.get("durationSec")
     prepared_source_payload = None
-    if duration is None:
-        source = _source_from_payload(value)
+    include_source_text = value.get("includeSourceText") is True
+    source = _source_from_payload(value)
+    source_text_resolved = "sourceText" in value or "sourceText" in source
+    if include_source_text:
+        raw_text = value.get("sourceText", source.get("sourceText"))
+        value["sourceText"] = raw_text if isinstance(raw_text, str) else None
+    if duration is None or (include_source_text and not source_text_resolved):
         source_url = str(source.get("originalUrl") or "").strip()
         platform = str(source.get("platform") or value.get("platform") or "").strip().upper()
         try:
             if platform in {"INSTAGRAM", "TIKTOK"}:
-                duration, prepared_source_payload = await _materialize_reference_duration_async(
+                fetched_duration, prepared_source_payload, source_text = await _materialize_reference_duration_async(
                     source_url=source_url,
                     platform_type=platform,
                     reference_analysis_id=reference_analysis_id,
                     source_id=source_id,
                     include_prepared_source=value.get("includePreparedSource") is True,
+                    authoritative_duration=duration,
                 )
+                if duration is None:
+                    duration = fetched_duration
+                if include_source_text and not source_text_resolved:
+                    value["sourceText"] = source_text
             elif platform == "YOUTUBE":
                 video_id = _youtube_video_id(source)
-                duration = fetch_youtube_video_duration(video_id=video_id, reference_analysis_id=reference_analysis_id)
+                if include_source_text and not source_text_resolved:
+                    metadata = fetch_youtube_video_metadata(video_id=video_id, reference_analysis_id=reference_analysis_id)
+                    if duration is None:
+                        duration = metadata.duration_sec
+                    value["sourceText"] = metadata.source_text
+                else:
+                    duration = fetch_youtube_video_duration(video_id=video_id, reference_analysis_id=reference_analysis_id)
                 if not str(source.get("platformVideoId") or "").strip():
                     nested_source = value.get("source")
                     if isinstance(nested_source, dict):
@@ -269,7 +289,8 @@ async def _fetch_reference_metadata(payload: dict[str, Any]) -> dict[str, Any]:
                     else:
                         value["platformVideoId"] = video_id
             else:
-                duration = _duration_from_metadata(_probe_direct_video_metadata(source_url))
+                if duration is None:
+                    duration = _duration_from_metadata(_probe_direct_video_metadata(source_url))
         except BenchmarkSourceDurationExceededError as exc:
             _reference_failure(
                 code="DURATION_EXCEEDED",
@@ -302,26 +323,26 @@ async def _fetch_reference_metadata(payload: dict[str, Any]) -> dict[str, Any]:
             )
         value["durationSec"] = duration
 
-    duration_number = _duration_number(duration)
-    if duration_number is not None and duration_number > MAX_REFERENCE_DURATION_SEC:
-        _reference_failure(
-            code="DURATION_EXCEEDED",
-            retryable=False,
-            reference_analysis_id=reference_analysis_id,
-            source_id=source_id,
-            duration_sec=duration_number,
-            max_duration_sec=MAX_REFERENCE_DURATION_SEC,
-            message="reference source duration exceeds the 180 second limit",
-        )
-    value["durationSec"] = duration_sec_to_json_number(normalize_duration_sec(duration))
     try:
+        duration_number = _duration_number(duration)
+        if duration_number is not None and duration_number > MAX_REFERENCE_DURATION_SEC:
+            _reference_failure(
+                code="DURATION_EXCEEDED",
+                retryable=False,
+                reference_analysis_id=reference_analysis_id,
+                source_id=source_id,
+                duration_sec=duration_number,
+                max_duration_sec=MAX_REFERENCE_DURATION_SEC,
+                message="reference source duration exceeds the 180 second limit",
+            )
+        value["durationSec"] = duration_sec_to_json_number(normalize_duration_sec(duration))
         result = build_reference_metadata(value)
     except Exception:
         if prepared_source_payload is not None:
             await cleanup_reference_prepared_source({
                 "schemaVersion": PREPARED_REFERENCE_SOURCE_VERSION,
                 "referenceAnalysisId": reference_analysis_id, "sourceId": source_id,
-                "originalUrl": value.get("originalUrl"), "platform": value.get("platform"),
+                "originalUrl": source.get("originalUrl"), "platform": source.get("platform"),
                 "preparedSource": prepared_source_payload,
             })
         raise
@@ -330,13 +351,13 @@ async def _fetch_reference_metadata(payload: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-async def _materialize_reference_duration_async(**kwargs: Any) -> tuple[float, dict[str, Any] | None]:
+async def _materialize_reference_duration_async(**kwargs: Any) -> tuple[float, dict[str, Any] | None, str | None]:
     task = asyncio.create_task(asyncio.to_thread(_materialize_reference_duration, **kwargs))
     try:
         return await asyncio.shield(task)
     except asyncio.CancelledError:
         try:
-            _, artifact = await asyncio.shield(task)
+            _, artifact, _ = await asyncio.shield(task)
         except Exception:
             artifact = None
         if artifact is not None:

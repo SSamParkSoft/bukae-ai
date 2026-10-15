@@ -1,5 +1,7 @@
 # Workflow Signals
 
+2026-10-15: `reference-source-text-v1` workflow version opts into metadata `includeSourceText=true`. The additive optional `sourceText:string|null` metadata field carries original YouTube title / Instagram caption / Clockworks text, then reaches analysis as `source.sourceText`. It is separate from user `title` and the unchanged exact `reference-prepared-source.v1` artifact. Missing fields remain compatible; legacy histories keep old metadata inputs. Primary/repair prompts treat source text as data, and closed analysis result schemas remain unchanged.
+
 2026-10-01: 신규 reference stored thumbnail 생성/upload를 제거했다. AI `privateThumbnail`은 `{"schemaVersion":"reference-analysis-thumbnail.v1","thumbnailStorageKey":null}` shape를 유지한다. 기존 storage key/object와 historical result는 삭제하지 않는다. Source acquisition/Gemini 입력·capture 데이터·engine cleanup/reaper는 유지한다.
 
 ## 2026-09-30 레거시 실행 폐기

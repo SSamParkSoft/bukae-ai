@@ -696,6 +696,9 @@ def build_reference_metadata(payload: dict[str, Any]) -> dict[str, Any]:
         "sourceId": _require_uuid(request.get("sourceId"), "sourceId"),
         **source,
     }
+    if request.get("includeSourceText") is True:
+        raw_text = request.get("sourceText")
+        result["sourceText"] = raw_text if isinstance(raw_text, str) else None
     return _assert_size(result, REFERENCE_RESULT_MAX_BYTES, "reference metadata payload")
 
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -29,7 +29,21 @@ class YouTubeDataApiError(RuntimeError):
         return f"YouTube Data API lookup failed: {self.category}"
 
 
+@dataclass(frozen=True)
+class YouTubeVideoMetadata:
+    duration_sec: Decimal
+    source_text: str | None = field(default=None, repr=False)
+
+
 def fetch_youtube_video_duration(*, video_id: str, api_key: str | None = None, reference_analysis_id: str = "", project_id: str = "", benchmark_submission_id: str = "") -> Decimal:
+    return fetch_youtube_video_metadata(
+        video_id=video_id, api_key=api_key, reference_analysis_id=reference_analysis_id,
+        project_id=project_id, benchmark_submission_id=benchmark_submission_id,
+        include_source_text=False,
+    ).duration_sec
+
+
+def fetch_youtube_video_metadata(*, video_id: str, api_key: str | None = None, reference_analysis_id: str = "", project_id: str = "", benchmark_submission_id: str = "", include_source_text: bool = True) -> YouTubeVideoMetadata:
     normalized_video_id = str(video_id or "").strip()
     if not _VIDEO_ID_PATTERN.fullmatch(normalized_video_id):
         raise YouTubeDataApiError("INVALID_VIDEO_ID")
@@ -46,7 +60,7 @@ def fetch_youtube_video_duration(*, video_id: str, api_key: str | None = None, r
             response = requests.get(
                 _VIDEOS_URL,
                 params={
-                    "part": "contentDetails",
+                    "part": "contentDetails,snippet" if include_source_text else "contentDetails",
                     "id": normalized_video_id,
                     "key": str(resolved_key).strip(),
                 },
@@ -88,7 +102,10 @@ def fetch_youtube_video_duration(*, video_id: str, api_key: str | None = None, r
         payload = response.json()
     except (TypeError, ValueError):
         raise YouTubeDataApiError("INVALID_RESPONSE") from None
-    return _duration_from_response(payload)
+    duration = _duration_from_response(payload)
+    snippet = payload["items"][0].get("snippet")
+    title = snippet.get("title") if isinstance(snippet, dict) else None
+    return YouTubeVideoMetadata(duration, title if include_source_text and isinstance(title, str) else None)
 
 
 def _duration_from_response(payload: Any) -> Decimal:

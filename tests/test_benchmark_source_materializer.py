@@ -112,15 +112,29 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(BenchmarkSourceMaterializationError):
                 prepared_source_from_payload(payload | change, **identity, platform_type="TIKTOK", duration_sec=12.345)
 
+    def test_prepared_source_schema_omits_transient_text(self):
+        source = PreparedBenchmarkSource(
+            mode="apify_external_uri", file_uri="https://api.apify.com/v2/key-value-stores/STORE1/records/a.mp4",
+            mime_type="video/mp4", duration_sec=12, external_uri_platform="TIKTOK",
+            external_uri_selected_field="videoMeta.downloadAddr", apify_kvs_store_id="STORE1", apify_kvs_record_key="a.mp4",
+            source_text="  원문\n#태그  ",
+        )
+        identity = dict(reference_analysis_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                        source_id="11111111-1111-4111-8111-111111111111", source_url="https://www.tiktok.com/@demo/video/1")
+        payload = prepared_source_to_payload(source, **identity)
+        self.assertEqual(set(payload), {"mode", "schemaVersion", "referenceAnalysisId", "sourceId", "originalUrl", "platform", "fileUri", "mimeType", "durationSec", "selectedField", "kvsStoreId", "kvsRecordKey"})
+        self.assertIsNone(prepared_source_from_payload(payload, **identity, platform_type="TIKTOK").source_text)
+
     def test_enabled_social_sources_return_external_uri_without_work_dir(self):
         for platform, url in (("INSTAGRAM", "https://www.instagram.com/reel/demo/"), ("TIKTOK", "https://www.tiktok.com/@demo/video/1")):
             with patch("src.platform.benchmark.source_materializer.settings.social_external_uri_instagram_enabled", platform == "INSTAGRAM"), \
                  patch("src.platform.benchmark.source_materializer.settings.social_external_uri_tiktok_enabled", platform == "TIKTOK"), \
-                 patch("src.platform.benchmark.apify_social_video_uri.resolve_apify_external_video_uri", return_value=SimpleNamespace(uri="https://cdn.example/video.mp4", duration_seconds=12.0, platform=platform, selected_field="videoUrl", kvs_store_id="STORE" if platform == "TIKTOK" else "", kvs_record_key="video.mp4" if platform == "TIKTOK" else "")) as resolve_uri, \
+                 patch("src.platform.benchmark.apify_social_video_uri.resolve_apify_external_video_uri", return_value=SimpleNamespace(uri="https://cdn.example/video.mp4", duration_seconds=12.0, source_text="  원문\n#태그  ", platform=platform, selected_field="videoUrl", kvs_store_id="STORE" if platform == "TIKTOK" else "", kvs_record_key="video.mp4" if platform == "TIKTOK" else "")) as resolve_uri, \
                  patch("src.platform.benchmark.source_materializer._download_local_video_source") as download:
                 prepared = prepare_benchmark_source(source_url=url, platform_type=platform, project_id="p", benchmark_submission_id="s")
             resolve_uri.assert_called_once_with(platform_type=platform, source_url=url, project_id="p", benchmark_submission_id="s")
             self.assertEqual(prepared.mode, "apify_external_uri")
+            self.assertEqual(prepared.source_text, "  원문\n#태그  ")
             self.assertIsNone(prepared.local_path)
             self.assertEqual(prepared.external_uri_platform, platform)
             self.assertEqual(prepared.apify_kvs_store_id, "STORE" if platform == "TIKTOK" else None)

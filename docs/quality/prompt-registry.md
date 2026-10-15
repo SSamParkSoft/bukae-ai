@@ -1,5 +1,11 @@
 # Prompt Registry
 
+## Reference analysis quality update (2026-10-15)
+
+`reference_analysis.v3` retains its output schema, verbatim transcript rules, timestamps, model, thinking level, and retry policy. Primary generation and family repair receive the same optional original source text in a JSON-encoded untrusted-data block. The title/caption can frame audience expectations; it cannot establish observed video facts, private creator intent, or measured retention.
+
+Scenes follow visible shot changes; framework stages follow changes in informational or emotional function without a forced stage count. Interpretations connect concrete evidence, presentation mechanism, plausible viewer effect, and a transferable principle. The three-line summary separates subject/value, distinctive construction, and an evidence-grounded takeaway. These instructions are contract-tested; actual provider analysis quality remains unmeasured.
+
 > 2026-09-08 우선 기준: PT1 fast/text-classifier/repair 및 PT2 rewrite prompt 26개는 삭제됐다. category registry에는 readiness 목적만 남는다. readiness9/heavy planner9/generation/template prompt와 일반분석 Reference prompt는 보존한다. 아래 옛 benchmark/question 목록은 과거 기록이며 활성 목록이 아니다.
 
 Status: 2026-09-08 retirement override; older inventory below is historical

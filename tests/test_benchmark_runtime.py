@@ -62,11 +62,14 @@ class BenchmarkRuntimeTest(unittest.TestCase):
                         "referenceAnalysisId": " AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA ",
                         "sourceUrl": " https://example.test/video ",
                         "normalizedSourceUrl": "   ",
+                        "source": {"sourceText": "  원문\n#태그  "},
+                        "title": "User title must not replace provider text",
                     }
                 )
             )
 
         self.assertEqual(engine.context.source_url, "https://example.test/video")
+        self.assertEqual(engine.context.source_text, "  원문\n#태그  ")
         self.assertEqual(
             engine.context.reference_analysis_id,
             "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA",

@@ -13,6 +13,18 @@ from src.utils.logging_config import BukaeJsonFormatter
 
 
 class TikTokKvsUriTest(unittest.TestCase):
+    def test_source_text_uses_exact_provider_field_and_preserves_raw_string(self):
+        for platform, field in (("INSTAGRAM", "caption"), ("TIKTOK", "text")):
+            for text in ("  원문\n#태그  ", "", None, 12, ["text"]):
+                item = {"videoUrl": "https://cdn.example/v.mp4", "videoDuration": 12,
+                        "videoMeta": {"downloadAddr": "https://api.apify.com/v2/key-value-stores/S/records/a.mp4", "duration": 12},
+                        field: text, "title": "must not use"}
+                with self.subTest(platform=platform, text=text), patch("src.platform.benchmark.apify_social_video_uri.settings.apify_token", "token"), patch("src.platform.benchmark.apify_social_video_uri.settings.apify_tiktok_token", "token"), patch("src.platform.benchmark.apify_social_video_uri.requests.post") as post:
+                    post.return_value.json.return_value = [item]
+                    source = resolve_apify_external_video_uri(platform_type=platform, source_url="https://source.example/video")
+                    self.assertEqual(source.source_text, text if isinstance(text, str) else None)
+                    post.assert_called_once()
+
     def test_tiktok_actor_default(self):
         self.assertEqual(Settings.model_fields["apify_tiktok_actor_id"].default, "clockworks/tiktok-scraper")
 

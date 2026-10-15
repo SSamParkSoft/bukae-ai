@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import quote, unquote, urlparse
 
 import requests
@@ -22,6 +22,7 @@ class TrustedExternalVideoUri:
     kvs_record_key: str = ""
     duration_seconds: float = 0.0
     mime_type: str = "video/mp4"
+    source_text: str | None = field(default=None, repr=False)
 
 
 def parse_tiktok_kvs_download_addr(value: object) -> tuple[str, str] | None:
@@ -144,6 +145,8 @@ def resolve_apify_external_video_uri(*, platform_type: str, source_url: str, pro
         if kvs:
             cleanup_tiktok_kvs_record(store_id=kvs[0], record_key=kvs[1], token=token)
         raise
+    source_text = item.get("caption" if platform == "INSTAGRAM" else "text")
     return TrustedExternalVideoUri(platform=platform, uri=value.strip(), selected_field=field,
                                    kvs_store_id=kvs[0] if kvs else "", kvs_record_key=kvs[1] if kvs else "",
-                                   duration_seconds=duration_seconds)
+                                   duration_seconds=duration_seconds,
+                                   source_text=source_text if isinstance(source_text, str) else None)

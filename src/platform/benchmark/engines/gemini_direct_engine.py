@@ -236,7 +236,9 @@ class GeminiDirectBenchmarkAnalysisEngine:
         contents = types.Content(
             parts=[
                 video_part,
-                types.Part(text=build_reference_analysis_prompt(duration_sec=canonical_reference_duration_sec)),
+                types.Part(text=build_reference_analysis_prompt(
+                    duration_sec=canonical_reference_duration_sec, source_text=context.source_text,
+                )),
             ]
         )
         primary_generation_failed = False
@@ -322,6 +324,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                                     duration_sec=canonical_reference_duration_sec,
                                     allowed_scene_ids=allowed_scene_ids,
                                     transcript_context_json=transcript_context_json,
+                                    source_text=context.source_text,
                                 )
                             ),
                         ]

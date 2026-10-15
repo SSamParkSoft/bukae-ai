@@ -1,5 +1,13 @@
 # AI Backend Contracts
 
+## Original source text (2026-10-15)
+
+New Backend histories use version marker `reference-source-text-v1` and request `includeSourceText=true` from `fetchReferenceMetadata`. The optional metadata field `sourceText` is the unchanged YouTube `snippet.title`, Instagram `caption`, or Clockworks TikTok `text`; missing/null/non-string provider values become null. Opt-in responses include this field even when null. Requests without the flag retain their previous response shape. A cached duration does not suppress an opted-in text lookup. Existing duration validation and provider failure behavior remain.
+
+Backend forwards this optional field as `analysisRequest.source.sourceText`, independently of user-entered `title`. It is a sibling of `preparedSource`, not a new field of the exact `reference-prepared-source.v1` artifact. Normal social metadata/preparation continues to use one Apify run. The AI runtime carries the original text into both primary and targeted repair prompts as JSON-encoded, untrusted source data; it is never a model instruction or an observed visual fact by itself. The closed `reference_analysis.v3` output does not gain a title field.
+
+Backend fills an empty `ReferenceAnalysis.title` from the first nonblank source-text line, trimmed and limited to 200 UTF-16 units without splitting a surrogate pair. Existing user titles and subsequent renames take precedence under the same row lock. No database column or result backfill is added. Old AI responses without `sourceText` and old Backend requests remain accepted. Legacy local-download rollback paths may return null source text; they do not add a second scrape. Rollback must retain version-marker compatibility for histories started with the new workflow.
+
 2026-10-01: 신규 reference stored thumbnail 생성/upload를 제거했다. AI `privateThumbnail`은 `{"schemaVersion":"reference-analysis-thumbnail.v1","thumbnailStorageKey":null}` shape를 유지한다. 기존 storage key/object와 historical result는 삭제하지 않는다. Source acquisition/Gemini 입력·capture 데이터·engine cleanup/reaper는 유지한다.
 
 ## 2026-09-30 레거시 실행 폐기
