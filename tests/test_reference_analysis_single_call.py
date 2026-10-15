@@ -259,7 +259,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             family="transcriptSegments", validation_path="transcriptSegments[14].endSec",
             validation_rule="ordered_range", duration_sec=Decimal("127.000"),
         )
-        self.assertIn("every spoken utterance", repair)
+        self.assertIn("Repair timestamps only", repair)
         self.assertIn("MM:SS", repair)
         self.assertIn("transcriptSegments[14].endTime", repair)
 
@@ -348,7 +348,9 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
 
     def test_timecode_schema_covers_primary_and_repair_time_fields(self):
         schemas = [REFERENCE_ANALYSIS_RESPONSE_SCHEMA]
-        schemas.extend(build_reference_analysis_repair_schema(family) for family in (
+        schemas.extend(build_reference_analysis_repair_schema(
+            family, allowed_transcript_ids=["t1"], required_transcript_id="t1",
+        ) for family in (
             "transcriptSegments", "scenes", "frameworkStages", "videoEvidence",
         ))
 
@@ -403,15 +405,182 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         self.assertNotIn("startTime", json.dumps(result))
         self.assertNotIn("endTime", json.dumps(result))
 
+    def test_transcript_repair_window_full_context_and_fail_closed_diagnostics(self):
+        from src.platform.benchmark.engines.gemini_direct_engine import _reference_transcript_timestamp_repair_context
+        transcript = [
+            {"id": key, "startTime": f"00:0{i}", "endTime": f"00:0{i + 1}", "text": f"full source {i}"}
+            for i, key in enumerate(["a", 'special"id', "c", "d", "e"])
+        ]
+        for index, expected in ((0, ["a", 'special"id']), (2, ['special"id', "c", "d"]), (4, ["d", "e"])):
+            for rule, suffix in (("ordered_range", ""), ("timestamp_format", ".endTime"), ("ordered", ".startSec")):
+                with self.subTest(index=index, rule=rule):
+                    allowed, required, context = _reference_transcript_timestamp_repair_context(
+                        {"transcriptSegments": transcript}, validation_path=f"transcriptSegments[{index}]{suffix}", validation_rule=rule,
+                    )
+                    self.assertEqual(allowed, expected)
+                    self.assertEqual(required, transcript[index]["id"])
+                    self.assertEqual(json.loads(context), transcript)
+                    schema = build_reference_analysis_repair_schema("transcriptSegments", allowed_transcript_ids=allowed, required_transcript_id=required)
+                    closed = schema["properties"]["transcriptSegments"]
+                    self.assertEqual(closed["required"], [required])
+                    self.assertFalse(closed["additionalProperties"])
+                    for pair in closed["properties"].values():
+                        self.assertEqual(set(pair["properties"]), {"startTime", "endTime"})
+                        self.assertFalse(pair["additionalProperties"])
+                    types.GenerateContentConfig(response_json_schema=schema)
+        for path, rule in (("transcriptSegments", "ordered_range"), ("transcriptSegments[99]", "ordered"), ("transcriptSegments[0].text", "ordered_range"), ("transcriptSegments[0]", "nonempty_text")):
+            with self.subTest(path=path, rule=rule), self.assertRaises(GeminiDirectAnalysisResponseError):
+                _reference_transcript_timestamp_repair_context({"transcriptSegments": transcript}, validation_path=path, validation_rule=rule)
+        for bad_ids in (["a", "a"], ["a", " a "], ["a", ""], ["a", 2]):
+            invalid = deepcopy(transcript[:2])
+            for item, key in zip(invalid, bad_ids):
+                item["id"] = key
+            with self.subTest(ids=bad_ids), self.assertRaises(GeminiDirectAnalysisResponseError):
+                _reference_transcript_timestamp_repair_context({"transcriptSegments": invalid}, validation_path="transcriptSegments[0]", validation_rule="ordered_range")
+        invalid = deepcopy(transcript)
+        invalid[0]["text"] = "가" * 262144
+        with self.assertRaises(GeminiDirectAnalysisResponseError):
+            _reference_transcript_timestamp_repair_context({"transcriptSegments": invalid}, validation_path="transcriptSegments[0]", validation_rule="ordered_range")
+
+    def test_transcript_repair_rejects_outside_ids_rewrites_and_invalid_pairs(self):
+        from src.platform.benchmark.engines.gemini_direct_engine import _merge_reference_validation_repair
+        original = _provider_payload()
+        pair = {"startTime": "00:00", "endTime": "00:01"}
+        invalid = [
+            {}, [], original["transcriptSegments"], {"other": pair},
+            {"t1": pair, "other": pair}, {"t1": {**pair, "text": "rewritten"}},
+            {"t1": {"startTime": "00:00"}}, {"t1": {**pair, "endTime": 1}},
+            {"t1": {**pair, "endTime": "00:60"}},
+        ]
+        for replacement in invalid:
+            with self.subTest(replacement=replacement), self.assertRaises(GeminiDirectAnalysisResponseError):
+                _merge_reference_validation_repair(original, family="transcriptSegments", repair={"transcriptSegments": replacement}, allowed_transcript_ids=["t1"], required_transcript_id="t1")
+        self.assertEqual(original, _provider_payload())
+        patched = _merge_reference_validation_repair(original, family="transcriptSegments", repair={"transcriptSegments": {"t1": pair}}, allowed_transcript_ids=["t1"], required_transcript_id="t1")
+        expected = deepcopy(original)
+        expected["transcriptSegments"][0].update(pair)
+        self.assertEqual(patched, expected)
+        self.assertEqual(original, _provider_payload())
+        original["transcriptSegments"] = [
+            {"id": f"t{i}", "startTime": f"00:0{i}", "endTime": f"00:0{i + 1}", "text": f"발화 {i}"}
+            for i in range(5)
+        ]
+        original["untouchedMetadata"] = {"nested": ["preserve"]}
+        before = deepcopy(original)
+        replacements = {
+            "t1": {"startTime": "00:01.100", "endTime": "00:02.100"},
+            "t2": {"startTime": "00:02.200", "endTime": "00:03.200"},
+            "t3": {"startTime": "00:03.100", "endTime": "00:04.100"},
+        }
+        patched = _merge_reference_validation_repair(original, family="transcriptSegments", repair={"transcriptSegments": replacements}, allowed_transcript_ids=["t1", "t2", "t3"], required_transcript_id="t2")
+        expected = deepcopy(original)
+        for segment in expected["transcriptSegments"]:
+            segment.update(replacements.get(segment["id"], {}))
+        self.assertEqual(patched, expected)
+        self.assertEqual(original, before)
+        with self.assertRaises(ValueError):
+            build_reference_analysis_repair_schema("transcriptSegments")
+
+    def test_transcript_repair_does_not_expand_window_across_rounds(self):
+        payload = _provider_payload()
+        payload["transcriptSegments"] = [
+            {"id": f"t{i + 1}", "startTime": f"00:0{i}", "endTime": f"00:0{i + 1}", "text": f"발화 {i}"}
+            for i in range(5)
+        ]
+        payload["transcriptSegments"][2]["endTime"] = "00:02"
+        client = Mock()
+        client.models.generate_content.side_effect = [
+            SimpleNamespace(parsed=payload),
+            SimpleNamespace(parsed={"transcriptSegments": {
+                "t3": {"startTime": "00:02", "endTime": "00:03"},
+                "t4": {"startTime": "00:06", "endTime": "00:07"},
+            }}),
+        ]
+        engine = GeminiDirectBenchmarkAnalysisEngine()
+        with patch.object(engine, "_get_client", return_value=client), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.cleanup_tiktok_kvs_record"), \
+             self.assertRaises(ReferenceAnalysisGenerationError) as raised:
+            engine._run_reference_single_call(context=self._external_context(), model_name="gemini-test", prepared_source=_prepared(external=True))
+        self.assertEqual(client.models.generate_content.call_count, 2)
+        self.assertIsInstance(raised.exception.__cause__, GeminiDirectAnalysisResponseError)
+        self.assertIn("original editable window", str(raised.exception.__cause__))
+
+    def test_later_transcript_repair_intersects_original_window(self):
+        payload = _provider_payload()
+        payload["transcriptSegments"] = [
+            {"id": f"t{i + 1}", "startTime": f"00:0{i}", "endTime": f"00:0{i + 1}", "text": f"발화 {i}"}
+            for i in range(5)
+        ]
+        payload["transcriptSegments"][2]["endTime"] = "00:02"
+        client = Mock()
+        client.models.generate_content.side_effect = [
+            SimpleNamespace(parsed=payload),
+            SimpleNamespace(parsed={"transcriptSegments": {
+                "t3": {"startTime": "00:02", "endTime": "00:03"},
+                "t4": {"startTime": "00:03", "endTime": "00:03"},
+            }}),
+            SimpleNamespace(parsed={"transcriptSegments": {"t4": {"startTime": "00:03", "endTime": "00:04"}}}),
+        ]
+        engine = GeminiDirectBenchmarkAnalysisEngine()
+        with patch.object(engine, "_get_client", return_value=client), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.cleanup_tiktok_kvs_record"):
+            result, _, _ = engine._run_reference_single_call(context=self._external_context(), model_name="gemini-test", prepared_source=_prepared(external=True))
+        self.assertEqual(client.models.generate_content.call_count, 3)
+        first_schema = client.models.generate_content.call_args_list[1].kwargs["config"].response_json_schema["properties"]["transcriptSegments"]
+        second_schema = client.models.generate_content.call_args_list[2].kwargs["config"].response_json_schema["properties"]["transcriptSegments"]
+        self.assertEqual(set(first_schema["properties"]), {"t2", "t3", "t4"})
+        self.assertEqual(set(second_schema["properties"]), {"t3", "t4"})
+        self.assertEqual(second_schema["required"], ["t4"])
+        self.assertEqual([item["id"] for item in result["transcriptSegments"]], [f"t{i + 1}" for i in range(5)])
+
+    def test_bounded_transcript_timestamp_repair_preserves_linked_ids(self):
+        payload = _provider_payload()
+        payload["transcriptSegments"] = [
+            {"id": f"t{i + 1}", "startTime": f"00:{i:02d}", "endTime": f"00:{i + 1:02d}", "text": f"발화 {i}"}
+            for i in range(15)
+        ]
+        payload["transcriptSegments"][11]["endTime"] = "00:11"
+        payload["frameworkStages"][0]["transcriptSegmentIds"] = [f"t{i + 1}" for i in range(15)]
+        original = deepcopy(payload)
+        client = Mock()
+        client.models.generate_content.side_effect = [
+            SimpleNamespace(parsed=payload),
+            SimpleNamespace(parsed={"transcriptSegments": {"t12": {"startTime": "00:11", "endTime": "00:12"}}}),
+        ]
+        engine = GeminiDirectBenchmarkAnalysisEngine()
+        with patch.object(engine, "_get_client", return_value=client), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.cleanup_tiktok_kvs_record"):
+            result, attempt, _ = engine._run_reference_single_call(
+                context=self._external_context(), model_name="gemini-test", prepared_source=_prepared(external=True),
+            )
+        self.assertEqual(attempt, 1)
+        self.assertEqual(client.models.generate_content.call_count, 2)
+        from src.platform.benchmark.reference_analysis_timestamps import normalize_reference_analysis_timestamps
+        original["transcriptSegments"][11]["endTime"] = "00:12"
+        expected = normalize_reference_analysis_timestamps(original)
+        self.assertEqual(result["transcriptSegments"], expected["transcriptSegments"])
+        self.assertEqual(result["frameworkStages"][0]["transcriptSegmentIds"], expected["frameworkStages"][0]["transcriptSegmentIds"])
+        request = client.models.generate_content.call_args_list[1].kwargs
+        transcript_schema = request["config"].response_json_schema["properties"]["transcriptSegments"]
+        self.assertEqual(set(transcript_schema["properties"]), {"t11", "t12", "t13"})
+        self.assertEqual(transcript_schema["required"], ["t12"])
+        self.assertFalse(transcript_schema["additionalProperties"])
+        types.GenerateContentConfig(response_json_schema=request["config"].response_json_schema)
+        prompt = request["contents"].parts[-1].text
+        self.assertIn('"id":"t1"', prompt)
+        self.assertIn('"id":"t15"', prompt)
+        self.assertIn('"startTime":"00:14"', prompt)
+        self.assertIn('발화 14', prompt)
+
     def test_invalid_provider_timecode_uses_existing_transcript_repair(self):
         payload = _provider_payload()
         payload["transcriptSegments"][0]["endTime"] = "00:60"
         client = Mock()
         client.models.generate_content.side_effect = [
             SimpleNamespace(text=json.dumps(payload)),
-            SimpleNamespace(text=json.dumps({"transcriptSegments": [
-                {"id": "t1", "startTime": "00:00", "endTime": "00:01", "text": "복구한 원문"},
-            ]})),
+            SimpleNamespace(text=json.dumps({"transcriptSegments": {
+                "t1": {"startTime": "00:00", "endTime": "00:01"},
+            }})),
         ]
         engine = GeminiDirectBenchmarkAnalysisEngine()
         with patch.object(engine, "_get_client", return_value=client), \
@@ -421,7 +590,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             )
         self.assertEqual((client.models.generate_content.call_count, attempt), (2, 1))
         self.assertEqual(result["transcriptSegments"][0], {
-            "id": "t1", "startSec": 0.0, "endSec": 1.0, "text": "복구한 원문",
+            "id": "t1", "startSec": 0.0, "endSec": 1.0, "text": "통합 대사",
         })
         self.assertEqual(result["scenes"], _payload()["scenes"])
         repair_request = client.models.generate_content.call_args_list[1].kwargs
@@ -743,6 +912,9 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
 
         config = client.models.generate_content.call_args.kwargs["config"]
         self.assertIsInstance(config, types.GenerateContentConfig)
+        self.assertIn("한국어(ko)", config.system_instruction or "")
+        self.assertIn("transcriptSegments.text", config.system_instruction)
+        self.assertIn("captionSignals", config.system_instruction)
         self.assertIsNotNone(config.response_json_schema)
         self.assertIsNone(config.response_schema)
         wire = self._plain_sdk_value(
@@ -1312,34 +1484,6 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         schema = client.models.generate_content.call_args_list[1].kwargs["config"].response_json_schema
         self.assertEqual(set(schema["properties"]), {"videoEvidence"})
 
-    def test_korean_narrative_validation_repairs_its_framework_family(self):
-        engine = GeminiDirectBenchmarkAnalysisEngine()
-        client = Mock()
-        invalid = _payload()
-        invalid["frameworkStages"][0]["integratedInterpretation"] = "ENGLISH-ONLY-SENTINEL"
-        client.models.generate_content.side_effect = [
-            SimpleNamespace(parsed=_provider_payload(invalid)),
-            SimpleNamespace(parsed=_provider_payload({"frameworkStages": _payload()["frameworkStages"]})),
-        ]
-        context = BenchmarkAnalysisEngineContext(
-            project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
-            benchmark_submission_id=f"reference-{REFERENCE_ANALYSIS_ID}",
-            source_url="https://example.test/video",
-            reference_analysis_id=REFERENCE_ANALYSIS_ID,
-            source_id=SOURCE_ID,
-            reference_mode="REFERENCE_V1",
-        )
-        prepared = _prepared()
-        with patch.object(engine, "_get_client", return_value=client), \
-             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
-             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")), \
-             patch("src.platform.benchmark.engines.gemini_direct_engine.time.sleep"):
-            result = engine._run_reference_single_call(
-                context=context, model_name="gemini-test", prepared_source=prepared
-            )
-        self.assertEqual(result[0]["schemaVersion"], "reference_analysis.v3")
-        self.assertEqual(client.models.generate_content.call_count, 2)
-
     def test_known_scene_reference_repair_uses_existing_scene_id_allowlist(self):
         engine = GeminiDirectBenchmarkAnalysisEngine()
         client = Mock()
@@ -1481,98 +1625,61 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         self.assertEqual(raised.exception.application_attempt, 1)
         self.assertEqual(client.models.generate_content.call_count, 4)
 
-    def test_korean_scene_narrative_repairs_complete_scenes_family(self):
-        engine = GeminiDirectBenchmarkAnalysisEngine()
+    def test_non_korean_narratives_return_without_language_repair(self):
+        payload = _payload()
+        payload["videoSummary"] = {
+            "content": "Product demonstration", "flow": "Introduction then use",
+            "threeLineSummary": ["Product appears", "User demonstrates", "Action follows"],
+        }
+        for scene in payload["scenes"]:
+            for field in ("subject", "action", "camera", "framing", "composition", "visibleContent", "narrativeFunction"):
+                scene[field] = "English observation"
+            scene["audioSignals"] = ["Sound effect"]
+        stage = payload["frameworkStages"][0]
+        for field in ("name", "contentSummary", "integratedInterpretation"):
+            stage[field] = "English stage interpretation"
+        stage["videoEvidence"][0]["observation"] = "Product is shown"
         client = Mock()
-        invalid = _payload()
-        invalid["scenes"][0]["camera"] = "ENGLISH-ONLY-SENTINEL"
-        client.models.generate_content.side_effect = [
-            SimpleNamespace(parsed=_provider_payload(invalid)),
-            SimpleNamespace(parsed=_provider_payload({"scenes": _payload()["scenes"]})),
-        ]
-        context = BenchmarkAnalysisEngineContext(
-            project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
-            benchmark_submission_id=f"reference-{REFERENCE_ANALYSIS_ID}",
-            source_url="https://example.test/video",
-            reference_analysis_id=REFERENCE_ANALYSIS_ID,
-            source_id=SOURCE_ID,
-            reference_mode="REFERENCE_V1",
-        )
+        client.models.generate_content.return_value = SimpleNamespace(parsed=_provider_payload(payload))
+        engine = GeminiDirectBenchmarkAnalysisEngine()
         with patch.object(engine, "_get_client", return_value=client), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
-             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")), \
-             patch("src.platform.benchmark.engines.gemini_direct_engine.time.sleep"):
-            result = engine._run_reference_single_call(
-                context=context, model_name="gemini-test", prepared_source=_prepared()
+             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")):
+            result, _, _ = engine._run_reference_single_call(
+                context=self._external_context(), model_name="gemini-test", prepared_source=_prepared()
             )
+        client.models.generate_content.assert_called_once()
+        self.assertEqual(result["videoSummary"], payload["videoSummary"])
+        self.assertEqual(result["scenes"], payload["scenes"])
+        self.assertEqual(result["frameworkStages"][0]["integratedInterpretation"], stage["integratedInterpretation"])
+        self.assertEqual(result["frameworkStages"][0]["videoEvidence"][0]["observation"], "Product is shown")
 
-        self.assertEqual(result[0]["scenes"][0]["camera"], "클로즈업")
+    def test_non_korean_narrative_does_not_hide_time_repair(self):
+        payload = _payload()
+        payload["videoSummary"]["flow"] = "English-only flow"
+        payload["frameworkStages"][0]["videoEvidence"][0]["endSec"] = 85.0
+        client = Mock()
+        client.models.generate_content.side_effect = [
+            SimpleNamespace(parsed=_provider_payload(payload)),
+            SimpleNamespace(parsed=_provider_payload({"videoEvidence": {
+                "stageId": "stage-1", "videoEvidence": _payload()["frameworkStages"][0]["videoEvidence"],
+            }})),
+        ]
+        engine = GeminiDirectBenchmarkAnalysisEngine()
+        with patch.object(engine, "_get_client", return_value=client), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")):
+            result, _, _ = engine._run_reference_single_call(
+                context=self._external_context(), model_name="gemini-test", prepared_source=_prepared()
+            )
         self.assertEqual(client.models.generate_content.call_count, 2)
-        repair_call = client.models.generate_content.call_args_list[1]
-        self.assertEqual(repair_call.kwargs["config"].response_json_schema["required"], ["scenes"])
-        repair_prompt = repair_call.kwargs["contents"].parts[1].text
-        self.assertIn("validation path=scenes[0].camera", repair_prompt)
-        self.assertIn("captionSignals", repair_prompt)
-
-    def test_korean_scene_narrative_after_three_repairs_returns_warning_result(self):
-        engine = GeminiDirectBenchmarkAnalysisEngine()
-        client = Mock()
-        invalid = _payload()
-        invalid["scenes"][0]["camera"] = "ENGLISH-ONLY-SENTINEL"
-        client.models.generate_content.side_effect = [
-            SimpleNamespace(parsed=_provider_payload(invalid)),
-            SimpleNamespace(parsed=_provider_payload({"scenes": invalid["scenes"]})),
-            SimpleNamespace(parsed=_provider_payload({"scenes": invalid["scenes"]})),
-            SimpleNamespace(parsed=_provider_payload({"scenes": invalid["scenes"]})),
-        ]
-        context = BenchmarkAnalysisEngineContext(
-            project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
-            benchmark_submission_id=f"reference-{REFERENCE_ANALYSIS_ID}",
-            source_url="https://example.test/video",
-            reference_analysis_id=REFERENCE_ANALYSIS_ID,
-            source_id=SOURCE_ID,
-            reference_mode="REFERENCE_V1",
-        )
-        with patch.object(engine, "_get_client", return_value=client), \
-             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
-             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")), \
-             patch("src.platform.benchmark.engines.gemini_direct_engine.time.sleep"):
-            result = engine._run_reference_single_call(
-                context=context, model_name="gemini-test", prepared_source=_prepared()
-            )
-
-        self.assertEqual(result[0]["scenes"][0]["camera"], "ENGLISH-ONLY-SENTINEL")
-        self.assertEqual(client.models.generate_content.call_count, 4)
-
-    def test_korean_narrative_after_three_repairs_returns_persistable_warning_result(self):
-        engine = GeminiDirectBenchmarkAnalysisEngine()
-        client = Mock()
-        invalid = _payload()
-        invalid["videoSummary"]["flow"] = "ENGLISH-ONLY-SENTINEL"
-        client.models.generate_content.side_effect = [
-            SimpleNamespace(parsed=_provider_payload(invalid)),
-            SimpleNamespace(parsed=_provider_payload({"videoSummary": invalid["videoSummary"]})),
-            SimpleNamespace(parsed=_provider_payload({"videoSummary": invalid["videoSummary"]})),
-            SimpleNamespace(parsed=_provider_payload({"videoSummary": invalid["videoSummary"]})),
-        ]
-        context = BenchmarkAnalysisEngineContext(
-            project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
-            benchmark_submission_id=f"reference-{REFERENCE_ANALYSIS_ID}",
-            source_url="https://example.test/video",
-            reference_analysis_id=REFERENCE_ANALYSIS_ID,
-            source_id=SOURCE_ID,
-            reference_mode="REFERENCE_V1",
-        )
-        prepared = _prepared()
-        with patch.object(engine, "_get_client", return_value=client), \
-             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
-             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")), \
-             patch("src.platform.benchmark.engines.gemini_direct_engine.time.sleep"):
-            result = engine._run_reference_single_call(
-                context=context, model_name="gemini-test", prepared_source=prepared
-            )
-        self.assertEqual(result[0]["videoSummary"]["flow"], "ENGLISH-ONLY-SENTINEL")
-        self.assertEqual(client.models.generate_content.call_count, 4)
+        primary = client.models.generate_content.call_args_list[0].kwargs
+        repair = client.models.generate_content.call_args_list[1].kwargs
+        self.assertIn("한국어(ko)", repair["config"].system_instruction or "")
+        self.assertEqual(primary["config"].system_instruction, repair["config"].system_instruction)
+        self.assertEqual(repair["config"].response_json_schema["required"], ["videoEvidence"])
+        self.assertEqual(result["videoSummary"]["flow"], "English-only flow")
+        self.assertEqual(result["frameworkStages"][0]["videoEvidence"][0]["endSec"], 84.5)
 
     def test_cross_field_v3_failures_use_main_normalization_or_one_typed_replacement(self):
         cases = []

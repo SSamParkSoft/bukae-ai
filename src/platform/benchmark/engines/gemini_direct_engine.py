@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import tempfile
 import time
 from copy import deepcopy
@@ -26,6 +27,7 @@ from src.platform.benchmark.gemini_video_inputs import (
 )
 from src.platform.benchmark.gemini_files_fallback import uploaded_gemini_video_file
 from src.platform.benchmark.prompts.reference_analysis_prompt import (
+    REFERENCE_ANALYSIS_SYSTEM_INSTRUCTION,
     REFERENCE_ANALYSIS_RESPONSE_SCHEMA,
     build_reference_analysis_prompt,
     build_framework_stage_repair_transcript_context,
@@ -34,12 +36,13 @@ from src.platform.benchmark.prompts.reference_analysis_prompt import (
 )
 from src.platform.benchmark.reference_analysis_timestamps import normalize_reference_analysis_timestamps
 from src.platform.reference_intelligence.contracts import (
+    REFERENCE_RESULT_MAX_BYTES,
     ReferenceIntelligenceContractError,
     build_reference_analysis_result,
-    reference_validation_is_semantic,
     reference_validation_repair_family,
 )
 from src.platform.benchmark.source_materializer import (
+    BenchmarkSourceAccessRestrictedError,
     BenchmarkSourceMaterializationError,
     BenchmarkSourceDurationExceededError,
     PreparedBenchmarkSource,
@@ -123,12 +126,57 @@ def _reference_repair_allowed_scene_ids(payload: dict[str, Any], *, family: str)
     return scene_ids or None
 
 
-def _merge_reference_validation_repair(payload: dict[str, Any], *, family: str, repair: dict[str, Any]) -> dict[str, Any]:
+def _reference_transcript_timestamp_repair_context(
+    payload: dict[str, Any], *, validation_path: str, validation_rule: str,
+) -> tuple[list[str], str, str]:
+    match = re.fullmatch(r"transcriptSegments\[([0-9]+)\](?:\.(?:startTime|endTime|startSec|endSec))?", validation_path)
+    if validation_rule not in {"timestamp_format", "ordered_range", "ordered"} or match is None:
+        raise GeminiDirectAnalysisResponseError("unsupported transcript timestamp repair diagnostic")
+    transcript = payload.get("transcriptSegments")
+    index = int(match.group(1))
+    if not isinstance(transcript, list) or index >= len(transcript):
+        raise GeminiDirectAnalysisResponseError("transcript timestamp repair cannot resolve its index")
+    ids: list[str] = []
+    for item in transcript:
+        if not isinstance(item, dict):
+            raise GeminiDirectAnalysisResponseError("transcript timestamp repair item must be an object")
+        item_id = item.get("id")
+        if (not isinstance(item_id, str) or not item_id.strip() or item_id != item_id.strip()
+                or item_id in ids or not isinstance(item.get("text"), str)):
+            raise GeminiDirectAnalysisResponseError("transcript timestamp repair requires exact unique IDs and text")
+        ids.append(item_id)
+    serialized = json.dumps(transcript, ensure_ascii=False, separators=(",", ":"))
+    if len(serialized.encode("utf-8")) > REFERENCE_RESULT_MAX_BYTES:
+        raise GeminiDirectAnalysisResponseError("transcript timestamp repair context exceeds the bounded size")
+    return ids[max(0, index - 1):index + 2], ids[index], serialized
+
+
+def _merge_reference_validation_repair(
+    payload: dict[str, Any], *, family: str, repair: dict[str, Any],
+    allowed_transcript_ids: list[str] | None = None, required_transcript_id: str | None = None,
+) -> dict[str, Any]:
     """Return a new V3 payload after a single closed replacement family."""
     if set(repair) != {family}:
         raise GeminiDirectAnalysisResponseError("reference repair returned keys outside its declared family")
     merged = deepcopy(payload)
     replacement = repair[family]
+    if family == "transcriptSegments":
+        if (not isinstance(replacement, dict) or not allowed_transcript_ids
+                or required_transcript_id not in replacement
+                or not set(replacement).issubset(allowed_transcript_ids)):
+            raise GeminiDirectAnalysisResponseError("transcript timestamp repair has invalid target IDs")
+        for timestamps in replacement.values():
+            if (not isinstance(timestamps, dict) or set(timestamps) != {"startTime", "endTime"}
+                    or any(not isinstance(value, str) for value in timestamps.values())):
+                raise GeminiDirectAnalysisResponseError("transcript timestamp repair has invalid fields")
+            try:
+                normalize_reference_analysis_timestamps({"transcriptSegments": [timestamps]})
+            except ReferenceIntelligenceContractError as exc:
+                raise GeminiDirectAnalysisResponseError("transcript timestamp repair has invalid timecodes") from exc
+        for segment in merged["transcriptSegments"]:
+            if segment["id"] in replacement:
+                segment.update(replacement[segment["id"]])
+        return merged
     if family == "videoEvidence":
         if not isinstance(replacement, dict) or set(replacement) != {"stageId", "videoEvidence"}:
             raise GeminiDirectAnalysisResponseError("videoEvidence repair has an invalid closed shape")
@@ -226,7 +274,9 @@ class GeminiDirectBenchmarkAnalysisEngine:
         application_attempt: int,
     ) -> tuple[dict[str, Any], int, Decimal]:
         video_part = GeminiVideoPartFactory().build(video_input=video_input)
+        # TODO(i18n): API로 전달받을 출력 언어를 여기서 반영하고, 보정 호출에도 같은 언어를 사용한다.
         config = types.GenerateContentConfig(
+            system_instruction=REFERENCE_ANALYSIS_SYSTEM_INSTRUCTION,
             max_output_tokens=int(settings.benchmark_analysis_max_output_tokens or 32768),
             response_mime_type="application/json",
             response_json_schema=deepcopy(REFERENCE_ANALYSIS_RESPONSE_SCHEMA),
@@ -257,6 +307,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 primary_generation_failed = True
                 raise
             repair_round = 0
+            transcript_repair_window: list[str] | None = None
             while True:
                 try:
                     canonical = build_reference_analysis_result(
@@ -264,37 +315,30 @@ class GeminiDirectBenchmarkAnalysisEngine:
                         reference_analysis_id=context.reference_analysis_id,
                         source_id=context.source_id,
                         duration_sec=canonical_reference_duration_sec,
+                        allow_semantic_warnings=True,
                     )
                     break
                 except ReferenceIntelligenceContractError as validation_error:
                     diagnostic = validation_error.diagnostic
                     family = reference_validation_repair_family(diagnostic)
                     if repair_round >= _REFERENCE_VALIDATION_REPAIR_MAX_ROUNDS:
-                        if reference_validation_is_semantic(diagnostic):
-                            canonical = build_reference_analysis_result(
-                                normalize_reference_analysis_timestamps(payload),
-                                reference_analysis_id=context.reference_analysis_id,
-                                source_id=context.source_id,
-                                duration_sec=canonical_reference_duration_sec,
-                                allow_semantic_warnings=True,
-                            )
-                            log_benchmark_workflow(
-                                logger,
-                                message="레퍼런스 의미 품질 경고로 결과 반환",
-                                step="reference_result_validation_warning",
-                                project_id=context.project_id,
-                                benchmark_submission_id=context.benchmark_submission_id,
-                                reference_analysis_id=context.reference_analysis_id,
-                                validation_path=diagnostic.validation_path if diagnostic else "reference_result",
-                                validation_rule=diagnostic.validation_rule if diagnostic else "contract",
-                            )
-                            break
                         raise
                     if family is None:
                         raise
                     allowed_scene_ids = _reference_repair_allowed_scene_ids(payload, family=family)
                     allowed_transcript_ids = None
                     transcript_context_json = None
+                    required_transcript_id = None
+                    if family == "transcriptSegments":
+                        allowed_transcript_ids, required_transcript_id, transcript_context_json = _reference_transcript_timestamp_repair_context(
+                            payload, validation_path=diagnostic.validation_path,
+                            validation_rule=diagnostic.validation_rule,
+                        )
+                        if transcript_repair_window is None:
+                            transcript_repair_window = list(allowed_transcript_ids)
+                        elif required_transcript_id not in transcript_repair_window:
+                            raise GeminiDirectAnalysisResponseError("transcript timestamp repair escaped its original editable window")
+                        allowed_transcript_ids = [item_id for item_id in allowed_transcript_ids if item_id in transcript_repair_window]
                     if family == "frameworkStages":
                         try:
                             allowed_transcript_ids, transcript_context_json = build_framework_stage_repair_transcript_context(
@@ -302,13 +346,16 @@ class GeminiDirectBenchmarkAnalysisEngine:
                             )
                         except ValueError as exc:
                             raise GeminiDirectAnalysisResponseError("reference repair transcript context is invalid") from exc
+                    # TODO(i18n): 최초 분석에서 선택한 출력 언어를 모든 보정 호출에도 유지한다.
                     repair_config = types.GenerateContentConfig(
+                        system_instruction=REFERENCE_ANALYSIS_SYSTEM_INSTRUCTION,
                         max_output_tokens=int(settings.benchmark_analysis_max_output_tokens or 32768),
                         response_mime_type="application/json",
                         response_json_schema=build_reference_analysis_repair_schema(
                             family,
                             allowed_scene_ids=allowed_scene_ids,
                             allowed_transcript_ids=allowed_transcript_ids,
+                            required_transcript_id=required_transcript_id,
                         ),
                         media_resolution=types.MediaResolution.MEDIA_RESOLUTION_HIGH,
                         thinking_config=types.ThinkingConfig(thinking_level="low"),
@@ -324,6 +371,8 @@ class GeminiDirectBenchmarkAnalysisEngine:
                                     duration_sec=canonical_reference_duration_sec,
                                     allowed_scene_ids=allowed_scene_ids,
                                     transcript_context_json=transcript_context_json,
+                                    allowed_transcript_ids=allowed_transcript_ids,
+                                    required_transcript_id=required_transcript_id,
                                     source_text=context.source_text,
                                 )
                             ),
@@ -338,7 +387,11 @@ class GeminiDirectBenchmarkAnalysisEngine:
                         application_attempt=application_attempt,
                         phase="repair",
                     )
-                    payload = _merge_reference_validation_repair(payload, family=family, repair=repair)
+                    payload = _merge_reference_validation_repair(
+                        payload, family=family, repair=repair,
+                        allowed_transcript_ids=allowed_transcript_ids,
+                        required_transcript_id=required_transcript_id,
+                    )
                     repair_round += 1
             return canonical, application_attempt, canonical_reference_duration_sec
         except Exception as exc:
@@ -632,6 +685,9 @@ class GeminiDirectBenchmarkAnalysisEngine:
                     project_id=context.project_id,
                     benchmark_submission_id=context.benchmark_submission_id,
                 )
+            except BenchmarkSourceAccessRestrictedError as exc:
+                exc.application_attempt = application_attempt
+                raise
             except BenchmarkSourceDurationExceededError:
                 raise
             except BenchmarkSourceMaterializationError as exc:

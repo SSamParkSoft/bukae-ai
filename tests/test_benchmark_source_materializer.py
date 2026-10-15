@@ -798,6 +798,23 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
                         benchmark_submission_id="submission",
                     )
 
+    def test_explicit_restriction_never_falls_back_to_local_download(self):
+        from src.platform.benchmark.source_materializer import BenchmarkSourceAccessRestrictedError
+        for description, code in (("This content is age-restricted", "SOURCE_AGE_RESTRICTED"), (None, "SOURCE_ACCESS_RESTRICTED")):
+            with self.subTest(description=description), tempfile.TemporaryDirectory() as tmp_dir, \
+                 patch("src.platform.benchmark.source_materializer.settings.temp_dir", tmp_dir), \
+                 patch("src.platform.benchmark.source_materializer.settings.social_external_uri_instagram_enabled", False), \
+                 patch("src.platform.benchmark.source_materializer.settings.instagram_source_provider", "apify,local"), \
+                 patch("src.platform.benchmark.apify_instagram_source.settings.apify_token", "token"), \
+                 patch("src.platform.benchmark.apify_instagram_source.requests.post", return_value=FakeResponse(payload=[{"error": "restricted_page", "errorDescription": description}])), \
+                 patch("src.platform.benchmark.apify_instagram_source.requests.get") as download, \
+                 patch("src.platform.benchmark.source_materializer.subprocess.run") as local:
+                with self.assertRaises(BenchmarkSourceAccessRestrictedError) as raised:
+                    prepare_benchmark_source(source_url="https://www.instagram.com/reel/demo/", platform_type="INSTAGRAM", project_id="project", benchmark_submission_id="submission")
+                self.assertEqual(raised.exception.code, code)
+                download.assert_not_called()
+                local.assert_not_called()
+
     def test_prepare_instagram_source_can_fallback_to_local_after_apify_failure(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             work_dir = Path(tmp_dir) / "benchmark_sources" / "project" / "submission"

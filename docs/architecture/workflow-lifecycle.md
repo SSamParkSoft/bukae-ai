@@ -1,5 +1,7 @@
 # Workflow Lifecycle
 
+2026-10-15 follow-up: individual reference analysis accepts nonblank generated narrative without Hangul at both engine and activity validation. Language-only validation no longer schedules Gemini repair. Structural and time validation still use the existing bounded repair/failure path; activity names, workflow history commands, result schema, and ideation behavior are unchanged.
+
 2026-10-15: new Backend histories use `reference-source-text-v1` to request `includeSourceText=true`. AI returns optional original `sourceText` beside the unchanged prepared-source artifact; Backend fills only an empty display title and forwards original text through analysis `source`. User rename shares the title row lock. Existing histories and missing text preserve earlier behavior. Source ownership, cleanup and result schemas do not change.
 
 ## 현재 경계
@@ -18,7 +20,7 @@
   - CDN non-200/timeout/빈 본문/non-MP4/파일 크기 초과는 업로드 전에 중단한다. 최초 Apify duration은 정규화 후 두 분석 경로에 동일하게 전달하며 ffprobe로 바꾸지 않는다. Files는 업로드 후 최대 180초 ACTIVE 준비를 기다린다.
   - 재사용 TikTok KVS는 본분석에서 조기에 삭제하지 않는다. Workflow `finally`의 `cleanupReferencePreparedSource`가 성공·실패·취소 뒤 전용 TikTok 키로 best-effort DELETE한다. metadata가 반환되기 전에 취소되면 AI는 진행 중 소스 준비를 기다린 뒤 정리한다. 기존 단독 분석은 engine `finally` cleanup을 유지한다. 임시 로컬/Google File은 오류 경로에서도 정리하고, URI/KVS handle/Apify token은 로그나 public 결과 계약에 남기지 않는다. Artifact URI·handle은 내부 Temporal activity history에만 전달하며 토큰은 전달하지 않는다.
   - 분석 구조가 깨지면 구조 검증 실패로 명시적 실패시키고, 의미 품질은 LLM 계약으로 다룬다.
-  - parsed V3 canonical validation 실패만 닫힌 field-family replacement로 최대 세 번 보정할 수 있다. 각 보정은 전체 결과를 다시 생성하지 않고 해당 family만 병합한 뒤 전체 canonical validation을 다시 실행한다. parse/provider/source/infrastructure failure와 malformed persistence shape는 보정하지 않고 fail closed 한다.
+  - parsed V3 canonical validation 실패만 최대 세 번 보정할 수 있다. 발화 시간 오류는 전체 발화 맥락을 제공하되 서버가 지정한 오류 발화와 앞뒤 한 개의 시간만 patch한다. 대사·ID·개수·순서와 범위 밖 값은 유지하며 전체 발화 replacement로 우회하지 않는다. 다른 family는 기존 닫힌 replacement를 유지한다. 각 보정 후 전체 canonical validation을 다시 실행한다. parse/provider/source/infrastructure failure와 malformed persistence shape는 보정하지 않고 fail closed 한다.
   - V3는 scene-first result로 unified chronological transcript와 semantic stages를 반환한다. 장면은 전체 duration을 gap/overlap 없이 덮고, 각 stage는 장면 소유권을 정확히 한 번씩 선언하며 `integratedInterpretation`과 범위가 연결된 `videoEvidence`를 반환한다. source path는 persist/public 계약에 노출하지 않는다.
   - 기존 project Benchmark transcript 실행은 제거했다. 일반분석 canonical transcript 처리와 과거 결과 읽기는 유지한다.
   - 일반분석은 계속 활성화되지만 구버전 Common 생성 activity는 retired 상태로 더 이상 예약·실행하지 않는다. 과거 Common 결과의 read-only 해석 경로는 보존한다.

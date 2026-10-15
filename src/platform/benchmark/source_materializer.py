@@ -30,6 +30,14 @@ class BenchmarkSourceMaterializationError(RuntimeError):
     pass
 
 
+class BenchmarkSourceAccessRestrictedError(BenchmarkSourceMaterializationError):
+    retryable = False
+
+    def __init__(self, *, age_restricted: bool = False) -> None:
+        self.code = "SOURCE_AGE_RESTRICTED" if age_restricted else "SOURCE_ACCESS_RESTRICTED"
+        super().__init__(self.code)
+
+
 class BenchmarkSourceDownloaderError(BenchmarkSourceMaterializationError):
     def __init__(self, message: str, *, provider: str = "", stderr: str = "") -> None:
         super().__init__(message)

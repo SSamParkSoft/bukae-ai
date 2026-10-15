@@ -1,5 +1,12 @@
 # Failure Surfaces
 
+## Source access restriction (2026-10-15)
+
+- `SOURCE_AGE_RESTRICTED`: explicit age-restricted provider response; frontend copy is “연령 제한이 있는 영상은 분석할 수 없습니다. 다른 영상 링크를 입력해 주세요.”
+- `SOURCE_ACCESS_RESTRICTED`: restricted-page response without a confirmed age reason; frontend copy is “원본 플랫폼에서 접근이 제한된 영상입니다. 공개된 다른 영상 링크를 입력해 주세요.”
+- Both codes are non-retryable, preserved through typed workflow failure and public projection. Frontend resources select copy by code; provider descriptions are not displayed. The restriction path stops before Gemini and does not retry or bypass the restriction via another source provider.
+- Legacy failure protocol/settlement behavior remains unchanged; the exact additive code contract is documented in `docs/architecture/ai-backend-contracts.md`.
+
 ## 유지 source와 의미
 
 - reference: 일반 레퍼런스 분석과 typed source failure.

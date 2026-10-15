@@ -8,6 +8,8 @@ The benchmark package name remains because individual reference analysis uses it
 
 - source_materializer and platform providers acquire video input.
 - Gemini direct engine uses the Reference prompt/schema, canonical validator and existing bounded repair/retry.
+- Individual reference generation and final activity validation permit missing Hangul in nonblank analysis prose without a language repair call. The prompt still requests Korean. Structural/timing validation and its bounded repair remain active; language-only findings cannot consume that budget.
+- Transcript timing repair receives the complete original transcript and video as context, but can return only start/end time patches for the failing segment and its immediate predecessor/successor. The server fixes the editable IDs and merges only those time fields; text, IDs, count, order and out-of-window fields are preserved. The initial editable window remains fixed across retries; later patches cannot expand it. Unsupported or malformed patches fail closed, with no full-transcript replacement fallback. Whole-result validation and the existing three-round repair budget remain active.
 - social direct-URI failures eligible for Files API fallback reuse the same source URI and original Apify duration; there is no source refresh or second URI attempt. This is input delivery recovery, not synthetic analysis fallback.
 - private Reference thumbnail and temporary source cleanup remain.
 - generation keeps compact_visual_motion_beats.
