@@ -9,6 +9,7 @@ from src.utils.logging_config import BukaeJsonFormatter
 from src.platform.reference_intelligence.youtube_data_api import (
     YouTubeDataApiError,
     fetch_youtube_video_duration,
+    fetch_youtube_video_metadata,
 )
 
 
@@ -34,6 +35,16 @@ class YouTubeDataApiTest(unittest.TestCase):
             get.call_args.kwargs["params"],
             {"part": "contentDetails", "id": "abc123", "key": "youtube-test-key"},
         )
+
+    def test_metadata_preserves_original_snippet_title_and_one_request(self):
+        for title in ("  원문\n#태그  ", "", None, 123):
+            response = _Response(200, {"items": [{"contentDetails": {"duration": "PT28S"}, "snippet": {"title": title}}]})
+            with self.subTest(title=title), patch("src.platform.reference_intelligence.youtube_data_api.requests.get", return_value=response) as get:
+                metadata = fetch_youtube_video_metadata(video_id="abc123", api_key="test")
+            self.assertEqual(metadata.duration_sec, Decimal("28"))
+            self.assertEqual(metadata.source_text, title if isinstance(title, str) else None)
+            get.assert_called_once()
+            self.assertEqual(get.call_args.kwargs["params"]["part"], "contentDetails,snippet")
 
     def test_provider_timing_excludes_json_and_sanitizes_http_and_transport_errors(self):
         error = requests.Timeout("secret URL https://signed.example?token=secret")

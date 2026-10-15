@@ -26,6 +26,7 @@ class BenchmarkAnalysisEngineContext:
     reference_mode: str = ""
     source_duration_sec: object | None = None
     prepared_source_payload: dict[str, Any] | None = field(default=None, repr=False)
+    source_text: str | None = field(default=None, repr=False)
 
 
 @dataclass

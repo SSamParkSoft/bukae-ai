@@ -50,6 +50,9 @@ async def build_benchmark_analysis_async(context: dict[str, Any]) -> dict[str, A
             platform_type=str(context.get("platformType") or "").strip(),
             reference_mode=reference_mode,
             source_duration_sec=source_duration_sec,
+            source_text=(source_payload.get("sourceText")
+                         if isinstance(source_payload, dict) and isinstance(source_payload.get("sourceText"), str)
+                         else None),
             prepared_source_payload=context.get("preparedSource"),
         )
     )

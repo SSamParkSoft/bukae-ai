@@ -289,12 +289,30 @@ def _live_reference_payload() -> dict:
 
 
 class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
+    async def test_source_text_opt_in_fetches_youtube_with_cached_duration(self):
+        from src.platform.reference_intelligence.youtube_data_api import YouTubeVideoMetadata
+        with patch("src.platform.activities.reference_intelligence_activities.fetch_youtube_video_metadata", return_value=YouTubeVideoMetadata(Decimal("12"), "  원문\n#태그  ")) as fetch:
+            result = await fetch_reference_metadata(_metadata_payload(42) | {"includeSourceText": True})
+        fetch.assert_called_once()
+        self.assertEqual(result["durationSec"], 42.0)
+        self.assertEqual(result["sourceText"], "  원문\n#태그  ")
+
+    async def test_source_text_explicit_null_is_resolved_and_legacy_shape_stays_unchanged(self):
+        with patch("src.platform.activities.reference_intelligence_activities.fetch_youtube_video_metadata") as fetch:
+            opted_in = await fetch_reference_metadata(_metadata_payload(42) | {"includeSourceText": True, "sourceText": None})
+            legacy = await fetch_reference_metadata(_metadata_payload(42))
+        fetch.assert_not_called()
+        self.assertIsNone(opted_in["sourceText"])
+        self.assertNotIn("sourceText", legacy)
+
     async def test_metadata_to_analysis_calls_apify_once_for_both_social_platforms(self):
         class AnalysisEngine:
             async def analyze(self, context):
+                contexts.append(context)
                 source = GeminiDirectBenchmarkAnalysisEngine._prepare_reference_source_with_retry(context=context)
                 return BenchmarkAnalysisEngineResult(reference_duration_sec=Decimal(str(source.duration_sec)),
                     reference_analysis_result=_canonical_single_call_result(duration_sec=source.duration_sec))
+        contexts = []
         for platform, url, item in (
             ("INSTAGRAM", "https://www.instagram.com/reel/demo/", {"videoUrl": "https://cdn.example/video.mp4", "videoDuration": 12}),
             ("TIKTOK", "https://www.tiktok.com/@demo/video/1", {"videoMeta": {"downloadAddr": "https://api.apify.com/v2/key-value-stores/STORE1/records/a.mp4", "duration": 12}}),
@@ -304,23 +322,48 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
                  patch("src.platform.benchmark.source_materializer.settings.social_external_uri_tiktok_enabled", True), \
                  patch("src.platform.benchmark.apify_social_video_uri.settings.apify_token", "instagram-only"), \
                  patch("src.platform.benchmark.apify_social_video_uri.settings.apify_tiktok_token", "tiktok-only"), \
-                 patch("src.platform.benchmark.apify_social_video_uri.requests.post", return_value=Mock(json=lambda: [item])) as post, \
+                 patch("src.platform.benchmark.apify_social_video_uri.requests.post", return_value=Mock(json=lambda: [item | {"caption": "  원문\n#태그  ", "text": "  원문\n#태그  "}])) as post, \
                  patch("src.platform.benchmark.apify_social_video_uri.cleanup_tiktok_kvs_record") as delete, \
                  patch("src.platform.benchmark.benchmark_runtime.resolve_benchmark_analysis_engine", return_value=AnalysisEngine()):
                 metadata = await fetch_reference_metadata(_platform_metadata_payload(platform) | {
-                    "includePreparedSource": True, "originalUrl": url})
+                    "includePreparedSource": True, "includeSourceText": True, "durationSec": 12, "originalUrl": url})
+                self.assertEqual(metadata["sourceText"], "  원문\n#태그  ")
+                self.assertNotIn("sourceText", metadata["preparedSource"])
                 analysis = _live_reference_payload() | {
                     "preparedSource": metadata["preparedSource"],
-                    "source": {"originalUrl": url, "platform": platform, "platformVideoId": "demo", "durationSec": metadata["durationSec"]},
+                    "source": {"originalUrl": url, "platform": platform, "platformVideoId": "demo", "durationSec": metadata["durationSec"], "sourceText": metadata["sourceText"]},
                     "analysisContext": {"referenceMode": "REFERENCE_V1", "platformType": platform},
                 }
                 result = await analyze_individual_reference(analysis)
                 self.assertEqual(result["durationSec"], 12.0)
+                self.assertEqual(contexts[-1].source_text, "  원문\n#태그  ")
                 post.assert_called_once()
                 delete.assert_not_called()
 
+    async def test_cached_social_duration_mismatch_and_oversize_text_clean_artifact(self):
+        payload = _platform_metadata_payload("TIKTOK") | {"includePreparedSource": True, "includeSourceText": True,
+            "originalUrl": "https://www.tiktok.com/@demo/video/1"}
+        for duration, text, error in ((13, "raw text", ApplicationError), (None, "x" * 1_000_000, ReferenceIntelligenceContractError)):
+            prepared = PreparedBenchmarkSource(mode="apify_external_uri", mime_type="video/mp4", duration_sec=12.0,
+                file_uri="https://api.apify.com/v2/key-value-stores/STORE1/records/a.mp4",
+                external_uri_platform="TIKTOK", external_uri_selected_field="videoMeta.downloadAddr",
+                apify_kvs_store_id="STORE1", apify_kvs_record_key="a.mp4", source_text=text)
+            with self.subTest(duration=duration), patch("src.platform.activities.reference_intelligence_activities.prepare_benchmark_source", return_value=prepared), patch("src.platform.benchmark.apify_social_video_uri.cleanup_tiktok_kvs_record") as delete:
+                with self.assertRaises(error):
+                    await fetch_reference_metadata(payload | {"durationSec": duration})
+                delete.assert_called_once()
+
+    async def test_youtube_opt_in_missing_title_returns_explicit_null(self):
+        from src.platform.reference_intelligence.youtube_data_api import YouTubeVideoMetadata
+        with patch("src.platform.activities.reference_intelligence_activities.fetch_youtube_video_metadata", return_value=YouTubeVideoMetadata(Decimal("12"))) as fetch:
+            result = await fetch_reference_metadata(_metadata_payload() | {"includeSourceText": True})
+        fetch.assert_called_once()
+        self.assertEqual(result["durationSec"], 12.0)
+        self.assertIn("sourceText", result)
+        self.assertIsNone(result["sourceText"])
+
     async def test_metadata_cancellation_drains_scraper_then_cleans_unreturned_artifact(self):
-        payload = _platform_metadata_payload("TIKTOK") | {"includePreparedSource": True,
+        payload = _platform_metadata_payload("TIKTOK") | {"includePreparedSource": True, "includeSourceText": True,
             "originalUrl": "https://www.tiktok.com/@demo/video/1"}
         prepared = PreparedBenchmarkSource(mode="apify_external_uri", mime_type="video/mp4", duration_sec=12.0,
             file_uri="https://api.apify.com/v2/key-value-stores/STORE1/records/a.mp4",

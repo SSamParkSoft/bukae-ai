@@ -6,7 +6,7 @@ import mimetypes
 import shutil
 import subprocess
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation, ROUND_DOWN
 from pathlib import Path
 from urllib.parse import urlparse
@@ -77,6 +77,7 @@ class PreparedBenchmarkSource:
     external_uri_selected_field: str = ""
     apify_kvs_store_id: str | None = None
     apify_kvs_record_key: str | None = None
+    source_text: str | None = field(default=None, repr=False)
 
 
 PREPARED_REFERENCE_SOURCE_VERSION = "reference-prepared-source.v1"
@@ -209,6 +210,7 @@ def _prepare_benchmark_source_unlimited(
             file_uri=resolved.uri,
             mime_type="video/mp4",
             duration_sec=resolved.duration_seconds,
+            source_text=resolved.source_text,
             external_uri_platform=resolved.platform,
             external_uri_selected_field=resolved.selected_field,
             apify_kvs_store_id=resolved.kvs_store_id or None,
