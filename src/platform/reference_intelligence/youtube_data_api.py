@@ -16,6 +16,7 @@ from src.utils.settings import settings
 
 _VIDEOS_URL = "https://www.googleapis.com/youtube/v3/videos"
 _VIDEO_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{6,128}$")
+_DESCRIPTION_MAX_CHARS = 4000
 _DURATION_PATTERN = re.compile(
     r"^P(?:(?P<days>\d+)D)?(?:T(?:(?P<hours>\d+)H)?(?:(?P<minutes>\d+)M)?(?:(?P<seconds>\d+(?:\.\d+)?)S)?)?$"
 )
@@ -107,7 +108,14 @@ def fetch_youtube_video_metadata(*, video_id: str, api_key: str | None = None, r
     duration = _duration_from_response(payload)
     snippet = payload["items"][0].get("snippet")
     title = snippet.get("title") if isinstance(snippet, dict) else None
-    return YouTubeVideoMetadata(duration, title if include_source_text and isinstance(title, str) else None,
+    source_text = title if include_source_text and isinstance(title, str) else None
+    description = snippet.get("description") if isinstance(snippet, dict) else None
+    # Backend uses the first nonblank sourceText line as a missing project title.
+    # Preserve the exact title prefix and never let a description supply that title.
+    if source_text and source_text.strip() and isinstance(description, str) and description.strip():
+        partial = " (partial; first 4000 characters)" if len(description) > _DESCRIPTION_MAX_CHARS else ""
+        source_text += f"\n\nBEGIN_YOUTUBE_DESCRIPTION{partial}\n{description[:_DESCRIPTION_MAX_CHARS]}\nEND_YOUTUBE_DESCRIPTION"
+    return YouTubeVideoMetadata(duration, source_text,
                                 collect_source_metadata("YOUTUBE", payload["items"][0]))
 
 
