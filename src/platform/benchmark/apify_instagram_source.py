@@ -12,6 +12,7 @@ from src.platform.benchmark.source_materializer import (
     BenchmarkSourceDownloaderError,
     BenchmarkSourceRateLimitedError,
 )
+from src.platform.reference_intelligence.source_metadata import collect_source_metadata
 from src.utils.runtime_logger import logger
 from src.utils.settings import settings
 
@@ -47,6 +48,7 @@ def download_instagram_source_with_apify(
     output_dir: Path,
     project_id: str,
     benchmark_submission_id: str,
+    source_metadata_out: dict | None = None,
 ) -> Path:
     started_at = time.perf_counter()
     token = str(settings.apify_token or "").strip()
@@ -60,6 +62,9 @@ def download_instagram_source_with_apify(
     actor_id = str(settings.apify_instagram_actor_id or "apify/instagram-reel-scraper").strip()
     items = _run_instagram_actor(source_url=source_url, actor_id=actor_id, token=token)
     item = _select_single_item(items)
+    if source_metadata_out is not None:
+        source_metadata_out["sourceMetadata"] = collect_source_metadata("INSTAGRAM", item)
+        source_metadata_out["sourceText"] = item.get("caption") if isinstance(item.get("caption"), str) else None
     raise_for_apify_item_error(item)
     selected_field, selected_url = _select_video_url(item)
     local_path = _download_video_url(

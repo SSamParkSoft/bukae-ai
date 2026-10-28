@@ -112,6 +112,22 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(BenchmarkSourceMaterializationError):
                 prepared_source_from_payload(payload | change, **identity, platform_type="TIKTOK", duration_sec=12.345)
 
+    def test_prepared_source_keeps_original_exact_keys_despite_in_process_snapshot(self):
+        from src.platform.reference_intelligence.source_metadata import collect_source_metadata
+        snapshot = collect_source_metadata("TIKTOK", {"playCount": 0}, collected_at="2026-10-27T00:00:00Z")
+        source = PreparedBenchmarkSource(mode="apify_external_uri", file_uri="https://api.apify.com/v2/key-value-stores/STORE1/records/a.mp4",
+            mime_type="video/mp4", duration_sec=12, external_uri_platform="TIKTOK",
+            external_uri_selected_field="videoMeta.downloadAddr", apify_kvs_store_id="STORE1", apify_kvs_record_key="a.mp4", source_metadata=snapshot)
+        identity = dict(reference_analysis_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                        source_id="11111111-1111-4111-8111-111111111111", source_url="https://www.tiktok.com/@demo/video/1")
+        payload = prepared_source_to_payload(source, **identity)
+        restored = prepared_source_from_payload(payload, **identity, platform_type="TIKTOK")
+        self.assertIsNone(restored.source_metadata)
+        self.assertNotIn("sourceMetadata", payload)
+        self.assertEqual(set(payload), {"mode", "schemaVersion", "referenceAnalysisId", "sourceId", "originalUrl", "platform", "fileUri", "mimeType", "durationSec", "selectedField", "kvsStoreId", "kvsRecordKey"})
+        with self.assertRaises(BenchmarkSourceMaterializationError):
+            prepared_source_from_payload(payload | {"sourceMetadata": snapshot}, **identity, platform_type="TIKTOK")
+
     def test_prepared_source_schema_omits_transient_text(self):
         source = PreparedBenchmarkSource(
             mode="apify_external_uri", file_uri="https://api.apify.com/v2/key-value-stores/STORE1/records/a.mp4",
@@ -412,6 +428,9 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
         self.assertNotIn("--cookies", commands[1])
         self.assertEqual(prepared.mode, "downloaded-video")
         self.assertEqual(prepared.duration_sec, 8.5)
+        self.assertIsNone(prepared.source_metadata)
+        self.assertIsNone(prepared.source_text)
+        self.assertFalse(any("--write-info-json" in command for command in commands))
 
     def test_prepare_tiktok_source_exhausts_cookie_providers_before_public_fallback(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -701,6 +720,7 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
                          payload=[
                              {
                                  "shortCode": "demo",
+                                 "caption": "Original caption", "videoPlayCount": 0,
                                  "ownerUsername": "owner",
                                  "videoDuration": 25.9,
                                  "videoUrl": "https://cdn.example/source.mp4",
@@ -725,6 +745,8 @@ class BenchmarkSourceMaterializerTest(unittest.TestCase):
         self.assertEqual(commands[0][0], "ffprobe")
         self.assertEqual(prepared.mode, "downloaded-video")
         self.assertEqual(prepared.duration_sec, 25.9)
+        self.assertEqual(prepared.source_metadata["viewCount"], 0)
+        self.assertEqual(prepared.source_text, "Original caption")
         self.assertTrue(prepared.local_path and prepared.local_path.name == "source.mp4")
 
     def test_prepare_instagram_source_prefers_apify_downloaded_video_url(self):

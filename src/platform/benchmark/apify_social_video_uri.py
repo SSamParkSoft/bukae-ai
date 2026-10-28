@@ -12,6 +12,7 @@ from src.platform.benchmark.apify_instagram_source import (
 )
 from src.platform.benchmark.source_materializer import normalize_duration_sec
 from src.platform.benchmark.workflow_logging import log_benchmark_workflow
+from src.platform.reference_intelligence.source_metadata import collect_source_metadata
 from src.utils.runtime_logger import logger
 from src.utils.settings import settings
 
@@ -26,6 +27,7 @@ class TrustedExternalVideoUri:
     duration_seconds: float = 0.0
     mime_type: str = "video/mp4"
     source_text: str | None = field(default=None, repr=False)
+    source_metadata: dict | None = field(default=None, repr=False)
 
 
 def parse_tiktok_kvs_download_addr(value: object) -> tuple[str, str] | None:
@@ -114,6 +116,7 @@ def resolve_apify_external_video_uri(*, platform_type: str, source_url: str, pro
     if not isinstance(items, list) or not items or not isinstance(items[0], dict):
         raise BenchmarkSourceProviderResponseError("Apify social response has no video item", provider="apify")
     item = items[0]
+    source_metadata = collect_source_metadata(platform, item)
     raise_for_apify_item_error(item)
     kvs = None
     if platform == "INSTAGRAM":
@@ -153,4 +156,5 @@ def resolve_apify_external_video_uri(*, platform_type: str, source_url: str, pro
     return TrustedExternalVideoUri(platform=platform, uri=value.strip(), selected_field=field,
                                    kvs_store_id=kvs[0] if kvs else "", kvs_record_key=kvs[1] if kvs else "",
                                    duration_seconds=duration_seconds,
-                                   source_text=source_text if isinstance(source_text, str) else None)
+                                   source_text=source_text if isinstance(source_text, str) else None,
+                                   source_metadata=source_metadata)

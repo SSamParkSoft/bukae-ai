@@ -12,6 +12,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 from uuid import UUID
 
+from src.platform.reference_intelligence.source_metadata import normalize_source_metadata
 from src.utils.concurrency import thread_concurrency_limit
 from src.utils.settings import settings
 from src.utils.supabase_storage import is_supabase_storage_configured
@@ -86,6 +87,7 @@ class PreparedBenchmarkSource:
     apify_kvs_store_id: str | None = None
     apify_kvs_record_key: str | None = None
     source_text: str | None = field(default=None, repr=False)
+    source_metadata: dict | None = field(default=None, repr=False)
 
 
 PREPARED_REFERENCE_SOURCE_VERSION = "reference-prepared-source.v1"
@@ -219,6 +221,7 @@ def _prepare_benchmark_source_unlimited(
             mime_type="video/mp4",
             duration_sec=resolved.duration_seconds,
             source_text=resolved.source_text,
+            source_metadata=normalize_source_metadata(getattr(resolved, "source_metadata", None)),
             external_uri_platform=resolved.platform,
             external_uri_selected_field=resolved.selected_field,
             apify_kvs_store_id=resolved.kvs_store_id or None,
@@ -254,7 +257,7 @@ def _prepare_benchmark_source_unlimited(
         shutil.rmtree(work_dir, ignore_errors=True)
     work_dir.mkdir(parents=True, exist_ok=True)
     try:
-        _download_local_video_source(
+        source_data = _download_local_video_source(
             source_url=normalized_url,
             platform_type=platform_type,
             output_dir=work_dir,
@@ -270,6 +273,8 @@ def _prepare_benchmark_source_unlimited(
         _validate_video_duration(duration_sec)
         return PreparedBenchmarkSource(
             mode="downloaded-video",
+            source_metadata=normalize_source_metadata(source_data.get("sourceMetadata")) if isinstance(source_data, dict) else None,
+            source_text=source_data.get("sourceText") if isinstance(source_data, dict) and isinstance(source_data.get("sourceText"), str) else None,
             file_uri=str(local_path),
             mime_type=_guess_video_mime_type(local_path),
             local_path=local_path,
@@ -416,7 +421,7 @@ def _download_local_video_source(
     output_dir: Path,
     project_id: str = "",
     benchmark_submission_id: str = "",
-) -> None:
+) -> dict | None:
     if _is_social_source(source_url=source_url, platform_type=platform_type):
         with thread_concurrency_limit("social.local_rollback", settings.social_local_rollback_concurrency):
             return _download_local_video_source_unlimited(
@@ -432,21 +437,23 @@ def _download_local_video_source(
 def _download_local_video_source_unlimited(
     *, source_url: str, platform_type: str, output_dir: Path,
     project_id: str = "", benchmark_submission_id: str = "",
-) -> None:
+) -> dict | None:
     if _is_instagram_source(source_url=source_url, platform_type=platform_type):
         policy = _instagram_source_provider_policy()
         if "apify" in policy:
             try:
                 from src.platform.benchmark.apify_instagram_source import download_instagram_source_with_apify
 
+                source_metadata = {}
                 download_instagram_source_with_apify(
                     source_url=source_url,
                     output_dir=output_dir,
                     project_id=project_id,
                     benchmark_submission_id=benchmark_submission_id,
+                    source_metadata_out=source_metadata,
                 )
                 if _find_downloaded_video(output_dir) is not None:
-                    return
+                    return source_metadata
             except BenchmarkSourceDownloaderError:
                 if "local" not in policy:
                     raise

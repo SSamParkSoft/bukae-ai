@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import math
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -37,15 +38,18 @@ from src.platform.reference_intelligence.contracts import (
     build_individual_reference_result,
     build_reference_metadata,
     MAX_REFERENCE_DURATION_SEC,
+    REFERENCE_RESULT_MAX_BYTES,
     ReferenceIntelligenceContractError,
     require_canonical_duration_sec,
     _require_uuid,
 )
 from src.platform.reference_intelligence.youtube_data_api import (
     YouTubeDataApiError,
-    fetch_youtube_video_duration,
     fetch_youtube_video_metadata,
 )
+
+
+from src.platform.reference_intelligence.source_metadata import bound_source_metadata
 
 
 REFERENCE_ANALYSIS_FAILURE_TYPE = "REFERENCE_ANALYSIS_FAILURE"
@@ -227,7 +231,7 @@ def _materialize_reference_duration(
     source_id: str,
     include_prepared_source: bool = False,
     authoritative_duration: object | None = None,
-) -> tuple[float, dict[str, Any] | None, str | None]:
+) -> tuple[float, dict[str, Any] | None, str | None, dict | None]:
     prepared_source = None
     handed_off = False
     try:
@@ -252,7 +256,7 @@ def _materialize_reference_duration(
             artifact = prepared_source_to_payload(prepared_source, reference_analysis_id=reference_analysis_id,
                 source_id=source_id, source_url=source_url)
             handed_off = True
-        return duration, artifact, getattr(prepared_source, "source_text", None)
+        return duration, artifact, getattr(prepared_source, "source_text", None), getattr(prepared_source, "source_metadata", None)
     finally:
         if prepared_source is not None:
             if not handed_off and getattr(prepared_source, "mode", "") == "apify_external_uri":
@@ -284,7 +288,7 @@ async def _fetch_reference_metadata(payload: dict[str, Any]) -> dict[str, Any]:
         platform = str(source.get("platform") or value.get("platform") or "").strip().upper()
         try:
             if platform in {"INSTAGRAM", "TIKTOK"}:
-                fetched_duration, prepared_source_payload, source_text = await _materialize_reference_duration_async(
+                fetched_duration, prepared_source_payload, source_text, source_metadata = await _materialize_reference_duration_async(
                     source_url=source_url,
                     platform_type=platform,
                     reference_analysis_id=reference_analysis_id,
@@ -292,6 +296,7 @@ async def _fetch_reference_metadata(payload: dict[str, Any]) -> dict[str, Any]:
                     include_prepared_source=value.get("includePreparedSource") is True,
                     authoritative_duration=duration,
                 )
+                value["sourceMetadata"] = source_metadata
                 if duration is None:
                     duration = fetched_duration
                 if include_source_text and not source_text_resolved:
@@ -304,7 +309,9 @@ async def _fetch_reference_metadata(payload: dict[str, Any]) -> dict[str, Any]:
                         duration = metadata.duration_sec
                     value["sourceText"] = metadata.source_text
                 else:
-                    duration = fetch_youtube_video_duration(video_id=video_id, reference_analysis_id=reference_analysis_id)
+                    metadata = fetch_youtube_video_metadata(video_id=video_id, reference_analysis_id=reference_analysis_id, include_source_text=False)
+                    duration = metadata.duration_sec
+                value["sourceMetadata"] = getattr(metadata, "source_metadata", None)
                 if not str(source.get("platformVideoId") or "").strip():
                     nested_source = value.get("source")
                     if isinstance(nested_source, dict):
@@ -375,16 +382,24 @@ async def _fetch_reference_metadata(payload: dict[str, Any]) -> dict[str, Any]:
         raise
     if prepared_source_payload is not None:
         result["preparedSource"] = prepared_source_payload
+    snapshot = result.pop("sourceMetadata", None)
+    if snapshot is not None:
+        # Include the unchanged prepared artifact before allocating optional bytes.
+        # A valid legacy response must remain valid when a snapshot is available.
+        base_bytes = len(json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+        snapshot = bound_source_metadata(snapshot, REFERENCE_RESULT_MAX_BYTES - base_bytes - len(',"sourceMetadata":'))
+        if snapshot is not None:
+            result["sourceMetadata"] = snapshot
     return result
 
 
-async def _materialize_reference_duration_async(**kwargs: Any) -> tuple[float, dict[str, Any] | None, str | None]:
+async def _materialize_reference_duration_async(**kwargs: Any) -> tuple[float, dict[str, Any] | None, str | None, dict | None]:
     task = asyncio.create_task(asyncio.to_thread(_materialize_reference_duration, **kwargs))
     try:
         return await asyncio.shield(task)
     except asyncio.CancelledError:
         try:
-            _, artifact, _ = await asyncio.shield(task)
+            _, artifact, _, _ = await asyncio.shield(task)
         except Exception:
             artifact = None
         if artifact is not None:

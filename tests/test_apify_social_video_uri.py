@@ -13,6 +13,88 @@ from src.utils.logging_config import BukaeJsonFormatter
 
 
 class TikTokKvsUriTest(unittest.TestCase):
+    def test_bounded_metadata_maps_sample_counts_and_missing_comments(self):
+        from src.platform.reference_intelligence.source_metadata import collect_source_metadata
+        snapshot = collect_source_metadata("TIKTOK", {
+            "playCount": 509500, "diggCount": 9346, "commentCount": 47,
+            "shareCount": 417, "collectCount": 1994, "text": "example caption",
+            "commentsDatasetUrl": "https://must-not-retain.example", "authorMeta": {"name": "demo"},
+        })
+        self.assertEqual([snapshot[k] for k in ("viewCount", "likeCount", "commentCount", "shareCount", "saveCount")],
+                         [509500, 9346, 47, 417, 1994])
+        self.assertEqual(snapshot["viewCountSource"], "playCount")
+        self.assertNotIn("comments", snapshot)
+        self.assertNotIn("commentsDatasetUrl", snapshot)
+
+    def test_bounded_metadata_preserves_zero_caps_comments_and_omits_bad_counts(self):
+        from src.platform.reference_intelligence.source_metadata import collect_source_metadata, normalize_source_metadata
+        item = {"videoPlayCount": 0, "videoViewCount": 99, "likesCount": True, "commentsCount": -1,
+                "caption": "x" * 20001, "latestComments": [
+                    {"id": str(i), "text": "c" * 2001, "likesCount": 0, "repliesCount": 2,
+                     "ownerUsername": "demo", "replies": [{"text": "ignored"}]} for i in range(15)]}
+        snapshot = collect_source_metadata("INSTAGRAM", item)
+        self.assertEqual(snapshot["viewCount"], 0)
+        self.assertNotIn("likeCount", snapshot)
+        self.assertNotIn("commentCount", snapshot)
+        self.assertEqual(snapshot["truncatedFields"], ["caption", "comments"])
+        self.assertEqual(snapshot["comments"]["returnedCount"], 10)
+        self.assertEqual(snapshot["comments"]["selection"], "LATEST")
+        self.assertEqual(snapshot["comments"]["items"][0]["likeCount"], 0)
+        self.assertTrue(snapshot["comments"]["items"][0]["textTruncated"])
+        self.assertNotIn("replies", snapshot["comments"]["items"][0])
+        self.assertEqual(normalize_source_metadata(snapshot), snapshot)
+        for bad in (None, {}, {"schemaVersion": snapshot["schemaVersion"], "collectedAt": "bad"}):
+            self.assertIsNone(normalize_source_metadata(bad))
+        for bad in (False, -1, 1.2, 2**63, "1.5", "9" * 5000):
+            result = collect_source_metadata("TIKTOK", {"playCount": bad})
+            self.assertNotIn("viewCount", result)
+
+    def test_metadata_utf8_budget_preserves_metrics_and_records_removed_sections(self):
+        import json
+        from src.platform.reference_intelligence.source_metadata import collect_source_metadata, normalize_source_metadata
+        snapshot = collect_source_metadata("INSTAGRAM", {
+            "videoPlayCount": None, "videoViewCount": 97663, "likesCount": 853, "commentsCount": 1971,
+            "caption": "😀" * 20000, "latestComments": [{"text": "😀" * 2000} for _ in range(15)]})
+        self.assertLessEqual(len(json.dumps(snapshot, ensure_ascii=False, separators=(",", ":")).encode()), 128 * 1024)
+        self.assertEqual(snapshot["viewCountSource"], "videoViewCount")
+        self.assertEqual(snapshot["truncatedFields"], ["comments"])
+        self.assertNotIn("comments", snapshot)
+        self.assertEqual(normalize_source_metadata(snapshot), snapshot)
+        empty = collect_source_metadata("INSTAGRAM", {"latestComments": []})
+        self.assertEqual(empty["comments"]["items"], [])
+        self.assertEqual(empty["comments"]["returnedCount"], 0)
+        for optional in ({"description": "bad\x00text", "author": {"displayName": "bad\x00text"}, "comments": {"selection": "LATEST", "items": [{"text": "bad\x00text"}]}}, {"caption": "\ud800", "description": "\ud800", "author": {"displayName": "\ud800"}, "hashtags": ["\ud800"], "comments": {"selection": "LATEST", "items": [{"text": "\ud800"}]}}, {"viewCountSource": []}, {"truncatedFields": [{"bad": "value"}]}, {"comments": {"selection": [], "items": []}}):
+            self.assertIsNotNone(normalize_source_metadata(empty | optional))
+
+    def test_all_optional_string_caps_are_signaled_and_preserved_on_roundtrip(self):
+        from src.platform.reference_intelligence.source_metadata import normalize_source_metadata
+        snapshot = normalize_source_metadata({"schemaVersion": "reference-source-metadata.v1",
+            "collectedAt": "2026-10-27T00:00:00Z", "viewCount": "0" * 5000 + "42",
+            "author": {"id": "i" * 501, "username": "u" * 501, "displayName": "d" * 501},
+            "hashtags": ["h" * 201], "comments": {"selection": "LATEST", "items": [{"id": "c" * 501,
+                "text": "comment", "authorUsername": "u" * 501}]}})
+        self.assertEqual(snapshot["viewCount"], 42)
+        self.assertEqual(set(snapshot["truncatedFields"]), {"author.id", "author.username", "author.displayName", "hashtags", "comments"})
+        self.assertEqual(len(snapshot["author"]["id"]), 500)
+        self.assertEqual(len(snapshot["hashtags"][0]), 200)
+        self.assertEqual(len(snapshot["comments"]["items"][0]["id"]), 500)
+        self.assertEqual(normalize_source_metadata(snapshot), snapshot)
+        zero = normalize_source_metadata(snapshot | {"viewCount": "0" * 5000})
+        self.assertEqual(zero["viewCount"], 0)
+
+    def test_unpersistable_optional_strings_are_omitted_without_losing_metrics(self):
+        from src.platform.reference_intelligence.source_metadata import normalize_source_metadata
+        for bad in ("bad\x00text", "\ud800"):
+            snapshot = normalize_source_metadata({"schemaVersion": "reference-source-metadata.v1",
+                "collectedAt": "2026-10-27T00:00:00Z", "viewCount": 0, "description": bad,
+                "author": {"displayName": bad}, "hashtags": [bad],
+                "comments": {"selection": "LATEST", "items": [{"text": bad}]}})
+            self.assertEqual(snapshot["viewCount"], 0)
+            self.assertNotIn("description", snapshot)
+            self.assertNotIn("author", snapshot)
+            self.assertEqual(snapshot["hashtags"], [])
+            self.assertEqual(snapshot["comments"]["items"], [])
+
     def test_source_text_uses_exact_provider_field_and_preserves_raw_string(self):
         for platform, field in (("INSTAGRAM", "caption"), ("TIKTOK", "text")):
             for text in ("  원문\n#태그  ", "", None, 12, ["text"]):
