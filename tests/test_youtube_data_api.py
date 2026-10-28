@@ -59,6 +59,60 @@ class YouTubeDataApiTest(unittest.TestCase):
         self.assertNotIn("comments", snapshot)
         get.assert_called_once()
 
+    def test_description_is_delimited_after_unchanged_title_from_same_request(self):
+        title = "  원문\n#제목태그  "
+        for description in ("설명\n댓글로 자료 요청", "#해시태그만"):
+            item = {"contentDetails": {"duration": "PT28S"}, "snippet": {"title": title, "description": description}}
+            with self.subTest(description=description), patch(
+                "src.platform.reference_intelligence.youtube_data_api.requests.get", return_value=_Response(200, {"items": [item]})
+            ) as get:
+                metadata = fetch_youtube_video_metadata(video_id="abc123", api_key="test")
+            self.assertEqual(metadata.source_text, title + "\n\nBEGIN_YOUTUBE_DESCRIPTION\n" + description + "\nEND_YOUTUBE_DESCRIPTION")
+            self.assertEqual(metadata.source_metadata["description"], description)
+            get.assert_called_once()
+
+    def test_description_does_not_replace_missing_invalid_or_blank_title(self):
+        for title in (None, 123, "", " \n\t"):
+            with self.subTest(title=title), patch(
+                "src.platform.reference_intelligence.youtube_data_api.requests.get",
+                return_value=_Response(200, {"items": [{"contentDetails": {"duration": "PT28S"},
+                    "snippet": {"title": title, "description": "설명은 프로젝트 제목이 아님"}}]}),
+            ):
+                metadata = fetch_youtube_video_metadata(video_id="abc123", api_key="test")
+            self.assertEqual(metadata.source_text, title if isinstance(title, str) else None)
+
+    def test_missing_invalid_or_blank_description_keeps_title_only(self):
+        for description in (None, 123, "", " \n\t"):
+            with self.subTest(description=description), patch(
+                "src.platform.reference_intelligence.youtube_data_api.requests.get",
+                return_value=_Response(200, {"items": [{"contentDetails": {"duration": "PT28S"},
+                    "snippet": {"title": " 원문 ", "description": description}}]}),
+            ):
+                metadata = fetch_youtube_video_metadata(video_id="abc123", api_key="test")
+            self.assertEqual(metadata.source_text, " 원문 ")
+
+    def test_description_cap_marks_partial_input_and_preserves_snapshot(self):
+        for size in (4000, 4001):
+            description = "가" * size
+            with self.subTest(size=size), patch(
+                "src.platform.reference_intelligence.youtube_data_api.requests.get",
+                return_value=_Response(200, {"items": [{"contentDetails": {"duration": "PT28S"},
+                    "snippet": {"title": "원문", "description": description}}]}),
+            ):
+                metadata = fetch_youtube_video_metadata(video_id="abc123", api_key="test")
+            marker = " (partial; first 4000 characters)" if size > 4000 else ""
+            self.assertEqual(metadata.source_text, "원문\n\nBEGIN_YOUTUBE_DESCRIPTION" + marker + "\n" + description[:4000] + "\nEND_YOUTUBE_DESCRIPTION")
+            self.assertEqual(metadata.source_metadata["description"], description)
+
+    def test_duration_only_does_not_add_source_text_even_if_snippet_returned(self):
+        with patch("src.platform.reference_intelligence.youtube_data_api.requests.get", return_value=_Response(200, {
+            "items": [{"contentDetails": {"duration": "PT28S"}, "snippet": {"title": "원문", "description": "설명"}}]
+        })) as get:
+            metadata = fetch_youtube_video_metadata(video_id="abc123", api_key="test", include_source_text=False)
+        self.assertIsNone(metadata.source_text)
+        self.assertEqual(get.call_args.kwargs["params"]["part"], "contentDetails,statistics")
+        get.assert_called_once()
+
     def test_provider_timing_excludes_json_and_sanitizes_http_and_transport_errors(self):
         error = requests.Timeout("secret URL https://signed.example?token=secret")
         for response, expected_outcome, expected_type in (
