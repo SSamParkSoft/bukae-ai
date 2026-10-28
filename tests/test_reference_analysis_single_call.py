@@ -1485,51 +1485,70 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         self.assertEqual(set(schema["properties"]), {"videoEvidence"})
 
     def test_known_scene_reference_repair_uses_existing_scene_id_allowlist(self):
-        engine = GeminiDirectBenchmarkAnalysisEngine()
-        client = Mock()
-        invalid = _payload()
-        invalid["frameworkStages"][0]["sceneIds"] = ["unknown-scene"]
-        client.models.generate_content.side_effect = [
-            SimpleNamespace(parsed=_provider_payload(invalid)),
-            SimpleNamespace(parsed=_provider_payload({"frameworkStages": _payload()["frameworkStages"]})),
-        ]
-        context = BenchmarkAnalysisEngineContext(
-            project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
-            benchmark_submission_id=f"reference-{REFERENCE_ANALYSIS_ID}",
-            source_url="https://example.test/video",
-            source_text="원본 캡션\n#태그",
-            reference_analysis_id=REFERENCE_ANALYSIS_ID,
-            source_id=SOURCE_ID,
-            reference_mode="REFERENCE_V1",
-        )
-        with patch.object(engine, "_get_client", return_value=client), \
-             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
-             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")):
-            result = engine._run_reference_single_call(
-                context=context, model_name="gemini-test", prepared_source=_prepared()
-            )
+        for scene_ids in (
+            ["unknown-scene"],
+            ["scene-1"],
+            ["scene-1", "scene-1", "scene-2"],
+            ["scene-2", "scene-1"],
+        ):
+            with self.subTest(scene_ids=scene_ids):
+                engine = GeminiDirectBenchmarkAnalysisEngine()
+                client = Mock()
+                invalid = _payload()
+                invalid["frameworkStages"][0]["sceneIds"] = scene_ids
+                if scene_ids == ["scene-1"]:
+                    # Keep evidence in the shortened stage so missing ownership is the first failure.
+                    invalid["frameworkStages"][0]["endSec"] = 1.0
+                    invalid["frameworkStages"][0]["videoEvidence"][0]["endSec"] = 1.0
+                client.models.generate_content.side_effect = [
+                    SimpleNamespace(parsed=_provider_payload(invalid)),
+                    SimpleNamespace(parsed=_provider_payload({"frameworkStages": _payload()["frameworkStages"]})),
+                ]
+                context = BenchmarkAnalysisEngineContext(
+                    project_id=f"reference-{REFERENCE_ANALYSIS_ID}",
+                    benchmark_submission_id=f"reference-{REFERENCE_ANALYSIS_ID}",
+                    source_url="https://example.test/video",
+                    source_text="원본 캡션\n#태그",
+                    reference_analysis_id=REFERENCE_ANALYSIS_ID,
+                    source_id=SOURCE_ID,
+                    reference_mode="REFERENCE_V1",
+                )
+                with patch.object(engine, "_get_client", return_value=client), \
+                     patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
+                     patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")):
+                    result = engine._run_reference_single_call(
+                        context=context, model_name="gemini-test", prepared_source=_prepared()
+                    )
 
-        self.assertEqual(result[0]["schemaVersion"], "reference_analysis.v3")
-        self.assertEqual(client.models.generate_content.call_count, 2)
-        for call in client.models.generate_content.call_args_list:
-            prompt = call.kwargs["contents"].parts[1].text
-            data = prompt.split("BEGIN_ORIGINAL_SOURCE_TEXT_DATA_JSON\n", 1)[1].split(
-                "\nEND_ORIGINAL_SOURCE_TEXT_DATA_JSON", 1
-            )[0]
-            self.assertEqual(json.loads(data), {"sourceText": context.source_text})
-        repair_call = client.models.generate_content.call_args_list[1]
-        schema = repair_call.kwargs["config"].response_json_schema
-        self.assertEqual(
-            schema["properties"]["frameworkStages"]["items"]["properties"]["sceneIds"]["items"]["enum"],
-            ["scene-1", "scene-2"],
-        )
-        self.assertEqual(
-            schema["properties"]["frameworkStages"]["items"]["properties"]["transcriptSegmentIds"]["items"]["enum"],
-            ["t1"],
-        )
-        repair_prompt = repair_call.kwargs["contents"].parts[1].text
-        self.assertIn('["scene-1","scene-2"]', repair_prompt)
-        self.assertIn('BEGIN_LINKED_TRANSCRIPT_DATA_JSON\n[{"id":"t1","text":"통합 대사"}]', repair_prompt)
+                self.assertEqual(result[0]["schemaVersion"], "reference_analysis.v3")
+                self.assertEqual(result[0]["scenes"], _payload()["scenes"])
+                self.assertEqual(
+                    [scene_id for stage in result[0]["frameworkStages"] for scene_id in stage["sceneIds"]],
+                    ["scene-1", "scene-2"],
+                )
+                self.assertEqual(client.models.generate_content.call_count, 2)
+                for call in client.models.generate_content.call_args_list:
+                    prompt = call.kwargs["contents"].parts[1].text
+                    data = prompt.split("BEGIN_ORIGINAL_SOURCE_TEXT_DATA_JSON\n", 1)[1].split(
+                        "\nEND_ORIGINAL_SOURCE_TEXT_DATA_JSON", 1
+                    )[0]
+                    self.assertEqual(json.loads(data), {"sourceText": context.source_text})
+                repair_call = client.models.generate_content.call_args_list[1]
+                schema = repair_call.kwargs["config"].response_json_schema
+                self.assertEqual(
+                    schema["properties"]["frameworkStages"]["items"]["properties"]["sceneIds"]["items"]["enum"],
+                    ["scene-1", "scene-2"],
+                )
+                self.assertEqual(
+                    schema["properties"]["frameworkStages"]["items"]["properties"]["transcriptSegmentIds"]["items"]["enum"],
+                    ["t1"],
+                )
+                repair_prompt = repair_call.kwargs["contents"].parts[1].text
+                self.assertIn('complete ordered scene inventory for sceneIds: ["scene-1","scene-2"]', repair_prompt)
+                self.assertIn("Use every scene ID exactly once across all stages, in source order", repair_prompt)
+                self.assertIn("Each stage must own a contiguous ordered partition", repair_prompt)
+                self.assertIn("Do not omit, duplicate, reorder, or invent scene IDs", repair_prompt)
+                self.assertIn('BEGIN_LINKED_TRANSCRIPT_DATA_JSON\n[{"id":"t1","text":"통합 대사"}]', repair_prompt)
 
     def test_framework_repair_without_transcript_uses_empty_array_schema(self):
         engine = GeminiDirectBenchmarkAnalysisEngine()

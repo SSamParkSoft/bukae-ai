@@ -411,10 +411,14 @@ def build_reference_analysis_repair_prompt(
             )
     allowed_scene_ids_instruction = ""
     if family == "frameworkStages" and allowed_scene_ids:
+        # The schema enum limits membership; repair must also retain coverage and order.
         allowed_scene_ids_instruction = (
-            " Return complete frameworkStages and use only these existing scene IDs for sceneIds: "
+            " Return complete frameworkStages using this complete ordered scene inventory for sceneIds: "
             + json.dumps(list(allowed_scene_ids), ensure_ascii=False, separators=(",", ":"))
-            + "."
+            + ". Use every scene ID exactly once across all stages, in source order. "
+            "Each stage must own a contiguous ordered partition of this inventory; concatenating "
+            "all stages' sceneIds in stage order must reproduce the entire inventory exactly. "
+            "Do not omit, duplicate, reorder, or invent scene IDs."
         )
     framework_interpretation_instruction = ""
     transcript_context_instruction = ""
