@@ -699,6 +699,14 @@ def build_reference_metadata(payload: dict[str, Any]) -> dict[str, Any]:
     if request.get("includeSourceText") is True:
         raw_text = request.get("sourceText")
         result["sourceText"] = raw_text if isinstance(raw_text, str) else None
+    from src.platform.reference_intelligence.source_metadata import bound_source_metadata, normalize_source_metadata
+
+    snapshot = normalize_source_metadata(request.get("sourceMetadata"))
+    if snapshot is not None:
+        # The optional snapshot must not turn a valid legacy response into a size failure.
+        snapshot = bound_source_metadata(snapshot, REFERENCE_RESULT_MAX_BYTES - _canonical_bytes(result) - 20)
+        if snapshot is not None:
+            result["sourceMetadata"] = snapshot
     return _assert_size(result, REFERENCE_RESULT_MAX_BYTES, "reference metadata payload")
 
 

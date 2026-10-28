@@ -9,6 +9,7 @@ from typing import Any
 import requests
 
 from src.platform.benchmark.workflow_logging import log_benchmark_workflow
+from src.platform.reference_intelligence.source_metadata import collect_source_metadata
 from src.utils.runtime_logger import logger
 from src.utils.settings import settings
 
@@ -33,6 +34,7 @@ class YouTubeDataApiError(RuntimeError):
 class YouTubeVideoMetadata:
     duration_sec: Decimal
     source_text: str | None = field(default=None, repr=False)
+    source_metadata: dict | None = field(default=None, repr=False)
 
 
 def fetch_youtube_video_duration(*, video_id: str, api_key: str | None = None, reference_analysis_id: str = "", project_id: str = "", benchmark_submission_id: str = "") -> Decimal:
@@ -60,7 +62,7 @@ def fetch_youtube_video_metadata(*, video_id: str, api_key: str | None = None, r
             response = requests.get(
                 _VIDEOS_URL,
                 params={
-                    "part": "contentDetails,snippet" if include_source_text else "contentDetails",
+                    "part": "contentDetails,snippet,statistics" if include_source_text else "contentDetails,statistics",
                     "id": normalized_video_id,
                     "key": str(resolved_key).strip(),
                 },
@@ -105,7 +107,8 @@ def fetch_youtube_video_metadata(*, video_id: str, api_key: str | None = None, r
     duration = _duration_from_response(payload)
     snippet = payload["items"][0].get("snippet")
     title = snippet.get("title") if isinstance(snippet, dict) else None
-    return YouTubeVideoMetadata(duration, title if include_source_text and isinstance(title, str) else None)
+    return YouTubeVideoMetadata(duration, title if include_source_text and isinstance(title, str) else None,
+                                collect_source_metadata("YOUTUBE", payload["items"][0]))
 
 
 def _duration_from_response(payload: Any) -> Decimal:

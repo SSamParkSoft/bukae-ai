@@ -289,6 +289,61 @@ def _live_reference_payload() -> dict:
 
 
 class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
+    async def test_cached_metadata_snapshot_retains_collection_time_without_provider_call(self):
+        from src.platform.reference_intelligence.source_metadata import collect_source_metadata
+        snapshot = collect_source_metadata("YOUTUBE", {"statistics": {"viewCount": "0"}}, collected_at="2026-10-27T00:00:00Z")
+        with patch("src.platform.activities.reference_intelligence_activities.fetch_youtube_video_metadata") as fetch:
+            result = await fetch_reference_metadata(_metadata_payload(42) | {"sourceMetadata": snapshot})
+        fetch.assert_not_called()
+        self.assertEqual(result["sourceMetadata"], snapshot)
+        invalid = await fetch_reference_metadata(_metadata_payload(42) | {"sourceMetadata": {"bad": "ignored"}})
+        self.assertNotIn("sourceMetadata", invalid)
+
+    async def test_optional_snapshot_does_not_overflow_existing_metadata_result_budget(self):
+        import json
+        from src.platform.reference_intelligence.source_metadata import collect_source_metadata
+        snapshot = collect_source_metadata("YOUTUBE", {"snippet": {"description": "😀" * 20000}, "statistics": {"viewCount": "0"}})
+        result = await fetch_reference_metadata(_metadata_payload(42) | {"includeSourceText": True,
+            "sourceText": "😀" * 55000, "sourceMetadata": snapshot})
+        self.assertEqual(result["sourceMetadata"]["viewCount"], 0)
+        self.assertIn("description", result["sourceMetadata"]["truncatedFields"])
+        self.assertLessEqual(len(json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode()), 262144)
+
+    async def test_prepared_artifact_keeps_original_keys_and_top_level_snapshot_budget(self):
+        import json
+        from src.platform.reference_intelligence.source_metadata import collect_source_metadata
+        snapshot = collect_source_metadata("TIKTOK", {"playCount": 0, "text": "😀" * 20000,
+            "comments": [{"text": "😀" * 2000} for _ in range(10)]})
+        prepared = PreparedBenchmarkSource(mode="apify_external_uri", mime_type="video/mp4", duration_sec=12.0,
+            file_uri="https://api.apify.com/v2/key-value-stores/STORE1/records/a.mp4", external_uri_platform="TIKTOK",
+            external_uri_selected_field="videoMeta.downloadAddr", apify_kvs_store_id="STORE1", apify_kvs_record_key="a.mp4",
+            source_text="😀" * 55000, source_metadata=snapshot)
+        with patch("src.platform.activities.reference_intelligence_activities.prepare_benchmark_source", return_value=prepared):
+            result = await fetch_reference_metadata(_platform_metadata_payload("TIKTOK") | {
+                "includePreparedSource": True, "includeSourceText": True, "originalUrl": "https://www.tiktok.com/@demo/video/1"})
+        self.assertEqual(result["sourceMetadata"]["viewCount"], 0)
+        self.assertNotIn("sourceMetadata", result["preparedSource"])
+        self.assertLessEqual(len(json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode()), 262144)
+
+    async def test_optional_snapshot_budget_includes_prepared_artifact_at_exact_boundary(self):
+        import json
+        from src.platform.reference_intelligence.source_metadata import collect_source_metadata
+        text = "😀" * 14000 + "a" * 143500
+        snapshot = collect_source_metadata("TIKTOK", {"playCount": 0, "text": text})
+        prepared = PreparedBenchmarkSource(mode="apify_external_uri", mime_type="video/mp4", duration_sec=12.0,
+            file_uri="https://api.apify.com/v2/key-value-stores/STORE1/records/a.mp4", external_uri_platform="TIKTOK",
+            external_uri_selected_field="videoMeta.downloadAddr", apify_kvs_store_id="STORE1", apify_kvs_record_key="a.mp4",
+            source_text=text, source_metadata=snapshot)
+        with patch("src.platform.activities.reference_intelligence_activities.prepare_benchmark_source", return_value=prepared):
+            result = await fetch_reference_metadata(_platform_metadata_payload("TIKTOK") | {
+                "includePreparedSource": True, "includeSourceText": True, "originalUrl": "https://www.tiktok.com/@demo/video/1"})
+        self.assertEqual(result["sourceMetadata"]["viewCount"], 0)
+        self.assertNotIn("caption", result["sourceMetadata"])
+        self.assertIn("caption", result["sourceMetadata"]["truncatedFields"])
+        self.assertNotIn("sourceMetadata", result["preparedSource"])
+        self.assertEqual(result["sourceText"], text)
+        self.assertLessEqual(len(json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode()), 262144)
+
     async def test_source_text_opt_in_fetches_youtube_with_cached_duration(self):
         from src.platform.reference_intelligence.youtube_data_api import YouTubeVideoMetadata
         with patch("src.platform.activities.reference_intelligence_activities.fetch_youtube_video_metadata", return_value=YouTubeVideoMetadata(Decimal("12"), "  원문\n#태그  ")) as fetch:
@@ -328,6 +383,8 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
                 metadata = await fetch_reference_metadata(_platform_metadata_payload(platform) | {
                     "includePreparedSource": True, "includeSourceText": True, "durationSec": 12, "originalUrl": url})
                 self.assertEqual(metadata["sourceText"], "  원문\n#태그  ")
+                self.assertEqual(metadata["sourceMetadata"]["schemaVersion"], "reference-source-metadata.v1")
+                self.assertNotIn("sourceMetadata", metadata["preparedSource"])
                 self.assertNotIn("sourceText", metadata["preparedSource"])
                 analysis = _live_reference_payload() | {
                     "preparedSource": metadata["preparedSource"],
@@ -466,14 +523,14 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_fetch_reference_metadata_resolves_null_duration_without_work_file(self):
         with patch(
-            "src.platform.activities.reference_intelligence_activities.fetch_youtube_video_duration",
-            return_value=12.5,
+            "src.platform.activities.reference_intelligence_activities.fetch_youtube_video_metadata",
+            return_value=SimpleNamespace(duration_sec=12.5, source_metadata=None),
         ) as probe, patch(
             "src.platform.activities.reference_intelligence_activities._probe_direct_video_metadata"
         ) as ytdlp_probe:
             result = await fetch_reference_metadata(_metadata_payload())
 
-        probe.assert_called_once_with(video_id="abc123", reference_analysis_id=_metadata_payload()["referenceAnalysisId"])
+        probe.assert_called_once_with(video_id="abc123", reference_analysis_id=_metadata_payload()["referenceAnalysisId"], include_source_text=False)
         ytdlp_probe.assert_not_called()
         self.assertEqual(result["schemaVersion"], "reference-metadata.v1")
         self.assertEqual(result["durationSec"], 12.5)
@@ -482,12 +539,12 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
         payload = _metadata_payload()
         payload["platformVideoId"] = ""
         with patch(
-            "src.platform.activities.reference_intelligence_activities.fetch_youtube_video_duration",
-            return_value=12.5,
+            "src.platform.activities.reference_intelligence_activities.fetch_youtube_video_metadata",
+            return_value=SimpleNamespace(duration_sec=12.5, source_metadata=None),
         ) as probe:
             result = await fetch_reference_metadata(payload)
 
-        probe.assert_called_once_with(video_id="abc123", reference_analysis_id=_metadata_payload()["referenceAnalysisId"])
+        probe.assert_called_once_with(video_id="abc123", reference_analysis_id=_metadata_payload()["referenceAnalysisId"], include_source_text=False)
         self.assertEqual(result["durationSec"], 12.5)
 
     async def test_fetch_reference_metadata_preserves_valid_duration(self):
@@ -535,7 +592,7 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_fetch_reference_metadata_maps_probe_failure_to_metadata_unavailable(self):
         with patch(
-            "src.platform.activities.reference_intelligence_activities.fetch_youtube_video_duration",
+            "src.platform.activities.reference_intelligence_activities.fetch_youtube_video_metadata",
             side_effect=RuntimeError("provider unavailable"),
         ):
             with self.assertRaises(ApplicationError) as raised:
