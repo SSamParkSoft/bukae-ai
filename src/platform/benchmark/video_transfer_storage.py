@@ -19,7 +19,7 @@ import time
 from src.utils.settings import settings
 
 logger = logging.getLogger(__name__)
-_SLOT_COUNT = 2
+_SLOT_COUNT = 10
 _POLL_SECONDS = 0.05
 
 
@@ -29,7 +29,7 @@ class VideoTransferCancelled(RuntimeError):
 
 def _root() -> Path:
     if settings.video_transfer_concurrency != _SLOT_COUNT:
-        raise ValueError("VIDEO_TRANSFER_CONCURRENCY must be exactly 2")
+        raise ValueError("VIDEO_TRANSFER_CONCURRENCY must be exactly 10")
     root = Path(settings.video_transfer_tmp_dir)
     if not root.is_absolute() or ".." in root.parts:
         raise ValueError("VIDEO_TRANSFER_TMP_DIR must be an absolute bounded path")
@@ -68,7 +68,7 @@ def _validate_disk_mount(root: Path) -> None:
 
 def _check_capacity(root: Path) -> None:
     values = os.statvfs(root)
-    # Reserve both fixed slots on every admission. This deliberately overreserves
+    # Reserve all ten fixed slots on every admission. This deliberately overreserves
     # instead of racing independent processes that are checking free bytes.
     reservation = _SLOT_COUNT * int(settings.benchmark_source_video_asset_max_upload_bytes)
     minimum = int(settings.video_transfer_min_free_bytes)

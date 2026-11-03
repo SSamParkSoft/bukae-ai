@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     log_format: str = "console"
     temp_dir: str = "temp"
     video_transfer_tmp_dir: str = "/var/lib/bukae-video-tmp"
-    video_transfer_concurrency: int = 2
+    video_transfer_concurrency: int = 10
     video_transfer_wait_seconds: float = 120.0
     video_transfer_min_free_bytes: int = 5 * 1024**3
     temporal_enabled: bool = False

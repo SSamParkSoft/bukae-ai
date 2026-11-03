@@ -1,4 +1,5 @@
 """Disk-slot ownership, bounds and crash recovery without live provider calls."""
+from contextlib import ExitStack
 import multiprocessing
 import os
 from pathlib import Path
@@ -24,7 +25,7 @@ class VideoTransferStorageTest(unittest.TestCase):
         self.root = Path(self.temp.name).resolve() / "video"
         self.patches = [
             patch.object(storage.settings, "video_transfer_tmp_dir", str(self.root)),
-            patch.object(storage.settings, "video_transfer_concurrency", 2),
+            patch.object(storage.settings, "video_transfer_concurrency", 10),
             patch.object(storage.settings, "video_transfer_wait_seconds", 0.05),
             patch.object(storage.settings, "video_transfer_min_free_bytes", 0),
         ]
@@ -33,27 +34,31 @@ class VideoTransferStorageTest(unittest.TestCase):
             self.addCleanup(item.stop)
         self.addCleanup(self.temp.cleanup)
 
-    def test_two_slots_third_timeout_cleanup_and_idempotent_release(self):
-        with storage.acquire_video_transfer_slot(reference_analysis_id="a") as first:
-            with storage.acquire_video_transfer_slot(reference_analysis_id="b") as second:
-                self.assertNotEqual(first.directory, second.directory)
-                (first.directory / "video.mp4").write_bytes(b"data")
-                with self.assertRaises(TimeoutError):
-                    with storage.acquire_video_transfer_slot(reference_analysis_id="c"):
-                        self.fail("third slot acquired")
-                first.release()
-                with storage.acquire_video_transfer_slot(reference_analysis_id="c") as third:
-                    self.assertEqual(third.directory, first.directory)
-                    (third.directory / "new.mp4").write_bytes(b"new")
-                    first.release()
-                    self.assertTrue((third.directory / "new.mp4").exists())
-        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["slot-0.lock", "slot-1.lock"])
+    def test_ten_slots_eleventh_timeout_cleanup_and_idempotent_release(self):
+        with ExitStack() as owners:
+            leases = [owners.enter_context(storage.acquire_video_transfer_slot(reference_analysis_id=str(index))) for index in range(10)]
+            self.assertEqual({lease.directory.name for lease in leases}, {f"slot-{index}" for index in range(10)})
+            last = leases[-1]
+            (last.directory / "video.mp4").write_bytes(b"data")
+            with self.assertRaises(TimeoutError):
+                with storage.acquire_video_transfer_slot(reference_analysis_id="eleventh"):
+                    self.fail("eleventh slot acquired")
+            last.release()
+            with storage.acquire_video_transfer_slot(reference_analysis_id="reuse") as reused:
+                self.assertEqual(reused.directory, last.directory)
+                self.assertEqual(list(reused.directory.iterdir()), [])
+                (reused.directory / "new.mp4").write_bytes(b"new")
+                last.release()
+                self.assertTrue((reused.directory / "new.mp4").exists())
+        self.assertEqual({p.name for p in self.root.iterdir()}, {f"slot-{index}.lock" for index in range(10)})
 
     def test_waiter_starts_only_after_owner_release(self):
         acquired = threading.Event()
         errors = []
         with patch.object(storage.settings, "video_transfer_wait_seconds", 1):
-            with storage.acquire_video_transfer_slot(reference_analysis_id="a") as first, storage.acquire_video_transfer_slot(reference_analysis_id="b"):
+            with ExitStack() as owners:
+                leases = [owners.enter_context(storage.acquire_video_transfer_slot(reference_analysis_id=str(index))) for index in range(10)]
+                first = leases[-1]
                 def wait_for_slot():
                     try:
                         with storage.acquire_video_transfer_slot(reference_analysis_id="waiting"):
@@ -80,8 +85,8 @@ class VideoTransferStorageTest(unittest.TestCase):
 
     def test_reserved_capacity_boundary_and_enospc_creation(self):
         minimum = 5 * 1024**3
-        reservation = 2 * storage.settings.benchmark_source_video_asset_max_upload_bytes
-        fake = type("Stat", (), {"f_bavail": minimum + reservation, "f_frsize": 1, "f_favail": 4})()
+        reservation = 10 * storage.settings.benchmark_source_video_asset_max_upload_bytes
+        fake = type("Stat", (), {"f_bavail": minimum + reservation, "f_frsize": 1, "f_favail": 20})()
         with patch.object(storage.settings, "video_transfer_min_free_bytes", minimum), patch.object(storage.os, "statvfs", return_value=fake):
             with storage.acquire_video_transfer_slot(reference_analysis_id="boundary"):
                 pass
@@ -120,7 +125,9 @@ class VideoTransferStorageTest(unittest.TestCase):
             with storage.acquire_video_transfer_slot(reference_analysis_id="cancel", cancel_event=event):
                 self.fail("cancelled acquired")
         event.clear()
-        with storage.acquire_video_transfer_slot(reference_analysis_id="a"), storage.acquire_video_transfer_slot(reference_analysis_id="b"):
+        with ExitStack() as owners:
+            for index in range(10):
+                owners.enter_context(storage.acquire_video_transfer_slot(reference_analysis_id=str(index)))
             timer = threading.Timer(0.01, event.set)
             timer.start()
             try:
@@ -148,6 +155,19 @@ class VideoTransferStorageTest(unittest.TestCase):
             if child.is_alive():
                 child.terminate()
                 child.join(5)
+
+    def test_reaper_reclaims_slots_two_through_nine_and_skips_active_last_slot(self):
+        with ExitStack() as owners:
+            leases = [owners.enter_context(storage.acquire_video_transfer_slot(reference_analysis_id=str(index))) for index in range(10)]
+            for lease in leases[:-1]:
+                lease.release()
+                lease.directory.mkdir()
+                (lease.directory / "partial.mp4").write_bytes(b"stale")
+            (leases[-1].directory / "active.mp4").write_bytes(b"active")
+            self.assertEqual(storage.reap_video_transfer_slots(), {"deleted": 9, "skipped": 1, "errors": 0})
+            self.assertTrue((leases[-1].directory / "active.mp4").exists())
+            self.assertFalse(any((self.root / f"slot-{index}").exists() for index in range(9)))
+        self.assertFalse((self.root / "slot-9").exists())
 
     def test_cleanup_failure_releases_lock_but_requires_cleanup_before_reuse(self):
         with storage.acquire_video_transfer_slot(reference_analysis_id="a") as lease:
@@ -188,7 +208,7 @@ class VideoTransferStorageTest(unittest.TestCase):
             with self.assertRaises(OSError):
                 with storage.acquire_video_transfer_slot(reference_analysis_id="dirty"):
                     self.fail("dirty acquired")
-        self.assertEqual(clean.call_count, 2)
+        self.assertEqual(clean.call_count, 10)
         sleep.assert_not_called()
 
     def test_free_space_and_inode_admission_fail_closed(self):
@@ -198,7 +218,7 @@ class VideoTransferStorageTest(unittest.TestCase):
                 with storage.acquire_video_transfer_slot(reference_analysis_id="low"):
                     self.fail("insufficient free space")
         fake.f_bavail = 10**9
-        fake.f_favail = 0
+        fake.f_favail = 19
         with patch.object(storage.os, "statvfs", return_value=fake):
             with self.assertRaises(OSError):
                 with storage.acquire_video_transfer_slot(reference_analysis_id="low"):
@@ -219,9 +239,10 @@ class VideoTransferStorageTest(unittest.TestCase):
         with storage.acquire_video_transfer_slot(reference_analysis_id="link") as lease:
             self.assertEqual(lease.directory.name, "slot-1")
         self.assertTrue((self.root / "slot-0").is_symlink())
-        with patch.object(storage.settings, "video_transfer_concurrency", 3):
-            with self.assertRaises(ValueError):
-                storage.reap_video_transfer_slots()
+        for count in (2, 9, 11):
+            with self.subTest(count=count), patch.object(storage.settings, "video_transfer_concurrency", count):
+                with self.assertRaisesRegex(ValueError, "must be exactly 10"):
+                    storage.reap_video_transfer_slots()
 
     def test_mount_validation_requires_exact_real_disk_mount(self):
         with patch.object(storage.Path, "read_text", return_value="1 0 8:1 / / rw - ext4 /dev/root rw\n"):
@@ -238,12 +259,12 @@ class VideoTransferStorageTest(unittest.TestCase):
 
     def test_startup_reaps_crashed_downloads_before_space_admission(self):
         self.root.mkdir(mode=0o700)
-        for index in range(2):
+        for index in range(10):
             slot = self.root / f"slot-{index}"
             slot.mkdir()
             (slot / "partial.mp4").write_bytes(b"stale")
         minimum = 5 * 1024**3
-        reservation = 2 * storage.settings.benchmark_source_video_asset_max_upload_bytes
+        reservation = 10 * storage.settings.benchmark_source_video_asset_max_upload_bytes
         capacities = []
         def disk_capacity(root):
             stale = any(root.glob("slot-*/partial.mp4"))
@@ -260,7 +281,7 @@ class VideoTransferStorageTest(unittest.TestCase):
         with patch.object(storage, "_validate_disk_mount") as mount:
             storage.validate_video_transfer_storage()
         mount.assert_called_once_with(self.root)
-        self.assertEqual(len(list(self.root.glob("*.lock"))), 2)
+        self.assertEqual(len(list(self.root.glob("*.lock"))), 10)
 
 
 if __name__ == "__main__":
