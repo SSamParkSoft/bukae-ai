@@ -3,21 +3,20 @@ from __future__ import annotations
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 from google.genai import types
 
 from src.platform.benchmark.gemini_video_inputs import GeminiVideoInputCandidate
-from src.utils.concurrency import thread_concurrency_limit
 from src.utils.runtime_logger import logger
-from src.utils.settings import settings
 
 
-def _remove_local_file(local_path: Path) -> None:
+def _remove_local_file(local_path: Path, reference_analysis_id: str | None) -> None:
     try:
         local_path.unlink(missing_ok=True)
+        logger.info("Gemini Files local cleanup succeeded: reference_analysis_id=%s", reference_analysis_id)
     except OSError as exc:
-        logger.warning("Gemini Files local cleanup warning: error_type=%s", type(exc).__name__)
+        logger.warning("Gemini Files local cleanup failed: reference_analysis_id=%s error_type=%s", reference_analysis_id, type(exc).__name__)
 
 
 @contextmanager
@@ -28,17 +27,31 @@ def uploaded_gemini_video_file(
     mime_type: str = "video/mp4",
     processing_timeout_seconds: float = 180,
     poll_interval_seconds: float = 2,
+    release_local: Callable[[], None] | None = None,
+    reference_analysis_id: str | None = None,
 ) -> Iterator[GeminiVideoInputCandidate]:
+    """Yield an ACTIVE remote input, deleting it when generation finishes.
+
+    ``release_local`` owns local cleanup when supplied. It runs once after the
+    upload attempt and before polling; callers must not reuse the old path after
+    it returns. A cleanup failure stops preparation but still deletes the remote.
+    """
     uploaded_name = None
     try:
         try:
-            with thread_concurrency_limit("gemini.files_fallback", settings.gemini_files_fallback_concurrency):
+            try:
                 uploaded_file = client.files.upload(file=local_path, config=types.UploadFileConfig(mime_type=mime_type))
                 uploaded_name = getattr(uploaded_file, "name", None)
                 if not isinstance(uploaded_name, str) or not uploaded_name.strip():
                     uploaded_name = None
                     raise RuntimeError("Gemini Files name is missing")
-            _remove_local_file(local_path)
+            finally:
+                # The lease may immediately belong to another job after release.
+                # Never access its old path again, including during remote cleanup.
+                if release_local is not None:
+                    release_local()
+                else:
+                    _remove_local_file(local_path, reference_analysis_id)
             deadline = time.monotonic() + processing_timeout_seconds
             while True:
                 state = getattr(uploaded_file, "state", None)
@@ -69,9 +82,9 @@ def uploaded_gemini_video_file(
             raise RuntimeError(f"Gemini Files preparation failed: error_type={type(exc).__name__}") from None
         yield GeminiVideoInputCandidate(method="gemini_files_api", file_uri=file_uri, mime_type=mime_type)
     finally:
-        _remove_local_file(local_path)
         try:
             if uploaded_name:
                 client.files.delete(name=str(uploaded_name))
+                logger.info("Gemini Files provider cleanup succeeded: reference_analysis_id=%s", reference_analysis_id)
         except Exception as exc:
-            logger.warning("Gemini Files cleanup warning: error_type=%s", type(exc).__name__)
+            logger.warning("Gemini Files provider cleanup failed: reference_analysis_id=%s error_type=%s", reference_analysis_id, type(exc).__name__)

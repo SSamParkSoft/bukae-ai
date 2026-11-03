@@ -144,6 +144,19 @@ class AiDeploymentContractTest(unittest.TestCase):
         self.assertIn('from src.platform.temporal_worker import analyze_reference_ideation', smoke)
         self.assertNotIn('tests/fixtures', smoke)
 
+    def test_image_smoke_restores_disposable_directory_owner_before_host_rmdir(self):
+        smoke = IMAGE_SMOKE.read_text(encoding="utf-8")
+        capture = smoke.index('video_probe_owner="$(python3')
+        preparation = smoke.index("chown 10001:10001")
+        self.assertLess(capture, preparation)
+        cleanup = smoke.split("cleanup_video_probe() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn('--user 0:0', cleanup)
+        self.assertIn('--env "VIDEO_PROBE_OWNER=${video_probe_owner}"', cleanup)
+        self.assertLess(cleanup.index("rm -f /var/lib/bukae-video-tmp/slot-0.lock"), cleanup.index('chown "${VIDEO_PROBE_OWNER}"'))
+        self.assertLess(cleanup.index('chown "${VIDEO_PROBE_OWNER}"'), cleanup.index('rmdir "${video_probe}"'))
+        self.assertNotIn("chown -R", cleanup)
+        self.assertNotIn("chmod", cleanup)
+
     def test_ci_installs_schema_validation_dependency_without_adding_it_to_image(self):
         self.assertIn('pip install -r requirements.txt -r requirements-test.txt', self.workflow)
         self.assertIn('cache-dependency-path:', self.workflow)
@@ -225,12 +238,16 @@ elif args and args[0] == "inspect":
             print("0")
         elif fmt == "{{.State.OOMKilled}}":
             print("false")
+        elif ".HostConfig.ReadonlyRootfs" in fmt:
+            print("true")
         elif ".Mounts" in fmt:
-            print("false")
+            source = "/var/lib/bukae-ai-worker/video-tmp" if state["current_image"] == state["new_image"] else state.get("old_video_source", "")
+            if source:
+                print("bind|" + source + "|true")
         elif ".Config.Env" in fmt:
             print("SAFE_RUNTIME=1")
         elif ".HostConfig.NetworkMode" in fmt:
-            print("bukae-temporal-net")
+            print("host" if state.get("old_host") else "bukae-temporal-net")
         elif ".NetworkSettings.Networks" in fmt:
             print("bukae-temporal-net")
             print("bukae-ai-egress")
@@ -258,19 +275,23 @@ elif args and args[0] == "rm":
     save()
 elif args and args[0] == "create":
     image = args[-1]
+    if image == state["new_image"] and state.get("create_fails"):
+        save(); raise SystemExit(1)
     state["current_image"] = image
     state["runtime_env_file"] = args[args.index("--env-file") + 1]
     state["container_networks"] = [args[args.index("--network") + 1]]
-    state["ready"] = image != state["new_image"] or state["new_ready"]
+    state["ready"] = state["rollback_ready"] if image != state["new_image"] else state["new_ready"]
     save()
 elif args and args[0] == "start":
+    if state["current_image"] == state["new_image"] and state.get("start_fails"):
+        save(); raise SystemExit(1)
     state["container_present"] = True
     save()
 elif args and args[0] == "exec":
     if not state.get("ready"):
         raise SystemExit(1)
     if "settings.gemini_files_fallback_concurrency" in args[-1]:
-        if state.get("settings_readback_fails"):
+        if state.get("settings_readback_fails") and state["current_image"] == state["new_image"]:
             save()
             raise SystemExit(1)
         value = "10"
@@ -279,11 +300,20 @@ elif args and args[0] == "exec":
                 if line.startswith("GEMINI_FILES_FALLBACK_CONCURRENCY="):
                     value = line.strip().split("=", 1)[1]
         print(value)
+    elif args[-1] == "-":
+        sys.stdin.read()
+        print("VIDEO_STORAGE_RUNTIME=PASS CLEANUP=PASS SLOTS=2")
+elif args and args[0] == "run" and "--rm" in args:
+    sys.stdin.read()
+    if state.get("preflight_fails"):
+        save(); raise SystemExit(1)
+    print("VIDEO_STORAGE_PREFLIGHT=PASS")
 elif args and args[0] == "run":
     image = args[-1]
+    state["runtime_env_file"] = args[args.index("--env-file") + 1]
     state["container_present"] = True
     state["current_image"] = image
-    state["ready"] = image != state["new_image"] or state["new_ready"]
+    state["ready"] = state["rollback_ready"] if image != state["new_image"] else state["new_ready"]
     save()
     print("fake-new-container")
 elif args and args[0] == "logs":
@@ -320,6 +350,13 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
         ideation_env=None,
         runtime_variables=None,
         settings_readback_fails=False,
+        preflight_fails=False,
+        host_preflight_fails=False,
+        create_fails=False,
+        start_fails=False,
+        old_video_source="",
+        old_host=False,
+        rollback_ready=True,
     ):
         with tempfile.TemporaryDirectory(prefix="ai-deploy-fixture-") as temp_dir:
             root = Path(temp_dir)
@@ -327,6 +364,9 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
             fake_bin.mkdir()
             state_path = root / "state.json"
             repository = "example/bukae-ai-worker"
+            if old_video_source == "disk":
+                old_video_source = str(root / "previous-video")
+                Path(old_video_source).mkdir()
             state = {
                 "repository": repository,
                 "digest": "sha256:" + "a" * 64,
@@ -341,11 +381,18 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
                 "pull_failures_remaining": pull_failures,
                 "stop_fails": stop_fails,
                 "settings_readback_fails": settings_readback_fails,
+                "preflight_fails": preflight_fails,
+                "create_fails": create_fails,
+                "start_fails": start_fails,
+                "old_video_source": old_video_source,
+                "old_host": old_host,
+                "rollback_ready": rollback_ready,
             }
             state_path.write_text(json.dumps(state), encoding="utf-8")
 
             scripts = {
                 "docker": FAKE_DOCKER,
+                "python3": f'#!/bin/sh\nif [ "$1" = "-" ]; then cat >/dev/null; exit {1 if host_preflight_fails else 0}; fi\nexec "{os.sys.executable}" "$@"\n',
                 "curl": FAKE_CURL,
                 "stat": "#!/bin/sh\ncase \"$3\" in */rollback) printf '0:0:700\\n' ;; */secrets) printf '0:10001:750\\n' ;; */tiktok_cookies.txt) printf '0:10001:640\\n' ;; *) printf '0:600\\n' ;; esac\n",
                 "flock": "#!/bin/sh\nexit 0\n",
@@ -515,7 +562,8 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
             with self.subTest(existing=existing):
                 result, state, diagnostics = self._run_helper(existing=existing, new_ready=True, settings_readback_fails=True)
                 self.assertNotEqual(result.returncode, 0)
-                self.assertNotIn('GEMINI_FILES_FALLBACK_CONCURRENCY_EFFECTIVE=', result.stdout)
+                if not existing:
+                    self.assertNotIn('GEMINI_FILES_FALLBACK_CONCURRENCY_EFFECTIVE=', result.stdout)
                 self.assertNotIn('success-fixture-run.json', diagnostics)
                 if existing:
                     self.assertEqual(state['current_image'], 'sha256:old-image')
@@ -551,6 +599,60 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
         self.assertIn("FIRST_DEPLOY_NO_PREVIOUS_IMAGE", diagnostics["failed-fixture-run.json"])
         self.assertEqual(state["other_container_image"], "example/unrelated:keep")
         self.assertEqual(state["container_networks"], ["bukae-temporal-net", "bukae-ai-egress"])
+
+    def test_host_safety_failure_stops_preflight_before_docker_probe(self):
+        result, state, _ = self._run_helper(existing=True, new_ready=True, host_preflight_fails=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(state["current_image"], "sha256:old-image")
+        self.assertFalse(any(command[0] in ("run", "stop", "create") for command in state["commands"]))
+        self.assertIn("REMOTE_GATE=video_storage", result.stdout)
+
+    def test_video_preflight_failure_preserves_previous_worker(self):
+        result, state, _ = self._run_helper(existing=True, new_ready=True, preflight_fails=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(state["current_image"], "sha256:old-image")
+        self.assertFalse(any(command[0] == "stop" for command in state["commands"]))
+        self.assertIn("REMOTE_GATE=video_storage", result.stdout)
+
+    def test_candidate_create_and_start_failure_restore_verified_previous_worker(self):
+        for failure in ("create_fails", "start_fails"):
+            for old_host in (False, True):
+                with self.subTest(failure=failure, old_host=old_host):
+                    result, state, diagnostics = self._run_helper(existing=True, new_ready=True, old_host=old_host, **{failure: True})
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(state["current_image"], "sha256:old-image")
+                    self.assertIn("RESTORED_PREVIOUS_IMAGE", diagnostics["rollback-fixture-run.json"])
+                    restored = [command for command in state["commands"] if command[0] in ("run", "create") and command[-1] == "sha256:old-image"][-1]
+                    self.assertNotIn("VIDEO_TRANSFER_CONCURRENCY=2", restored)
+                    self.assertNotIn("--mount", restored)
+                    self.assertIn("VIDEO_STORAGE_ROLLBACK=PASS", result.stdout)
+
+    def test_previous_disk_mount_is_restored_for_both_network_modes(self):
+        for old_host in (False, True):
+            with self.subTest(old_host=old_host):
+                result, state, diagnostics = self._run_helper(existing=True, new_ready=False, old_video_source="disk", old_host=old_host)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("RESTORED_PREVIOUS_IMAGE", diagnostics["rollback-fixture-run.json"])
+                restored = [command for command in state["commands"] if command[0] in ("run", "create") and command[-1] == "sha256:old-image"][-1]
+                self.assertIn("type=bind,src=" + state["old_video_source"] + ",dst=/var/lib/bukae-video-tmp", restored)
+                self.assertNotIn("VIDEO_TRANSFER_CONCURRENCY=2", restored)
+
+    def test_rollback_readiness_failure_is_reported(self):
+        result, _, diagnostics = self._run_helper(existing=True, new_ready=False, rollback_ready=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("RESTORE_FAILED", diagnostics["rollback-fixture-run.json"])
+        self.assertNotIn("RESTORED_PREVIOUS_IMAGE", diagnostics["rollback-fixture-run.json"])
+
+    def test_candidate_uses_dedicated_disk_and_pinned_settings(self):
+        result, state, _ = self._run_helper(existing=False, new_ready=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        create = next(command for command in state["commands"] if command[0] == "create")
+        self.assertIn("type=bind,src=/var/lib/bukae-ai-worker/video-tmp,dst=/var/lib/bukae-video-tmp", create)
+        self.assertIn("VIDEO_TRANSFER_TMP_DIR=/var/lib/bukae-video-tmp", create)
+        self.assertIn("VIDEO_TRANSFER_CONCURRENCY=2", create)
+        self.assertIn("--read-only", create)
+        self.assertIn("/tmp/bukae-ai:rw,nosuid,nodev,uid=10001,gid=10001,mode=0750,size=512m", create)
+        self.assertIn("VIDEO_STORAGE_RUNTIME=PASS", result.stdout)
 
     def test_networked_create_overrides_host_runtime_target(self):
         result, state, _ = self._run_helper(existing=False, new_ready=True)

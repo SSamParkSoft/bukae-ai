@@ -3,12 +3,11 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-import tempfile
+import threading
 import time
 from copy import deepcopy
 from decimal import Decimal
 from json import JSONDecodeError
-from pathlib import Path
 from typing import Any
 
 from google.genai import types
@@ -53,6 +52,7 @@ from src.platform.benchmark.source_materializer import (
 )
 from src.platform.benchmark.apify_social_video_uri import cleanup_tiktok_kvs_record
 from src.platform.benchmark.trusted_video_download import download_trusted_video_uri
+from src.platform.benchmark.video_transfer_storage import acquire_video_transfer_slot
 from src.platform.benchmark.workflow_logging import log_benchmark_workflow
 from src.utils.runtime_logger import logger
 from src.utils.settings import settings
@@ -231,12 +231,14 @@ class GeminiDirectBenchmarkAnalysisEngine:
             if prepared_source is not None:
                 await asyncio.to_thread(cleanup_prepared_benchmark_source, prepared_source)
             raise
+        cancel_event = threading.Event()
         analysis_task = asyncio.create_task(
             asyncio.to_thread(
                 self._run_reference_single_call,
                 context=context,
                 model_name=model_name,
                 prepared_source=prepared_source,
+                cancel_event=cancel_event,
             )
         )
         try:
@@ -247,6 +249,9 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 reference_duration_sec=canonical_duration_sec,
             )
         except asyncio.CancelledError:
+            # A shielded sync waiter must observe cancellation before it obtains a
+            # slot; active transfers retain their own lease until cleanup finishes.
+            cancel_event.set()
             try:
                 await asyncio.shield(analysis_task)
             except asyncio.CancelledError:
@@ -541,6 +546,7 @@ class GeminiDirectBenchmarkAnalysisEngine:
         context: BenchmarkAnalysisEngineContext,
         model_name: str,
         prepared_source: PreparedBenchmarkSource,
+        cancel_event: threading.Event | None = None,
     ) -> tuple[dict[str, Any], int, Decimal]:
         raw_duration_sec = prepared_source.duration_sec
         if raw_duration_sec is None:
@@ -596,53 +602,80 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 )
 
             # Files API is the first selected input, not an application retry.
-            # Reuse source duration and existing local/provider cleanup ownership.
-            with tempfile.TemporaryDirectory(prefix="reference-trusted-video-") as video_dir:
-                try:
-                    video_path = download_trusted_video_uri(
-                        uri=prepared_source.file_uri,
-                        output_dir=Path(video_dir),
-                        timeout_seconds=float(settings.apify_instagram_download_timeout_seconds or 180.0),
-                        max_bytes=int(settings.benchmark_source_video_asset_max_upload_bytes or 0),
-                    )
-                except BenchmarkSourceMaterializationError as exc:
-                    exc.application_attempt = 1
+            # Admission covers the whole local transfer, including CDN download.
+            # Upload releases local storage before provider processing/inference.
+            try:
+                with acquire_video_transfer_slot(
+                    reference_analysis_id=context.reference_analysis_id,
+                    cancel_event=cancel_event,
+                ) as lease:
+                    try:
+                        video_path = download_trusted_video_uri(
+                            uri=prepared_source.file_uri,
+                            output_dir=lease.directory,
+                            timeout_seconds=float(settings.apify_instagram_download_timeout_seconds or 180.0),
+                            max_bytes=int(settings.benchmark_source_video_asset_max_upload_bytes or 0),
+                        )
+                    except BenchmarkSourceMaterializationError as exc:
+                        exc.application_attempt = 1
+                        log_benchmark_workflow(
+                            logger,
+                            message="Files API 입력용 CDN 영상 확보 실패",
+                            step="reference_files_source_failed",
+                            project_id=context.project_id,
+                            benchmark_submission_id=context.benchmark_submission_id,
+                            reference_analysis_id=context.reference_analysis_id,
+                            reference_application_attempt=1,
+                            source_failure_reason=getattr(exc, "reason", "download_failed"),
+                            source_http_status=getattr(exc, "http_status", None),
+                        )
+                        raise
                     log_benchmark_workflow(
                         logger,
-                        message="Files API 입력용 CDN 영상 확보 실패",
-                        step="reference_files_source_failed",
+                        message="Files API 입력용 디스크 영상 다운로드 완료",
+                        step="reference_video_transfer_downloaded",
                         project_id=context.project_id,
                         benchmark_submission_id=context.benchmark_submission_id,
                         reference_analysis_id=context.reference_analysis_id,
-                        reference_application_attempt=1,
-                        source_failure_reason=getattr(exc, "reason", "download_failed"),
-                        source_http_status=getattr(exc, "http_status", None),
+                        video_size_bytes=video_path.stat().st_size,
+                        storage="disk",
                     )
-                    raise
-                try:
-                    with uploaded_gemini_video_file(
-                        client=client,
-                        local_path=video_path,
-                        mime_type=prepared_source.mime_type or "video/mp4",
-                    ) as files_input:
-                        return self._run_reference_generation_attempt(
-                            context=context,
-                            model_name=model_name,
+                    try:
+                        with uploaded_gemini_video_file(
                             client=client,
-                            video_input=files_input,
-                            canonical_reference_duration_sec=canonical_reference_duration_sec,
+                            local_path=video_path,
+                            mime_type=prepared_source.mime_type or "video/mp4",
+                            release_local=lease.release,
+                            reference_analysis_id=context.reference_analysis_id,
+                        ) as files_input:
+                            return self._run_reference_generation_attempt(
+                                context=context,
+                                model_name=model_name,
+                                client=client,
+                                video_input=files_input,
+                                canonical_reference_duration_sec=canonical_reference_duration_sec,
+                                application_attempt=1,
+                            )
+                    except ReferenceAnalysisGenerationError:
+                        raise
+                    except Exception as exc:
+                        raise ReferenceAnalysisGenerationError(
+                            f"reference Files API preparation failed: {type(exc).__name__}",
+                            code=_reference_generation_failure_code(exc),
+                            stage="GEMINI",
                             application_attempt=1,
-                        )
-                except ReferenceAnalysisGenerationError:
-                    raise
-                except Exception as exc:
-                    raise ReferenceAnalysisGenerationError(
-                        f"reference Files API preparation failed: {type(exc).__name__}",
-                        code=_reference_generation_failure_code(exc),
-                        stage="GEMINI",
-                        application_attempt=1,
-                        retryable=False,
-                    ) from exc
+                            retryable=False,
+                        ) from exc
+            except OSError as exc:
+                # Slot admission and disk operations fail with the existing
+                # terminal source shape; never expose mount paths in the result.
+                raise ReferenceAnalysisGenerationError(
+                    f"reference video disk transfer failed: {type(exc).__name__}",
+                    code="INTERNAL",
+                    stage="SOURCE",
+                    application_attempt=1,
+                    retryable=False,
+                ) from None
         finally:
             if context.prepared_source_payload is None:
                 self._cleanup_reference_external_source(prepared_source)

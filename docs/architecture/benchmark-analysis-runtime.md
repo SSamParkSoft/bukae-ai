@@ -28,7 +28,19 @@ The inclusive direct limit is exactly 15,000,000 bytes; larger or unknown-size v
 
 The worker streams the same HTTPS CDN URI into a bounded temporary file (existing default 45 MiB ceiling). A non-200 response, invalid redirect, timeout, empty content or invalid supported-video MP4 brand/header stops before upload. `reference_files_source_failed` records a sanitized reason and HTTP status when available, never the URI or response body. This means URI access failed, not that the original post was deleted.
 
-Files API receives the local path, the worker waits at most 180 seconds for `ACTIVE` after upload (poll interval 2 seconds), then uses the existing prompt/parser/validator. Only upload holds the process-wide thread-shared concurrency slot (`GEMINI_FILES_FALLBACK_CONCURRENCY`, default 10 simultaneous uploads per worker process); readiness polling and generation happen outside it. Local and Google files are cleaned up on success/failure. The initial normalized Apify duration is used in either delivery route; there is no ffprobe measurement or replacement duration. The existing fallback-named module and concurrency setting are retained for configuration compatibility; they now serve the preselected Files API route. YouTube and local-file paths are unchanged.
+Files API receives the local path, the worker waits at most 180 seconds for `ACTIVE` after upload (poll interval 2 seconds), then uses the existing prompt/parser/validator. The original normalized Apify duration is used in either delivery route; there is no ffprobe measurement or replacement duration. YouTube and legacy local-file paths are unchanged.
+
+### Disk-backed social video transfers
+
+`video_transfer_storage.py` owns two fixed transfer slots in `VIDEO_TRANSFER_TMP_DIR` (`/var/lib/bukae-video-tmp`). Production binds this directory to `/var/lib/bukae-ai-worker/video-tmp` on the host disk; the container root stays read-only and general temporary files/Deno caches stay on the existing tmpfs. Missing, unwritable or memory-backed video storage fails startup validation instead of silently using RAM.
+
+A slot is acquired before CDN download, with a 120-second acquisition deadline and cancellation checks while waiting. Each slot holds one file bounded by the existing 45 MiB download ceiling. Admission conservatively requires 5 GiB free plus both slots' maximum file reservations. These are application bounds, not a filesystem quota or a guarantee against other host services filling the disk. Slots hold at most 90 MiB of video payload, excluding filesystem metadata, SDK buffers and page cache.
+
+The synchronous transfer owner holds a persistent file lock through download, upload and confirmed local cleanup. Upload success immediately deletes the local data and releases the slot, before `ACTIVE` polling or generation. The old upload-only limiter no longer controls this path. Once a slot is released, the old operation must never touch its local path again: a new analysis may already own that path. Coroutine cancellation does not release a live transfer's lock early.
+
+Startup and 60-second sweeps acquire inactive slots nonblocking before deleting their data. Lock files remain in place; active work and paths outside the fixed slot layout are never deleted. A failed deletion prevents reuse until a later cleanup succeeds. Process death releases the OS lock, allowing the next sweep or acquisition to clean abandoned data without a PID/age guess. Known Google files are deleted in the helper's finalizer on both success and failure. Google cleanup failure remains a logged warning; it is not proof that the remote file disappeared.
+
+Transfer wait, local cleanup and provider cleanup outcomes carry the reference analysis ID; signed source URLs, tokens and media contents are not logged. Disk admission/write/cleanup failures use the existing failure contract without switching to Direct or RAM. The download's read timeout and the SDK request timeout remain request-level limits, not total transfer wall-clock deadlines.
 
 ## Transcription and provider timestamps
 

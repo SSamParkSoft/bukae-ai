@@ -1,8 +1,5 @@
 import tempfile
-import threading
-from concurrent.futures import ThreadPoolExecutor
 import unittest
-from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -10,75 +7,12 @@ from unittest.mock import Mock, patch
 from google.genai import types
 
 from src.platform.benchmark.gemini_files_fallback import uploaded_gemini_video_file
-from src.utils.concurrency import _thread_limiter
-from src.utils.settings import Settings, settings
 from src.platform.benchmark.gemini_video_inputs import GeminiVideoInputCandidate, GeminiVideoPartFactory
 
 
 class GeminiFilesFallbackTest(unittest.TestCase):
     def file(self, state='ACTIVE', uri='https://files.example/x'):
         return types.File(uri=uri, name='files/x', state=state)
-
-    def test_default_allows_ten_uploads_and_blocks_eleventh_until_release(self):
-        self.assertEqual(Settings.model_fields['gemini_files_fallback_concurrency'].default, 10)
-        semaphore = _thread_limiter('gemini.files_fallback', 10)
-        acquire = semaphore.acquire
-        waiting = threading.Event()
-        ten_entered = threading.Event()
-        eleventh_entered = threading.Event()
-        releases = [threading.Event() for _ in range(11)]
-        lock = threading.Lock()
-        active = 0
-        peak = 0
-
-        def observed_acquire():
-            if acquire(blocking=False):
-                return True
-            waiting.set()
-            return acquire()
-
-        def upload(index, **kwargs):
-            nonlocal active, peak
-            with lock:
-                active += 1
-                peak = max(peak, active)
-                if active == 10:
-                    ten_entered.set()
-                if index == 10:
-                    eleventh_entered.set()
-            try:
-                if not releases[index].wait(5):
-                    raise RuntimeError('test upload release timed out')
-                return self.file()
-            finally:
-                with lock:
-                    active -= 1
-
-        with tempfile.TemporaryDirectory() as directory, patch.object(settings, 'gemini_files_fallback_concurrency', 10), patch.object(semaphore, 'acquire', side_effect=observed_acquire):
-            def run(index):
-                path = Path(directory) / f'{index}.mp4'
-                path.touch()
-                client = Mock()
-                client.files.upload.side_effect = lambda **kwargs: upload(index, **kwargs)
-                with uploaded_gemini_video_file(client=client, local_path=path):
-                    pass
-
-            with ThreadPoolExecutor(max_workers=11) as executor:
-                futures = []
-                try:
-                    futures.extend(executor.submit(run, index) for index in range(10))
-                    self.assertTrue(ten_entered.wait(5), 'ten uploads must overlap')
-                    futures.append(executor.submit(run, 10))
-                    self.assertTrue(waiting.wait(5), 'eleventh must wait for shared permit')
-                    self.assertFalse(eleventh_entered.is_set())
-                    releases[0].set()
-                    self.assertTrue(eleventh_entered.wait(5), 'released permit must admit eleventh')
-                    self.assertEqual(peak, 10)
-                finally:
-                    for release in releases:
-                        release.set()
-                for future in futures:
-                    future.result(timeout=5)
 
     def test_path_upload_unlinks_and_deletes(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -107,25 +41,56 @@ class GeminiFilesFallbackTest(unittest.TestCase):
                 self.assertEqual(client.files.get.call_count, 2)
             client.files.delete.assert_called_once_with(name='files/x')
 
-    def test_upload_semaphore_released_before_processing_poll(self):
+    def test_slot_release_once_before_poll_and_never_touches_reused_path(self):
         events = []
-        @contextmanager
-        def limit(*args):
-            events.append('enter')
-            try:
-                yield
-            finally:
-                events.append('exit')
-        with tempfile.TemporaryDirectory() as directory, patch('src.platform.benchmark.gemini_files_fallback.thread_concurrency_limit', side_effect=limit), patch('src.platform.benchmark.gemini_files_fallback.time.sleep', side_effect=lambda _: events.append('sleep')):
+        with tempfile.TemporaryDirectory() as directory, patch('src.platform.benchmark.gemini_files_fallback.time.sleep'):
+            path = Path(directory) / 'source.mp4'
+            path.write_bytes(b'old job')
+            client = Mock()
+            client.files.upload.return_value = self.file('PROCESSING')
+
+            def release():
+                events.append('release')
+                path.unlink()
+                path.write_bytes(b'next job')
+
+            def poll(**kwargs):
+                events.append('poll')
+                self.assertEqual(path.read_bytes(), b'next job')
+                return self.file()
+
+            client.files.get.side_effect = poll
+            callback = Mock(side_effect=release)
+            with uploaded_gemini_video_file(client=client, local_path=path, release_local=callback, reference_analysis_id='analysis-1'):
+                events.append('generate')
+            callback.assert_called_once_with()
+            self.assertEqual(events, ['release', 'poll', 'generate'])
+            self.assertEqual(path.read_bytes(), b'next job')
+            client.files.delete.assert_called_once_with(name='files/x')
+
+    def test_release_failure_still_deletes_remote_once(self):
+        with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'source.mp4'
             path.touch()
             client = Mock()
-            client.files.upload.side_effect = lambda **kwargs: (events.append('upload'), self.file('PROCESSING'))[1]
-            client.files.get.side_effect = lambda **kwargs: (events.append('get'), self.file('ACTIVE'))[1]
-            with uploaded_gemini_video_file(client=client, local_path=path):
-                events.append('generation')
-                self.assertEqual(events, ['enter', 'upload', 'exit', 'sleep', 'get', 'generation'])
+            client.files.upload.return_value = self.file('PROCESSING')
+            callback = Mock(side_effect=OSError('cleanup failed'))
+            with self.assertRaises(RuntimeError):
+                with uploaded_gemini_video_file(client=client, local_path=path, release_local=callback):
+                    self.fail('cleanup failure must stop generation')
+            callback.assert_called_once_with()
+            client.files.get.assert_not_called()
             client.files.delete.assert_called_once_with(name='files/x')
+
+    def test_upload_failure_releases_slot_once(self):
+        client = Mock()
+        client.files.upload.side_effect = OSError('upload failed')
+        callback = Mock()
+        with self.assertRaises(RuntimeError):
+            with uploaded_gemini_video_file(client=client, local_path=Path('/unused'), release_local=callback):
+                self.fail('must not yield')
+        callback.assert_called_once_with()
+        client.files.delete.assert_not_called()
 
     def test_invalid_state_or_missing_uri_cleans_up(self):
         for file in (self.file('FAILED'), self.file('STATE_UNSPECIFIED'), self.file(None), self.file(uri=None), SimpleNamespace(name='files/x', state='UNKNOWN', uri='https://files.example/x')):

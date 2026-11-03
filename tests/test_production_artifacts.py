@@ -115,6 +115,13 @@ class ProductionArtifactContractTest(unittest.TestCase):
         self.assertIn('published: "17233"', temporal)
         self.assertIn("target: 7233", temporal)
 
+    def test_video_storage_bind_preserves_existing_tmpfs_and_readonly_root(self):
+        section = self.compose.split("  ai-worker:", 1)[1].split("\nnetworks:", 1)[0]
+        for expected in ("VIDEO_TRANSFER_TMP_DIR: /var/lib/bukae-video-tmp", 'VIDEO_TRANSFER_CONCURRENCY: "2"', "source: /var/lib/bukae-ai-worker/video-tmp", "target: /var/lib/bukae-video-tmp", "create_host_path: false", "read_only: true", "tmpfs: [/tmp/bukae-ai:rw,nosuid,nodev,size=512m]"):
+            self.assertIn(expected, section)
+        self.assertNotIn("TEMP_DIR:", section)
+        self.assertNotIn("TMPDIR:", section)
+
     def test_temporal_static_services_and_secret_config(self):
         for service, port in (("frontend", "7233"), ("history", "7234"), ("matching", "7235"), ("worker", "7239")):
             self.assertIn(f"  {service}:", self.static_config)

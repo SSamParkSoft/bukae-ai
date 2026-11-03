@@ -16,6 +16,10 @@ from src.platform.activities.reference_intelligence_activities import (
 )
 from src.platform.reference_ideation.activities import analyze_reference_ideation
 from src.platform.benchmark.gemini_client import initialize_gemini_client, shutdown_gemini_client
+from src.platform.benchmark.video_transfer_storage import (
+    reap_video_transfer_slots,
+    validate_video_transfer_storage,
+)
 from src.platform.benchmark.source_auth_health import (
     emit_source_auth_health_logs,
     source_auth_health_loop,
@@ -71,6 +75,17 @@ async def reference_source_reaper_loop(
                 type(exc).__name__,
             )
         await asyncio.sleep(3600)
+
+
+async def video_transfer_reaper_loop() -> None:
+    """Recover crashed transfers every minute without touching active leases."""
+    while True:
+        await asyncio.sleep(60)
+        try:
+            counts = reap_video_transfer_slots()
+            logger.info("Video transfer reaper completed: deleted=%s skipped=%s errors=%s", counts["deleted"], counts["skipped"], counts["errors"])
+        except Exception as exc:
+            logger.error("Video transfer reaper failed: error_type=%s", type(exc).__name__)
 
 
 def build_reference_intelligence_worker(client: Client) -> Worker:
@@ -160,6 +175,9 @@ async def run_temporal_worker() -> None:
     if not settings.temporal_enabled:
         raise RuntimeError("TEMPORAL_ENABLED=false 상태에서는 Temporal worker를 실행할 수 없습니다.")
 
+    # Mount/access validation must precede client initialization and readiness.
+    validate_video_transfer_storage()
+
     logger.info(
         "Temporal worker 연결 시도: namespace=%s task_queue=%s max_concurrent_activities=%s activity_task_polls=%s thread_pool_max_workers=%s",
         settings.temporal_namespace,
@@ -175,6 +193,7 @@ async def run_temporal_worker() -> None:
     heartbeat_task: asyncio.Task[None] | None = None
     source_auth_health_task: asyncio.Task[None] | None = None
     reference_source_reaper_task: asyncio.Task[None] | None = None
+    video_transfer_reaper_task: asyncio.Task[None] | None = None
     asyncio.get_running_loop().set_default_executor(default_executor)
     try:
         initialize_gemini_client()
@@ -194,6 +213,7 @@ async def run_temporal_worker() -> None:
         if float(settings.source_auth_health_interval_seconds or 0.0) > 0:
             source_auth_health_task = asyncio.create_task(source_auth_health_loop(logger=logger))
         reference_source_reaper_task = asyncio.create_task(reference_source_reaper_loop(logger=logger))
+        video_transfer_reaper_task = asyncio.create_task(video_transfer_reaper_loop())
 
         await _run_temporal_worker_supervisor()
     finally:
@@ -201,7 +221,7 @@ async def run_temporal_worker() -> None:
         set_worker_up(False)
         background_tasks = [
             task
-            for task in (heartbeat_task, source_auth_health_task, reference_source_reaper_task)
+            for task in (heartbeat_task, source_auth_health_task, reference_source_reaper_task, video_transfer_reaper_task)
             if task is not None
         ]
         await shutdown_gemini_client(background_tasks)

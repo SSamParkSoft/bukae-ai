@@ -18,6 +18,10 @@ temporal_target="${AI_TEMPORAL_TARGET_HOST:-temporal:7233}"
 metrics_host="127.0.0.1"
 metrics_port="9808"
 container_name="bukae-ai-worker"
+video_host_root="/var/lib/bukae-ai-worker/video-tmp"
+video_container_root="/var/lib/bukae-video-tmp"
+launch_video_source=""
+old_video_source=""
 image="${AI_IMAGE_REPOSITORY}:${AI_IMAGE_TAG}"
 resolved_image="${AI_IMAGE_REPOSITORY}@${AI_IMAGE_DIGEST}"
 pull_timeout_seconds=210
@@ -76,7 +80,7 @@ write_status() {
   local reason="$2"
   local temporary
   case "${gate}:${reason}" in
-    started:none|image_pull:image_pull|image_digest:image_digest|existing_worker_stop:existing_worker_stop|helper_exit:unhandled_exit) ;;
+    started:none|image_pull:image_pull|image_digest:image_digest|existing_worker_stop:existing_worker_stop|helper_exit:unhandled_exit|video_storage:video_storage) ;;
     *) return 2 ;;
   esac
   temporary="$(mktemp "${rollback_dir}/status-${DEPLOY_RUN_ID}.XXXXXX")"
@@ -115,6 +119,16 @@ if [ -n "${old_container_id}" ]; then
   old_restart="$(docker inspect --format '{{.RestartCount}}' "${container_name}")"
   old_oom="$(docker inspect --format '{{.State.OOMKilled}}' "${container_name}")"
   old_network_mode="$(docker inspect --format '{{.HostConfig.NetworkMode}}' "${container_name}")"
+  # Snapshot only the supported dedicated bind. No video bind means legacy tmpfs.
+  old_video_mount="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/bukae-video-tmp"}}{{.Type}}|{{.Source}}|{{.RW}}{{end}}{{end}}' "${container_name}")"
+  if [ -n "${old_video_mount}" ]; then
+    case "${old_video_mount}" in
+      'bind|'*'|true') old_video_source="${old_video_mount#bind|}"; old_video_source="${old_video_source%|true}" ;;
+      *) printf 'unsupported previous video storage configuration\n' >&2; exit 1 ;;
+    esac
+    [[ "${old_video_source}" = /* && "${old_video_source}" != *','* ]]
+    test -d "${old_video_source}" && test ! -L "${old_video_source}"
+  fi
   old_env_file="$(mktemp "${rollback_dir}/previous-env.XXXXXX")"
   old_networks_file="$(mktemp "${rollback_dir}/previous-networks.XXXXXX")"
   chmod 600 "${old_env_file}"
@@ -207,7 +221,7 @@ run_worker_networks() {
   shift 3
   local -a networks=("$@")
   local -a create_args
-  test "${#networks[@]}" -gt 0
+  test "${#networks[@]}" -gt 0 || return 1
   create_args=(
     create --name "${container_name}" --network "${networks[0]}" --init --read-only
     --add-host host.docker.internal:host-gateway
@@ -218,11 +232,17 @@ run_worker_networks() {
     --env TEMPORAL_NAMESPACE=default
     --env METRICS_ENABLED=true --env "METRICS_HOST=${metrics_host}" --env "METRICS_PORT=${metrics_port}"
   )
+  if [ -n "${launch_video_source}" ]; then
+    create_args+=(--mount "type=bind,src=${launch_video_source},dst=${video_container_root}")
+  fi
+  if [ "${run_image}" = "${resolved_image}" ]; then
+    create_args+=(--env "VIDEO_TRANSFER_TMP_DIR=${video_container_root}" --env VIDEO_TRANSFER_CONCURRENCY=2)
+  fi
   create_args+=(
     --label com.bukae.service=bukae-ai-worker --label com.bukae.owner=ai
     --label com.bukae.slot=active --label "com.bukae.version=${run_version}" "${run_image}"
   )
-  docker "${create_args[@]}" >/dev/null
+  docker "${create_args[@]}" >/dev/null || return 1
   for network in "${networks[@]:1}"; do
     if ! docker network connect "${network}" "${container_name}"; then
       docker rm -f "${container_name}" >/dev/null 2>&1 || true
@@ -247,6 +267,12 @@ run_worker_host() {
     --log-opt max-size=50m --log-opt max-file=5 --env-file "${run_env_file}"
     --env METRICS_ENABLED=true --env "METRICS_HOST=${metrics_host}" --env "METRICS_PORT=${metrics_port}"
   )
+  if [ -n "${launch_video_source}" ]; then
+    run_args+=(--mount "type=bind,src=${launch_video_source},dst=${video_container_root}")
+  fi
+  if [ "${run_image}" = "${resolved_image}" ]; then
+    run_args+=(--env "VIDEO_TRANSFER_TMP_DIR=${video_container_root}" --env VIDEO_TRANSFER_CONCURRENCY=2)
+  fi
   run_args+=(
     --label com.bukae.service=bukae-ai-worker --label com.bukae.owner=ai
     --label com.bukae.slot=active --label "com.bukae.version=${run_version}" "${run_image}"
@@ -255,6 +281,7 @@ run_worker_host() {
 }
 
 restore_previous() {
+  launch_video_source="${old_video_source}"
   docker stop --time 60 "${container_name}" >/dev/null 2>&1 || true
   docker rm "${container_name}" >/dev/null 2>&1 || true
   if [ "${old_network_mode}" = host ]; then
@@ -268,8 +295,97 @@ restore_previous() {
   fi
 }
 
-cleanup_new_on_abort=false
+wait_ready() {
+  ready=false
+  for _ in $(seq 1 24); do
+    docker logs "${container_name}" >"${startup_log}" 2>&1 || true
+    if docker inspect --format '{{.State.Running}} {{.RestartCount}} {{.State.OOMKilled}}' "${container_name}" 2>/dev/null | grep -q '^true 0 false$' \
+      && docker exec "${container_name}" python -c 'import urllib.request; s=urllib.request.urlopen("http://127.0.0.1:9808/metrics", timeout=2).read().decode(); raise SystemExit(0 if "bukae_worker_up 1" in s and "bukae_temporal_client_up 1" in s else 1)' \
+      && grep -q 'Temporal client 연결 완료' "${startup_log}" \
+      && grep -q 'ReferenceIntelligenceAiWorker 등록 완료' "${startup_log}" \
+      && effective_files_concurrency="$(docker exec "${container_name}" python -c 'from src.utils.settings import settings; print(settings.gemini_files_fallback_concurrency)' 2>/dev/null)" \
+      && [[ "${effective_files_concurrency}" =~ ^-?[0-9]+$ ]]; then
+      printf 'GEMINI_FILES_FALLBACK_CONCURRENCY_EFFECTIVE=%s\n' "${effective_files_concurrency}"
+      ready=true
+      break
+    fi
+    sleep 5
+  done
 
+  [ "${ready}" = true ]
+}
+
+preflight_video_storage() {
+  # Reject symlinked/untrusted ancestors before creating a UID-owned writable leaf.
+  python3 - "${video_host_root}" <<'PYHOST' || return 1
+import os, pathlib, stat, sys
+root = pathlib.Path(sys.argv[1])
+for path in list(reversed(root.parents)) + [root]:
+    if path.exists() or path.is_symlink():
+        info = path.lstat()
+        assert stat.S_ISDIR(info.st_mode) and not path.is_symlink(), "unsafe video root"
+        if path != root:
+            assert info.st_uid == 0 and not info.st_mode & 0o022, "untrusted video parent"
+if root.exists():
+    info = root.stat()
+    assert (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) == (10001, 10001, 0o700), "unexpected video root ownership or mode"
+else:
+    root.mkdir(mode=0o700, parents=True)
+    os.chown(root, 10001, 10001)
+    os.chmod(root, 0o700)
+PYHOST
+  docker run --rm -i --network none --read-only --user 10001:10001 \
+    --tmpfs /tmp/bukae-ai:rw,nosuid,nodev,uid=10001,gid=10001,mode=0750,size=512m \
+    --mount "type=bind,src=${video_host_root},dst=${video_container_root}" \
+    --env-file "${runtime_env}" --env "VIDEO_TRANSFER_TMP_DIR=${video_container_root}" \
+    --env VIDEO_TRANSFER_CONCURRENCY=2 --entrypoint python "${resolved_image}" - <<'PYPREFLIGHT'
+import os, pathlib, tempfile
+from src.utils.settings import settings
+from src.platform.benchmark.video_transfer_storage import _validate_disk_mount, reap_video_transfer_slots
+root = pathlib.Path(settings.video_transfer_tmp_dir)
+assert str(root) == "/var/lib/bukae-video-tmp" and settings.video_transfer_concurrency == 2
+assert os.getuid() == 10001 and root.stat().st_uid == 10001 and root.stat().st_mode & 0o777 == 0o700
+_validate_disk_mount(root)
+# Flock-protected reaping recovers stale data without disturbing active old work.
+assert reap_video_transfer_slots()["errors"] == 0, "video slot recovery failed"
+space = os.statvfs(root)
+assert space.f_bavail * space.f_frsize >= 5 * 1024**3 + 2 * 45 * 1024**2, "video disk space below reserve"
+assert space.f_favail >= 8, "video disk inodes below reserve"
+with tempfile.NamedTemporaryFile(dir=root, prefix=".deploy-probe-") as probe:
+    probe.write(b"disk probe"); probe.flush()
+    name = probe.name
+assert not os.path.exists(name)
+print(f"VIDEO_STORAGE_PREFLIGHT=PASS FREE_BYTES={space.f_bavail * space.f_frsize} FREE_INODES={space.f_favail} SLOTS=2 CLEANUP=PASS")
+PYPREFLIGHT
+}
+
+verify_video_storage() {
+  test "$(docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' "${container_name}")" = true || return 1
+  test "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/bukae-video-tmp"}}{{.Type}}|{{.Source}}|{{.RW}}{{end}}{{end}}' "${container_name}")" = "bind|${video_host_root}|true" || return 1
+  docker exec -i "${container_name}" python - <<'PYVERIFY'
+import os, pathlib, tempfile
+from src.utils.settings import settings
+from src.platform.benchmark.video_transfer_storage import _validate_disk_mount
+root = pathlib.Path(settings.video_transfer_tmp_dir)
+assert str(root) == "/var/lib/bukae-video-tmp" and settings.video_transfer_concurrency == 2
+assert os.getuid() == 10001
+mounts = [line.split() for line in pathlib.Path("/proc/mounts").read_text().splitlines()]
+_validate_disk_mount(root)
+assert any(row[1] == "/tmp/bukae-ai" and row[2] == "tmpfs" for row in mounts)
+with tempfile.NamedTemporaryFile(dir=root, prefix=".deploy-probe-") as probe:
+    name = probe.name; probe.write(b"disk probe"); probe.flush()
+assert not os.path.exists(name)
+space = os.statvfs(root)
+print(f"VIDEO_STORAGE_RUNTIME=PASS BIND=PASS READONLY=PASS TMPFS=PASS UID=10001 SLOTS={settings.video_transfer_concurrency} FREE_BYTES={space.f_bavail * space.f_frsize} FREE_INODES={space.f_favail} CLEANUP=PASS")
+PYVERIFY
+}
+
+cleanup_new_on_abort=false
+if ! preflight_video_storage; then
+  emit_failure_marker video_storage
+  exit 1
+fi
+launch_video_source="${video_host_root}"
 if [ "${has_previous}" = true ]; then
   if ! docker stop --time 60 "${container_name}" >/dev/null 2>&1; then
     emit_failure_marker existing_worker_stop
@@ -283,23 +399,12 @@ if [ "${has_previous}" = true ]; then
   fi
 fi
 cleanup_new_on_abort=true
-run_worker_networks "${resolved_image}" "${AI_IMAGE_TAG}" "${runtime_env}" "${temporal_network}" "${egress_network}"
-
 ready=false
-for _ in $(seq 1 24); do
-  docker logs "${container_name}" >"${startup_log}" 2>&1 || true
-  if docker inspect --format '{{.State.Running}} {{.RestartCount}} {{.State.OOMKilled}}' "${container_name}" 2>/dev/null | grep -q '^true 0 false$' \
-    && docker exec "${container_name}" python -c 'import urllib.request; s=urllib.request.urlopen("http://127.0.0.1:9808/metrics", timeout=2).read().decode(); raise SystemExit(0 if "bukae_worker_up 1" in s and "bukae_temporal_client_up 1" in s else 1)' \
-    && grep -q 'Temporal client 연결 완료' "${startup_log}" \
-    && grep -q 'ReferenceIntelligenceAiWorker 등록 완료' "${startup_log}" \
-    && effective_files_concurrency="$(docker exec "${container_name}" python -c 'from src.utils.settings import settings; print(settings.gemini_files_fallback_concurrency)' 2>/dev/null)" \
-    && [[ "${effective_files_concurrency}" =~ ^-?[0-9]+$ ]]; then
-    printf 'GEMINI_FILES_FALLBACK_CONCURRENCY_EFFECTIVE=%s\n' "${effective_files_concurrency}"
-    ready=true
-    break
+if run_worker_networks "${resolved_image}" "${AI_IMAGE_TAG}" "${runtime_env}" "${temporal_network}" "${egress_network}"; then
+  if wait_ready; then
+    verify_video_storage || ready=false
   fi
-  sleep 5
-done
+fi
 
 write_diag() {
   local filename="$1"
@@ -321,9 +426,15 @@ if [ "${ready}" != true ]; then
   fi
 
   write_diag failed ROLLBACK_ATTEMPTED
-  restore_previous
-  cleanup_new_on_abort=false
-  write_diag rollback RESTORED_PREVIOUS_IMAGE
+  if restore_previous && wait_ready; then
+    cleanup_new_on_abort=false
+    write_diag rollback RESTORED_PREVIOUS_IMAGE
+    printf 'VIDEO_STORAGE_ROLLBACK=PASS READINESS=PASS\n'
+  else
+    cleanup_new_on_abort=false
+    write_diag rollback RESTORE_FAILED
+    printf 'VIDEO_STORAGE_ROLLBACK=FAIL READINESS=FAIL\n'
+  fi
   terminal_outcome_recorded=true
   exit 1
 fi
