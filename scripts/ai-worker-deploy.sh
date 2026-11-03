@@ -20,6 +20,8 @@ metrics_port="9808"
 container_name="bukae-ai-worker"
 video_host_root="/var/lib/bukae-ai-worker/video-tmp"
 video_container_root="/var/lib/bukae-video-tmp"
+launch_memory="1g"
+launch_memory_swap="1280m"
 launch_video_source=""
 old_video_source=""
 image="${AI_IMAGE_REPOSITORY}:${AI_IMAGE_TAG}"
@@ -110,6 +112,8 @@ old_image_id=""
 old_restart=""
 old_oom=""
 old_network_mode=""
+old_memory=""
+old_memory_swap=""
 old_env_file=""
 old_networks_file=""
 docker_config=""
@@ -119,6 +123,9 @@ if [ -n "${old_container_id}" ]; then
   old_restart="$(docker inspect --format '{{.RestartCount}}' "${container_name}")"
   old_oom="$(docker inspect --format '{{.State.OOMKilled}}' "${container_name}")"
   old_network_mode="$(docker inspect --format '{{.HostConfig.NetworkMode}}' "${container_name}")"
+  old_memory="$(docker inspect --format '{{.HostConfig.Memory}}' "${container_name}")"
+  old_memory_swap="$(docker inspect --format '{{.HostConfig.MemorySwap}}' "${container_name}")"
+  [[ "${old_memory}" =~ ^[0-9]+$ && "${old_memory_swap}" =~ ^-?[0-9]+$ ]]
   # Snapshot only the supported dedicated bind. No video bind means legacy tmpfs.
   old_video_mount="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/bukae-video-tmp"}}{{.Type}}|{{.Source}}|{{.RW}}{{end}}{{end}}' "${container_name}")"
   if [ -n "${old_video_mount}" ]; then
@@ -226,7 +233,7 @@ run_worker_networks() {
     create --name "${container_name}" --network "${networks[0]}" --init --read-only
     --add-host host.docker.internal:host-gateway
     --tmpfs /tmp/bukae-ai:rw,nosuid,nodev,uid=10001,gid=10001,mode=0750,size=512m --stop-timeout 60
-    --restart unless-stopped --pids-limit 256 --cpus 1.0 --memory 512m --memory-swap 768m
+    --restart unless-stopped --pids-limit 256 --cpus 1.0 --memory "${launch_memory}" --memory-swap "${launch_memory_swap}"
     --log-opt max-size=50m --log-opt max-file=5 --env-file "${run_env_file}"
     --env TEMPORAL_ENABLED=true --env "TEMPORAL_TARGET_HOST=${temporal_target}"
     --env TEMPORAL_NAMESPACE=default
@@ -236,7 +243,7 @@ run_worker_networks() {
     create_args+=(--mount "type=bind,src=${launch_video_source},dst=${video_container_root}")
   fi
   if [ "${run_image}" = "${resolved_image}" ]; then
-    create_args+=(--env "VIDEO_TRANSFER_TMP_DIR=${video_container_root}" --env VIDEO_TRANSFER_CONCURRENCY=2)
+    create_args+=(--env "VIDEO_TRANSFER_TMP_DIR=${video_container_root}" --env VIDEO_TRANSFER_CONCURRENCY=10)
   fi
   create_args+=(
     --label com.bukae.service=bukae-ai-worker --label com.bukae.owner=ai
@@ -263,7 +270,7 @@ run_worker_host() {
   run_args=(
     run --detach --name "${container_name}" --network host --init --read-only
     --tmpfs /tmp/bukae-ai:rw,nosuid,nodev,uid=10001,gid=10001,mode=0750,size=512m --stop-timeout 60
-    --restart unless-stopped --pids-limit 256 --cpus 1.0 --memory 512m --memory-swap 768m
+    --restart unless-stopped --pids-limit 256 --cpus 1.0 --memory "${launch_memory}" --memory-swap "${launch_memory_swap}"
     --log-opt max-size=50m --log-opt max-file=5 --env-file "${run_env_file}"
     --env METRICS_ENABLED=true --env "METRICS_HOST=${metrics_host}" --env "METRICS_PORT=${metrics_port}"
   )
@@ -271,7 +278,7 @@ run_worker_host() {
     run_args+=(--mount "type=bind,src=${launch_video_source},dst=${video_container_root}")
   fi
   if [ "${run_image}" = "${resolved_image}" ]; then
-    run_args+=(--env "VIDEO_TRANSFER_TMP_DIR=${video_container_root}" --env VIDEO_TRANSFER_CONCURRENCY=2)
+    run_args+=(--env "VIDEO_TRANSFER_TMP_DIR=${video_container_root}" --env VIDEO_TRANSFER_CONCURRENCY=10)
   fi
   run_args+=(
     --label com.bukae.service=bukae-ai-worker --label com.bukae.owner=ai
@@ -281,9 +288,16 @@ run_worker_host() {
 }
 
 restore_previous() {
+  # Stop the candidate before reaping all ten slots with its own image. Legacy
+  # two-slot images cannot recover slot-2..9; never restart one over dirty data.
+  if [ -n "$(docker ps -aq -f "name=^${container_name}$")" ]; then
+    docker stop --time 60 "${container_name}" >/dev/null 2>&1 || return 1
+    docker rm "${container_name}" >/dev/null 2>&1 || return 1
+  fi
+  cleanup_candidate_slots || return 1
   launch_video_source="${old_video_source}"
-  docker stop --time 60 "${container_name}" >/dev/null 2>&1 || true
-  docker rm "${container_name}" >/dev/null 2>&1 || true
+  launch_memory="${old_memory}"
+  launch_memory_swap="${old_memory_swap}"
   if [ "${old_network_mode}" = host ]; then
     run_worker_host "${old_image_id}" "rollback-${DEPLOY_RUN_ID}" "${old_env_file}"
   else
@@ -333,41 +347,72 @@ else:
     root.mkdir(mode=0o700, parents=True)
     os.chown(root, 10001, 10001)
     os.chmod(root, 0o700)
+# Host swap capacity is an observation only: deployment never creates/enables it.
+meminfo = pathlib.Path("/proc/meminfo").read_text().splitlines()
+swap_kib = int(next(line.split()[1] for line in meminfo if line.startswith("SwapTotal:")))
+print(f"HOST_SWAP_TOTAL_BYTES={swap_kib * 1024}")
 PYHOST
   docker run --rm -i --network none --read-only --user 10001:10001 \
     --tmpfs /tmp/bukae-ai:rw,nosuid,nodev,uid=10001,gid=10001,mode=0750,size=512m \
     --mount "type=bind,src=${video_host_root},dst=${video_container_root}" \
     --env-file "${runtime_env}" --env "VIDEO_TRANSFER_TMP_DIR=${video_container_root}" \
-    --env VIDEO_TRANSFER_CONCURRENCY=2 --entrypoint python "${resolved_image}" - <<'PYPREFLIGHT'
+    --env VIDEO_TRANSFER_CONCURRENCY=10 --entrypoint python "${resolved_image}" - <<'PYPREFLIGHT'
 import os, pathlib, tempfile
 from src.utils.settings import settings
 from src.platform.benchmark.video_transfer_storage import _validate_disk_mount, reap_video_transfer_slots
 root = pathlib.Path(settings.video_transfer_tmp_dir)
-assert str(root) == "/var/lib/bukae-video-tmp" and settings.video_transfer_concurrency == 2
+assert str(root) == "/var/lib/bukae-video-tmp" and settings.video_transfer_concurrency == 10
 assert os.getuid() == 10001 and root.stat().st_uid == 10001 and root.stat().st_mode & 0o777 == 0o700
 _validate_disk_mount(root)
 # Flock-protected reaping recovers stale data without disturbing active old work.
 assert reap_video_transfer_slots()["errors"] == 0, "video slot recovery failed"
 space = os.statvfs(root)
-assert space.f_bavail * space.f_frsize >= 5 * 1024**3 + 2 * 45 * 1024**2, "video disk space below reserve"
-assert space.f_favail >= 8, "video disk inodes below reserve"
+assert space.f_bavail * space.f_frsize >= 5 * 1024**3 + 10 * 45 * 1024**2, "video disk space below reserve"
+assert space.f_favail >= 20, "video disk inodes below reserve"
 with tempfile.NamedTemporaryFile(dir=root, prefix=".deploy-probe-") as probe:
     probe.write(b"disk probe"); probe.flush()
     name = probe.name
 assert not os.path.exists(name)
-print(f"VIDEO_STORAGE_PREFLIGHT=PASS FREE_BYTES={space.f_bavail * space.f_frsize} FREE_INODES={space.f_favail} SLOTS=2 CLEANUP=PASS")
+print(f"VIDEO_STORAGE_PREFLIGHT=PASS FREE_BYTES={space.f_bavail * space.f_frsize} FREE_INODES={space.f_favail} SLOTS=10 CLEANUP=PASS")
 PYPREFLIGHT
 }
 
+cleanup_candidate_slots() {
+  docker run --rm -i --network none --read-only --user 10001:10001 \
+    --mount "type=bind,src=${video_host_root},dst=${video_container_root}" \
+    --env-file "${runtime_env}" --env "VIDEO_TRANSFER_TMP_DIR=${video_container_root}" \
+    --env VIDEO_TRANSFER_CONCURRENCY=10 --entrypoint python "${resolved_image}" - <<'PYCLEANUP'
+from src.platform.benchmark.video_transfer_storage import reap_video_transfer_slots
+counts = reap_video_transfer_slots()
+# Nonblocking flock retains active data. A skipped or failed slot prevents the
+# legacy worker from starting because it cannot later recover all ten slots.
+assert counts["errors"] == 0 and counts["skipped"] == 0, "candidate video recovery failed"
+print("VIDEO_STORAGE_ROLLBACK_CLEANUP=PASS SLOTS=10")
+PYCLEANUP
+}
+
 verify_video_storage() {
+  test "$(docker inspect --format '{{.HostConfig.Memory}}' "${container_name}")" = 1073741824 || return 1
+  test "$(docker inspect --format '{{.HostConfig.MemorySwap}}' "${container_name}")" = 1342177280 || return 1
   test "$(docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' "${container_name}")" = true || return 1
   test "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/bukae-video-tmp"}}{{.Type}}|{{.Source}}|{{.RW}}{{end}}{{end}}' "${container_name}")" = "bind|${video_host_root}|true" || return 1
   docker exec -i "${container_name}" python - <<'PYVERIFY'
 import os, pathlib, tempfile
 from src.utils.settings import settings
 from src.platform.benchmark.video_transfer_storage import _validate_disk_mount
+# Docker's total memory-swap limit is RAM plus allowance; cgroup v2 exposes
+# the allowance alone. Check enforced kernel limits, not only launch flags.
+cgroup = pathlib.Path("/sys/fs/cgroup")
+if (cgroup / "memory.max").exists():
+    assert (cgroup / "memory.max").read_text().strip() == "1073741824"
+    assert (cgroup / "memory.swap.max").read_text().strip() == "268435456"
+else:
+    memory = cgroup / "memory"
+    assert (memory / "memory.limit_in_bytes").read_text().strip() == "1073741824"
+    assert (memory / "memory.memsw.limit_in_bytes").read_text().strip() == "1342177280"
+print("AI_MEMORY_RUNTIME=PASS MEMORY_MAX_BYTES=1073741824 SWAP_MAX_BYTES=268435456 SLOTS=10")
 root = pathlib.Path(settings.video_transfer_tmp_dir)
-assert str(root) == "/var/lib/bukae-video-tmp" and settings.video_transfer_concurrency == 2
+assert str(root) == "/var/lib/bukae-video-tmp" and settings.video_transfer_concurrency == 10
 assert os.getuid() == 10001
 mounts = [line.split() for line in pathlib.Path("/proc/mounts").read_text().splitlines()]
 _validate_disk_mount(root)

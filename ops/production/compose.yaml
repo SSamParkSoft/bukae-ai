@@ -109,7 +109,7 @@ services:
       TEMPORAL_NAMESPACE: default
       TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASK_POLLS: "2"
       VIDEO_TRANSFER_TMP_DIR: /var/lib/bukae-video-tmp
-      VIDEO_TRANSFER_CONCURRENCY: "2"
+      VIDEO_TRANSFER_CONCURRENCY: "10"
     volumes:
       - type: bind
         source: /var/lib/bukae-ai-worker/video-tmp
@@ -119,8 +119,8 @@ services:
     read_only: true
     tmpfs: [/tmp/bukae-ai:rw,nosuid,nodev,size=512m]
     stop_grace_period: 60s
-    mem_limit: 512m
-    memswap_limit: 768m
+    mem_limit: 1g
+    memswap_limit: 1280m
     cpus: "1.00"
     pids_limit: 256
     logging:

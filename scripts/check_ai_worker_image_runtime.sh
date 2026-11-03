@@ -13,7 +13,7 @@ cleanup_video_probe() {
   docker run --rm --network none --read-only --user 0:0 \
     --mount "type=bind,src=${video_probe},dst=/var/lib/bukae-video-tmp" \
     --env "VIDEO_PROBE_OWNER=${video_probe_owner}" \
-    --entrypoint /bin/sh "${image_ref}" -ceu 'rm -f /var/lib/bukae-video-tmp/slot-0.lock /var/lib/bukae-video-tmp/slot-1.lock; chown "${VIDEO_PROBE_OWNER}" /var/lib/bukae-video-tmp' >/dev/null
+    --entrypoint /bin/sh "${image_ref}" -ceu 'rm -f /var/lib/bukae-video-tmp/slot-0.lock /var/lib/bukae-video-tmp/slot-1.lock /var/lib/bukae-video-tmp/slot-2.lock /var/lib/bukae-video-tmp/slot-3.lock /var/lib/bukae-video-tmp/slot-4.lock /var/lib/bukae-video-tmp/slot-5.lock /var/lib/bukae-video-tmp/slot-6.lock /var/lib/bukae-video-tmp/slot-7.lock /var/lib/bukae-video-tmp/slot-8.lock /var/lib/bukae-video-tmp/slot-9.lock; chown "${VIDEO_PROBE_OWNER}" /var/lib/bukae-video-tmp' >/dev/null
   rmdir "${video_probe}"
 }
 trap cleanup_video_probe EXIT
@@ -24,16 +24,16 @@ docker run --rm --network none --read-only --user 0:0 \
 
 docker run --rm --network none --read-only \
   --mount "type=bind,src=${video_probe},dst=/var/lib/bukae-video-tmp" \
-  --env VIDEO_TRANSFER_TMP_DIR=/var/lib/bukae-video-tmp --env VIDEO_TRANSFER_CONCURRENCY=2 \
+  --env VIDEO_TRANSFER_TMP_DIR=/var/lib/bukae-video-tmp --env VIDEO_TRANSFER_CONCURRENCY=10 \
   --tmpfs /tmp/bukae-ai:rw,nosuid,nodev,uid=10001,gid=10001,mode=0750,size=64m \
   --entrypoint /bin/sh "${image_ref}" -ceu '
   test "$(id -u)" = 10001
   test "$(id -g)" = 10001
   test -w "${TMPDIR}"
   test "${TMPDIR}" = /tmp/bukae-ai
-  python -c "from src.utils.settings import settings; assert settings.video_transfer_tmp_dir == \"/var/lib/bukae-video-tmp\"; assert settings.video_transfer_concurrency == 2"
+  python -c "from src.utils.settings import settings; assert settings.video_transfer_tmp_dir == \"/var/lib/bukae-video-tmp\"; assert settings.video_transfer_concurrency == 10"
   python -c "from src.platform.benchmark.video_transfer_storage import validate_video_transfer_storage; validate_video_transfer_storage()"
-  python -c "import pathlib,tempfile; root=pathlib.Path(\"/var/lib/bukae-video-tmp\"); f=tempfile.NamedTemporaryFile(dir=root); name=f.name; f.write(b\"disk probe\"); f.close(); assert not pathlib.Path(name).exists(); print(\"VIDEO_STORAGE_IMAGE_RUNTIME=PASS CLEANUP=PASS SLOTS=2\")"
+  python -c "import pathlib,tempfile; root=pathlib.Path(\"/var/lib/bukae-video-tmp\"); f=tempfile.NamedTemporaryFile(dir=root); name=f.name; f.write(b\"disk probe\"); f.close(); assert not pathlib.Path(name).exists(); print(\"VIDEO_STORAGE_IMAGE_RUNTIME=PASS CLEANUP=PASS SLOTS=10\")"
   mkdir -p "${DENO_DIR}" "${XDG_CACHE_HOME}"
   test -w "${DENO_DIR}"
   test -w "${XDG_CACHE_HOME}"

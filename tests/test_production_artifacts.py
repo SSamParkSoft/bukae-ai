@@ -117,8 +117,10 @@ class ProductionArtifactContractTest(unittest.TestCase):
 
     def test_video_storage_bind_preserves_existing_tmpfs_and_readonly_root(self):
         section = self.compose.split("  ai-worker:", 1)[1].split("\nnetworks:", 1)[0]
-        for expected in ("VIDEO_TRANSFER_TMP_DIR: /var/lib/bukae-video-tmp", 'VIDEO_TRANSFER_CONCURRENCY: "2"', "source: /var/lib/bukae-ai-worker/video-tmp", "target: /var/lib/bukae-video-tmp", "create_host_path: false", "read_only: true", "tmpfs: [/tmp/bukae-ai:rw,nosuid,nodev,size=512m]"):
+        for expected in ("VIDEO_TRANSFER_TMP_DIR: /var/lib/bukae-video-tmp", 'VIDEO_TRANSFER_CONCURRENCY: "10"', "source: /var/lib/bukae-ai-worker/video-tmp", "target: /var/lib/bukae-video-tmp", "create_host_path: false", "read_only: true", "tmpfs: [/tmp/bukae-ai:rw,nosuid,nodev,size=512m]"):
             self.assertIn(expected, section)
+        self.assertIn("mem_limit: 1g", section)
+        self.assertIn("memswap_limit: 1280m", section)
         self.assertNotIn("TEMP_DIR:", section)
         self.assertNotIn("TMPDIR:", section)
 

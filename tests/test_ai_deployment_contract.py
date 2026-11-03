@@ -1,9 +1,12 @@
+import contextlib
+import io
 import json
 import os
 import stat
 import subprocess
 import tempfile
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -154,8 +157,30 @@ class AiDeploymentContractTest(unittest.TestCase):
         self.assertIn('--env "VIDEO_PROBE_OWNER=${video_probe_owner}"', cleanup)
         self.assertLess(cleanup.index("rm -f /var/lib/bukae-video-tmp/slot-0.lock"), cleanup.index('chown "${VIDEO_PROBE_OWNER}"'))
         self.assertLess(cleanup.index('chown "${VIDEO_PROBE_OWNER}"'), cleanup.index('rmdir "${video_probe}"'))
+        for index in range(10):
+            self.assertEqual(cleanup.count(f"/var/lib/bukae-video-tmp/slot-{index}.lock"), 1)
+        self.assertNotIn("slot-10.lock", cleanup)
+        self.assertNotIn("slot-*", cleanup)
         self.assertNotIn("chown -R", cleanup)
         self.assertNotIn("chmod", cleanup)
+
+    def test_kernel_memory_probe_enforces_ram_and_swap_allowance(self):
+        probe = self.deploy_script.split("# Docker's total memory-swap limit", 1)[1].split("root = pathlib.Path(settings.video_transfer_tmp_dir)", 1)[0]
+        probe = "# Docker's total memory-swap limit" + probe
+        for ram, swap, valid in ((1073741824, 268435456, True), (536870912, 268435456, False), (1073741824, 536870912, False)):
+            with self.subTest(ram=ram, swap=swap), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "memory.max").write_text(str(ram))
+                (root / "memory.swap.max").write_text(str(swap))
+                namespace = {"pathlib": SimpleNamespace(Path=lambda _: root)}
+                with contextlib.redirect_stdout(io.StringIO()) as output:
+                    if valid:
+                        exec(probe, namespace)
+                    else:
+                        with self.assertRaises(AssertionError):
+                            exec(probe, namespace)
+                if valid:
+                    self.assertIn("MEMORY_MAX_BYTES=1073741824 SWAP_MAX_BYTES=268435456", output.getvalue())
 
     def test_ci_installs_schema_validation_dependency_without_adding_it_to_image(self):
         self.assertIn('pip install -r requirements.txt -r requirements-test.txt', self.workflow)
@@ -238,6 +263,10 @@ elif args and args[0] == "inspect":
             print("0")
         elif fmt == "{{.State.OOMKilled}}":
             print("false")
+        elif fmt == "{{.HostConfig.Memory}}":
+            print("1073741824" if state["current_image"] == state["new_image"] else "536870912")
+        elif fmt == "{{.HostConfig.MemorySwap}}":
+            print("1342177280" if state["current_image"] == state["new_image"] else "805306368")
         elif ".HostConfig.ReadonlyRootfs" in fmt:
             print("true")
         elif ".Mounts" in fmt:
@@ -301,10 +330,15 @@ elif args and args[0] == "exec":
                     value = line.strip().split("=", 1)[1]
         print(value)
     elif args[-1] == "-":
-        sys.stdin.read()
-        print("VIDEO_STORAGE_RUNTIME=PASS CLEANUP=PASS SLOTS=2")
+        program = sys.stdin.read()
+        if state.get("memory_verify_fails") and "memory.max" in program:
+            save(); raise SystemExit(1)
+        print("VIDEO_STORAGE_RUNTIME=PASS CLEANUP=PASS SLOTS=10")
 elif args and args[0] == "run" and "--rm" in args:
-    sys.stdin.read()
+    program = sys.stdin.read()
+    state.setdefault("probe_programs", []).append(program)
+    if state.get("rollback_cleanup_fails") and "VIDEO_STORAGE_ROLLBACK_CLEANUP" in program:
+        save(); raise SystemExit(1)
     if state.get("preflight_fails"):
         save(); raise SystemExit(1)
     print("VIDEO_STORAGE_PREFLIGHT=PASS")
@@ -357,6 +391,8 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
         old_video_source="",
         old_host=False,
         rollback_ready=True,
+        rollback_cleanup_fails=False,
+        memory_verify_fails=False,
     ):
         with tempfile.TemporaryDirectory(prefix="ai-deploy-fixture-") as temp_dir:
             root = Path(temp_dir)
@@ -387,6 +423,8 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
                 "old_video_source": old_video_source,
                 "old_host": old_host,
                 "rollback_ready": rollback_ready,
+                "rollback_cleanup_fails": rollback_cleanup_fails,
+                "memory_verify_fails": memory_verify_fails,
             }
             state_path.write_text(json.dumps(state), encoding="utf-8")
 
@@ -623,7 +661,7 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
                     self.assertEqual(state["current_image"], "sha256:old-image")
                     self.assertIn("RESTORED_PREVIOUS_IMAGE", diagnostics["rollback-fixture-run.json"])
                     restored = [command for command in state["commands"] if command[0] in ("run", "create") and command[-1] == "sha256:old-image"][-1]
-                    self.assertNotIn("VIDEO_TRANSFER_CONCURRENCY=2", restored)
+                    self.assertNotIn("VIDEO_TRANSFER_CONCURRENCY=10", restored)
                     self.assertNotIn("--mount", restored)
                     self.assertIn("VIDEO_STORAGE_ROLLBACK=PASS", result.stdout)
 
@@ -635,7 +673,7 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
                 self.assertIn("RESTORED_PREVIOUS_IMAGE", diagnostics["rollback-fixture-run.json"])
                 restored = [command for command in state["commands"] if command[0] in ("run", "create") and command[-1] == "sha256:old-image"][-1]
                 self.assertIn("type=bind,src=" + state["old_video_source"] + ",dst=/var/lib/bukae-video-tmp", restored)
-                self.assertNotIn("VIDEO_TRANSFER_CONCURRENCY=2", restored)
+                self.assertNotIn("VIDEO_TRANSFER_CONCURRENCY=10", restored)
 
     def test_rollback_readiness_failure_is_reported(self):
         result, _, diagnostics = self._run_helper(existing=True, new_ready=False, rollback_ready=False)
@@ -649,10 +687,43 @@ class AiDeploymentFakeToolTest(unittest.TestCase):
         create = next(command for command in state["commands"] if command[0] == "create")
         self.assertIn("type=bind,src=/var/lib/bukae-ai-worker/video-tmp,dst=/var/lib/bukae-video-tmp", create)
         self.assertIn("VIDEO_TRANSFER_TMP_DIR=/var/lib/bukae-video-tmp", create)
-        self.assertIn("VIDEO_TRANSFER_CONCURRENCY=2", create)
+        self.assertIn("VIDEO_TRANSFER_CONCURRENCY=10", create)
         self.assertIn("--read-only", create)
         self.assertIn("/tmp/bukae-ai:rw,nosuid,nodev,uid=10001,gid=10001,mode=0750,size=512m", create)
         self.assertIn("VIDEO_STORAGE_RUNTIME=PASS", result.stdout)
+
+    def test_candidate_memory_and_legacy_rollback_limits_for_both_network_modes(self):
+        for old_host in (False, True):
+            with self.subTest(old_host=old_host):
+                result, state, _ = self._run_helper(existing=True, new_ready=False, old_host=old_host)
+                self.assertNotEqual(result.returncode, 0)
+                launches = [c for c in state["commands"] if c[0] in ("create", "run") and "--name" in c]
+                candidate, restored = launches
+                self.assertEqual(candidate[candidate.index("--memory") + 1], "1g")
+                self.assertEqual(candidate[candidate.index("--memory-swap") + 1], "1280m")
+                self.assertEqual(restored[restored.index("--memory") + 1], "536870912")
+                self.assertEqual(restored[restored.index("--memory-swap") + 1], "805306368")
+                probes = state["probe_programs"]
+                cleanup = next(p for p in probes if "VIDEO_STORAGE_ROLLBACK_CLEANUP" in p)
+                self.assertIn('counts["errors"] == 0', cleanup)
+                self.assertIn('counts["skipped"] == 0', cleanup)
+                cleanup_index = next(i for i,c in enumerate(state["commands"]) if c[0] == "run" and "--rm" in c and i > next(j for j,d in enumerate(state["commands"]) if d[0] == "create"))
+                restore_index = state["commands"].index(restored)
+                self.assertLess(cleanup_index, restore_index)
+                self.assertEqual(state["commands"][cleanup_index - 1][0], "rm")
+
+    def test_rollback_cleanup_failure_does_not_restart_legacy_worker(self):
+        result, state, diagnostics = self._run_helper(existing=True, new_ready=False, rollback_cleanup_fails=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(state["container_present"])
+        self.assertFalse(any(c[-1:] == ["sha256:old-image"] and c[0] in ("create", "run") for c in state["commands"]))
+        self.assertIn("RESTORE_FAILED", diagnostics["rollback-fixture-run.json"])
+
+    def test_runtime_memory_verification_failure_rolls_back(self):
+        result, state, diagnostics = self._run_helper(existing=True, new_ready=True, memory_verify_fails=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(state["current_image"], "sha256:old-image")
+        self.assertIn("RESTORED_PREVIOUS_IMAGE", diagnostics["rollback-fixture-run.json"])
 
     def test_networked_create_overrides_host_runtime_target(self):
         result, state, _ = self._run_helper(existing=False, new_ready=True)
