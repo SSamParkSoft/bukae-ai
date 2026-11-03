@@ -144,6 +144,19 @@ class AiDeploymentContractTest(unittest.TestCase):
         self.assertIn('from src.platform.temporal_worker import analyze_reference_ideation', smoke)
         self.assertNotIn('tests/fixtures', smoke)
 
+    def test_image_smoke_restores_disposable_directory_owner_before_host_rmdir(self):
+        smoke = IMAGE_SMOKE.read_text(encoding="utf-8")
+        capture = smoke.index('video_probe_owner="$(python3')
+        preparation = smoke.index("chown 10001:10001")
+        self.assertLess(capture, preparation)
+        cleanup = smoke.split("cleanup_video_probe() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn('--user 0:0', cleanup)
+        self.assertIn('--env "VIDEO_PROBE_OWNER=${video_probe_owner}"', cleanup)
+        self.assertLess(cleanup.index("rm -f /var/lib/bukae-video-tmp/slot-0.lock"), cleanup.index('chown "${VIDEO_PROBE_OWNER}"'))
+        self.assertLess(cleanup.index('chown "${VIDEO_PROBE_OWNER}"'), cleanup.index('rmdir "${video_probe}"'))
+        self.assertNotIn("chown -R", cleanup)
+        self.assertNotIn("chmod", cleanup)
+
     def test_ci_installs_schema_validation_dependency_without_adding_it_to_image(self):
         self.assertIn('pip install -r requirements.txt -r requirements-test.txt', self.workflow)
         self.assertIn('cache-dependency-path:', self.workflow)

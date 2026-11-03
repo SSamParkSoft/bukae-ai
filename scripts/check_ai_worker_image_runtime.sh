@@ -4,12 +4,16 @@ set -euo pipefail
 image_ref="${1:?image reference is required}"
 
 video_probe="$(mktemp -d)"
+video_probe_owner="$(python3 -c 'import os, sys; info = os.stat(sys.argv[1]); print(f"{info.st_uid}:{info.st_gid}")' "${video_probe}")"
 cleanup_video_probe() {
   # The validator creates permanent lock files. Remove exactly those owned test
   # artifacts via the image UID override; never sweep an arbitrary host path.
+  # Restore the creator before rmdir: Linux sticky /tmp rejects deletion of a
+  # UID-10001 leaf by the runner even when the directory is empty.
   docker run --rm --network none --read-only --user 0:0 \
     --mount "type=bind,src=${video_probe},dst=/var/lib/bukae-video-tmp" \
-    --entrypoint /bin/sh "${image_ref}" -ceu 'rm -f /var/lib/bukae-video-tmp/slot-0.lock /var/lib/bukae-video-tmp/slot-1.lock' >/dev/null
+    --env "VIDEO_PROBE_OWNER=${video_probe_owner}" \
+    --entrypoint /bin/sh "${image_ref}" -ceu 'rm -f /var/lib/bukae-video-tmp/slot-0.lock /var/lib/bukae-video-tmp/slot-1.lock; chown "${VIDEO_PROBE_OWNER}" /var/lib/bukae-video-tmp' >/dev/null
   rmdir "${video_probe}"
 }
 trap cleanup_video_probe EXIT
