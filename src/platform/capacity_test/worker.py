@@ -75,7 +75,18 @@ def fixture_seams():
 
     def request(session, method, url, **kwargs):
         started = time.monotonic()
-        if str(method).upper() == "POST" and url == actor_url:
+        if (str(method).upper() == "GET" and url == VIDEO_URI
+                and kwargs.get("headers") == {"Range": "bytes=0-255", "Accept-Encoding": "identity"}
+                and kwargs.get("stream") is True and kwargs.get("allow_redirects") is False
+                and not kwargs.get("params") and not kwargs.get("data") and not kwargs.get("json")):
+            # Exercise the real size router without opening a full-download seam.
+            response = requests.Response()
+            response.status_code = 206
+            response.headers.update({"Content-Range": "bytes 0-255/1000000", "Content-Length": "256"})
+            response._content = b""
+            response._content_consumed = True
+            return response
+        elif str(method).upper() == "POST" and url == actor_url:
             body = kwargs.get("json")
             urls = body.get("postURLs") if isinstance(body, dict) else None
             if (not isinstance(urls, list) or len(urls) != 1 or not isinstance(urls[0], str)
