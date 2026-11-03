@@ -140,34 +140,3 @@ class GeminiVideoPartFactory:
             ),
             video_metadata=types.VideoMetadata(fps=video_fps),
         )
-
-
-def is_retryable_gemini_video_input_error(exc: BaseException) -> bool:
-    """Select direct-URI failures eligible for one Files API attempt."""
-    status_code = int(getattr(exc, "status_code", 0) or getattr(exc, "code", 0) or 0)
-    if status_code in {401, 402, 429}:
-        return False
-    if status_code == 500:
-        return True
-    if status_code not in {0, 400, 403, 404, 408, 502, 503, 504}:
-        return False
-    message = str(getattr(exc, "message", None) or exc).lower()
-    return any(
-        marker in message
-        for marker in (
-            "cannot fetch content",
-            "failed to fetch video",
-            "failed to fetch file",
-            "unable to fetch video",
-            "unable to fetch file",
-            "failed to download video",
-            "failed to download file",
-            "unable to download video",
-            "unable to download file",
-            "fetching file uri",
-            "invalid or unsupported file uri",
-            "file uri timed out",
-            "file uri unavailable",
-            "file uri not found",
-        )
-    )
