@@ -231,6 +231,20 @@ async def run(args):
         _wait(args.gemini_delay, stop)
         return SimpleNamespace(text=RESPONSE_TEXT, parsed=None)
 
+    def video_size_get(url, **kwargs):
+        if (url != VIDEO_URL
+                or kwargs.get("headers") != {"Range": "bytes=0-255", "Accept-Encoding": "identity"}
+                or kwargs.get("stream") is not True or kwargs.get("allow_redirects") is not False
+                or kwargs.get("params") or kwargs.get("data") or kwargs.get("json")):
+            _blocked()
+        # Only the router's header probe is synthetic; downloads stay blocked.
+        response = requests.Response()
+        response.status_code = 206
+        response.headers.update({"Content-Range": "bytes 0-255/1000000", "Content-Length": "256"})
+        response._content = b""
+        response._content_consumed = True
+        return response
+
     loop = asyncio.get_running_loop()
     loop.set_default_executor(concurrent.futures.ThreadPoolExecutor(max_workers=args.thread_workers))
     print(json.dumps({"kind": "config", "pid": os.getpid(), "concurrency": args.concurrency, "synthetic_apify_delay_seconds": args.apify_delay, "synthetic_gemini_delay_seconds": args.gemini_delay, "delay_provenance": "optional synthetic inputs; 44 seconds is full worker request time, not provider delay", "thread_workers": args.thread_workers, "admission_cap": args.admission_cap, "max_memory_percent": args.max_memory_percent, "scope": "probe process includes Python/SDK overhead; no Temporal/API/auth/DB/provider network; cgroup includes other container processes"}), flush=True)
@@ -239,7 +253,7 @@ async def run(args):
     old_handlers = {kind: signal.getsignal(kind) for kind in (signal.SIGINT, signal.SIGTERM)}
     for kind in old_handlers:
         signal.signal(kind, lambda _signum, _frame: stop.set())
-    with patch.object(socket.socket, "connect", _blocked), patch.object(socket.socket, "connect_ex", _blocked), patch.object(socket.socket, "sendto", _blocked), patch.object(socket, "getaddrinfo", _blocked), patch.object(socket, "gethostbyname", _blocked), patch.object(socket, "gethostbyname_ex", _blocked), patch.object(socket, "gethostbyaddr", _blocked), patch.object(subprocess, "Popen", _blocked), patch.object(subprocess, "run", _blocked), patch.object(requests, "post", apify_post), patch.object(requests, "delete", _blocked), patch.object(models.Models, "generate_content", gemini_generate):
+    with patch.object(socket.socket, "connect", _blocked), patch.object(socket.socket, "connect_ex", _blocked), patch.object(socket.socket, "sendto", _blocked), patch.object(socket, "getaddrinfo", _blocked), patch.object(socket, "gethostbyname", _blocked), patch.object(socket, "gethostbyname_ex", _blocked), patch.object(socket, "gethostbyaddr", _blocked), patch.object(subprocess, "Popen", _blocked), patch.object(subprocess, "run", _blocked), patch.object(requests, "post", apify_post), patch.object(requests, "get", video_size_get), patch.object(requests, "delete", _blocked), patch.object(models.Models, "generate_content", gemini_generate):
         try:
             initialize_gemini_client()
             for count in args.concurrency:

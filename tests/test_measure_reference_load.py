@@ -11,6 +11,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
+import requests
+
 from src.utils.settings import settings
 
 
@@ -66,6 +68,11 @@ class MeasureReferenceLoadTest(unittest.TestCase):
                 connection.sendto(b"x", ("127.0.0.1", 1))
 
         operations = (
+            (requests, "get", lambda: requests.get(probe.VIDEO_URL)),
+            (requests, "get", lambda: requests.get(probe.VIDEO_URL + "?other", headers={"Range": "bytes=0-255", "Accept-Encoding": "identity"}, stream=True, allow_redirects=False)),
+            (requests, "get", lambda: requests.get(probe.VIDEO_URL, headers={"Range": "bytes=0-999", "Accept-Encoding": "identity"}, stream=True, allow_redirects=False)),
+            (requests, "get", lambda: requests.get(probe.VIDEO_URL, headers={"Range": "bytes=0-255", "Accept-Encoding": "identity"}, stream=False, allow_redirects=False)),
+            (requests, "get", lambda: requests.get(probe.VIDEO_URL, headers={"Range": "bytes=0-255", "Accept-Encoding": "identity"}, stream=True, allow_redirects=True)),
             (socket.socket, "connect", connect),
             (socket.socket, "sendto", sendto),
             (socket, "getaddrinfo", lambda: socket.getaddrinfo("example.invalid", 443)),

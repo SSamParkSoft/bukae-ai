@@ -15,6 +15,7 @@ from google import genai
 from google.genai import types
 
 from src.platform.benchmark.gemini_client import initialize_gemini_client, shutdown_gemini_client
+from src.platform.benchmark.gemini_video_routing import select_gemini_video_route
 from src.platform.capacity_test.worker import (
     DURATION_SEC, FIXTURE_DIR, SOURCE_URL, VIDEO_URI, UnsupportedCapacityCall, fixture_seams,
 )
@@ -35,6 +36,20 @@ async def _run_with_gemini_client(coro):
 
 
 class CapacityTestWorkerTest(unittest.TestCase):
+    def test_size_probe_uses_real_router_and_other_gets_fail_closed(self):
+        probe_kwargs = {"headers": {"Range": "bytes=0-255", "Accept-Encoding": "identity"},
+                        "stream": True, "allow_redirects": False, "timeout": (10, 10)}
+        with fixture_seams(), patch("builtins.print"):
+            route = select_gemini_video_route(uri=VIDEO_URI, timeout_seconds=10)
+            self.assertEqual((route.method, route.size_bytes), ("direct", 1_000_000))
+            for uri, overrides in ((VIDEO_URI + "?token=other", {}),
+                                   (VIDEO_URI, {"headers": {"Range": "bytes=0-999"}}),
+                                   (VIDEO_URI, {"stream": False}),
+                                   (VIDEO_URI, {"allow_redirects": True}),
+                                   (VIDEO_URI, {"params": {"other": "value"}})):
+                with self.subTest(uri=uri, overrides=overrides), self.assertRaises(UnsupportedCapacityCall):
+                    requests.get(uri, **{**probe_kwargs, **overrides})
+
     def test_real_metadata_and_activity_parser_match_closed_golden(self):
         async def run():
             metadata = await fetch_reference_metadata({
