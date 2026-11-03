@@ -18,6 +18,10 @@ class Settings(BaseSettings):
     log_color: str = "auto"
     log_format: str = "console"
     temp_dir: str = "temp"
+    video_transfer_tmp_dir: str = "/var/lib/bukae-video-tmp"
+    video_transfer_concurrency: int = 2
+    video_transfer_wait_seconds: float = 120.0
+    video_transfer_min_free_bytes: int = 5 * 1024**3
     temporal_enabled: bool = False
     temporal_target_host: str = "127.0.0.1:7233"
     temporal_namespace: str = "default"

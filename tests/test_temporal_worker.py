@@ -14,6 +14,41 @@ except ModuleNotFoundError:
 
 @unittest.skipIf(temporal_worker is None, "temporalio dependency is not installed in the local test environment")
 class TemporalWorkerTest(unittest.TestCase):
+    def setUp(self):
+        # Production mount validation is tested separately; worker lifecycle tests
+        # must not create the production root on a developer machine.
+        mount = patch.object(temporal_worker, "validate_video_transfer_storage")
+        mount.start()
+        self.addCleanup(mount.stop)
+        reaper = patch.object(temporal_worker, "video_transfer_reaper_loop", new=AsyncMock())
+        reaper.start()
+        self.addCleanup(reaper.stop)
+
+    def test_storage_validation_failure_prevents_readiness_and_client_start(self):
+        with patch.object(temporal_worker.settings, "temporal_enabled", True), \
+             patch.object(temporal_worker, "validate_video_transfer_storage", side_effect=RuntimeError("disk missing")), \
+             patch.object(temporal_worker, "initialize_gemini_client") as initialize, \
+             patch.object(temporal_worker, "start_metrics_server_once") as metrics, \
+             patch.object(temporal_worker, "_run_temporal_worker_supervisor", new_callable=AsyncMock) as supervisor:
+            with self.assertRaisesRegex(RuntimeError, "disk missing"):
+                asyncio.run(temporal_worker.run_temporal_worker())
+        initialize.assert_not_called()
+        metrics.assert_not_called()
+        supervisor.assert_not_awaited()
+
+    def test_video_transfer_reaper_retries_every_sixty_seconds(self):
+        # setUp mocks the background loop; exercise its original function here.
+        original = self._video_reaper
+        sleep = AsyncMock(side_effect=[None, None, asyncio.CancelledError()])
+        with patch.object(temporal_worker.asyncio, "sleep", new=sleep), \
+             patch.object(temporal_worker, "reap_video_transfer_slots", side_effect=[OSError("failed"), {"deleted": 1, "skipped": 1, "errors": 0}]) as reap:
+            with self.assertRaises(asyncio.CancelledError):
+                asyncio.run(original())
+        self.assertEqual([call.args[0] for call in sleep.await_args_list], [60, 60, 60])
+        self.assertEqual(reap.call_count, 2)
+
+    _video_reaper = staticmethod(temporal_worker.video_transfer_reaper_loop) if temporal_worker else None
+
     def test_configure_temporal_worker_logging_sets_root_level(self):
         root_logger = logging.getLogger()
         original_level = root_logger.level

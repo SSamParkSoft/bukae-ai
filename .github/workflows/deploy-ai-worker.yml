@@ -198,4 +198,7 @@ jobs:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           set -euo pipefail
+          # The root helper preflights disk storage before stopping the old worker.
+          # Its safe VIDEO_STORAGE_* markers expose bind/config/cleanup/readiness
+          # verification in Actions logs without remote shell access.
           sudo --preserve-env=AI_IMAGE_REPOSITORY,AI_IMAGE_TAG,AI_IMAGE_DIGEST,DEPLOY_RUN_ID,SUPABASE_URL,BUKAE_API_INTERNAL_BASE_URL,SUPABASE_KEY,GEMINI_API_KEY,OPENAI_API_KEY,REFERENCE_IDEATION_MODEL,REFERENCE_IDEATION_REASONING_EFFORT,YOUTUBE_DATA_API_KEY,APIFY_TOKEN,APIFY_TIKTOK_TOKEN,BUKAE_API_INTERNAL_TOKEN,AI_RUNTIME_VARIABLES_FILE,DOCKER_USERNAME,DOCKERHUB_TOKEN /usr/local/sbin/bukae-deploy-ai

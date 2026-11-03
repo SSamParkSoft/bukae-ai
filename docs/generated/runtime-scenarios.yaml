@@ -44,5 +44,8 @@ scenarios:
     expect:
       application_attempt: 1
       delivery_method: gemini_files_api
+      temporary_video_storage: disk
+      transfer_concurrency: 2
+      release_transfer_before_processing_wait: true
       duration_source: apify
       refresh_source: false

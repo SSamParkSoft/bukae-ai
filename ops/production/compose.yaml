@@ -94,7 +94,7 @@ services:
       driver: json-file
       options: {max-size: 20m, max-file: "3"}
 
-  # The SSM deploy helper owns this container's lifecycle. This service keeps
+  # The local deploy helper owns this container's lifecycle. This service keeps
   # the production network/resource contract available to compose validation.
   ai-worker:
     image: ${AI_IMAGE_REFERENCE:?AI_IMAGE_REFERENCE must be an immutable repo@digest}
@@ -108,6 +108,14 @@ services:
       TEMPORAL_TARGET_HOST: temporal:7233
       TEMPORAL_NAMESPACE: default
       TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASK_POLLS: "2"
+      VIDEO_TRANSFER_TMP_DIR: /var/lib/bukae-video-tmp
+      VIDEO_TRANSFER_CONCURRENCY: "2"
+    volumes:
+      - type: bind
+        source: /var/lib/bukae-ai-worker/video-tmp
+        target: /var/lib/bukae-video-tmp
+        bind:
+          create_host_path: false
     read_only: true
     tmpfs: [/tmp/bukae-ai:rw,nosuid,nodev,size=512m]
     stop_grace_period: 60s

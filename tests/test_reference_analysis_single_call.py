@@ -212,6 +212,43 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         )
         self.select_route = route_patch.start()
         self.addCleanup(route_patch.stop)
+        # Storage admission is verified independently; these tests isolate engine
+        # ordering and preserve provider/public result contract coverage.
+        self.transfer_directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.transfer_directory.cleanup)
+        self.download_path = Path(self.transfer_directory.name) / 'source.mp4'
+        self.download_path.write_bytes(b'video')
+        self.lease = SimpleNamespace(directory=Path(self.transfer_directory.name), release=Mock())
+        slot_patch = patch(
+            'src.platform.benchmark.engines.gemini_direct_engine.acquire_video_transfer_slot',
+            side_effect=lambda **kwargs: nullcontext(self.lease),
+        )
+        self.acquire_slot = slot_patch.start()
+        self.addCleanup(slot_patch.stop)
+
+    def test_async_cancellation_signals_waiting_transfer_before_waiting_for_thread(self):
+        engine = GeminiDirectBenchmarkAnalysisEngine()
+        started = threading.Event()
+        observed = threading.Event()
+
+        def wait_for_cancel(**kwargs):
+            started.set()
+            if kwargs['cancel_event'].wait(5):
+                observed.set()
+            raise RuntimeError('transfer cancelled')
+
+        async def cancel_analysis():
+            task = asyncio.create_task(engine.analyze(self._external_context()))
+            self.assertTrue(await asyncio.to_thread(started.wait, 5))
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+
+        with patch.object(engine, '_prepare_reference_source_with_retry', return_value=_prepared(external=True)), \
+             patch.object(engine, '_run_reference_single_call', side_effect=wait_for_cancel), \
+             patch('src.platform.benchmark.engines.gemini_direct_engine.cleanup_prepared_benchmark_source'):
+            asyncio.run(cancel_analysis())
+        self.assertTrue(observed.is_set())
 
     def test_analysis_reuses_prepared_source_without_another_apify_call(self):
         original = "https://www.tiktok.com/@demo/video/1"
@@ -757,10 +794,12 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
                     client.models.generate_content.return_value = SimpleNamespace(parsed=_provider_payload())
                     initial = _prepared(external=True)
                     context = replace(self._external_context(), platform_type=platform, source_text="원본 제목")
-                    path = Path("/tmp/trusted-video.mp4")
+                    path = self.download_path
                     events = []
 
                     def download_source(**kwargs):
+                        self.acquire_slot.assert_called_with(reference_analysis_id=REFERENCE_ANALYSIS_ID, cancel_event=None)
+                        self.assertEqual(kwargs['output_dir'], self.lease.directory)
                         events.append("download")
                         return path
 
@@ -786,7 +825,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
                     self.select_route.assert_called_once_with(uri=initial.file_uri, timeout_seconds=10.0)
                     download.assert_called_once()
                     self.assertEqual(download.call_args.kwargs["uri"], initial.file_uri)
-                    upload.assert_called_once_with(client=client, local_path=path, mime_type="video/mp4")
+                    upload.assert_called_once_with(client=client, local_path=path, mime_type="video/mp4", release_local=self.lease.release, reference_analysis_id=REFERENCE_ANALYSIS_ID)
                     prepare.assert_not_called()
                     probe.assert_not_called()
                     cleanup.assert_called_once()
@@ -794,7 +833,57 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
                     route_log = next(c.kwargs for c in log.call_args_list if c.kwargs["step"] == "reference_video_route_selected")
                     self.assertEqual(route_log["video_input_method"], "files_api")
                     self.assertEqual(route_log["video_size_bytes"], size)
+                    transfer_log = next(c.kwargs for c in log.call_args_list if c.kwargs['step'] == 'reference_video_transfer_downloaded')
+                    self.assertEqual(transfer_log['reference_analysis_id'], REFERENCE_ANALYSIS_ID)
+                    self.assertEqual(transfer_log['video_size_bytes'], 5)
+                    self.assertEqual(transfer_log['storage'], 'disk')
                     self.assertNotIn(initial.file_uri, str(log.call_args_list))
+
+    def test_files_slot_release_precedes_poll_and_generation(self):
+        self.select_route.return_value = SimpleNamespace(method='files_api', size_bytes=None, reason='size_unknown')
+        engine = GeminiDirectBenchmarkAnalysisEngine()
+        client = Mock()
+        events = []
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'source.mp4'
+            path.touch()
+            self.lease.directory = Path(directory)
+            self.lease.release.side_effect = lambda: (events.append('release'), path.unlink())
+            client.files.upload.return_value = types.File(name='files/x', state='PROCESSING')
+            client.files.get.side_effect = lambda **kwargs: (events.append('poll'), types.File(name='files/x', state='ACTIVE', uri='https://files.example/x'))[1]
+            client.models.generate_content.side_effect = lambda **kwargs: (events.append('generate'), SimpleNamespace(parsed=_provider_payload()))[1]
+            with patch.object(engine, '_get_client', return_value=client), \
+                 patch('src.platform.benchmark.engines.gemini_direct_engine.download_trusted_video_uri', return_value=path), \
+                 patch('src.platform.benchmark.gemini_files_fallback.time.sleep'), \
+                 patch('src.platform.benchmark.engines.gemini_direct_engine.cleanup_tiktok_kvs_record'):
+                engine._run_reference_single_call(context=self._external_context(), model_name='gemini-test', prepared_source=_prepared(external=True))
+            self.assertEqual(events, ['release', 'poll', 'generate'])
+            self.lease.release.assert_called_once_with()
+            client.files.delete.assert_called_once_with(name='files/x')
+
+    def test_slot_failure_prevents_network_transfer(self):
+        for failure in (OSError('/private/storage'), TimeoutError('/private/storage')):
+            with self.subTest(failure=type(failure).__name__):
+                self.acquire_slot.reset_mock()
+                self.select_route.return_value = SimpleNamespace(method='files_api', size_bytes=None, reason='size_unknown')
+                self.acquire_slot.side_effect = failure
+                engine = GeminiDirectBenchmarkAnalysisEngine()
+                client = Mock()
+                cancel_event = threading.Event()
+                with patch.object(engine, '_get_client', return_value=client), \
+                     patch('src.platform.benchmark.engines.gemini_direct_engine.download_trusted_video_uri') as download, \
+                     patch('src.platform.benchmark.engines.gemini_direct_engine.cleanup_tiktok_kvs_record'):
+                    with self.assertRaises(ReferenceAnalysisGenerationError) as caught:
+                        engine._run_reference_single_call(context=self._external_context(), model_name='gemini-test', prepared_source=_prepared(external=True), cancel_event=cancel_event)
+                self.assertEqual(caught.exception.code, 'INTERNAL')
+                self.assertEqual(caught.exception.stage, 'SOURCE')
+                self.assertEqual(caught.exception.application_attempt, 1)
+                self.assertFalse(caught.exception.retryable)
+                self.assertNotIn('/private/storage', str(caught.exception))
+                self.acquire_slot.assert_called_once_with(reference_analysis_id=REFERENCE_ANALYSIS_ID, cancel_event=cancel_event)
+                download.assert_not_called()
+                client.files.upload.assert_not_called()
+                client.models.generate_content.assert_not_called()
 
     def test_probe_failure_stops_before_download_upload_and_generation(self):
         self.select_route.side_effect = BenchmarkSourceDownloaderError("trusted video probe failed", provider="apify")
@@ -833,7 +922,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         engine = GeminiDirectBenchmarkAnalysisEngine()
         client = Mock()
         with patch.object(engine, "_get_client", return_value=client), \
-             patch("src.platform.benchmark.engines.gemini_direct_engine.download_trusted_video_uri", return_value=Path("/tmp/video.mp4")), \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.download_trusted_video_uri", return_value=self.download_path), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.uploaded_gemini_video_file", side_effect=RuntimeError("upload failed")), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.cleanup_tiktok_kvs_record") as cleanup:
             with self.assertRaises(ReferenceAnalysisGenerationError) as caught:
@@ -850,7 +939,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         client.models.generate_content.side_effect = errors.ServerError(500, {"error": {"message": "Internal error encountered."}})
         with patch.object(engine, "_get_client", return_value=client), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.prepare_benchmark_source") as prepare, \
-             patch("src.platform.benchmark.engines.gemini_direct_engine.download_trusted_video_uri", return_value=Path("/tmp/video.mp4")) as download, \
+             patch("src.platform.benchmark.engines.gemini_direct_engine.download_trusted_video_uri", return_value=self.download_path) as download, \
              patch("src.platform.benchmark.engines.gemini_direct_engine.uploaded_gemini_video_file", return_value=nullcontext(
                  GeminiVideoInputCandidate(method="gemini_files_api", file_uri="https://files.example/uploaded", mime_type="video/mp4")
              )) as upload, \

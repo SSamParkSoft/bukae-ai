@@ -9,6 +9,7 @@
 - activities/reference_intelligence_activities.py: metadata와 일반분석. 미사용 prompt activity/helper는 제거했다.
 - benchmark/benchmark_runtime.py 및 engines/gemini_direct_engine.py: 일반분석이 사용하는 async Gemini 실행. 프로젝트 benchmark 전용 branch는 제거했다.
 - benchmark/source_materializer.py, Apify/URI/Files/download helper: 일반분석 source 획득/cleanup을 위해 유지.
+- benchmark/video_transfer_storage.py: 활성 social Files API 전송의 전용 디스크 자리·파일 잠금·공간 검사·잔여 파일 정리. engine/Files helper는 이 수명 경계를 사용하고 temporal_worker는 시작 검증과 주기 청소를 소유한다.
 - 신규 stored thumbnail의 프레임 추출/upload는 제거했다. AI completion의 `privateThumbnail`은 `schemaVersion=reference-analysis-thumbnail.v1`, `thumbnailStorageKey=null` shape를 유지한다.
 - benchmark/visual_motion_analysis.py: generation이 사용하는 compact_visual_motion_beats 유지.
 - reference_ideation/runtime.py 및 activities.py: 두 핵심 요약으로 네 기획 생성. 일반분석 함수를 호출하지 않는다.
