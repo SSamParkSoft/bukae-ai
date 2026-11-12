@@ -306,7 +306,7 @@ async def generate_reference_ideation(value: Any, *, client: Any = None) -> dict
             if exc.rule != "KOREAN_NARRATIVE_REQUIRED":
                 raise
             if repair_round >= 3:
-                return build_reference_ideation_result(raw, source_ids=canonical_input["sourceIds"], allow_semantic_warnings=True)
+                raise
             target_index = _idea_index(exc.field)
             repair_prompt = (
                 f"{prompt}\n\n"

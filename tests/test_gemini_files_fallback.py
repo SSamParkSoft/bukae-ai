@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 
 from google.genai import types
 
-from src.platform.benchmark.gemini_files_fallback import uploaded_gemini_video_file
+from src.platform.benchmark.gemini_files_fallback import GeminiFilesPreparationError, uploaded_gemini_video_file
 from src.platform.benchmark.gemini_video_inputs import GeminiVideoInputCandidate, GeminiVideoPartFactory
 
 
@@ -91,6 +91,34 @@ class GeminiFilesFallbackTest(unittest.TestCase):
                 self.fail('must not yield')
         callback.assert_called_once_with()
         client.files.delete.assert_not_called()
+
+    def test_provider_status_survives_safe_preparation_boundary(self):
+        for status, expected in ((429, 'PROVIDER_RATE_LIMITED'), (503, 'PROVIDER_TEMPORARY_ERROR'), (400, 'INTERNAL')):
+            for phase in ('upload', 'get'):
+                with self.subTest(status=status, phase=phase):
+                    client = Mock()
+                    client.files.upload.return_value = self.file('PROCESSING')
+                    error = RuntimeError('private provider body')
+                    error.status_code = status
+                    getattr(client.files, phase).side_effect = error
+                    callback = Mock()
+                    with patch('src.platform.benchmark.gemini_files_fallback.time.sleep'), self.assertRaises(GeminiFilesPreparationError) as caught:
+                        with uploaded_gemini_video_file(client=client, local_path=Path('/unused'), release_local=callback):
+                            self.fail('must not yield')
+                    self.assertEqual(caught.exception.failure_code, expected)
+                    self.assertNotIn('private provider body', str(caught.exception))
+                    callback.assert_called_once()
+                    if phase == 'get':
+                        client.files.delete.assert_called_once_with(name='files/x')
+
+    def test_local_cleanup_timeout_stays_internal(self):
+        client = Mock()
+        client.files.upload.return_value = self.file()
+        with self.assertRaises(GeminiFilesPreparationError) as caught:
+            with uploaded_gemini_video_file(client=client, local_path=Path('/unused'), release_local=Mock(side_effect=TimeoutError())):
+                self.fail('must not yield')
+        self.assertEqual(caught.exception.failure_code, 'INTERNAL')
+        client.files.delete.assert_called_once_with(name='files/x')
 
     def test_invalid_state_or_missing_uri_cleans_up(self):
         for file in (self.file('FAILED'), self.file('STATE_UNSPECIFIED'), self.file(None), self.file(uri=None), SimpleNamespace(name='files/x', state='UNKNOWN', uri='https://files.example/x')):

@@ -330,15 +330,44 @@ class ReferenceIdeationRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("B영상 videoSummary", repair_prompt)
         self.assertIn("음식 원가 분석 영상과 패션 리뷰 영상", repair_prompt)
 
-    async def test_korean_only_failure_warns_after_three_repairs(self):
+    async def test_korean_only_failure_is_terminal_after_three_repairs(self):
+        from src.platform.reference_intelligence.contracts import ReferenceIntelligenceContractError
         invalid = _llm_response()
         invalid["ideas"][0]["title"] = "Title without Korean"
         client = SimpleNamespace(generate_json_structured_async=AsyncMock(return_value=invalid))
-        with patch("src.platform.reference_ideation.runtime.logger.warning") as warning:
-            result = await generate_reference_ideation(_input(), client=client)
-        self.assertEqual(result["ideas"][0]["title"], "Title without Korean")
+        with self.assertRaises(ReferenceIntelligenceContractError) as caught:
+            await generate_reference_ideation(_input(), client=client)
+        self.assertEqual(caught.exception.rule, "KOREAN_NARRATIVE_REQUIRED")
         self.assertEqual(client.generate_json_structured_async.await_count, 4)
-        warning.assert_called()
+
+    async def test_activity_failure_envelope_classifies_output_and_provider_only(self):
+        from temporalio.exceptions import ApplicationError
+        from src.agent.openai_client import OpenAIMalformedResponseError
+        from src.platform.reference_intelligence.contracts import ReferenceIntelligenceContractError
+        transient = RuntimeError("secret provider message")
+        transient.status_code = 503
+        failures = [
+            (ReferenceIntelligenceContractError("bad language", rule="KOREAN_NARRATIVE_REQUIRED"), "KOREAN_NARRATIVE_REQUIRED", "VALIDATION"),
+            (ReferenceIntelligenceContractError("bad shape"), "MODEL_OUTPUT_INVALID", "VALIDATION"),
+            (OpenAIMalformedResponseError("bad JSON"), "MODEL_OUTPUT_INVALID", "VALIDATION"),
+            (transient, "PROVIDER_TEMPORARY_ERROR", "GEMINI"),
+            (ValueError("internal serializer"), "INTERNAL", "INTERNAL"),
+            (RuntimeError("429 timeout"), "INTERNAL", "INTERNAL"),
+        ]
+        for exc, code, stage in failures:
+            with self.subTest(code=code), patch(
+                "src.platform.reference_ideation.activities.generate_reference_ideation", new=AsyncMock(side_effect=exc),
+            ), self.assertRaises(ApplicationError) as caught:
+                await analyze_reference_ideation(_input())
+            error = caught.exception
+            self.assertEqual(error.type, "ReferenceIdeationFailure")
+            self.assertTrue(error.non_retryable)
+            self.assertEqual(error.details[0], {
+                "schemaVersion": "reference-ideation.activity-error.v1", "code": code, "retryable": False,
+                "referenceIdeationId": IDEATION_ID, "sourceIds": [SOURCE_A, SOURCE_B],
+                "workflowId": "workflow-1", "runId": "run-1", "applicationAttempt": 1, "stage": stage,
+            })
+            self.assertNotIn(str(exc), str(error))
 
     async def test_repair_empty_response_has_its_own_three_call_budget(self):
         invalid = _llm_response()

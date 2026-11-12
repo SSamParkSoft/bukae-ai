@@ -172,6 +172,7 @@ def _reference_failure(
     max_duration_sec: float | None,
     message: str,
     application_attempt: int = 1,
+    stage: str | None = None,
 ) -> None:
     details = {
         "schemaVersion": REFERENCE_ANALYSIS_ERROR_VERSION,
@@ -183,6 +184,12 @@ def _reference_failure(
         "maxDurationSec": max_duration_sec,
         "applicationAttempt": max(1, min(2, int(application_attempt or 1))),
     }
+    if stage is not None:
+        # New generation failures use the closed identity/stage envelope; retain
+        # the legacy duration shape for existing metadata/source failures.
+        details.pop("durationSec")
+        details.pop("maxDurationSec")
+        details["stage"] = stage if stage in {"VALIDATION", "GEMINI", "MATERIALIZATION", "INTERNAL"} else "INTERNAL"
     raise ApplicationError(
         message,
         details,
@@ -499,6 +506,7 @@ async def _analyze_individual_reference(payload: dict[str, Any]) -> dict[str, An
             reference_analysis_id, source_id = _reference_identifiers(value)
             _reference_failure(
                 code=str(getattr(exc, "code", "INTERNAL") or "INTERNAL"),
+                stage=str(getattr(exc, "stage", "INTERNAL")),
                 retryable=bool(getattr(exc, "retryable", False)),
                 reference_analysis_id=reference_analysis_id,
                 source_id=source_id,
@@ -515,13 +523,23 @@ async def _analyze_individual_reference(payload: dict[str, Any]) -> dict[str, An
     canonical_result = stored_result.get("referenceAnalysis") if isinstance(stored_result, dict) else None
     if isinstance(canonical_result, dict):
         duration_sec = require_canonical_duration_sec(stored_result.get("durationSec"))
-        result = build_reference_analysis_result(
-            canonical_result,
-            reference_analysis_id=reference_analysis_id,
-            source_id=source_id,
-            duration_sec=duration_sec,
-            allow_semantic_warnings=True,
-        )
+        try:
+            result = build_reference_analysis_result(
+                canonical_result,
+                reference_analysis_id=reference_analysis_id,
+                source_id=source_id,
+                duration_sec=duration_sec,
+            )
+        except ReferenceIntelligenceContractError as exc:
+            # The final persistence boundary must not turn invalid model output
+            # into a success even when a runtime adapter bypasses validation.
+            _reference_failure(
+                code="KOREAN_NARRATIVE_REQUIRED" if exc.rule == "KOREAN_NARRATIVE_REQUIRED" else "MODEL_OUTPUT_INVALID",
+                retryable=False, reference_analysis_id=reference_analysis_id,
+                source_id=source_id, duration_sec=None, max_duration_sec=None,
+                message="reference analysis result validation failed", stage="VALIDATION",
+                application_attempt=int(stored_result.get("applicationAttempt") or value.get("applicationAttempt") or 1),
+            )
         return {
             "schemaVersion": "reference-analysis-activity-result.v3",
             "contractVersion": value.get("contractVersion"),

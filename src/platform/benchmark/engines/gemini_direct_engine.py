@@ -25,7 +25,7 @@ from src.platform.benchmark.gemini_video_inputs import (
     GeminiVideoPartFactory,
 )
 from src.platform.benchmark.gemini_video_routing import select_gemini_video_route
-from src.platform.benchmark.gemini_files_fallback import uploaded_gemini_video_file
+from src.platform.benchmark.gemini_files_fallback import GeminiFilesPreparationError, uploaded_gemini_video_file
 from src.platform.benchmark.prompts.reference_analysis_prompt import (
     REFERENCE_ANALYSIS_SYSTEM_INSTRUCTION,
     REFERENCE_ANALYSIS_RESPONSE_SCHEMA,
@@ -35,6 +35,7 @@ from src.platform.benchmark.prompts.reference_analysis_prompt import (
     build_reference_analysis_repair_schema,
 )
 from src.platform.benchmark.reference_analysis_timestamps import normalize_reference_analysis_timestamps
+from src.platform.reference_intelligence.failures import provider_failure_code
 from src.platform.reference_intelligence.contracts import (
     REFERENCE_RESULT_MAX_BYTES,
     ReferenceIntelligenceContractError,
@@ -96,16 +97,14 @@ _REFERENCE_VALIDATION_REPAIR_MAX_ROUNDS = 3
 _REFERENCE_EMPTY_RESPONSE_MAX_ATTEMPTS = 3
 
 
-def _reference_generation_status_code(exc: BaseException) -> int:
-    try:
-        return int(getattr(exc, "status_code", 0) or getattr(exc, "code", 0) or 0)
-    except (TypeError, ValueError):
-        return 0
-
-
 def _reference_generation_failure_code(exc: BaseException) -> str:
-    status_code = _reference_generation_status_code(exc)
-    return "PROVIDER_RATE_LIMITED" if status_code == 429 or "429" in str(exc or "") else "INTERNAL"
+    if isinstance(exc, ReferenceIntelligenceContractError):
+        return "KOREAN_NARRATIVE_REQUIRED" if exc.rule == "KOREAN_NARRATIVE_REQUIRED" else "MODEL_OUTPUT_INVALID"
+    if isinstance(exc, GeminiDirectAnalysisResponseError):
+        return "MODEL_OUTPUT_INVALID"
+    if isinstance(exc, GeminiFilesPreparationError):
+        return exc.failure_code
+    return provider_failure_code(exc)
 
 
 def _reference_repair_allowed_scene_ids(payload: dict[str, Any], *, family: str) -> list[str] | None:
@@ -316,7 +315,6 @@ class GeminiDirectBenchmarkAnalysisEngine:
                         reference_analysis_id=context.reference_analysis_id,
                         source_id=context.source_id,
                         duration_sec=canonical_reference_duration_sec,
-                        allow_semantic_warnings=True,
                     )
                     break
                 except ReferenceIntelligenceContractError as validation_error:
@@ -414,13 +412,13 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 )
             if isinstance(exc, GeminiDirectAnalysisResponseError):
                 inner_reason = "RESPONSE_VALIDATION"
-            elif isinstance(exc, (ReferenceIntelligenceContractError, ValueError)):
+            elif isinstance(exc, ReferenceIntelligenceContractError):
                 inner_reason = "RESULT_VALIDATION"
             elif _reference_generation_failure_code(exc) == "PROVIDER_RATE_LIMITED":
                 inner_reason = "PROVIDER_RATE_LIMIT"
             else:
                 inner_reason = "GENERATION_INTERNAL"
-            stage = "VALIDATION" if isinstance(exc, (GeminiDirectAnalysisResponseError, ValueError)) else "GEMINI"
+            stage = "VALIDATION" if isinstance(exc, (GeminiDirectAnalysisResponseError, ReferenceIntelligenceContractError)) else "GEMINI"
             log_benchmark_workflow(
                 logger,
                 message="레퍼런스 생성 실패",
@@ -744,7 +742,10 @@ class GeminiDirectBenchmarkAnalysisEngine:
                 provider_diagnostics=_empty_response_provider_diagnostics(response),
             )
         try:
-            return json.loads(normalized)
+            parsed = json.loads(normalized)
+            if not isinstance(parsed, dict):
+                raise GeminiDirectAnalysisResponseError("Gemini direct analysis JSON must be an object")
+            return parsed
         except JSONDecodeError as exc:
             diagnostics = _json_error_diagnostics(normalized, exc)
             is_truncated = _finish_reason(response) == "MAX_TOKENS"
