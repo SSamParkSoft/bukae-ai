@@ -1,6 +1,6 @@
 # Workflow Lifecycle
 
-2026-10-15 follow-up: individual reference analysis accepts nonblank generated narrative without Hangul at both engine and activity validation. Language-only validation no longer schedules Gemini repair. Structural and time validation still use the existing bounded repair/failure path; activity names, workflow history commands, result schema, and ideation behavior are unchanged.
+2026-11-12: individual engine/activity and ideation final validation enforce the existing Korean narrative validator. The existing three repair rounds and three empty-response attempts remain bounded; exhausted validation raises a typed failure rather than warning-success. No new semantic heuristics, retries, fallback result or activity sequence is added. Internal Temporal retry flags remain false for terminal generation failures, independently of Backend public manual re-execution eligibility.
 
 2026-10-15: new Backend histories use `reference-source-text-v1` to request `includeSourceText=true`. AI returns optional original `sourceText` beside the unchanged prepared-source artifact; Backend fills only an empty display title and forwards original text through analysis `source`. User rename shares the title row lock. Existing histories and missing text preserve earlier behavior. Source ownership, cleanup and result schemas do not change.
 

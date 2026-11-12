@@ -33,7 +33,7 @@ Reference source acquisition에서 사용하는 benchmark 이름의 예외는 �
 ## Reference V1 typed failures
 
 - Temporal `ApplicationError.type`는 `REFERENCE_ANALYSIS_FAILURE`다.
-- Parsed Reference V3 canonical validation만 닫힌 field-family replacement로 최대 세 번 보정한다. 매 병합 뒤 전체 V3 validator를 다시 실행하며, 원문 값, Gemini payload, URL, transcript, exception message는 기록하지 않는다. 세 번 뒤에도 Korean narrative quality만 남으면 safe path/rule warning을 남기고 persistable V3 result를 반환한다. 필수 key/JSON shape/primitive type/finite value/transport failure는 warning 성공으로 바꾸지 않고 terminal이다.
+- Parsed Reference V3 canonical validation만 닫힌 field-family replacement로 최대 세 번 보정한다. 매 병합 뒤 전체 V3 validator를 다시 실행하며, 원문 값, Gemini payload, URL, transcript, exception message는 기록하지 않는다. 세 번 뒤에도 기존 Korean narrative 검증을 통과하지 못하면 `KOREAN_NARRATIVE_REQUIRED`로 실패한다. 경고 성공으로 저장하지 않는다. 필수 key/JSON shape/primitive type/finite value/transport failure는 warning 성공으로 바꾸지 않고 terminal이다.
 - details schema는 `reference-analysis-error.v1`이며 `code`는 `METADATA_UNAVAILABLE`, `DURATION_EXCEEDED`, `SOURCE_UNAVAILABLE` 중 하나다. details에는 `referenceAnalysisId`, `sourceId`, `durationSec`, `maxDurationSec`, `retryable`이 함께 있어야 한다.
 - `METADATA_UNAVAILABLE`와 `DURATION_EXCEEDED`는 non-retryable이며 authorization 전 zero credit 경로다. Reference V1의 최대 영상 길이는 180초다.
 - 실제 provider/source 장애만 `SOURCE_UNAVAILABLE`로 분류하고 `retryable=true`, caller 최대 3회로 제한한다. Instagram Reels/TikTok의 정상적인 transient local materialization은 이 failure가 아니다.
@@ -55,3 +55,10 @@ Reference source acquisition에서 사용하는 benchmark 이름의 예외는 �
   - `Request Payload`
 - payload는 가능한 경우 request body snippet을 포함하되, token/password/secret/apiKey 계열 필드는 마스킹하고 길이를 제한한다.
 - Slack/외부 알림 실패는 원래 API 응답을 실패시키지 않는다.
+
+## Typed generation failures (2026-11-12)
+
+- Individual analysis and ideation preserve `KOREAN_NARRATIVE_REQUIRED` for the existing Korean validator and `MODEL_OUTPUT_INVALID` for provider JSON/shape/result-contract failure. Arbitrary `ValueError`, input errors and internal serializer bugs are not model-output errors.
+- Structured status 429 remains `PROVIDER_RATE_LIMITED`; 408/5xx and typed provider timeout/transport failures become `PROVIDER_TEMPORARY_ERROR`. Exception messages never determine classification. Source acquisition codes and local storage failure behavior remain unchanged.
+- All terminal generation failures have internal `retryable=false` and Temporal `non_retryable=true`. Backend public `errorContract=v2` may separately allow a user-requested new execution; this adds no automatic retry. Existing bounded empty-response and validation repair budgets remain unchanged.
+- Provider messages are not included in the activity failure message or envelope. Ideation input validation precedes its output/provider failure boundary.

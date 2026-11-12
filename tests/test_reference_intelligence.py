@@ -627,26 +627,22 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(captured["source"]["durationSec"], 10)
         self.assertEqual(captured["durationSec"], 10)
 
-    async def test_reference_activity_accepts_non_korean_narrative_but_rejects_empty_text(self):
-        for text, accepted in (("English-only analysis", True), ("", False)):
+    async def test_reference_activity_rejects_invalid_final_narrative_with_typed_failure(self):
+        for text, code in (("English-only analysis", "KOREAN_NARRATIVE_REQUIRED"), ("", "MODEL_OUTPUT_INVALID")):
             with self.subTest(text=text):
                 canonical = _canonical_single_call_result()
                 canonical["videoSummary"]["flow"] = text
-                canonical["scenes"][0]["camera"] = "Close-up"
-                canonical["frameworkStages"][0]["name"] = "Hook"
                 with patch(
                     "src.platform.activities.reference_intelligence_activities.build_benchmark_analysis_async",
                     new=AsyncMock(return_value={"referenceAnalysis": canonical, "durationSec": Decimal("10.000")}),
-                ):
-                    if accepted:
-                        result = await analyze_individual_reference(_live_reference_payload())
-                        self.assertEqual(result["result"]["videoSummary"]["flow"], text)
-                        self.assertEqual(result["result"]["scenes"][0]["camera"], "Close-up")
-                        self.assertEqual(result["result"]["frameworkStages"][0]["name"], "Hook")
-                    else:
-                        with self.assertRaises(ReferenceIntelligenceContractError) as raised:
-                            await analyze_individual_reference(_live_reference_payload())
-                        self.assertEqual(raised.exception.rule, "nonempty_text")
+                ), self.assertRaises(ApplicationError) as raised:
+                    await analyze_individual_reference(_live_reference_payload())
+                self.assertEqual(raised.exception.details[0]["code"], code)
+                self.assertEqual(raised.exception.details[0]["stage"], "VALIDATION")
+                self.assertTrue(raised.exception.non_retryable)
+                self.assertEqual(set(raised.exception.details[0]), {
+                    "schemaVersion", "code", "retryable", "referenceAnalysisId", "sourceId", "applicationAttempt", "stage",
+                })
 
     async def test_reference_analysis_normalizes_json_number_duration_before_persistence(self):
         payload = _live_reference_payload()
@@ -973,6 +969,25 @@ class ReferenceMetadataActivityTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(error.details[0]["code"], "SOURCE_UNAVAILABLE")
         self.assertFalse(error.details[0]["retryable"])
         self.assertEqual(error.details[0]["referenceAnalysisId"], ANALYSIS_1)
+
+    async def test_generation_codes_preserve_terminal_identity_envelope(self):
+        from src.platform.benchmark.engines.gemini_direct_engine import ReferenceAnalysisGenerationError
+        for code in ("KOREAN_NARRATIVE_REQUIRED", "MODEL_OUTPUT_INVALID", "PROVIDER_TEMPORARY_ERROR", "PROVIDER_RATE_LIMITED"):
+            stage = "VALIDATION" if code in {"KOREAN_NARRATIVE_REQUIRED", "MODEL_OUTPUT_INVALID"} else "GEMINI"
+            error = ReferenceAnalysisGenerationError("private provider payload", code=code, stage=stage, application_attempt=1)
+            with self.subTest(code=code), patch(
+                "src.platform.activities.reference_intelligence_activities.build_benchmark_analysis_async",
+                new=AsyncMock(side_effect=error),
+            ), self.assertRaises(ApplicationError) as caught:
+                await analyze_individual_reference(_live_reference_payload())
+            self.assertEqual(caught.exception.type, "REFERENCE_ANALYSIS_FAILURE")
+            self.assertTrue(caught.exception.non_retryable)
+            self.assertEqual(caught.exception.details[0], {
+                "schemaVersion": "reference-analysis-error.v1", "code": code, "retryable": False,
+                "referenceAnalysisId": ANALYSIS_1, "sourceId": SOURCE_1,
+                "applicationAttempt": 1, "stage": stage,
+            })
+            self.assertNotIn("private provider payload", str(caught.exception))
 
     async def test_reference_duration_failure_preserves_typed_duration_details(self):
         failure = BenchmarkSourceDurationExceededError(duration_sec=181.0, max_duration_sec=180.0)

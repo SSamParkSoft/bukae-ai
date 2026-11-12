@@ -1775,34 +1775,26 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         self.assertEqual(raised.exception.application_attempt, 1)
         self.assertEqual(client.models.generate_content.call_count, 4)
 
-    def test_non_korean_narratives_return_without_language_repair(self):
+    def test_non_korean_narrative_fails_after_existing_repair_budget(self):
         payload = _payload()
-        payload["videoSummary"] = {
-            "content": "Product demonstration", "flow": "Introduction then use",
-            "threeLineSummary": ["Product appears", "User demonstrates", "Action follows"],
-        }
-        for scene in payload["scenes"]:
-            for field in ("subject", "action", "camera", "framing", "composition", "visibleContent", "narrativeFunction"):
-                scene[field] = "English observation"
-            scene["audioSignals"] = ["Sound effect"]
-        stage = payload["frameworkStages"][0]
-        for field in ("name", "contentSummary", "integratedInterpretation"):
-            stage[field] = "English stage interpretation"
-        stage["videoEvidence"][0]["observation"] = "Product is shown"
+        payload["videoSummary"]["flow"] = "English-only flow"
         client = Mock()
-        client.models.generate_content.return_value = SimpleNamespace(parsed=_provider_payload(payload))
+        client.models.generate_content.side_effect = [
+            SimpleNamespace(parsed=_provider_payload(payload)),
+            *[SimpleNamespace(parsed={"videoSummary": payload["videoSummary"]}) for _ in range(3)],
+        ]
         engine = GeminiDirectBenchmarkAnalysisEngine()
         with patch.object(engine, "_get_client", return_value=client), \
              patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoInputCandidateBuilder.build", return_value=[SimpleNamespace(method="inline_data")]), \
-             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")):
-            result, _, _ = engine._run_reference_single_call(
+             patch("src.platform.benchmark.engines.gemini_direct_engine.GeminiVideoPartFactory.build", return_value=SimpleNamespace(kind="video")), \
+             self.assertRaises(ReferenceAnalysisGenerationError) as caught:
+            engine._run_reference_single_call(
                 context=self._external_context(), model_name="gemini-test", prepared_source=_prepared()
             )
-        client.models.generate_content.assert_called_once()
-        self.assertEqual(result["videoSummary"], payload["videoSummary"])
-        self.assertEqual(result["scenes"], payload["scenes"])
-        self.assertEqual(result["frameworkStages"][0]["integratedInterpretation"], stage["integratedInterpretation"])
-        self.assertEqual(result["frameworkStages"][0]["videoEvidence"][0]["observation"], "Product is shown")
+        self.assertEqual(caught.exception.code, "KOREAN_NARRATIVE_REQUIRED")
+        self.assertEqual(caught.exception.stage, "VALIDATION")
+        self.assertFalse(caught.exception.retryable)
+        self.assertEqual(client.models.generate_content.call_count, 4)
 
     def test_non_korean_narrative_does_not_hide_time_repair(self):
         payload = _payload()
@@ -1814,6 +1806,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             SimpleNamespace(parsed=_provider_payload({"videoEvidence": {
                 "stageId": "stage-1", "videoEvidence": _payload()["frameworkStages"][0]["videoEvidence"],
             }})),
+            SimpleNamespace(parsed={"videoSummary": _payload()["videoSummary"]}),
         ]
         engine = GeminiDirectBenchmarkAnalysisEngine()
         with patch.object(engine, "_get_client", return_value=client), \
@@ -1822,13 +1815,13 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
             result, _, _ = engine._run_reference_single_call(
                 context=self._external_context(), model_name="gemini-test", prepared_source=_prepared()
             )
-        self.assertEqual(client.models.generate_content.call_count, 2)
+        self.assertEqual(client.models.generate_content.call_count, 3)
         primary = client.models.generate_content.call_args_list[0].kwargs
         repair = client.models.generate_content.call_args_list[1].kwargs
         self.assertIn("한국어(ko)", repair["config"].system_instruction or "")
         self.assertEqual(primary["config"].system_instruction, repair["config"].system_instruction)
         self.assertEqual(repair["config"].response_json_schema["required"], ["videoEvidence"])
-        self.assertEqual(result["videoSummary"]["flow"], "English-only flow")
+        self.assertEqual(result["videoSummary"]["flow"], _payload()["videoSummary"]["flow"])
         self.assertEqual(result["frameworkStages"][0]["videoEvidence"][0]["endSec"], 84.5)
 
     def test_cross_field_v3_failures_use_main_normalization_or_one_typed_replacement(self):
@@ -1944,7 +1937,7 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
         self.assertEqual(result.reference_duration_sec, Decimal("84.500"))
 
     def test_reference_generation_failure_logs_allowlisted_id_bound_marker(self):
-        marker = self._generation_failure_marker(generation_side_effect=RuntimeError("429"))
+        marker = self._generation_failure_marker(generation_side_effect=errors.ClientError(429, {"error": {"code": 429, "message": "redacted"}}))
         self.assertEqual(marker["step"], "reference_generation_failed")
         self.assertEqual(marker["reference_analysis_id"], REFERENCE_ANALYSIS_ID)
         self.assertEqual(marker["reference_failure_stage"], "GEMINI")
@@ -1965,11 +1958,29 @@ class ReferenceAnalysisContractTest(unittest.TestCase):
     def test_reference_generation_failure_marks_result_validation(self):
         marker = self._generation_failure_marker(
             generation_side_effect=SimpleNamespace(parsed=_provider_payload(_payload())),
-            result_side_effect=ValueError("invalid result"),
+            result_side_effect=ReferenceIntelligenceContractError("invalid result"),
         )
         self.assertEqual(marker["reference_failure_stage"], "VALIDATION")
         self.assertEqual(marker["reference_inner_reason"], "RESULT_VALIDATION")
         self.assertEqual(marker["reference_application_attempt"], 1)
+
+    def test_provider_failure_codes_use_structured_evidence_only(self):
+        from src.platform.benchmark.engines.gemini_direct_engine import _reference_generation_failure_code
+        import httpx
+        cases = [
+            (RuntimeError("429 timeout 503"), "INTERNAL"),
+            (ValueError("broken serializer"), "INTERNAL"),
+            (GeminiDirectAnalysisResponseError("malformed JSON"), "MODEL_OUTPUT_INVALID"),
+            (httpx.ConnectError("unavailable"), "PROVIDER_TEMPORARY_ERROR"),
+            (TimeoutError(), "PROVIDER_TEMPORARY_ERROR"),
+        ]
+        for status in (408, 429, 500, 503, 400, 403):
+            exc = RuntimeError("private provider message")
+            exc.status_code = status
+            cases.append((exc, "PROVIDER_RATE_LIMITED" if status == 429 else ("PROVIDER_TEMPORARY_ERROR" if status == 408 or status >= 500 else "INTERNAL")))
+        for exc, expected in cases:
+            with self.subTest(exception=type(exc).__name__, status=getattr(exc, "status_code", None)):
+                self.assertEqual(_reference_generation_failure_code(exc), expected)
 
     def test_reference_generation_failure_marks_unknown_generation_error(self):
         marker = self._generation_failure_marker(generation_side_effect=RuntimeError("unexpected"))
