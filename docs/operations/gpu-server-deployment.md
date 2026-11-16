@@ -218,7 +218,7 @@ GEMINI_FAST_MODEL_NAME=gemini-3.5-flash-lite
 GEMINI_QUALITY_MODEL_NAME=gemini-3.5-flash-lite
 GEMINI_REVIEW_MODEL_NAME=gemini-3.5-flash-lite
 BENCHMARK_ANALYSIS_ENGINE=gemini_direct
-BENCHMARK_ANALYSIS_MODEL_NAME=gemini-3.5-flash-lite
+BENCHMARK_ANALYSIS_MODEL_NAME=gemini-3.8-flash
 BENCHMARK_ANALYSIS_MAX_OUTPUT_TOKENS=32768
 BENCHMARK_ANALYSIS_THINKING_LEVEL=low
 
@@ -231,6 +231,8 @@ INSTAGRAM_COOKIES_MAX_AGE_HOURS=0
 TIKTOK_COOKIES_FILE=/srv/bukae/bukae-ai/tiktok_cookies.txt
 TIKTOK_COOKIES_MAX_AGE_HOURS=0
 ```
+
+일반 레퍼런스 분석의 코드 기본 모델은 `gemini-3.8-flash`다. `BENCHMARK_ANALYSIS_MODEL_NAME` 환경 변수와 `.env` 값은 코드 기본값보다 우선한다. GitHub Actions 배포는 같은 이름의 repository variable을 runtime 환경에 전달하므로, 기존 모델을 명시한 variable이 있으면 기본값 변경만으로 운영 모델이 바뀌지 않는다. 전역 Gemini 모델과 reference ideation 모델은 별도 설정이다.
 
 Vertex AI를 쓰는 경우:
 

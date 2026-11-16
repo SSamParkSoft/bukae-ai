@@ -5,6 +5,7 @@ Pydantic-settings 를 활용하여 .env 환경변수를 타입-세이프하게 �
 """
 from pydantic_settings import BaseSettings
 
+
 class Settings(BaseSettings):
     # Supabase (Storage)
     supabase_url: str = ""
@@ -33,7 +34,7 @@ class Settings(BaseSettings):
     source_materialization_tiktok_concurrency: int = 4
     gemini_benchmark_concurrency: int = 10
     benchmark_analysis_engine: str = "gemini_direct"
-    benchmark_analysis_model_name: str = "gemini-3.5-flash-lite"
+    benchmark_analysis_model_name: str = "gemini-3.8-flash"
     benchmark_analysis_max_output_tokens: int = 32768
     benchmark_analysis_thinking_level: str = "low"
     benchmark_analysis_generate_max_attempts: int = 2
